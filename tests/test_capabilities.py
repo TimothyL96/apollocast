@@ -14,6 +14,28 @@ from tests.test_integrations import host, installation
 
 
 class CapabilityTests(unittest.TestCase):
+    def test_lifecycle_and_bounded_option_counts_are_not_controls(self):
+        lifecycle = capabilities.acp_lifecycle({'sessionCapabilities': {
+            'resume': {}, 'close': False, 'additionalDirectories': {},
+            'systemPrompt': {'mode': {'override': {}}}}})
+        self.assertIs(lifecycle['resume_session'], True)
+        self.assertIsNone(lifecycle['close_session'])
+        self.assertIs(lifecycle['system_prompt_override'], True)
+        self.assertIs(capabilities.acp_lifecycle({})['resume_session'], False)
+        self.assertIsNone(capabilities.acp_lifecycle({'sessionCapabilities': False})['resume_session'])
+        a = {'value': 'fixture-private-a', 'name': 'private name'}
+        b = {'value': 'fixture-private-b', 'name': 'private name'}
+        def select(category, options):
+            return {'type': 'select', 'category': category, 'options': options}
+        options = [select('model', [a, b]), select('thought_level', [{'options': [a]}]),
+                   select('mode', [a, a]), select('speed', [a, {'options': [b]}]),
+                   select('model_config', [a] * 129)]
+        counts = capabilities.acp_option_counts(options)
+        self.assertEqual(counts, {'model': 2, 'thought_level': 1, 'mode': None,
+                                 'speed': None, 'model_config': None})
+        self.assertNotIn('private', repr(counts))
+        self.assertIsNone(capabilities.acp_option_counts([options[0], options[0]])['model'])
+
     def test_route_contract_is_not_native_readiness(self):
         found = {name: installation('/fixture/' + name) for name in integration.ROUTES}
         rows = integration.inventory(host=dict(host(True), backend='posix-process-group'), installations=found)['harnesses']

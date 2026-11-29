@@ -10,6 +10,8 @@ import json
 import time
 from pathlib import Path
 
+from . import capabilities
+
 
 MAX_FRAME = 256 * 1024
 MAX_WIRE = 2 * 1024 * 1024
@@ -241,6 +243,9 @@ class ReportSession:
             if not self._tool_seen:
                 self._event('tool-observed')
                 self._tool_seen = True
+        elif kind == 'usage_update':
+            if self.phase in ('prompting', 'cancelling'):
+                self.capabilities['usage_update_observed'] = True
         elif kind == 'agent_message_chunk':
             if self.phase not in ('prompting', 'cancelling'):
                 self._fail('ACP report arrived outside the prompt turn')
@@ -287,6 +292,7 @@ class ReportSession:
             self.capabilities = dict(protocol='acp-v1', load_session=advertised.get('loadSession') is True,
                                      mcp_http=mcp.get('http') is True, mcp_sse=mcp.get('sse') is True,
                                      auth_methods_advertised=bool(methods), native_auth='unverified')
+            self.capabilities.update(capabilities.acp_lifecycle(advertised))
             self.phase = 'initialized'
         elif self.phase == 'creating':
             session = result.get('sessionId')
@@ -294,14 +300,14 @@ class ReportSession:
                 self._fail('ACP session identity is missing or invalid')
             self.session = session
             options = result.get('configOptions')
-            # Record only fixed capability flags, never arbitrary native IDs,
-            # labels, values, session IDs or config option contents. The
-            # catalog and effective model/effort remain unknown.
+            # Record only fixed capability flags and bounded option counts.
+            # No arbitrary native IDs, labels, values or session identities.
             self.capabilities['config_options_advertised'] = isinstance(options, list)
             categories = {item.get('category') for item in options
                           if isinstance(item, dict) and isinstance(item.get('category'), str)} if isinstance(options, list) else set()
             for category in ('model', 'mode', 'thought_level'):
                 self.capabilities[category + '_option_advertised'] = category in categories if isinstance(options, list) else None
+            self.capabilities['option_counts'] = capabilities.acp_option_counts(options)
             self.capabilities['legacy_models_advertised'] = isinstance(result.get('models'), dict)
             self.capabilities['legacy_modes_advertised'] = isinstance(result.get('modes'), dict)
             self.phase = 'ready'

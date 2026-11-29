@@ -167,6 +167,24 @@ class RunApiTests(unittest.TestCase):
             self.assertIsNone(selected(forgotten))
             probe.assert_called_once_with(check["endpoint"])
 
+    def test_native_catalog_http_consent_and_revision(self):
+        source = "claude-project-settings"
+        folder = self.project / ".claude"
+        folder.mkdir()
+        (folder / "settings.json").write_text('{"enabledPlugins":{"utility@local":true},"apiKeyHelper":"fixture-private"}')
+        def selected(data):
+            return next(row for row in data["sources"] if row["id"] == source)
+        self.assertIsNone(selected(self.post("native-catalog", {}))["observation"])
+        request = dict(source=source, approved=True)
+        self.post("native-catalog-inspect", request, 403, token="wrong")
+        self.post("native-catalog-inspect", dict(request, approved=1), 400)
+        row = selected(self.post("native-catalog-inspect", request))
+        self.assertEqual(row["records"][0]["name"], "utility@local")
+        self.assertNotIn("fixture-private", json.dumps(row))
+        self.post("native-catalog-forget", dict(source=source, revision="stale"), 409)
+        row = selected(self.post("native-catalog-forget", dict(source=source, revision=row["observation"]["revision"])))
+        self.assertIsNone(row["observation"])
+
     def approve(self):
         args = self.plan_args()
         plan = self.post("plan", args)

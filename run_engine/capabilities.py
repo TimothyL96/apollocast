@@ -9,6 +9,11 @@ from datetime import datetime, timezone
 
 SCHEMA_VERSION = 1
 DIMENSIONS = ('configured', 'enabled', 'connected', 'model_visible', 'authorized', 'observed')
+ACP_CATEGORIES = ('model', 'mode', 'thought_level', 'model_config', 'speed')
+ACP_STARTUP_FLAGS = ('load_session', 'mcp_http', 'mcp_sse', 'auth_methods_advertised',
+                     'resume_session', 'close_session', 'additional_directories',
+                     'system_prompt_append', 'system_prompt_override')
+MAX_OPTION_ENTRIES = 128
 
 
 def timestamp():
@@ -66,8 +71,60 @@ def advertisement(values, names, source):
 
 def acp_advertisement(values):
     """Fixed typed projection of the initialize response, not raw vendor data."""
-    return advertisement(values, ('load_session', 'mcp_http', 'mcp_sse', 'auth_methods_advertised'),
-                         'acp-initialize')
+    return advertisement(values, ACP_STARTUP_FLAGS, 'acp-initialize')
+
+
+def acp_lifecycle(advertised):
+    """Only documented v1 optional capabilities; no lifecycle operation is enabled."""
+    session = advertised.get('sessionCapabilities', {})
+    if not isinstance(session, dict):
+        return {name: None for name in ACP_STARTUP_FLAGS[4:]}
+
+    def present(document, key):
+        if key not in document:
+            return False
+        return True if isinstance(document[key], dict) else None
+
+    prompt = session.get('systemPrompt', {})
+    append = present(session, 'systemPrompt')
+    modes = prompt.get('mode', {}) if isinstance(prompt, dict) else None
+    return dict(resume_session=present(session, 'resume'), close_session=present(session, 'close'),
+                additional_directories=present(session, 'additionalDirectories'),
+                system_prompt_append=append,
+                system_prompt_override=present(modes, 'override') if isinstance(modes, dict) and append is not None else None)
+
+
+def acp_option_counts(options):
+    """Bounded shape/count projection, never retain option IDs, labels or values.
+
+    Count only one well-formed select control per known category. Groups must
+    not be mixed with flat choices. Missing, malformed or ambiguous is unknown.
+    This is a session advertisement, not proof of account/model entitlement.
+    """
+    result = {name: None for name in ACP_CATEGORIES}
+    if not isinstance(options, list) or len(options) > MAX_OPTION_ENTRIES:
+        return result
+    for category in ACP_CATEGORIES:
+        matches = [item for item in options if isinstance(item, dict) and item.get('category') == category]
+        if len(matches) != 1 or matches[0].get('type') != 'select':
+            continue
+        choices = matches[0].get('options')
+        if not isinstance(choices, list) or len(choices) > MAX_OPTION_ENTRIES or not all(isinstance(choice, dict) for choice in choices):
+            continue
+        groups = ['options' in choice for choice in choices]
+        if any(groups):
+            if not all(groups) or any(not isinstance(choice.get('options'), list) for choice in choices):
+                continue
+            if sum(len(choice['options']) for choice in choices) > MAX_OPTION_ENTRIES:
+                continue
+            choices = [entry for choice in choices for entry in choice['options']]
+        if len(choices) > MAX_OPTION_ENTRIES or not all(isinstance(choice, dict) and isinstance(choice.get('value'), str)
+                and bool(choice['value']) and isinstance(choice.get('name'), str) and 'options' not in choice for choice in choices):
+            continue
+        values = {choice['value'] for choice in choices}
+        if len(values) == len(choices):
+            result[category] = len(choices)
+    return result
 
 
 def acp_session_observation(invocation, values):
@@ -80,6 +137,10 @@ def acp_session_observation(invocation, values):
                 session=advertisement(values, ('config_options_advertised', 'model_option_advertised',
                     'mode_option_advertised', 'thought_level_option_advertised',
                     'legacy_models_advertised', 'legacy_modes_advertised'), 'acp-session-new'),
+                option_counts={name: count if type(count) is int and 0 <= count <= MAX_OPTION_ENTRIES else None
+                               for name in ACP_CATEGORIES for count in [values.get('option_counts', {}).get(name)
+                                   if isinstance(values.get('option_counts'), dict) else None]},
+                usage_update=fact('observed' if values.get('usage_update_observed') is True else 'unknown', 'acp-session-update'),
                 effective_model='unknown', effective_account='unknown', tool_visibility='unknown')
 
 

@@ -112,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(f"Expected a JSON request of at most {limit // (1024 * 1024)} MiB")
             if issue_action and length > issue_workflow.MAX_REQUEST:
                 raise ValueError("Issue JSON exceeds 512 KiB")
-            if run_action and (run_action.startswith("mcp-") or run_action in ("integrations", "integration-version", "integration-capabilities")) and length > 4096:
+            if run_action and (run_action.startswith(("mcp-", "native-catalog")) or run_action in ("integrations", "integration-version", "integration-capabilities")) and length > 4096:
                 raise ValueError("Integration and MCP inventory requests are limited to 4 KiB")
             args = json.loads(self.rfile.read(length).decode("utf-8"))
             projects = self.server.projects

@@ -158,12 +158,29 @@
         </section>
         <div id="integration-cards" class="integration-grid" aria-label="Installed and supported AI agents"></div>
         <p id="integration-openchamber" class="integration-footnote"></p>
+        <section class="integration-support" aria-labelledby="native-catalog-heading">
+          <h2 id="native-catalog-heading">Native resources &amp; provider connections</h2>
+          <p>Inspect a specific native settings or guidance source. Only selected declarations and file metadata are kept, not credentials or instruction contents. Native catalog completeness, loading and permissions remain unverified.</p>
+          <p id="native-catalog-message" role="status" aria-live="polite"></p>
+          <button id="native-catalog-refresh" type="button">Refresh catalog</button>
+          <div id="native-catalog-content" hidden>
+            <label for="native-catalog-source">Configuration or guidance source</label>
+            <select id="native-catalog-source"></select>
+            <button id="native-catalog-inspect" type="button">Inspect selected source</button>
+            <div id="native-catalog-records"></div>
+            <h3>Shared gateway confirmations</h3>
+            <p>Group only declarations you know refer to the same gateway. Separate native connections, credentials, billing and authorization remain independent.</p>
+            <div id="native-catalog-groups"></div>
+            <div id="native-catalog-connections"></div>
+            <button id="native-catalog-group" type="button" disabled>Confirm selected gateway group</button>
+          </div>
+        </section>
         <section class="integration-support" aria-labelledby="integration-support-heading">
           <h2 id="integration-support-heading">Your existing setup</h2>
           <div class="integration-support-grid">
             <article><h3>Extensions &amp; tools</h3><p>Inspect known Codex, Claude Code and Copilot MCP configuration sources. Inspection and endpoint checks remain opt-in.</p><button id="integrations-mcp" type="button">Open MCP inventory</button></article>
             <article><h3>Account access</h3><p>Use native account and provider setup. See the current restricted routes and project credential settings.</p><button id="integrations-provider" type="button">Open provider access</button></article>
-            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Shared resource linking and effective skill inventory are planned, not available yet.</p><span class="integration-status">Planned</span></article>
+            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Native guidance file inventory is opt-in. Shared resource linking, authoring and actual skill loading are planned.</p><span class="integration-status">Planned</span></article>
           </div>
         </section>
       </div>

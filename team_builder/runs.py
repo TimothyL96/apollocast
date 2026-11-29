@@ -14,14 +14,14 @@ from run_engine import acceptance, amendment, context, review, scheduler
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
 
-from . import mcp_inventory, plan_drafts, run_launch
+from . import mcp_inventory, native_catalog, plan_drafts, run_launch
 from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
            "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
-           *mcp_inventory.REQUESTS}
+           *mcp_inventory.REQUESTS, *native_catalog.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
 
@@ -643,6 +643,8 @@ def evidence(project, args, *, raw_patch=False):
 def perform(project, action, args, *, expected_identity=None):
     if project.resolve(strict=True) != project:
         raise ValueError("The selected project path now points to a different directory")
+    if action in native_catalog.REQUESTS:
+        return native_catalog.perform(project, action, args, expected_identity=expected_identity)
     if action in mcp_inventory.REQUESTS:
         return mcp_inventory.perform(project, action, args, expected_identity=expected_identity)
     shapes = {

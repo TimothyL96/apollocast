@@ -12,6 +12,11 @@ Use the address and fragment token printed by `ui`. Send JSON to `POST /api/runs
 | `integrations` | Empty object | Local native route discovery and schema-v1 `capability_manifest` per route; no process launch. |
 | `integration-version` | `harness`, `stamp`, `approved: true` | Exact executable revision-bound version diagnostic; no readiness claim. |
 | `integration-capabilities` | `harness`, `stamp`, `approved: true` | Trusted ACP initialize-only diagnostic, sanitized fixed advertisements and timestamp; no model prompt or grant. |
+| `native-catalog` | Empty object | Project-bound partial native configuration/guidance observations, provenance, freshness, provider declarations and operator-confirmed gateway groups. No new source reads or process launch on uninspected sources. |
+| `native-catalog-inspect` | Listed `source`, `approved: true` | Bounded local metadata projection of that source; replaces its observation. No native command, endpoint probe or permission grant. |
+| `native-catalog-forget` | Listed `source`, saved `revision` | Removes only the matching observation. Stale revisions conflict. |
+| `native-catalog-group` | `connections` (2–8 distinct current declaration IDs, different harnesses), `approved: true` | Operator-confirmed shared-gateway relationship; distinct connections, no merged accounts, configuration or authority. Drift/reinspection makes confirmation historical. |
+| `native-catalog-ungroup` | Existing `group` ID | Removes that confirmation from the bound project. [Native resources guide](tools.md#inspect-native-capabilities) |
 | `mcp-inventory` | Empty object | Lists supported configuration sources, executable detection, saved MCP observations, freshness and schema-v1 `capability_manifest`. |
 | `mcp-inspect` | Listed `source` ID, `approved: true` | Inspects that file and scope once. Replaces its prior server and check observations. |
 | `mcp-check` | Listed `source`, `server`, exact credential-free `endpoint`, saved inspection `revision`, `approved: true` | Matches the current declaration and inspection revision; rejects historical/stale observations. Performs one bounded MCP handshake and tool listing. Returns the timestamped result in the inventory. |

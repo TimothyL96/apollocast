@@ -218,9 +218,26 @@ class Token:
 
 
 class JsonScanner(Scanner):
+    def __init__(self, stream, *, jsonc=False):
+        super().__init__(stream)
+        self.jsonc = jsonc
+
     def spaces(self):
-        while self.peek() in (9, 10, 13, 32):
-            self.take()
+        while True:
+            if self.peek() in (9, 10, 13, 32):
+                self.take()
+            elif self.jsonc and self.eat(47):
+                if self.eat(47):
+                    while self.peek() not in (-1, 10, 13):
+                        self.take()
+                elif self.eat(42):
+                    while True:
+                        if self.take() == 42 and self.eat(47):
+                            break
+                else:
+                    raise Unavailable()
+            else:
+                return
 
     def string(self, limit=0, expected=None):
         self.expect(34)
@@ -257,6 +274,8 @@ class JsonScanner(Scanner):
                     return
                 self.expect(44)
                 self.spaces()
+                if self.jsonc and self.eat(93):
+                    return
 
     def object(self, member=None, depth=0, *, selected=None, strict_keys=False):
         if depth >= MAX_DEPTH:
@@ -284,6 +303,8 @@ class JsonScanner(Scanner):
                     return
                 self.expect(44)
                 self.spaces()
+                if self.jsonc and self.eat(125):
+                    return
 
     def literal(self, value):
         for byte in value:
@@ -530,7 +551,7 @@ class TomlScanner(Scanner):
             raise Unavailable()
         return codepoint
 
-    def key(self, parent):
+    def key(self, parent, *, catalog=False):
         # Opaque keys only contribute a keyed fingerprint. Quoted and bare spellings
         # of the same key map to the same fingerprint, including Unicode escapes.
         digest = self.fingerprint()
@@ -539,7 +560,7 @@ class TomlScanner(Scanner):
         def append(byte):
             digest.update(bytes((byte,)))
             if server is not None:
-                if byte in IDENTIFIER_BYTES:
+                if byte in IDENTIFIER_BYTES or catalog and byte in b"@+:":
                     server.append(byte)
                 else:
                     server.raw = None
@@ -571,6 +592,8 @@ class TomlScanner(Scanner):
             return key, TOML_ROOT
         if server is not None:
             if not server.raw:
+                if catalog:
+                    return key, None
                 raise Unavailable()
             return key, TOML_ROOT + (server.raw.decode("ascii"),)
         if parent is not None and len(parent) == 2 and key in self.field_keys:

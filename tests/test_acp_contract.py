@@ -58,6 +58,28 @@ class AcpContractTests(unittest.TestCase):
         self.assertTrue(self.client.capabilities['mcp_http'])
         self.assertEqual(integration.describe('copilot')['qualification'], 'not-qualified')
 
+    def test_usage_presence_and_session_options_are_sanitized(self):
+        initialize = self.client.initialize()
+        self.client.feed(response(initialize, protocolVersion=1, agentCapabilities={
+            'sessionCapabilities': {'resume': {}, 'close': {}, 'systemPrompt': {'mode': {'override': {}}}}}))
+        session = self.client.new_session(Path.cwd())
+        self.client.feed(response(session, sessionId='fixture', configOptions=[
+            {'category': 'model', 'type': 'select', 'id': 'fixture-private-id',
+             'options': [{'value': 'fixture-private-value', 'name': 'fixture-private-name'}]}]))
+        self.client.feed(update('usage_update', used=123, size=456))
+        self.assertNotIn('usage_update_observed', self.client.capabilities)
+        prompt = self.client.prompt('approved fixture')
+        self.client.feed(update('usage_update', used=123, size=456, secret='fixture-private'))
+        self.assertTrue(self.client.capabilities['usage_update_observed'])
+        self.assertTrue(self.client.capabilities['resume_session'])
+        self.assertTrue(self.client.capabilities['system_prompt_override'])
+        self.assertEqual(self.client.capabilities['option_counts']['model'], 1)
+        self.assertNotIn('fixture-private', repr(self.client.capabilities))
+        self.assertNotIn('123', repr(self.client.capabilities))
+        self.client.feed(update('agent_message_chunk', content={'type': 'text', 'text': 'report'}))
+        self.client.feed(response(prompt, stopReason='end_turn'))
+        self.assertEqual(self.client.result(), b'report')
+
     def test_core_metadata_during_and_after_turn_is_discarded(self):
         prompt = self.ready()
         self.client.feed(update('session_info_update', title='private title'))

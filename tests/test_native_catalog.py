@@ -1,0 +1,188 @@
+"""Consented catalog fixtures. No native executable, inference or endpoint access."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from run_engine import registration
+from team_builder import native_catalog, mcp_inventory, mcp_sources, runs
+from team_builder.store import Conflict
+
+
+class NativeCatalogTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.project = self.root / 'project'
+        self.home = self.root / 'home'
+        self.project.mkdir(); self.home.mkdir()
+        for patch in (mock.patch.object(registration, 'account_state_dir', return_value=self.root / 'account'),
+                      mock.patch.object(Path, 'home', return_value=self.home),
+                      mock.patch.dict(os.environ, {'CODEX_HOME': '', 'CLAUDE_CONFIG_DIR': '', 'XDG_CONFIG_HOME': ''})):
+            patch.start(); self.addCleanup(patch.stop)
+
+    def call(self, suffix='', **args):
+        return runs.perform(self.project, 'native-catalog' + suffix, args)
+
+    def write(self, source, content):
+        path = native_catalog.source_path(self.project, native_catalog.SOURCES[source])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+        return path
+
+    def inspect(self, source):
+        return self.call('-inspect', source=source, approved=True)
+
+    @staticmethod
+    def row(data, source):
+        return next(row for row in data['sources'] if row['id'] == source)
+
+    def test_list_consent_and_selected_projection_no_native_execution(self):
+        source = 'codex-user-settings'
+        self.write(source, '''model = "capable-model"
+model_provider = "gateway"
+model_reasoning_effort = "high"
+sandbox_mode = "fixture-private-policy"
+[model_providers.gateway]
+base_url = "https://fixture-private-endpoint.invalid"
+env_key = "fixture-private-variable"
+[plugins."utility@local"]
+enabled = true
+[plugins."disabled@local"]
+enabled = false
+''')
+        with mock.patch('subprocess.Popen', side_effect=AssertionError('unexpected process')), \
+                mock.patch('socket.create_connection', side_effect=AssertionError('unexpected network')):
+            with mock.patch.object(native_catalog, 'scan', side_effect=AssertionError('unexpected source read')):
+                self.assertIsNone(self.row(self.call(), source)['observation'])
+                for approval in (False, 1, None, 'true'):
+                    with self.assertRaises(ValueError):
+                        self.call('-inspect', source=source, approved=approval)
+                with self.assertRaises(ValueError):
+                    self.call('-inspect', source='../config.toml', approved=True)
+            data = self.inspect(source)
+        row = self.row(data, source)
+        self.assertEqual(row['freshness'], 'current', row)
+        records = {(r['kind'], r['name']): r for r in row['records']}
+        self.assertEqual(records['plugin', 'utility@local']['availability']['enabled']['state'], 'yes')
+        self.assertEqual(records['plugin', 'disabled@local']['availability']['enabled']['state'], 'disabled')
+        self.assertEqual(records['setting', 'model_reasoning_effort']['value'], 'high')
+        self.assertIn(('model-selection', 'capable-model'), records)
+        self.assertEqual(len(data['connections']), 1)
+        for r in row['records']:
+            self.assertEqual(r['availability']['authorized']['state'], 'not-granted')
+            self.assertEqual(r['availability']['connected']['state'], 'unknown')
+        self.assertNotIn('fixture-private', json.dumps(data))
+        with mcp_inventory.cache() as db:
+            self.assertNotIn('fixture-private', '\n'.join(db.iterdump()))
+        self.assertEqual(data['completeness'], 'partial')
+
+    def test_json_and_jsonc_projection_policy_and_conflicts(self):
+        self.write('claude-project-settings', json.dumps({'model':'selected', 'enabledPlugins':{'utility@market':True, 'off@market':False},
+            'env':{'ANTHROPIC_BASE_URL':'https://fixture-private.invalid', 'ANTHROPIC_API_KEY':'fixture-private'},
+            'apiKeyHelper':'fixture-private-command', 'permissions':{'allow':['fixture-private-rule']}}))
+        data = self.inspect('claude-project-settings')
+        row = self.row(data, 'claude-project-settings')
+        self.assertEqual(row['freshness'], 'current', row)
+        self.assertEqual(data['connections'][0]['name'], 'custom-endpoint')
+        self.assertNotIn('fixture-private', json.dumps(data))
+        self.write('claude-local-settings', '{"enabledPlugins":{"utility@market":false}}')
+        data = self.inspect('claude-local-settings')
+        plugin = next(r for r in self.row(data, 'claude-project-settings')['records'] if r['name'] == 'utility@market')
+        self.assertEqual(plugin['possible_conflicts'], ['claude-local-settings'])
+        self.assertEqual(plugin['precedence'], 'unknown')
+        self.write('opencode-project-jsonc', '''{ // comment
+        "providers": {"gateway": {"models": {"model-one": {"secret": "fixture-private"}}, "apiKey": "fixture-private"}, "invalid": true},
+        "model": "gateway/model-one", "plugins": ["utility", "https://fixture-private.invalid",],
+        "instructions": ["fixture-private-path"], }''')
+        data = self.inspect('opencode-project-jsonc')
+        row = self.row(data, 'opencode-project-jsonc')
+        self.assertEqual(row['freshness'], 'current', row)
+        names = {(r['kind'], r['name']) for r in row['records']}
+        self.assertIn(('model', 'gateway/model-one'), names)
+        self.assertIn(('model-selection', 'gateway/model-one'), names)
+        self.assertIn(('plugin', 'utility'), names)
+        self.assertNotIn(('provider', 'invalid'), names)
+        self.assertNotIn('fixture-private', json.dumps(data))
+
+    def test_source_revision_and_confirmed_relationship(self):
+        codex = 'codex-user-settings'; claude = 'claude-user-settings'
+        path = self.write(codex, '[model_providers.shared]\nbase_url = "https://fixture.invalid"\n')
+        self.write(claude, '{"env":{"ANTHROPIC_BASE_URL":"https://fixture.invalid"}}')
+        self.inspect(codex); data = self.inspect(claude)
+        members = [r['id'] for r in data['connections']]
+        self.assertEqual(len(members), 2)
+        self.assertEqual(data['groups'], [])
+        with self.assertRaises(ValueError):
+            self.call('-group', connections=members, approved=False)
+        with self.assertRaises(Conflict):
+            self.call('-group', connections=[members[0], 'bogus'], approved=True)
+        data = self.call('-group', connections=members, approved=True)
+        self.assertEqual(data['groups'][0]['state'], 'confirmed')
+        self.assertEqual(data['groups'][0]['account'], 'unknown')
+        with self.assertRaises(Conflict):
+            self.call('-group', connections=members, approved=True)
+        old = self.row(data, codex)['observation']['revision']
+        path.write_text('[model_providers.changed]\nbase_url = "https://other.invalid"\n')
+        with mock.patch.object(native_catalog.CodexCatalog, 'read', side_effect=AssertionError('content reread')):
+            data = self.call()
+        self.assertEqual(self.row(data, codex)['freshness'], 'historical')
+        self.assertEqual(data['groups'][0]['state'], 'historical')
+        self.assertEqual(len(data['connections']), 1)
+        with self.assertRaises(Conflict):
+            self.call('-group', connections=members, approved=True)
+        data = self.inspect(codex)
+        self.assertEqual(data['groups'][0]['state'], 'historical')
+        with self.assertRaises(Conflict):
+            self.call('-forget', source=codex, revision=old)
+        data = self.call('-ungroup', group=data['groups'][0]['id'])
+        self.assertEqual(data['groups'], [])
+        data = self.call('-forget', source=codex, revision=self.row(data, codex)['observation']['revision'])
+        self.assertIsNone(self.row(data, codex)['observation'])
+        another = self.root / 'other'; another.mkdir()
+        self.assertFalse(runs.perform(another, 'native-catalog', {})['connections'])
+
+    def test_missing_invalid_duplicate_and_oversize(self):
+        source = 'codex-user-settings'
+        self.assertEqual(self.row(self.inspect(source), source)['observation']['state'], 'missing')
+        for text in ('model="one"\nmodel="two"', 'model = [', 'model="' + 'x' * mcp_sources.MAX_BYTES + '"'):
+            self.write(source, text)
+            self.assertEqual(self.row(self.inspect(source), source)['observation']['state'], 'unavailable')
+        source = 'claude-project-settings'
+        self.write(source, '{"model":"one",}')
+        self.assertEqual(self.row(self.inspect(source), source)['observation']['state'], 'unavailable')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX safe directory traversal')
+    def test_guidance_metadata_and_link_guards(self):
+        source = 'codex-project-guidance'
+        instruction = self.project / 'AGENTS.md'; instruction.write_text('fixture-private-instructions')
+        skill = self.project / '.agents/skills/utility/SKILL.md'; skill.parent.mkdir(parents=True); skill.write_text('fixture-private-skill')
+        link = skill.parent.parent / 'linked'; link.mkdir(); (link / 'SKILL.md').symlink_to(skill)
+        with mock.patch.object(Path, 'read_text', side_effect=AssertionError('unexpected instruction content read')):
+            data = self.inspect(source)
+        row = self.row(data, source)
+        self.assertEqual(row['freshness'], 'current', row)
+        self.assertEqual({(r['kind'], r['name']) for r in row['records']}, {('instruction', 'AGENTS.md'), ('skill', 'utility')})
+        self.assertNotIn('fixture-private', json.dumps(data))
+        skill.write_text('changed skill content')
+        self.assertEqual(self.row(self.call(), source)['freshness'], 'historical')
+        target = self.root / 'secret'; target.write_text('model="private"')
+        config = self.home / '.codex/config.toml'; config.parent.mkdir(); config.symlink_to(target)
+        self.assertEqual(self.row(self.inspect('codex-user-settings'), 'codex-user-settings')['observation']['state'], 'unavailable')
+        config.unlink(); os.link(target, config)
+        self.assertEqual(self.row(self.inspect('codex-user-settings'), 'codex-user-settings')['observation']['state'], 'unavailable')
+
+    def test_removed_environment_override_is_historical_and_forgettable(self):
+        source = 'codex-home-settings'
+        with mock.patch.dict(os.environ, {'CODEX_HOME':str(self.root / 'override')}):
+            self.write(source, '[model_providers.gateway]\n')
+            data = self.inspect(source)
+            revision = self.row(data, source)['observation']['revision']
+        data = self.call()
+        self.assertEqual(self.row(data, source)['freshness'], 'historical')
+        self.assertFalse(data['connections'])
+        data = self.call('-forget', source=source, revision=revision)
+        self.assertNotIn(source, [r['id'] for r in data['sources']])

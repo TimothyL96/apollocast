@@ -92,7 +92,7 @@
       $(name + "-page").hidden = name !== page;
       $(name + "-setup").setAttribute("aria-pressed", String(name === page));
     }
-    if (page === "integrations") refreshIntegrations();
+    if (page === "integrations") { refreshIntegrations(); refreshNativeCatalog(); }
     if (page === "project" && !loaded) refresh();
     if (page === "inventory") refreshInventory();
     if (page === "provider") refreshProviders();
@@ -143,7 +143,8 @@
     plugins:"Plugins", skills:"Skills", connectors:"Connectors", models:"Models", instructions:"Instructions",
     native_tools:"Native tools", mcp_servers:"MCP servers", provider_connections:"Provider connections",
     session_metadata:"Session metadata", usage:"Usage", context:"Context", cache:"Cache", child_sessions:"Child sessions",
-    load_session:"Load session", mcp_http:"MCP HTTP", mcp_sse:"MCP SSE", auth_methods_advertised:"Auth methods",
+    load_session:"Load session", resume_session:"Resume session", close_session:"Close session",
+    additional_directories:"Additional directories", system_prompt_append:"Append system guidance", system_prompt_override:"Override built-in guidance", mcp_http:"MCP HTTP", mcp_sse:"MCP SSE", auth_methods_advertised:"Auth methods",
     configured:"Configured", enabled:"Enabled", connected:"Connected", model_visible:"Model-visible",
     authorized:"Authorized", observed:"Observed"};
   const capabilityStates = {eligible:"Eligible route · checks required", blocked:"Blocked on current route",
@@ -344,6 +345,127 @@
   $("setup-open-integrations").onclick = () => showSetup("integrations");
   $("integrations-mcp").onclick = () => showSetup("inventory");
   $("integrations-provider").onclick = () => showSetup("provider");
+
+  // Catalog observations are project-bound, read-only native metadata. They
+  // are not admission inputs and are not folded into runtime route controls.
+  const catalogContent = $("native-catalog-content");
+  const catalogSource = $("native-catalog-source");
+  const catalogMessage = $("native-catalog-message");
+  const catalogLabels = {...harnessNames, opencode:"OpenCode", cline:"Cline"};
+  let nativeCatalog, catalogBusy = false;
+
+  function catalogDescription(item) {
+    return `${catalogLabels[item.harness] || item.harness} · ${scopeNames[item.scope] || item.scope} · ${item.label || item.source}`;
+  }
+  function catalogRecordState(item) {
+    if (item.availability.configured.state !== "yes") return "Historical · current state unknown";
+    if (item.availability.enabled.state === "disabled") return "Disabled in source";
+    if (item.availability.enabled.state === "yes") return "Enabled in source";
+    return "Declared or present · loading unknown";
+  }
+  function renderCatalogSource() {
+    const row = nativeCatalog?.sources.find(item => item.id === catalogSource.value);
+    const content = $("native-catalog-records");
+    content.replaceChildren();
+    $("native-catalog-inspect").disabled = !row;
+    if (!row) return;
+    const saved = row.observation;
+    if (!saved) {
+      content.append(element("p", "Uninspected. No source contents have been read."));
+      return;
+    }
+    content.append(element("p", `${saved.state} · ${row.freshness} · ${saved.inspected_at}`));
+    if (row.records.length) {
+      const list = element("ul");
+      for (const item of row.records) {
+        const value = item.value && row.freshness === "current" ? ` · ${item.value}` : "";
+        const conflict = item.possible_conflicts?.length ? ` · Possible overlap: ${item.possible_conflicts.join(", ")}` : "";
+        list.append(element("li", `${item.kind}: ${item.name}${value} · ${catalogRecordState(item)}${conflict}`));
+      }
+      content.append(list, element("p", row.records[0].precedence_note));
+    } else content.append(element("p", "No retained declarations from this source. This is not proof that native resources are absent."));
+    content.append(element("p", "Connected, model-visible, observed and authorized are not established; no execution grant."));
+    content.append(button("Forget this observation", () => catalogRequest("native-catalog-forget", {source:row.id, revision:saved.revision})));
+  }
+  function renderNativeCatalog(data) {
+    const previous = catalogSource.value;
+    nativeCatalog = data;
+    catalogSource.replaceChildren(...data.sources.map(item => {
+      const option = element("option", `${catalogDescription(item)} · ${item.observation ? item.freshness : "Uninspected"}`);
+      option.value = item.id;
+      return option;
+    }));
+    if (data.sources.some(item => item.id === previous)) catalogSource.value = previous;
+    renderCatalogSource();
+    const groups = $("native-catalog-groups"), connections = $("native-catalog-connections");
+    groups.replaceChildren(); connections.replaceChildren();
+    const grouped = new Set();
+    for (const group of data.groups) {
+      const entry = element("div", undefined, "integration-details");
+      entry.append(element("h4", group.state === "confirmed" ? "Confirmed shared gateway" : "Historical confirmation · reinspection required"));
+      const list = element("ul");
+      for (const item of group.members) {
+        list.append(element("li", `${catalogDescription(item)} · ${item.name}`));
+        if (group.state === "confirmed") grouped.add(item.id);
+      }
+      entry.append(list, element("p", "Separate connections. Account, model entitlement, rate limits and billing unknown."),
+        button("Remove confirmation", () => catalogRequest("native-catalog-ungroup", {group:group.id})));
+      groups.append(entry);
+    }
+    for (const item of data.connections.filter(item => !grouped.has(item.id))) {
+      const label = element("label");
+      const input = element("input"); input.type = "checkbox"; input.value = item.id;
+      input.dataset.harness = item.harness;
+      input.onchange = updateCatalogGroup;
+      label.append(input, document.createTextNode(` ${catalogDescription(item)} · ${item.name} · Relationship unknown`));
+      connections.append(label, element("div"));
+    }
+    if (!connections.children.length && !groups.children.length) connections.append(element("p", "No current provider declarations inspected."));
+    catalogContent.hidden = false;
+    updateCatalogGroup();
+  }
+  function selectedConnections() {
+    return Array.from($("native-catalog-connections").querySelectorAll("input:checked"));
+  }
+  function updateCatalogGroup() {
+    const selected = selectedConnections();
+    $("native-catalog-group").disabled = catalogBusy || selected.length < 2 || selected.length > 8 ||
+      new Set(selected.map(item => item.dataset.harness)).size !== selected.length;
+  }
+  async function catalogRequest(action, values = {}) {
+    if (catalogBusy) return;
+    catalogBusy = true;
+    catalogContent.inert = true;
+    $("native-catalog-refresh").disabled = true;
+    catalogMessage.textContent = "Checking selected native metadata…";
+    try {
+      renderNativeCatalog(await api("runs-" + action, values));
+      catalogMessage.textContent = "Local metadata only. No native process, network check or model request.";
+    } catch (error) {
+      nativeCatalog = null;
+      catalogContent.hidden = true;
+      catalogMessage.textContent = error.message + " Refresh the catalog before continuing.";
+    } finally {
+      catalogBusy = false;
+      catalogContent.inert = false;
+      $("native-catalog-refresh").disabled = false;
+      updateCatalogGroup();
+    }
+  }
+  function refreshNativeCatalog() { return catalogRequest("native-catalog"); }
+  catalogSource.onchange = renderCatalogSource;
+  $("native-catalog-refresh").onclick = refreshNativeCatalog;
+  $("native-catalog-inspect").onclick = () => {
+    const row = nativeCatalog?.sources.find(item => item.id === catalogSource.value);
+    if (row && window.confirm(`Inspect only ${catalogDescription(row)}? Retain selected identifiers, flags and file metadata in Apollo's local inventory. No instructions, credentials, helper commands or network access.`)) {
+      catalogRequest("native-catalog-inspect", {source:row.id, approved:true});
+    }
+  };
+  $("native-catalog-group").onclick = () => {
+    if (window.confirm("Confirm these distinct native provider declarations refer to the same gateway? This is your assertion only. It does not merge settings, credentials, account identity, entitlements or authority.")) {
+      catalogRequest("native-catalog-group", {connections:selectedConnections().map(item => item.value), approved:true});
+    }
+  };
 
   const inventoryContent = $("inventory-content");
   const inventorySources = $("inventory-sources");
