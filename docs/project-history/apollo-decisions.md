@@ -318,3 +318,8 @@ Use neutral backgrounds where exposed text needs contrast and a theme-independen
 ## 2026-11-29 | README spacing and closing
 
 Add breathing room before the main sections and give the bug example a standalone opening. Keep the closing centered and theme-aware, without an emoji or divider.
+
+
+## 2026-11-29 | Intelligence-first pitch and image captions
+
+Use intelligence-first in the opening pitch while preserving the local coordination model. Use smaller GitHub-native typography for image captions.
