@@ -443,6 +443,10 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js(find('[data-seat="reviewer-4"]') + '.getAttribute("aria-label")'), "Vega · Waiting");
   await click("#view-team");
   assert.match(await js(text('#hierarchy [data-focus-key="reviewer-4"]')), /review-export.*Waiting for Rook/);
+  await click("#view-dependencies");
+  assert.match(await js(text("#office-dependencies")), /validate-export/);
+  assert.match(await js(text("#office-dependencies")), /review-export/);
+  assert.match(await js(text("#office-dependencies")), /Waiting for Rook/);
   await click("#view-room");
   await wait(text("#inspector") + "?.includes('Receipt from verify-manifest')");
   live = await runApi("status", {id});

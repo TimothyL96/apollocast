@@ -122,7 +122,7 @@ class RunApiTests(unittest.TestCase):
                    "Origin": origin or url}
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=15)
         try:
-            endpoint = "/api/" + (action if action.startswith("plan-draft") else "runs-" + action)
+            endpoint = "/api/" + (action if action.startswith(("plan-draft", "profile-")) else "runs-" + action)
             connection.request("POST", endpoint, json.dumps(document), headers)
             response = connection.getresponse()
             result = json.loads(response.read())
@@ -286,6 +286,58 @@ class RunApiTests(unittest.TestCase):
         revised = self.post("plan", dict(initial, revision=2, draft_revision=3))
         self.assertNotEqual(revised["id"], original["id"])
         self.assertEqual(revised["plan"]["assignment"]["title"], "Updated export")
+
+    def test_guided_profile_components_use_existing_scoped_http_contracts(self):
+        def component(kind, definition):
+            return self.post("profile-put", {"definition": {"kind": kind, "definition": definition}})["id"]
+        definition = {"kind": "role", "definition": {"base_role": "coordinator", "instructions": "Coordinate the approved work."}}
+        self.post("profile-put", {"definition": definition}, 403, origin="http://example.invalid")
+        role = component("role", definition["definition"])
+        agent = component("agent", {"role": role, "settings": {}})
+        team = component("team", {"slots": 1, "nodes": [{"id": "lead", "parent": None,
+                                                        "agent": agent, "name": "", "name_mode": "id"}]})
+        workflow = component("workflow", {"participation": "exact", "max_attempts_per_job": 2})
+        version = component("profile", {"team": team, "workflow": workflow})
+        self.assertEqual(self.post("profile-version", {"version_id": version})["definition"],
+                         {"team": team, "workflow": workflow})
+        self.post("profile-default", {"version_id": version})
+        self.assertEqual(self.post("profile-versions", {})["default"], version)
+        restored = self.post("profile-restore", {"name": "Guided composed team", "version_id": version})
+        self.assertEqual(restored["work_contract_defaults"]["max_attempts_per_job"], 2)
+        ticket = perform(self.project, "create", {"title": "Composed", "profile": restored["name"]})
+        self.assertEqual(ticket["team"]["nodes"][0]["id"], "lead")
+        self.assertEqual(ticket["team"]["nodes"][0]["tools"], [])
+        self.assertEqual(ticket["team"]["nodes"][0]["scope"], "")
+        self.post("profile-default", {"version_id": None})
+        self.post("profile-retire", {"version_id": version})
+        self.assertEqual(self.post("profile-version", {"version_id": version})["id"], version)
+        self.post("profile-restore", {"name": "Retired", "version_id": version}, 400)
+
+    def test_guided_check_draft_requires_fresh_preview_and_explicit_start(self):
+        # Exact no-paid starter shape from journey.js, with committed fixture inputs.
+        where = dict(assignment=self.ticket["id"], revision=self.ticket["revision"])
+        starter = dict(jobs=[dict(self.job, id="check-1", instruction=self.ticket["title"])])
+        saved = self.post("plan-draft-save", dict(where, draft_revision=0, spec=starter))
+        link = dict(where, draft_revision=saved["revision"])
+        first = self.post("plan", link)
+        self.assertEqual(self.post("list", {})["runs"], [])
+        changed = dict(jobs=[dict(starter["jobs"][0], instruction="Check again")])
+        revised = self.post("plan-draft-save", dict(link, spec=changed))
+        self.post("plan", link, 409)
+        self.post("approve", dict(link, digest=first["id"]), 409)
+        current = dict(where, draft_revision=revised["revision"])
+        plan = self.post("plan", current)
+        self.assertNotEqual(first["id"], plan["id"])
+        approved = self.post("approve", dict(current, digest=plan["id"]))
+        self.assertEqual(approved["state"], "approved")
+        self.assertEqual(approved["jobs"]["check-1"]["attempts"], [])
+        self.release.touch()
+        self.post("control", dict(id=approved["id"], action="start", revision=approved["revision"]))
+        done = self.wait_for(lambda: self.post("status", {"id": approved["id"]}),
+                             lambda data: data["state"] == "completed")
+        self.assertEqual(done["jobs"]["check-1"]["state"], "passed")
+        self.assertEqual(len(done["jobs"]["check-1"]["attempts"]), 1)
+        self.assertEqual(done["plan"]["jobs"][0]["instruction"], "Check again")
 
     def test_plan_preview_keeps_complete_redacted_instructions(self):
         draft = perform(self.project, "create", dict(title="Verify before export", profile="Delivery"))

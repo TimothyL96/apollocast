@@ -149,7 +149,8 @@ window.ApolloPlanning = (() => {
       $("execution-save").classList.toggle("primary", !teamDirty && Boolean(dirty || stale));
       $("execution-preview").classList.toggle("primary", !teamDirty && !dirty && !stale && Boolean(revision));
       $("execution-preview").disabled = !editable() || !revision || !spec.jobs.length || dirty || Boolean(stale);
-      $("execution-add").disabled = !spec || spec.jobs.length >= planningLimits().jobs;
+      $("execution-add").disabled = !editable() || spec.jobs.length >= planningLimits().jobs;
+      document.dispatchEvent(new Event("apollo-plan-change"));
     }
     function clearPreview() {
       for (const id of ["execution-result", "execution-readiness"]) {
@@ -197,6 +198,7 @@ window.ApolloPlanning = (() => {
       panel.hidden = !show;
       open.setAttribute("aria-expanded", String(show));
       (show ? $("execution-heading") : open).focus();
+      document.dispatchEvent(new Event("apollo-plan-change"));
     }
     function sync(ticket, hasChanges, tools) {
       if (ticket.id !== assignment?.id) reset();
@@ -451,7 +453,17 @@ window.ApolloPlanning = (() => {
       }
       if (!job.acceptance) pickList(parent, "Job dependencies", spec.jobs.filter(item =>
         item !== job && (!job.candidate || item.kind === "edit")), job.needs || [], (values, id) => {
+        const candidate = {...job, needs:values};
+        const jobs = spec.jobs.map(item => item === job ? candidate : item);
+        const graph = ApolloJourney.dependencies(jobs, assignment.team.nodes);
+        const edges = new Map(graph.map(row => [row.job.id,row.edges.map(edge => edge.id)]));
+        if (ApolloJourney.hasCycle(jobs, assignment.team.nodes)) {
+          message("This prerequisite would create a cycle. No dependency was changed.");
+          render();
+          return;
+        }
         job.needs = values;
+        if (job.disclose) job.disclose = job.disclose.filter(key => edges.get(job.id).includes(key));
         jobChanged();
         [...$("execution-job").querySelectorAll("[data-job-dependencies] input")]
           .find(input => input.value === id)?.focus();
@@ -874,10 +886,13 @@ window.ApolloPlanning = (() => {
       const summary = element("div", null, "execution-handoff");
       const status = element("p");
       status.setAttribute("role", "status");
-      const office = element("a", "Open Live Office", "primary execution-office");
+      const guided = !$("guided-steps").hidden;
+      const office = element("a", guided ? "Review & start in Live Office" : "Open Live Office", "primary execution-office");
       const url = new URL(ApolloProjects.url("/office"), location.origin);
       url.searchParams.set("assignment", result.plan.assignment.id);
       url.searchParams.set("assignment_revision", result.plan.assignment.revision);
+      if (guided) url.searchParams.set("journey", "review");
+      if (result.draft_revision != null) url.searchParams.set("draft_revision", result.draft_revision);
       office.href = url;
       const review = button("Review blocking jobs", () => {
         const job = [...$("execution-readiness").querySelectorAll(".readiness-job")]
@@ -980,7 +995,23 @@ window.ApolloPlanning = (() => {
       parent.hidden = false;
       return update;
     }
-    return {sync, reset, isDirty: () => dirty, isBusy: () => Boolean(busy)};
+    async function openForWork(jobId, add = false) {
+      if (teamDirty || busy) { message("Save the goal and team first, or wait for the current operation."); return; }
+      const assignmentId = assignment.id, owner = selectedSeat();
+      togglePanel(true);
+      if (!spec) await load();
+      if (!spec || !editable() || assignment?.id !== assignmentId || (add && selectedSeat() !== owner)) return;
+      if (add) $("execution-add").click();
+      else if (jobId && spec.jobs.some(job => job.id === jobId)) {
+        active = jobId;
+        jobFilter.value = "";
+        render();
+        $("execution-job").querySelector("h3")?.focus();
+      }
+    }
+    return {sync, reset, openForWork, preview, snapshot: () => ({jobs:spec?.jobs || [], loaded:Boolean(spec), dirty,
+      revision, basedOn, preview:!$("execution-result").hidden, busy:Boolean(busy)}),
+      isDirty: () => dirty, isBusy: () => Boolean(busy)};
   }
 
   return {bind};

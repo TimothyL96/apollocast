@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/projects.css">
   <link rel="stylesheet" href="/readiness.css">
   <link rel="stylesheet" href="/issue-workflow.css">
+  <link rel="stylesheet" href="/journey.css">
+  <script src="/journey.js" defer></script>
   <script src="/cast.js" defer></script>
   <script src="/projects.js" defer></script>
   <script src="/office-room.js" defer></script>
@@ -38,12 +40,14 @@
       </div>
       <button type="button" id="plan-open" hidden>Plan a run</button>
     </div>
+    <nav id="office-steps" class="journey-steps" aria-label="Work journey"></nav>
     <p id="notice" role="status"></p>
     <section id="run-picker" class="run-picker" aria-label="Choose a run" hidden>
       <label class="field compact">Run <select id="run-select"></select></label>
       <button id="run-more" type="button" hidden>Older runs</button>
       <button id="run-refresh" class="text-button" type="button">Refresh runs</button>
     </section>
+    <details id="office-switcher" hidden><summary>Offices · saved work sessions</summary><div id="office-cards" aria-label="Work sessions"></div><p class="field-help">Select a session to inspect it; switching does not start or stop work. Other sessions show their last listed state; use Refresh runs for updates.</p></details>
     <section id="empty" class="empty" aria-labelledby="empty-title">
       <div class="empty-room room-surface"><canvas class="floor" id="empty-floor" width="1100" height="664" aria-hidden="true"></canvas></div>
       <div>
@@ -83,6 +87,7 @@
             <div role="group" aria-label="Office view">
               <button id="view-room" type="button" aria-pressed="true">Studio</button>
               <button id="view-team" type="button" aria-pressed="false">Hierarchy</button>
+              <button id="view-dependencies" type="button" aria-pressed="false" aria-controls="office-dependencies">Work dependencies</button>
               <button id="view-trace" type="button" aria-pressed="false" aria-controls="run-trace">Run trace</button>
             </div>
             <button id="replay-toggle" type="button" class="text-button" aria-pressed="false">Replay run</button>
@@ -108,6 +113,7 @@
             <p id="replay-caption" role="status"></p>
           </div>
           <div id="hierarchy" class="hierarchy" aria-label="Reporting hierarchy" hidden></div>
+          <section id="office-dependencies" class="journey-card" aria-label="Recorded work dependencies" hidden></section>
           <section id="run-trace" aria-labelledby="trace-title" hidden>
             <h2 id="trace-title" tabindex="-1">Run trace</h2>
             <p id="trace-message" role="status"></p>

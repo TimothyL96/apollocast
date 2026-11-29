@@ -1,0 +1,55 @@
+// Exercise the same pure projections used by Setup and Live Office, without a browser.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+const source = fs.readFileSync(new URL("../team_builder/web/journey.js", import.meta.url), "utf8");
+const sandbox = {window:{}};
+vm.runInNewContext(source, sandbox);
+const {choices,recommend,starter,dependencies,hasCycle} = sandbox.window.ApolloJourney;
+const plain = value => JSON.parse(JSON.stringify(value));
+const profiles = [
+  {name:"Delivery",built_in:true,seats:4}, {name:"Checks only",built_in:true,seats:0},
+  {name:"Custom",built_in:true,seats:1}, {name:"My solo",built_in:false,seats:1},
+];
+const assignment = {title:"Verify members",team:{nodes:[]}};
+const input = {assignment,mode:"quick",outcome:"check",commit:"a".repeat(40),path:" members.csv ",column:" id ",expected:["m01","m02"]};
+test("profiles use deterministic outcome and size rules, with saved profiles first", () => {
+  assert.deepEqual(plain(choices(profiles,"quick","report").map(p=>p.name)),["My solo","Custom"]);
+  assert.equal(recommend("recommended","patch",profiles),"Delivery");
+  assert.equal(recommend("quick","check",profiles),"Checks only");
+  assert.equal(recommend("custom","report",[]),"");
+  assert.deepEqual(plain(choices(profiles,"custom","check").map(p=>p.name)),["Checks only"]);
+});
+test("a local starter carries committed inputs and no native or execution authority", () => {
+  assert.deepEqual(plain(starter(input)),{jobs:[{id:"check-1",seat:"local-check",kind:"tool",instruction:"Verify members",tool:"csv-rows@1.0.0",input:{commit:input.commit,path:"members.csv",column:"id",expected:["m01","m02"]}}]});
+  for (const overrides of [{commit:"HEAD"},{expected:[]},{path:" "},{column:""},{assignment:{...assignment,team:{nodes:[{id:"a"}]}}}])
+    assert.throws(()=>starter({...input,...overrides}));
+});
+test("report and patch starters do not widen file or tool grants or bypass team size", () => {
+  const team={...assignment,team:{nodes:[{id:"lead",role:"coordinator"},{id:"worker",role:"worker"}]}};
+  const patch=plain(starter({...input,assignment:team,mode:"recommended",outcome:"patch"}));
+  assert.deepEqual(patch.jobs,[{id:"task-1",seat:"worker",kind:"edit",instruction:assignment.title,paths:[],write_paths:[],new_paths:[]}]);
+  assert.throws(()=>starter({...input,assignment:team,outcome:"report"}));
+  const solo={...team,team:{nodes:[team.team.nodes[0]]}};
+  assert.deepEqual(plain(starter({...input,assignment:solo,outcome:"report"})).jobs,[{id:"task-1",seat:"lead",kind:"harness",instruction:assignment.title,paths:[]}]);
+});
+const seats=[{id:"a",needs:[],context:{inputs:["dependency_outputs"]}},{id:"b",needs:["a","missing"],context:{inputs:["dependency_outputs"]}}];
+const jobs=[{id:"a1",seat:"a",kind:"harness"},{id:"a2",seat:"a",kind:"harness"},{id:"b1",seat:"b",kind:"harness",needs:["a1"],disclose:["a1"]}];
+test("draft expands seat-wide prerequisites and separates content policy", () => {
+  const row=dependencies(jobs,seats)[2];
+  assert.deepEqual(plain(row.missingSeats),["missing"]);
+  assert.deepEqual(plain(row.edges.map(({id,explicit,inherited,content})=>({id,explicit,inherited,content}))),[
+    {id:"a1",explicit:true,inherited:true,content:"Selected output"},
+    {id:"a2",explicit:false,inherited:true,content:"Order only"}]);
+  assert.equal(hasCycle(jobs,seats),false);
+  assert.equal(hasCycle([{...jobs[0],needs:["b1"]},...jobs.slice(1)],seats),true);
+  assert.equal(hasCycle([{...jobs[0],needs:["a1"]}],seats),true);
+});
+test("frozen plans use actual effective needs; old seats cannot invent new edges", () => {
+  const frozen=[...jobs.slice(0,2),{...jobs[2],needs:["a1","unknown"],context:{effective:["assignment_intent"],order_only_dependencies:["a1"]}}];
+  const row=dependencies(frozen,seats,true)[2];
+  assert.deepEqual(plain(row.missingSeats),[]);
+  assert.deepEqual(plain(row.edges.map(({id,content})=>({id,content}))),[{id:"a1",content:"Order only"},{id:"unknown",content:"Unresolved prerequisite"}]);
+  assert.deepEqual(plain(dependencies([{id:"x",seat:"local-check",kind:"tool",needs:[]}],[],true)[0].edges),[]);
+});

@@ -1,0 +1,41 @@
+/* A compact shared journey and work views; uses the host surface palette. */
+.journey-steps { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px; align-items:center; }
+.journey-steps > * { border-radius:9px; padding:8px 12px; font-size:13px; font-weight:650; color:var(--muted); }
+.journey-steps [aria-current="step"] { background:var(--accent-wash, #e5dced); color:var(--ink); outline:1px solid var(--edge); }
+.journey-card { border:1px solid var(--edge); background:var(--panel); border-radius:14px; padding:clamp(14px, 3vw, 24px); margin:12px 0; }
+.journey-card h2, .journey-card h3 { margin:0 0 8px; }
+.journey-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; }
+.journey-card label.field { margin:10px 0; }
+.journey-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:14px; }
+.journey-card p { margin:8px 0; overflow-wrap:anywhere; }
+.journey-dependencies { display:grid; gap:8px; margin-top:12px; }
+.journey-dependencies article { border:1px solid var(--edge); border-radius:10px; padding:10px; min-width:0; overflow-wrap:anywhere; }
+.journey-dependencies h4 { margin:0; }
+.journey-dependencies ul { padding-inline-start:20px; margin:6px 0; }
+.journey-dependencies li { margin:4px 0; }
+.journey-dependencies small { display:block; color:var(--muted); }
+.journey-section-label { grid-column:1 / -1; font-size:13px; color:var(--muted); margin:4px 0; }
+#guided-goal[hidden], #guided-steps[hidden], #guided-resume[hidden], #work-dependencies[hidden], #office-dependencies[hidden] { display:none; }
+#office-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:8px; margin:8px 0; max-height:235px; overflow:auto; padding:4px; }
+#office-cards button { display:grid; gap:3px; text-align:left; min-width:0; overflow-wrap:anywhere; }
+#office-cards button[aria-pressed="true"] { outline:2px solid var(--focus); outline-offset:-2px; }
+#office-cards small { font-weight:400; color:var(--muted); }
+#configuration-library pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto; }
+#configuration-library .journey-actions { margin:8px 0; }
+@media(max-width:680px) { .journey-steps > * { padding:6px; font-size:12px; } .journey-grid { grid-template-columns:1fr; } }
+@media(prefers-reduced-motion:reduce) { .journey-card *, .journey-steps * { scroll-behavior:auto; transition:none; animation:none; } }
+#team-page:has(#guided-goal:not([hidden])) > .heading,
+#team-page:has(#guided-goal:not([hidden])) > .assignment-bar,
+#team-page:has(#guided-goal:not([hidden])) > #empty,
+#team-page:has(#guided-goal:not([hidden])) > #editor { display:none; }
+#selected-work { padding:12px; }
+#selected-work button { display:block; text-align:left; width:100%; overflow-wrap:anywhere; margin:6px 0; }
+#configuration-library { min-height:0; overflow:auto; max-height:55vh; margin:4px 18px; }
+#configuration-library:not([open]) { padding:9px 14px; }
+#office-switcher { margin:12px 0; }
+#office-switcher > summary { font-weight:650; }
+#office-switcher, #office-dependencies, #office-steps { --edge:var(--rule); --focus:#8147ad; }
+#office-dependencies .badge, #office-dependencies .state-badge { margin-inline-start:8px; }
+#office-dependencies .journey-dependencies { max-height:68vh; overflow:auto; padding:4px; }
+
+#canvas[hidden], #handoffs[hidden] { display:none !important; }

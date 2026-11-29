@@ -35,8 +35,9 @@ if (!emptyRoom) {
   $("empty").classList.add("without-studio");
 }
 if (!room) $("view-room").disabled = true;
-state.view = !room || localStorage.getItem("office-view") === "team" ? "team" : "room";
-let pollTimer, playTimer, selectTrigger, planInput, planOperation;
+const savedView = localStorage.getItem("office-view");
+state.view = savedView === "dependencies" ? "dependencies" : !room || savedView === "team" ? "team" : "room";
+let pollTimer, playTimer, selectTrigger, planInput, planOperation, linkedDraftRevision;
 let dialogTicket = 0, planTicket = 0, runSelection = 0;
 const dialogTrail = [];
 let rosterSearch, hierarchyView;
@@ -343,7 +344,7 @@ function wholeOffice() {
   const target = selectTrigger?.isConnected && selectTrigger.getClientRects().length ?
     selectTrigger : state.view === "room" ? marker : tree;
   const visible = target?.getClientRects().length;
-  (visible ? target : $(state.view === "room" ? "view-room" : "view-team")).focus({preventScroll: !mobile.matches});
+  (visible ? target : $(state.view === "room" ? "view-room" : state.view === "dependencies" ? "view-dependencies" : "view-team")).focus({preventScroll: !mobile.matches});
 }
 
 function recordedVerdict(events) {
@@ -703,6 +704,72 @@ function runDetails(run) {
   });
 }
 
+function officeJourney() {
+  const planning = $("plan-dialog").open;
+  const current = planning || state.run?.state === "approved" && !state.run.launch_pending ? 3 : state.run ? 4 : state.assignments.length ? 3 : 1;
+  const assignment = (planning ? $("assignment-select").value : state.run?.plan.assignment.id) || planLink.get("assignment");
+  const key = current + ":" + assignment;
+  if ($("office-steps").renderedKey === key) return;
+  $("office-steps").renderedKey = key;
+  ApolloJourney.drawSteps($("office-steps"), current, () => {
+    if (assignment) sessionStorage.setItem(ApolloProjects.key("builder-assignment"), assignment);
+    location.assign(ApolloProjects.url("/"));
+  }, [1,2]);
+}
+function renderOfficeCards() {
+  const panel = $("office-switcher");
+  panel.hidden = !state.runs.length;
+  const entries = state.runs.map(entry => entry.id === state.run?.id ? {...entry, state:state.run.launch_pending ? "launch" : state.run.state, current:true} : entry);
+  if (state.run && !entries.some(entry => entry.id === state.run.id)) entries.push({id:state.run.id,title:state.run.plan.assignment.title,state:state.run.state,current:true});
+  const key = JSON.stringify([state.id,entries.map(entry => [entry.id,entry.title,entry.state,entry.review])]);
+  replaceView($("office-cards"), key, () => {
+    const group = document.createDocumentFragment();
+    for (const entry of entries) {
+      const card = button(entry.title, () => { if (entry.id !== state.id) { notice(); chooseRun(entry.id); } }, "office-" + entry.id);
+      card.dataset.run = entry.id;
+      card.setAttribute("aria-pressed", String(entry.id === state.id));
+      card.append(element("small", describe(entry.state) + (entry.review ? " · Review workflow" : "") + " · " + entry.id.slice(0,8)));
+      group.append(card);
+    }
+    return group;
+  }, () => $("office-switcher").querySelector("summary"));
+}
+function renderDependencies(run) {
+  const panel = $("office-dependencies");
+  const rows = ApolloJourney.dependencies(run.plan.jobs, seats(run), true);
+  const key = JSON.stringify([run.id,state.selection,state.replay?.index, rows.map(({job}) => {
+    const current = run.jobs[job.id];
+    return [job.id,current.state,current.queue,current.reason,current.attempts.at(-1)?.id,current.attempts.at(-1)?.inputs];
+  })]);
+  replaceView(panel,key,() => {
+    const group = document.createDocumentFragment();
+    group.append(element("h3","Work dependencies"),element("p","Frozen prerequisites and recorded input evidence for this work session. Reporting relationships do not imply work or information sharing."));
+    const list = element("div",null,"journey-dependencies");
+    for (const row of rows) {
+      const current = run.jobs[row.job.id];
+      const item = element("article"); item.dataset.job = row.job.id;
+      const heading = element("h4",row.job.id); heading.append(badge(current.state));
+      item.append(heading, button(row.owner?.name || row.job.seat, trigger => selectSeat(row.job.seat,trigger),"work-owner-"+row.job.id,"text-button"),element("p",row.job.instruction));
+      const reason = jobReason(current,run); if (reason) item.append(element("p",reason));
+      const unresolved = row.job.unresolved_dependencies;
+      if (unresolved?.seats?.length) item.append(element("p", "Missing tasks for prerequisite seats: " + unresolved.seats.join(", ")));
+      const latest = current.attempts.at(-1);
+      const needs = element("ul");
+      for (const edge of row.edges) {
+        const line = element("li",edge.id + " · " + (edge.owner?.name || edge.source?.seat || "Unresolved") + " → " + row.job.id + " · " + edge.content + " · " + describe(run.jobs[edge.id]?.state || "unknown"));
+        const refs = dependencyEvidence(latest?.inputs?.filter(input => input.job === edge.id));
+        if (refs.length) for (const ref of refs) line.append(evidenceButton(run,ref,"work-input-"+row.job.id+"-"+edge.id+"-"+ref.kind,"Recorded input: " + evidenceNames[ref.kind]));
+        else line.append(element("small","No input artifact reference recorded for the latest attempt. Inspect trace for coverage."));
+        needs.append(line);
+      }
+      if (needs.childElementCount) item.append(needs); else item.append(element("small","No prerequisites."));
+      list.append(item);
+    }
+    if (!rows.length) list.append(element("p","No tasks in this plan."));
+    group.append(list); return group;
+  }, () => $("view-dependencies"));
+}
+
 function render() {
   if (!state.run) return;
   const isReplay = state.replay !== null;
@@ -757,6 +824,7 @@ function render() {
   setText($("replay-toggle"), isReplay ? "Return to current run" : "Replay run");
   $("room-surface").hidden = state.view !== "room";
   $("hierarchy").hidden = state.view !== "team";
+  $("office-dependencies").hidden = state.view !== "dependencies";
   const tracing = state.view === "trace";
   $("run-trace").hidden = !tracing;
   $("office-details").hidden = tracing;
@@ -764,12 +832,16 @@ function render() {
   $("run-trace").closest(".office").classList.toggle("trace-active", tracing);
   $("view-room").setAttribute("aria-pressed", state.view === "room");
   $("view-team").setAttribute("aria-pressed", state.view === "team");
+  $("view-dependencies").setAttribute("aria-pressed", state.view === "dependencies");
   $("view-trace").setAttribute("aria-pressed", tracing);
   const all = seats(run);
   const search = searchRoster(run);
   $("seat-finder").hidden = tracing || !all.length;
   setText($("seat-matches"), search.matches ? `${search.matches.size} of ${all.length} seats match` : "");
   if (state.view === "team") hierarchy(run, returnedJobs, search);
+  if (state.view === "dependencies") renderDependencies(run);
+  renderOfficeCards();
+  officeJourney();
   if (state.view === "room") renderStudio(run, events, returnedJobs);
   else setText($("room-hint"), !room && !tracing ? "Studio graphics are unavailable. Use Hierarchy to select a seat." : "");
   $("room-pages").hidden = !room || state.view !== "room" || all.length <= desksPerView;
@@ -1092,6 +1164,7 @@ function updateRunPicker(keep = state.id) {
     picker.value = "";
   }
   $("run-more").hidden = state.runBefore === null;
+  renderOfficeCards();
 }
 
 async function loadRuns(older = false) {
@@ -1129,9 +1202,10 @@ function assignmentOption(assignment) {
 async function openSetupHandoff() {
   const id = planLink.get("assignment");
   const revision = planLink.get("assignment_revision");
+  const draftRevision = planLink.get("draft_revision");
   if (id === null && revision === null) return;
   const returnToSetup = "Return to Setup to preview the saved plan again.";
-  if (!id || !/^[1-9]\d*$/.test(revision || "")) {
+  if (!id || !/^[1-9]\d*$/.test(revision || "") || (draftRevision !== null && (!/^[1-9]\d*$/.test(draftRevision) || !Number.isSafeInteger(Number(draftRevision))))) {
     notice("The plan link is missing an assignment or revision. " + returnToSetup);
     return;
   }
@@ -1146,7 +1220,9 @@ async function openSetupHandoff() {
       notice("The saved assignment changed since this plan link was opened. " + returnToSetup);
       return;
     }
-    openPlan($("plan-open"), assignment);
+    await openPlan($("plan-open"), assignment);
+    if (draftRevision !== null) linkedDraftRevision = Number(draftRevision);
+    if (planLink.get("journey") === "review") await previewPlan();
   } catch (error) {
     notice(error.message + " " + returnToSetup);
   }
@@ -1166,6 +1242,7 @@ async function init() {
       setEmpty("Set up your first assignment.", "Save an assignment in Setup. Its approved runs and evidence will appear here.", true);
     }
     await openSetupHandoff();
+    officeJourney();
   } catch (error) {
     setEmpty("The office couldn’t open.", error.message, true);
   }
@@ -1617,7 +1694,6 @@ function reviewReport(report, id, readOnly = false) {
     ["Run", id], ["Commit", handoff.commit], ["Digest", digest],
     ["Assignment", "Revision " + handoff.assignment.revision], ["Criteria", handoff.assignment.criteria],
   ]));
-  body.append(metadata);
   if (handoff.delivery) {
     const candidate = handoff.delivery;
     const item = element("section", null, "candidate-item");
@@ -1669,6 +1745,7 @@ function reviewReport(report, id, readOnly = false) {
     }
     body.append(element("h3", "Source patch receipts"), items);
   }
+  body.append(metadata);
   if (decision) body.append(decision);
   return body;
 }
@@ -1753,10 +1830,12 @@ async function openPlan(trigger, assignment) {
   const dialog = $("plan-dialog");
   if (state.replay || dialog.open) return;
   const ticket = ++planTicket;
+  linkedDraftRevision = undefined;
   resetPlanFields();
   dialog.trigger = trigger;
   $("plan-status").textContent = "";
   dialog.showModal();
+  officeJourney();
   const picker = $("assignment-select");
   if (assignment) {
     if (!state.assignments.some(item => item.id === assignment.id)) {
@@ -1764,7 +1843,7 @@ async function openPlan(trigger, assignment) {
       picker.append(assignmentOption(assignment));
     }
     picker.value = assignment.id;
-    picker.focus();
+    officeJourney(); picker.focus();
   } else {
     try {
       await loadAssignments(false, ticket);
@@ -1795,6 +1874,10 @@ function planningArgs() {
   if (!assignment) throw Error("Choose a saved assignment.");
   const args = {assignment: assignment.id, revision: assignment.revision};
   const specification = $("plan-spec").value.trim();
+  if (linkedDraftRevision !== undefined) {
+    if (specification || assignment.id !== planLink.get("assignment")) throw Error("This review is linked to a saved plan. Close it and open a new plan to change its inputs.");
+    args.draft_revision = linkedDraftRevision;
+  }
   try {
     if (specification) args.spec = JSON.parse(specification);
   } catch {
@@ -1844,7 +1927,7 @@ function planPreview(result) {
   const heading = element("h3", "Frozen plan preview");
   heading.tabIndex = -1;
   const plan = result.plan;
-  node.append(heading, facts([
+  node.append(heading, element("p", "Review the goal, tasks, approved access and expected result. Local checks do not call a model; native account usage and charges depend on the selected route and are not estimated here."), facts([
     ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
     ["Criteria", plan.assignment.criteria], ["Commit", plan.commit], ["Workspace", plan.workspace],
     ["Maximum concurrent attempts", maxConcurrent(plan)], ["Slot limits", formatLimits(plan)],
@@ -1866,7 +1949,18 @@ function planPreview(result) {
       ...ApolloReadiness.contextFacts(job.context),
       ["Permission profile", job.acceptance_profile],
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
+      ["Wait for tasks", job.needs.join(", ")], ["Permissions", job.permissions.join("\n")],
+      ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],
+      ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));
+    if (job.guidance) {
+      const guidance = element("details"); guidance.append(element("summary", "Exact shared guidance · approved text delivery"), element("p", job.guidance.precedence));
+      for (const resource of job.guidance.resources) {
+        guidance.append(element("h4", resource.name + " · " + resource.origin));
+        for (const file of resource.files) guidance.append(element("p", file.path + " · " + file.sha256), element("pre", file.text ?? "Content unavailable", "readiness-paths"));
+      }
+      item.append(guidance);
+    }
     jobDetails.append(item);
   }
   if (largePlan) node.append(jobDetails);
@@ -1961,7 +2055,7 @@ for (const dialog of document.querySelectorAll("#inspect-dialog, #plan-dialog"))
     if (dialog.id === "inspect-dialog") {
       ++dialogTicket;
       dialogTrail.length = 0;
-    } else ++planTicket;
+    } else { ++planTicket; linkedDraftRevision = undefined; officeJourney(); }
     if (document.querySelector("dialog[open]")) return;
     const trigger = dialog.trigger;
     if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll: true});
@@ -1985,6 +2079,7 @@ const trace = OfficeTrace.create({api, evidence: openEvidence, badge, elapsedTex
   seatName: id => seatById(id)?.name || id || "Unassigned seat"});
 $("view-room").addEventListener("click", () => { if (room) setView("room"); });
 $("view-team").addEventListener("click", () => setView("team"));
+$("view-dependencies").addEventListener("click", () => setView("dependencies"));
 $("view-trace").addEventListener("click", () => {
   setView("trace");
   $("trace-title").focus({preventScroll: true});
@@ -2016,7 +2111,7 @@ $("plan-open").addEventListener("click", event => openPlan(event.currentTarget))
 $("empty-plan").addEventListener("click", event => openPlan(event.currentTarget));
 $("plan-preview").addEventListener("click", previewPlan);
 $("plan-fields").addEventListener("input", invalidatePlan);
-$("assignment-select").addEventListener("change", resetPlanFields);
+$("assignment-select").addEventListener("change", () => { resetPlanFields(); officeJourney(); });
 $("empty-refresh").addEventListener("click", () => window.location.reload());
 $("assignment-more").addEventListener("click", async () => {
   const ticket = planTicket;

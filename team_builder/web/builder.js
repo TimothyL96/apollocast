@@ -148,7 +148,13 @@ function accept(value) {
     $("add-seat").open = $("find-seat").open = false;
     boardView = "crew";
   }
+  const changedAssignment = draft?.id !== value.id;
   draft = value; dirty = false;
+  if (changedAssignment && typeof guidedMode !== "undefined") {
+    guidedMode = false;
+    goalPanel.hidden = true;
+    $("guided-steps").hidden = !guidedMode;
+  }
   $("tickets").value = draft.id;
   sessionStorage.setItem(ApolloProjects.key("builder-assignment"), draft.id);
   if (!seat(selected)) selected = null;
@@ -449,7 +455,7 @@ async function showProfile(name) {
   $("profile-apply").disabled = true;
   $("profile-content").replaceChildren();
   $("profile-status").textContent = "Loading " + name + "…";
-  for (const card of $("profile-list").children)
+  for (const card of $("profile-list").querySelectorAll(".profile-card"))
     card.setAttribute("aria-pressed", String(card.dataset.profile === name));
   try {
     const {team} = await api("export", {name});
@@ -483,12 +489,15 @@ $("apply-profile").onclick = async () => {
   $("profile-impact").textContent = draft ?
     "Replace the team, including seat scope, context choices, runtime settings and tool pins. Save the draft to use this team for the current brief." :
     "Start a new assignment with this team and add your own brief.";
+  $("configuration-library").open = false;
   profileDialog.showModal();
   try {
     const profiles = await api("profile-library");
     if (request !== profileRequest || !profileDialog.open) return;
     catalog.profiles = profiles.map(profile => profile.name);
-    for (const {name, built_in, seats, slots, cast} of profiles) {
+    let group;
+    for (const {name, built_in, seats, slots, cast} of [...profiles].sort((a,b) => Number(a.built_in)-Number(b.built_in))) {
+      if (group !== built_in) { group = built_in; list.append(element("h3", built_in ? "Built-in" : "User-defined", "journey-section-label")); }
       const card = button("", () => showProfile(name));
       card.className = "profile-card";
       card.dataset.profile = name;
@@ -513,14 +522,14 @@ $("apply-profile").onclick = async () => {
     if (request === profileRequest) $("profile-status").textContent = err.message;
   }
 };
-$("profile-close").onclick = () => profileDialog.close();
-profileDialog.oncancel = event => { if (applyingProfile) event.preventDefault(); };
+$("profile-close").onclick = () => { if (!versionBusy) profileDialog.close(); };
+profileDialog.oncancel = event => { if (applyingProfile || versionBusy) event.preventDefault(); };
 profileDialog.onclose = () => {
   // A close can be dispatched after another dialog has already opened.
   if (!profileDialog.open) ++profileRequest;
 };
 $("profile-apply").onclick = async () => {
-  if (!profilePreview || applyingProfile) return;
+  if (!profilePreview || applyingProfile || versionBusy) return;
   if (!draft) {
     profileDialog.close();
     newTicket(profileChoice);
@@ -790,11 +799,16 @@ function tree() {
     current ? display(current) + " coordinates the team." : "";
   $("reporting-caption").classList.toggle("has-line", Boolean(current?.parent) && nodes().length <= 4);
   $("quick-reviewer").disabled = nodes().length >= catalog.planning_limits.seats;
-  $("crew-view").setAttribute("aria-pressed", String(!hierarchy));
+  $("crew-view").setAttribute("aria-pressed", String(boardView === "crew"));
+  $("work-view").setAttribute("aria-pressed", String(boardView === "work"));
+  $("canvas").hidden = boardView === "work";
+  $("work-dependencies").hidden = boardView !== "work";
   $("hierarchy-view").setAttribute("aria-pressed", String(hierarchy));
   area.replaceChildren(root ? (hierarchy ? branch(root) : crewPortrait()) :
     element("p", "Checks only · no agent seats", "crew-empty"));
   showHandoffs();
+  $("handoffs").hidden = boardView === "work";
+  renderWorkDependencies();
 }
 function renderSeatPicker() {
   const picker = $("seat-picker");
@@ -821,6 +835,7 @@ function showBoard(view) {
 }
 $("crew-view").onclick = () => showBoard("crew");
 $("hierarchy-view").onclick = () => showBoard("hierarchy");
+$("work-view").onclick = async () => { showBoard("work"); if (!dirty && !planning.snapshot().loaded) await planning.openForWork(); };
 $("quick-reviewer").onclick = () => addAtSelection("reviewer");
 $("edit-picked-seat").onclick = () => {
   const id = $("seat-picker").value;
@@ -1237,6 +1252,7 @@ function inspect() {
   $("editor").classList.toggle("has-seat", !!node);
   if (!node) return;
   updateInspectorIdentity(node);
+  const assigned = element("section", undefined, "journey-card"); assigned.id = "selected-work"; area.append(assigned); renderTaskLinks();
   const context = element("div", undefined, "seat-context-control");
   const editContext = button("Context & instructions", () => openContext(node));
   editContext.setAttribute("aria-haspopup", "dialog");
@@ -1260,8 +1276,8 @@ function inspect() {
   const excluded = reachableSeats(node.id, (other, input) => other.needs.includes(input));
   const availableInputs = nodes().filter(other => other.id !== node.id &&
     (!excluded.has(other.id) || node.needs.includes(other.id)));
-  deps.append(element("legend", "Job inputs"), element("p",
-    availableInputs.length ? "Require a receipt before this seat starts." : "No other seats can supply an input.", "hint"), inputs);
+  deps.append(element("legend", "Seat-wide prerequisites"), element("p",
+    availableInputs.length ? "Every task here waits for every task assigned to the selected team members. Prefer task-specific dependencies for new work." : "No other seats can supply an input.", "hint"), inputs);
   for (const other of availableInputs) {
     const label = element("label", undefined, "check"), check = element("input");
     check.type = "checkbox"; check.checked = node.needs.includes(other.id);
@@ -1348,8 +1364,294 @@ function render() {
     if (role !== "coordinator") drag(addButton, "role", role);
     $("palette").append(addButton);
   }
-  status(); tree(); renderCounts(); renderDefaults(); renderSeatPicker(); inspect();
+  status(); tree(); renderCounts(); renderDefaults(); renderSeatPicker(); inspect(); journeyState();
 }
+// Guided interaction uses saved assignment and plan drafts, never a second approval path.
+let guidedMode = false, guidedOpening = 0, guidedProfiles = [];
+const goalPanel = $("guided-goal");
+function journeyState() {
+  if (!catalog || !draft) return;
+  const active = guidedMode && goalPanel.hidden;
+  $("guided-resume").hidden = active || !sessionStorage.getItem(ApolloProjects.key("guided:" + draft.id));
+  if (!active) return;
+  const view = planning.snapshot();
+  const next = view.preview && !dirty && !view.dirty ? 3 : 2;
+  $("guided-steps").hidden = false;
+  const stepper = $("guided-steps");
+  if (stepper.renderedStep === next && stepper.dataset.assignment === draft.id && stepper.querySelector("button")) return;
+  stepper.renderedStep = next; stepper.dataset.assignment = draft.id;
+  ApolloJourney.drawSteps(stepper, next, step => {
+    if (step === 1) {
+      $("brief").open = true; $("title").focus();
+    } else if (step === 2) {
+      showBoard("crew"); $("execution-heading").scrollIntoView({block:"start"});
+    }
+  }, [1,2]);
+}
+function renderGuidedChoices(reset = false) {
+  const mode = $("guided-mode").value, outcome = $("guided-outcome").value;
+  const previous = $("guided-profile").value;
+  const available = ApolloJourney.choices(guidedProfiles, mode, outcome);
+  $("guided-profile").replaceChildren(...available.map(item => new Option(item.name + (item.built_in ? " · Built-in" : " · Saved"), item.name)));
+  const recommendation = ApolloJourney.recommend(mode, outcome, guidedProfiles);
+  $("guided-profile").value = !reset && available.some(p => p.name === previous) ? previous : recommendation;
+  $("guided-check").hidden = outcome !== "check";
+  for (const id of ["guided-path", "guided-column", "guided-expected"]) $(id).required = outcome === "check";
+  $("guided-reason").textContent = !available.length ? "No compatible profile. Choose another configuration or create a profile in the library." :
+    mode === "recommended" ? `Starting suggestion: ${recommendation}. Based on expected outcome and team size, not model inference or verified readiness. You can override it.` :
+    mode === "quick" ? "One agent (or a checks-only task). Patch delivery still requires independent checks and human review. Native access and exact plan approval still apply." : "Choose a starting team and change its supported settings in Team & work.";
+  if (outcome === "patch" && available.length) $("guided-reason").textContent += " Choose exact read/write paths, add independent checks and configure review before delivery.";
+  $("guided-create").disabled = !available.length || busy;
+}
+function closeGuidedGoal() {
+  ++guidedOpening;
+  guidedMode = false; goalPanel.hidden = true; $("guided-steps").hidden = true;
+  journeyState();
+}
+async function openGuidedGoal() {
+  if (!catalog || busy || planning.isBusy()) return;
+  const token = ++guidedOpening;
+  guidedMode = true; goalPanel.hidden = false; $("guided-steps").hidden = false;
+  ApolloJourney.drawSteps($("guided-steps"), 1);
+  $("guided-create").disabled = true;
+  $("guided-message").textContent = "Loading starting profiles…";
+  $("guided-goal-title").focus();
+  try {
+    guidedProfiles = await api("profile-library");
+    if (token !== guidedOpening || goalPanel.hidden) return;
+    renderGuidedChoices(true); $("guided-message").textContent = "";
+  } catch (error) { if (token === guidedOpening) $("guided-message").textContent = error.message; }
+}
+$("guided-new").onclick = $("guided-first").onclick = openGuidedGoal;
+$("guided-cancel").onclick = closeGuidedGoal;
+$("guided-mode").onchange = $("guided-outcome").onchange = () => renderGuidedChoices(true);
+$("guided-example").onclick = () => {
+  $("guided-title").value = "Check the member export";
+  $("guided-criteria").value = "The CSV contains m01, m02 and m03 exactly once each.";
+  $("guided-path").value = "examples/check-only/members.csv";
+  $("guided-column").value = "id"; $("guided-expected").value = "m01\nm02\nm03";
+};
+$("guided-form").onsubmit = async event => {
+  event.preventDefault();
+  if (busy || planning.isBusy() || goalPanel.hidden) return;
+  const outcome = $("guided-outcome").value, mode = $("guided-mode").value;
+  const title = $("guided-title").value.trim(), criteria = $("guided-criteria").value.trim();
+  const profile = $("guided-profile").value;
+  if (!title || !criteria || !ApolloJourney.choices(guidedProfiles, mode, outcome).some(p => p.name === profile)) {
+    $("guided-message").textContent = "Enter a goal, success criteria and compatible profile."; return;
+  }
+  if (!discard()) return;
+  const values = {outcome, mode, path:$("guided-path").value, column:$("guided-column").value,
+    expected:$("guided-expected").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)};
+  if (outcome === "check" && (!values.path.trim() || !values.column.trim() || !values.expected.length)) {
+    $("guided-message").textContent = "Complete the check inputs."; return;
+  }
+  let created = false;
+  $("guided-form").inert = true;
+  try {
+    await work(async () => {
+      const result = await api("create", {title, criteria, profile});
+      created = true;
+      sessionStorage.setItem(ApolloProjects.key("guided:" + result.id), "1");
+      goalPanel.hidden = true;
+      accept(result); guidedMode = true; journeyState(); await refreshCatalog();
+      const loaded = await api("plan-draft", {assignment:result.id});
+      try {
+        const spec = ApolloJourney.starter({assignment:result, commit:loaded.commit, ...values});
+        await api("plan-draft-save", {assignment:result.id, revision:result.revision, draft_revision:0, spec});
+      } catch (error) {
+        throw Error("Goal saved, but starting work could not be saved. Add or repair the work draft: " + error.message);
+      }
+      say("Goal and starting work saved. Review the team, runtime, inputs and any required checks before preview.");
+    });
+    if (created) await planning.openForWork();
+    else $("guided-message").textContent = $("notice").textContent;
+  } finally {
+    $("guided-form").inert = false;
+    if (!goalPanel.hidden) renderGuidedChoices();
+    journeyState();
+  }
+};
+$("guided-resume").onclick = async () => {
+  guidedMode = true; goalPanel.hidden = true;
+  journeyState(); await planning.openForWork();
+};
+
+function renderTaskLinks() {
+  const panel = $("selected-work");
+  if (!panel || !draft || !selected) return;
+  const view = planning.snapshot();
+  const key = JSON.stringify([draft.id,selected,dirty,view.loaded,view.busy,view.jobs.filter(job => job.seat === selected).map(job => [job.id,job.instruction])]);
+  if (panel.renderedKey === key) return;
+  panel.renderedKey = key;
+  panel.replaceChildren(element("h3", "Assigned tasks"));
+  if (dirty) { panel.append(element("p", "Save the team draft to load or edit its work.", "hint")); return; }
+  if (!view.loaded) panel.append(button("Load work", () => planning.openForWork()));
+  else {
+    const jobs = view.jobs.filter(job => job.seat === selected);
+    if (!jobs.length) panel.append(element("p", "No tasks assigned in this draft.", "hint"));
+    for (const job of jobs) panel.append(button(job.id + " · " + (job.instruction || "Untitled task"), () => planning.openForWork(job.id)));
+    const add = button("Add task for this team member", () => planning.openForWork(null, true));
+    add.disabled = view.busy; panel.append(add);
+  }
+}
+function renderWorkDependencies() {
+  const panel = $("work-dependencies");
+  if (!draft || boardView !== "work") return;
+  const view = planning.snapshot();
+  const key = JSON.stringify([draft.id,dirty,view.loaded,view.jobs,nodes().map(node => [node.id,node.display_name,node.needs,node.effective_context,node.context])]);
+  if (panel.renderedKey === key && panel.childElementCount) return;
+  panel.renderedKey = key;
+  panel.replaceChildren(element("h3", "Work dependencies"), element("p", "Separate from reporting lines. A prerequisite can order work without disclosing its content. Draft only; the frozen preview validates effective inputs.", "hint"));
+  if (dirty) { panel.append(element("p", "Save the team draft before editing its work dependencies.", "hint")); return; }
+  if (!view.loaded) { panel.append(button("Load saved work", () => planning.openForWork())); return; }
+  const rows = ApolloJourney.dependencies(view.jobs, nodes());
+  const list = element("div", undefined, "journey-dependencies");
+  for (const row of rows) {
+    const item = element("article");
+    const heading = button(row.job.id + " · " + (row.owner ? display(row.owner) : row.job.seat), () => {
+      if (row.owner) { selected = row.owner.id; inspect(); }
+      planning.openForWork(row.job.id);
+    });
+    item.append(heading, element("p", row.job.instruction || "No task instruction yet"));
+    if (row.edges.length) {
+      const needs = element("ul");
+      for (const edge of row.edges) needs.append(element("li", `${edge.id} (${edge.owner ? display(edge.owner) : edge.source?.seat || "unresolved"}) → ${row.job.id} · ${edge.content}${edge.inherited ? " · expanded seat-wide prerequisite" : ""}`));
+      item.append(needs);
+    } else item.append(element("small", "No task prerequisites."));
+    if (row.missingSeats.length) item.append(element("p", "Seat-wide prerequisites without tasks: " + row.missingSeats.join(", ")));
+    list.append(item);
+  }
+  if (!rows.length) list.append(element("p", "No tasks yet. Add work in the plan editor."));
+  panel.append(list);
+}
+document.addEventListener("apollo-plan-change", () => { journeyState(); renderTaskLinks(); renderWorkDependencies(); });
+
+let versionRows = [], versionAfter = null, versionDefault = null, versionBusy = false, versionEpoch = 0;
+const configPanel = $("configuration-library");
+function versionLabel(row) { return row.kind + " · " + row.id.slice(0,12) + (row.retired ? " · retired" : "") + (row.id === versionDefault ? " · project default" : ""); }
+async function versionWork(fn) {
+  if (versionBusy) return;
+  versionBusy = true; const token = versionEpoch;
+  const content = $("configuration-content"); content.inert = true;
+  try { await fn(() => token === versionEpoch && profileDialog.open && configPanel.open); }
+  catch (error) { if (token === versionEpoch) $("version-message").textContent = error.message; }
+  finally { versionBusy = false; content.inert = false; }
+}
+async function fetchVersions(current, more = false, selected = "") {
+  const result = await api("profile-versions", more ? {after:versionAfter} : {});
+  if (!current()) return;
+  versionRows = more ? [...new Map([...versionRows, ...result.versions].map(row => [row.id,row])).values()] : result.versions;
+  versionAfter = result.next_after; versionDefault = result.default;
+  renderVersions(selected);
+}
+function renderVersions(selected = "") {
+  const area = $("configuration-content");
+  area.replaceChildren(element("p", "Project-local immutable versions. Reusable instructions, runtime and team defaults are separate from project access and tool grants. Workflow defaults are not automatically applied to a run.", "hint"));
+  const message = element("p"); message.id = "version-message"; message.setAttribute("role","status");
+  const actions = element("div", undefined, "journey-actions");
+  actions.append(button("Pin selected named profile", () => versionWork(async current => {
+    if (!profilePreview) throw Error("Select a named profile and wait for its preview first.");
+    const name = profileChoice;
+    const result = await api("profile-pin", {name});
+    if (current()) { await fetchVersions(current, false, result.id); $("version-message").textContent = "Pinned a grant-free configuration. Local guidance references are excluded."; }
+  })), button("Refresh versions", () => versionWork(current => fetchVersions(current))));
+  if (versionAfter) actions.append(button("Load more versions", () => versionWork(current => fetchVersions(current, true, picker.value))));
+  area.append(actions);
+  const picker = field(area,"Saved component",select([["","Choose a version"],...versionRows.map(row => [row.id,versionLabel(row)])],selected));
+  const info = element("div"); area.append(info);
+  const inspectVersion = () => versionWork(async current => {
+    const key = picker.value; info.replaceChildren();
+    if (!key) return;
+    const row = versionRows.find(item => item.id === key);
+    const doc = await api("profile-version", {version_id:key});
+    if (!current() || picker.value !== key) return;
+    info.append(element("h3",versionLabel(row)));
+    const details = element("details"); details.append(element("summary","Exact immutable definition"),element("pre",JSON.stringify(doc,null,2))); info.append(details);
+    const controls = element("div", undefined, "journey-actions");
+    if (row.kind === "profile" && !row.retired) {
+      const name = input(info,"Restore as new named profile","",()=>{}); name.maxLength = 80;
+      controls.append(button("Restore a named copy", () => versionWork(async active => {
+        if (!name.value.trim()) throw Error("Enter a new profile name.");
+        const result = await api("profile-restore", {name:name.value.trim(),version_id:key});
+        if (active()) { await refreshCatalog(); $("version-message").textContent = `Restored ${result.name}. Reopen the library to apply or edit the named copy. Workflow settings remain explicit.`; }
+      })), button("Set as project default", () => versionWork(async active => {
+        await api("profile-default", {version_id:key}); if (active()) await fetchVersions(active,false,key);
+      })));
+    }
+    if (!row.retired) controls.append(button("Retire version", () => {
+      if (!window.confirm("Retire this version for new selections? Historical approved plans retain it.")) return;
+      versionWork(async active => { await api("profile-retire", {version_id:key}); if (active()) await fetchVersions(active,false,key); });
+    }));
+    info.append(controls);
+  });
+  picker.onchange = inspectVersion;
+  area.insertBefore(button("Inspect selected version", inspectVersion), info);
+  if (versionDefault) area.append(button("Clear project default", () => versionWork(async current => {
+    await api("profile-default", {version_id:null}); if (current()) await fetchVersions(current);
+  })));
+  if (!versionRows.length) area.append(element("p","No immutable component versions yet. Pin a named profile or create a component."));
+  const author = element("details"); author.append(element("summary","Create a reusable component"));
+  const kind = field(author,"Component type",select([["role","Role instructions"],["agent","Agent runtime"],["team","Compose team"],["workflow","Workflow policy"],["profile","Compose team and workflow"]],"role"));
+  const form = element("div"); author.append(form); area.append(author,message);
+  const refs = (parent,label,type) => field(parent,label,select([["","Choose a version"],...versionRows.filter(row=>row.kind === type && !row.retired).map(row=>[row.id,versionLabel(row)])],""));
+  function authorFields() {
+    form.replaceChildren(); let build;
+    if (kind.value === "role") {
+      const role = field(form,"Supported behavior",select(roles.map(role=>[role,labels[role]]),"worker"));
+      const text = input(form,"Instructions","",()=>{},true);
+      build = () => ({base_role:role.value,instructions:text.value});
+    } else if (kind.value === "agent") {
+      const role = refs(form,"Role version","role");
+      const settings = {};
+      for (const key of runtime) settings[key] = input(form,key[0].toUpperCase()+key.slice(1),"",()=>{});
+      build = () => ({role:role.value,settings:Object.fromEntries(runtime.filter(key=>settings[key].value.trim()).map(key=>[key,settings[key].value.trim()]))});
+    } else if (kind.value === "team") {
+      form.append(element("p","Create a reusable reporting tree from active agent versions. Use unique seat IDs and exactly one coordinator at the root, or leave the roster empty for local checks. Task dependencies and grants are configured separately."));
+      const slots = input(form,"Parallel slots","1",()=>{}); slots.type="number"; slots.min="1"; slots.max=String(catalog.planning_limits.slots);
+      const roster = element("div"); form.append(roster);
+      const members = [];
+      const add = button("Add team member", () => {
+        if (members.length >= catalog.planning_limits.seats) return;
+        const item = element("section",undefined,"journey-card");
+        const id = input(item,"Seat ID","",()=>{}), parent = input(item,"Reports to seat ID (empty for root)","",()=>{});
+        const agent = refs(item,"Agent version","agent");
+        const name = input(item,"Custom display name (optional)","",()=>{});
+        const member = {id,parent,agent,name}; members.push(member);
+        item.append(button("Remove member", () => { members.splice(members.indexOf(member),1); item.remove(); }));
+        roster.append(item);
+      });
+      form.append(add);
+      build = () => ({slots:Number(slots.value),nodes:members.map(member => ({id:member.id.value.trim(),parent:member.parent.value.trim() || null,
+        agent:member.agent.value,name:member.name.value.trim(),name_mode:member.name.value.trim()?"custom":"id"}))});
+    } else if (kind.value === "workflow") {
+      form.append(element("p","Exact static participation. Other participation choices remain editable in the plan, not part of this reusable workflow contract."));
+      const attempts = field(form,"Maximum attempts per task",select([["1","1"],["2","2"],["3","3"]],"3"));
+      build = () => ({participation:"exact",max_attempts_per_job:Number(attempts.value)});
+    } else {
+      const team = refs(form,"Team version (pin a named profile to create one)","team"), workflow = refs(form,"Workflow version","workflow");
+      build = () => ({team:team.value,workflow:workflow.value});
+    }
+    form.append(button("Save immutable component", () => versionWork(async current => {
+      const result = await api("profile-put", {definition:{kind:kind.value,definition:build()}});
+      if (current()) { await fetchVersions(current,false,result.id); $("version-message").textContent = "Saved component " + result.id.slice(0,12) + "."; }
+    })));
+  }
+  kind.onchange = authorFields; authorFields();
+  // A saved selection may be on a different page; do not invent its record.
+  if (picker.value) info.append(element("p", "Selected version. Choose Inspect selected version to view its definition."));
+}
+configPanel.querySelector("summary").addEventListener("click", event => { if (versionBusy) event.preventDefault(); });
+configPanel.ontoggle = () => {
+  ++versionEpoch;
+  if (configPanel.open && profileDialog.open) {
+    $("configuration-content").replaceChildren();
+    const message = element("p","Loading project configuration versions…"); message.id="version-message";
+    $("configuration-content").append(message);
+    versionWork(current => fetchVersions(current));
+  }
+};
+
 work(async () => {
   await ApolloProjects.init(() => {
     if (busy || planning.isBusy()) return "Wait for the current operation before switching projects.";

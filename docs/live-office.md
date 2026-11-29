@@ -8,8 +8,11 @@ The office follows the selected run’s local scheduler journal. **Live journal*
 
 ## Follow active work
 
+The **Offices · saved work sessions** list is an alternative to the run picker. It lists actual project-scoped sessions, not simulated rooms or extra scheduler processes. Selecting one is inspection only; other sessions show their last listed state until refreshed. The four-stage navigation returns to the selected assignment in Setup. A guided review link binds both assignment and saved plan draft revision; an obsolete revision cannot be approved from that link.
+
 - **Studio** shows active and waiting seats. With more than four seats, **Follow activity** brings working seats and recent handoffs into view. Use **Previous seats** and **Next seats** to browse the roster. Select a seat for its job, wait reason, attempts and evidence. **Whole office** closes the inspector.
 - **Hierarchy** shows reporting lines, job states and wait reasons. On a large team, use **Find a seat** to search by name, role or seat ID. Select a match to inspect its job and evidence. Reduced motion uses stationary poses and the same status labels.
+- **Work dependencies** shows the frozen task prerequisites, owner, state, wait reason and recorded input references of the selected run (or replay point). Order-only links are not evidence of content delivery. Unknown or missing artifact references remain explicit; open trace for additional coverage.
 - **Activity** links to the exact receipt or report passed between jobs. When a check fails, the overview shows its owner and any blocked dependents. **Open failed receipt** opens the recorded check result when available. [See MCP usage in a tool receipt](tools.md#see-mcp-usage-in-live-office)
 
 Open **Inspect attempts** to see available milestones, elapsed time, and provider guidance. [Harness support and observed usage](harness-qualification.md#read-observed-usage)
@@ -42,7 +45,7 @@ Counts with partial coverage describe only the activity the journal can establis
 
 ## Move from execution to review
 
-When a run reaches its checkpoint, open **Review handoff** from the overview. A request for changes brings the reviewer note, returned job owners, and rework controls into view. **Review decision and exports** opens the approved handoff and verified downloads. [Review and rework](run-review.md) · [Approved exports](issue-intake.md#export-an-approved-handoff)
+When a run reaches its checkpoint, open **Review handoff** from the overview. Candidate and verified observations appear before expandable frozen handoff metadata; exact provenance remains available. A request for changes brings the reviewer note, returned job owners, and rework controls into view. **Review decision and exports** opens the approved handoff and verified downloads. [Review and rework](run-review.md) · [Approved exports](issue-intake.md#export-an-approved-handoff)
 
 ## Browser verification
 

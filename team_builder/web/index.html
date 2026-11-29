@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/projects.css">
   <link rel="stylesheet" href="/readiness.css">
   <link rel="stylesheet" href="/issue-workflow.css">
+  <link rel="stylesheet" href="/journey.css">
+  <script defer src="/journey.js"></script>
   <script defer src="/cast.js"></script>
   <script defer src="/projects.js"></script>
   <script defer src="/readiness.js"></script>
@@ -42,6 +44,29 @@
     </div>
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="team-page" aria-labelledby="subtitle">
+    <nav id="guided-steps" class="journey-steps" aria-label="Work journey" hidden></nav>
+    <section id="guided-goal" class="journey-card" aria-labelledby="guided-goal-title" hidden>
+      <h2 id="guided-goal-title" tabindex="-1">What do you want to accomplish?</h2>
+      <p>Start with a goal and a configuration. Nothing runs until you approve the exact plan and start a work session.</p>
+      <form id="guided-form">
+        <div class="journey-grid">
+          <label class="field">Configuration<select id="guided-mode"><option value="recommended">Recommended</option><option value="quick">Quick task</option><option value="custom">Custom</option></select></label>
+          <label class="field">Expected outcome<select id="guided-outcome"><option value="report">Report / investigation</option><option value="check">Local CSV check (no paid account)</option><option value="patch">Reviewed patch</option></select></label>
+        </div>
+        <label class="field">Goal<input id="guided-title" required maxlength="180"></label>
+        <label class="field">Success criteria<textarea id="guided-criteria" required rows="3" maxlength="8000"></textarea></label>
+        <label class="field">Starting profile<select id="guided-profile" required></select></label>
+        <p id="guided-reason" class="hint"></p>
+        <div id="guided-check" hidden>
+          <p>Check identities in a committed CSV in the selected project. No model or native account is used.</p>
+          <button id="guided-example" type="button">Fill Apollo sample inputs</button>
+          <div class="journey-grid"><label class="field">Committed CSV path<input id="guided-path"></label><label class="field">Identity column<input id="guided-column"></label></div>
+          <label class="field">Expected IDs, one per line<textarea id="guided-expected" rows="3"></textarea></label>
+        </div>
+        <p id="guided-message" role="status"></p>
+        <div class="journey-actions"><button id="guided-create" type="submit" class="primary">Save goal &amp; choose work</button><button id="guided-cancel" type="button">Use existing editor</button></div>
+      </form>
+    </section>
     <div class="heading"><div><h1 id="subtitle" tabindex="-1">Team builder</h1><p id="hero-brief" hidden></p></div>
       <div id="actions" hidden>
         <span id="status" role="status"></span>
@@ -51,14 +76,14 @@
       </div></div>
     <div class="assignment-bar" hidden>
       <label id="assignment-picker" class="picker">Assignment <select id="tickets" aria-label="Open assignment"></select></label>
-      <button id="new">New assignment</button>
+      <button id="new">New assignment</button><button id="guided-new" type="button">Guided goal</button><button id="guided-resume" type="button" hidden>Resume journey</button>
       <button id="issue-import" type="button">Import issue</button>
       <button id="issue-source" type="button" hidden>Saved issue</button>
       <div class="assignment-library"><button id="apply-profile">Profile library</button><button id="tools">Tool catalog</button></div>
     </div>
     <section id="empty" class="empty" hidden><h2>Create your first assignment</h2>
       <p>Give the crew a goal and choose a starting team. You can also import an issue to use as the brief.</p>
-      <button id="start" class="primary">Create assignment</button></section>
+      <button id="guided-first" class="primary" type="button">Start guided goal</button> <button id="start">Create assignment</button></section>
     <div id="editor" hidden>
       <div class="team-bar">
         <div class="team-summary"><h2 id="team-heading">Team</h2><p id="team-facts"></p></div>
@@ -75,6 +100,7 @@
           <div class="view-selector" role="group" aria-label="Team view">
             <button id="crew-view" aria-pressed="true" aria-controls="canvas">Crew Portrait</button>
             <button id="hierarchy-view" aria-pressed="false" aria-controls="canvas">Hierarchy</button>
+            <button id="work-view" aria-pressed="false" aria-controls="work-dependencies">Work dependencies</button>
           </div>
         </div>
       </div>
@@ -89,6 +115,7 @@
             <button id="quick-reviewer" type="button">+ Add reviewer</button>
           </div>
         </div>
+        <section id="work-dependencies" class="journey-card" aria-label="Work dependencies" hidden></section>
         <div id="handoffs"></div>
       </section>
       <aside class="seat-inspector" id="seat-inspector" aria-labelledby="seat-heading" hidden>
@@ -205,7 +232,7 @@ references/checks.md"></textarea></label>
           <div class="integration-support-grid">
             <article><h3>Extensions &amp; tools</h3><p>Inspect known Codex, Claude Code and Copilot MCP configuration sources. Inspection and endpoint checks remain opt-in.</p><button id="integrations-mcp" type="button">Open MCP inventory</button></article>
             <article><h3>Account access</h3><p>Use native account and provider setup. See the current restricted routes and project credential settings.</p><button id="integrations-provider" type="button">Open provider access</button></article>
-            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Native guidance file inventory is opt-in. Shared resource linking, authoring and actual skill loading are planned.</p><span class="integration-status">Planned</span></article>
+            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Native guidance file inventory is opt-in. Shared guidance authoring and approved text delivery are available above. Native skill loading and linking remain qualification-gated.</p><span class="integration-status">Partial support</span></article>
           </div>
         </section>
       </div>
@@ -449,6 +476,7 @@ python -I orchestrate.py ui --project "PATH"</code></pre>
       <div id="profile-list" aria-label="Team profiles" role="group"></div>
       <div id="profile-view">
         <div id="profile-content"></div><p id="profile-status" role="status"></p>
+        <details id="configuration-library" class="journey-card"><summary>Reusable components &amp; versions</summary><div id="configuration-content"></div></details>
       </div>
     </div>
     <div class="profile-actions">
