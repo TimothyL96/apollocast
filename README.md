@@ -4,9 +4,11 @@
 
 <p><sub><i>Evolved from <a href="https://github.com/TimothyL96/cursor-orchestration">cursor-orchestration</a>.</i> 🌱</sub></p>
 
-<h3>Your AI. Your architecture.</h3>
-
-An intelligence-first AI harness for software engineering, from a single agent to entire networks.
+<p>
+  <strong>Your AI. Your architecture.</strong>
+  <br>
+  An intelligence-first AI harness for software engineering, from a single agent to entire networks.
+</p>
 
 <p><sub><i>Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.</i> ☀️</sub></p>
 
