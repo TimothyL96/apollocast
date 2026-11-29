@@ -4,11 +4,17 @@
 
 *Evolved from [cursor-orchestration](https://github.com/TimothyL96/cursor-orchestration). 🌱*
 
-**Your AI. Your architecture.**
+<br>
+
+<h3>Your AI. Your architecture.</h3>
 
 A local-first AI harness for software engineering, from a single agent to entire networks.
 
-*Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.*
+<br>
+
+*Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.* ☀️
+
+<br>
 
 [Explore Apollo](#why-apollo) · [Get started](#quick-start) · [Documentation](#explore-further) · [Roadmap](TODO.md)
 
@@ -22,20 +28,22 @@ A local-first AI harness for software engineering, from a single agent to entire
 
 ## Why Apollo?
 
-**Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers. We're building Apollo as a fully customizable and adaptive system to get more out of the AI you already have.
+**Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers.
 
-- 🧠 **Context Engine.** Recover context and build on knowledge and evidence across sessions.
-- 🕸️ **Intelligence Graph.** Shape teams, branches, observers and the flow of knowledge.
-- ⚡ **Adaptive Engine.** Opt into live adaptation: activate specialists, redirect work and reallocate resources.
-- 🛰️ **Apollo HQ.** A live visual workspace to follow agents, trace decisions, evidence and costs.
-- 🔬 **Research Lab.** Experiment, measure and discover better ways for intelligence to work.
-- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions. Build a library of reusable profiles.
+We're building Apollo as a **fully customizable and adaptive system** to get more out of the AI you already have.
+
+- 🧠 **Context Engine.** Recover context and reuse knowledge and evidence across sessions.
+- 🕸️ **Intelligence Graph.** Shape teams, branches, observers and knowledge flow.
+- ⚡ **Adaptive Engine.** Opt into live adaptation: activate specialists, redirect work and reallocate compute.
+- 🛰️ **Apollo HQ.** Follow agents, decisions, evidence and costs in a live visual workspace.
+- 🔬 **Research Lab.** Run experiments, measure outcomes and discover better strategies.
+- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions in reusable profiles.
 
 ## Meet Apollo
 
-**Imagine a stubborn bug.** One team reproduces it. Another explores a competing hypothesis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist or redirects the investigation. An independent reviewer checks the fix.
+**Imagine a stubborn bug.** One team reproduces it; another challenges the diagnosis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist. An independent reviewer checks the fix.
 
-Start with a ready-made or saved profile, let Apollo recommend a strategy for your task, or build your own architecture. Keep it fixed or let it evolve within the limits you set. Run from your terminal or follow and steer the work in Apollo HQ.
+Start with a ready-made or saved profile, let Apollo recommend a strategy, or design your own. Keep it fixed or let it evolve within your limits. Work from your terminal or steer progress in Apollo HQ.
 
 <p align="center">
   <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
@@ -47,7 +55,7 @@ Start with a ready-made or saved profile, let Apollo recommend a strategy for yo
 
 **What happens when intelligence learns to organize itself?**
 
-Test single agents, fresh-session refinement and entire teams on the same tasks. Control models and budgets to isolate what the architecture contributes. Use validated results on quality, reliability, cost and time to guide future recommendations.
+Compare single agents, fresh sessions and entire teams under controlled conditions. Measure quality, reliability, cost and time to discover better strategies.
 
 <p align="center">
   <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
@@ -97,8 +105,12 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 <div align="center">
 
+<br>
+
 **The model is only the beginning.**
 
-*The future of intelligence is still unwritten.*
+<h3>The future of intelligence is still unwritten.</h3>
+
+<br>
 
 </div>

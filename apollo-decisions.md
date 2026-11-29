@@ -293,3 +293,8 @@ Distinguish reusable profiles from optional, budget- and permission-bounded adap
 ## 2026-11-29 | Three scientific foundations
 
 Organize the README science section around biological inspiration, computational methods, and how independent agents cooperate and reach decisions.
+
+
+## 2026-11-29 | README layout and chart readability
+
+Give the README header and closing lines a clearer hierarchy. Keep the six benefits in a vertical list with parallel wording. Use an opaque background and larger labels so the illustrative research chart reads in both themes.

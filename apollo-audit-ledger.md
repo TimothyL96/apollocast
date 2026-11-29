@@ -316,3 +316,8 @@ Updated the README narrative, optional adaptation wording, and science section. 
 ## 2026-11-29 | Three scientific foundations
 
 Reworded only the third paragraph of the README science section. The first two paragraphs, research references, and runtime are unchanged.
+
+
+## 2026-11-29 | README layout and chart readability
+
+Updated README spacing and copy, and improved chart label contrast. The chart retains the same plotted data, and the quick start, science paragraphs, and runtime are unchanged.
