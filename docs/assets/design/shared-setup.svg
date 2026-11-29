@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 480" width="940" height="480" role="img" aria-labelledby="title desc">
+<title id="title">Shared personal setup concept</title>
+<desc id="desc">Proposed Shared setup panel with an existing personal directory, per-harness instruction and skill status, and explicit preview of selected changes. No automatic synchronization.</desc>
+<rect x="0" y="0" width="940" height="480" rx="0" fill="#f4f0ec"/>
+<text x="28" y="38" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#29262e" text-anchor="start">Shared setup</text>
+<text x="28" y="62" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Keep one local source of personal instructions and skills.</text>
+<rect x="28" y="82" width="884" height="372" rx="12" fill="#fff" stroke="#ded8d3"/>
+<rect x="48" y="102" width="844" height="53" rx="7" fill="#f4f0ec" stroke="#ded8d3"/>
+<text x="64" y="125" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Source directory</text>
+<text x="64" y="144" font-family="system-ui, sans-serif" font-size="18" font-weight="600" fill="#29262e" text-anchor="start">~/.ai</text>
+<rect x="750" y="113" width="128" height="32" rx="7" fill="#eee7f4"/>
+<text x="814.0" y="134.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Change folder</text>
+<text x="64" y="188" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Harness</text>
+<text x="345" y="188" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Instructions</text>
+<text x="590" y="188" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Skills</text>
+<path d="M48 200 L892 200" fill="none" stroke="#ded8d3"/>
+<text x="64" y="224" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Codex</text>
+<circle cx="350" cy="219" r="5" fill="#376e58"/>
+<text x="363" y="224" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#376e58" text-anchor="start">Linked</text>
+<circle cx="595" cy="219" r="5" fill="#376e58"/>
+<text x="608" y="224" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#376e58" text-anchor="start">Linked</text>
+<path d="M48 242 L892 242" fill="none" stroke="#ded8d3"/>
+<text x="64" y="266" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Claude Code</text>
+<circle cx="350" cy="261" r="5" fill="#376e58"/>
+<text x="363" y="266" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#376e58" text-anchor="start">Linked</text>
+<circle cx="595" cy="261" r="5" fill="#6a646e"/>
+<text x="608" y="266" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Not linked</text>
+<path d="M48 284 L892 284" fill="none" stroke="#ded8d3"/>
+<text x="64" y="308" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">GitHub Copilot</text>
+<circle cx="350" cy="303" r="5" fill="#8f6231"/>
+<text x="363" y="308" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#8f6231" text-anchor="start">Conflict</text>
+<circle cx="595" cy="303" r="5" fill="#376e58"/>
+<text x="608" y="308" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#376e58" text-anchor="start">Native</text>
+<path d="M48 326 L892 326" fill="none" stroke="#ded8d3"/>
+<text x="64" y="350" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">OpenCode</text>
+<circle cx="350" cy="345" r="5" fill="#376e58"/>
+<text x="363" y="350" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#376e58" text-anchor="start">Linked</text>
+<circle cx="595" cy="345" r="5" fill="#376e58"/>
+<text x="608" y="350" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#376e58" text-anchor="start">Linked</text>
+<text x="64" y="396" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Review exact targets, conflicts and reload requirements before applying.</text>
+<rect x="578" y="410" width="140" height="32" rx="7" fill="#eee7f4"/>
+<text x="648.0" y="431.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Inspect setup</text>
+<rect x="730" y="410" width="148" height="32" rx="7" fill="#70558f"/>
+<text x="804.0" y="431.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#fff" text-anchor="middle">Preview changes</text>
+</svg>

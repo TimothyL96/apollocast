@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780" role="img" aria-labelledby="title desc">
+<title id="title">Context and handoff concept</title>
+<desc id="desc">Proposed context manifest and engineering handoff inspector. Layered scoped input, original evidence and observed verification are separate; example claims and references are fictional.</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#8f8596"/></marker></defs>
+<rect x="0" y="0" width="1280" height="780" rx="0" fill="#f4f0ec"/>
+<text x="28" y="40" font-family="system-ui, sans-serif" font-size="26" font-weight="650" fill="#29262e" text-anchor="start">Context and engineering handoff</text>
+<text x="28" y="65" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Portable role-specific inputs, evidence provenance and bounded independent review</text>
+<rect x="24" y="84" width="520" height="624" rx="12" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<rect x="560" y="84" width="696" height="624" rx="12" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="44" y="117" font-family="system-ui, sans-serif" font-size="21" font-weight="650" fill="#29262e" text-anchor="start">Effective context manifest</text>
+<text x="44" y="141" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Example: investigator  /  exact approved revision</text>
+<rect x="44" y="161" width="480" height="58" rx="7" fill="#f4e5e2"/>
+<text x="56" y="184" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#6a646e" text-anchor="start">L0</text>
+<text x="90" y="184" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Mandatory policies</text>
+<text x="512" y="183" font-family="system-ui, sans-serif" font-size="12" font-weight="500" fill="#6a646e" text-anchor="end">Core</text>
+<text x="90" y="204" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Authority, data destinations and limits</text>
+<rect x="44" y="227" width="480" height="58" rx="7" fill="#eee7f4"/>
+<text x="56" y="250" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#6a646e" text-anchor="start">L1</text>
+<text x="90" y="250" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Project guidance</text>
+<text x="512" y="249" font-family="system-ui, sans-serif" font-size="12" font-weight="500" fill="#6a646e" text-anchor="end">Core</text>
+<text x="90" y="270" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Invariants, build rules, native + Apollo sources</text>
+<rect x="44" y="293" width="480" height="58" rx="7" fill="#e4edf5"/>
+<text x="56" y="316" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#6a646e" text-anchor="start">L2</text>
+<text x="90" y="316" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Work specification</text>
+<text x="512" y="315" font-family="system-ui, sans-serif" font-size="12" font-weight="500" fill="#6a646e" text-anchor="end">Core</text>
+<text x="90" y="336" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Original goal, role, criteria and scope</text>
+<rect x="44" y="359" width="480" height="58" rx="7" fill="#e6f1ea"/>
+<text x="56" y="382" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#6a646e" text-anchor="start">L3</text>
+<text x="90" y="382" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Selected repository context</text>
+<text x="512" y="381" font-family="system-ui, sans-serif" font-size="12" font-weight="500" fill="#6a646e" text-anchor="end">Selected</text>
+<text x="90" y="402" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Approved tree, symbols, excerpts and evidence</text>
+<rect x="44" y="425" width="480" height="58" rx="7" fill="#f5ecd9"/>
+<text x="56" y="448" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#6a646e" text-anchor="start">L4</text>
+<text x="90" y="448" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Extended evidence</text>
+<text x="512" y="447" font-family="system-ui, sans-serif" font-size="12" font-weight="500" fill="#6a646e" text-anchor="end">On demand</text>
+<text x="90" y="468" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Full reports, decisions, traces and prior failures</text>
+<text x="44" y="510" font-family="system-ui, sans-serif" font-size="16" font-weight="650" fill="#29262e" text-anchor="start">Session lifecycle</text>
+<rect x="44" y="522" width="105" height="28" rx="6" fill="#f4f0ec"/>
+<text x="96.5" y="541" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Resume</text>
+<rect x="157" y="522" width="105" height="28" rx="6" fill="#f4f0ec"/>
+<text x="209.5" y="541" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Compact</text>
+<rect x="270" y="522" width="254" height="28" rx="6" fill="#eee7f4"/>
+<text x="397.0" y="541" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#70558f" text-anchor="middle">Structured fresh restart</text>
+<text x="44" y="579" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Fresh session: same objective + approved checkpoint.</text>
+<text x="44" y="602" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Independent review may delay disclosure of prior conclusions.</text>
+<text x="44" y="625" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Unknown native inputs or omitted evidence remain visible.</text>
+<text x="44" y="664" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#70558f" text-anchor="start">Scope and source-blind restrictions always apply.</text>
+<text x="580" y="117" font-family="system-ui, sans-serif" font-size="21" font-weight="650" fill="#29262e" text-anchor="start">Investigation report</text>
+<text x="580" y="141" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Fictional example  /  report, evidence and check receipts</text>
+<rect x="580" y="157" width="656" height="62" rx="7" fill="#f4f0ec" stroke="#ded8d3" stroke-width="1"/>
+<text x="594" y="180" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Assignment: trace evidence through answer generation</text>
+<text x="594" y="201" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Revision: example-rev  /  attempt: 02  /  scope: read-only</text>
+<text x="580" y="243" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Coverage</text>
+<text x="580" y="264" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Inspected selected files, symbols and execution trace references.</text>
+<text x="580" y="284" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Not inspected: production configuration or live provider state.</text>
+<rect x="580" y="298" width="656" height="120" rx="8" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="594" y="322" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">F-017  /  Metadata may be lost during synthesis</text>
+<rect x="1107" y="309" width="114" height="28" rx="6" fill="#f5ecd9"/>
+<text x="1164.0" y="328" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#936c38" text-anchor="middle">Hypothesis</text>
+<text x="594" y="349" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Supporting refs: E-041, E-042  /  contradictory evidence: unresolved</text>
+<text x="594" y="372" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Reproduction: not established; report is not an observed test receipt.</text>
+<text x="594" y="395" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Open original report  ·  Inspect cited code  ·  Inspect evidence</text>
+<text x="580" y="442" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Alternatives and rationale</text>
+<text x="580" y="463" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Preserve structured conditions, or resolve them during synthesis.</text>
+<text x="580" y="484" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Choose only after a reproduction distinguishes the mechanisms.</text>
+<text x="580" y="516" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Evidence-directed review</text>
+<rect x="580" y="530" width="656" height="35" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="594" y="552" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#70558f" text-anchor="start">Open original</text>
+<text x="1222" y="552" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="end">Inspect relevant source / evidence</text>
+<rect x="580" y="571" width="656" height="35" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="594" y="593" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#70558f" text-anchor="start">Request reproduction</text>
+<text x="1222" y="593" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="end">Admit a bounded independent check</text>
+<rect x="580" y="612" width="656" height="35" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="594" y="634" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#70558f" text-anchor="start">Continue</text>
+<text x="1222" y="634" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="end">Only when criteria and scope permit</text>
+<text x="580" y="676" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#70558f" text-anchor="start">Verification receives the original criteria and exact candidate.</text>
+<rect x="24" y="723" width="1232" height="36" rx="7" fill="#eee7f4"/>
+<text x="640" y="746" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Guidance and structured reports do not confer authority. Verified evidence is distinct from model claims.</text>
+</svg>

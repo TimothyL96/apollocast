@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 535" width="940" height="535" role="img" aria-labelledby="title desc">
+<title id="title">Integrations concept</title>
+<desc id="desc">Proposed harness cards show native setup and readiness, with links to inspect extensions and tools. Statuses are illustrative, not detected installations.</desc>
+<rect x="0" y="0" width="940" height="535" rx="0" fill="#f4f0ec"/>
+<text x="28" y="38" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#29262e" text-anchor="start">Integrations</text>
+<text x="28" y="62" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Use the AI agents you already have.</text>
+<rect x="28" y="82" width="884" height="420" rx="12" fill="#ffffff" stroke="#ded8d3"/>
+<text x="48" y="112" font-family="system-ui, sans-serif" font-size="21" font-weight="600" fill="#29262e" text-anchor="start">Your AI agents</text>
+<rect x="764" y="91" width="128" height="32" rx="7" fill="#eee7f4"/>
+<text x="828.0" y="112.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Refresh</text>
+<rect x="48" y="130" width="844" height="55" rx="7" fill="#fff" stroke="#ded8d3"/>
+<rect x="61" y="139" width="37" height="37" rx="8" fill="#eee7f4"/>
+<text x="79.5" y="163" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#70558f" text-anchor="middle">C</text>
+<text x="111" y="152" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Codex</text>
+<text x="111" y="170" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Existing ChatGPT account</text>
+<circle cx="481" cy="156" r="5" fill="#376e58"/>
+<text x="494" y="161" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#376e58" text-anchor="start">Ready</text>
+<rect x="738" y="141" width="141" height="32" rx="7" fill="#eee7f4"/>
+<text x="808.5" y="162.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Manage</text>
+<rect x="48" y="193" width="844" height="55" rx="7" fill="#fff" stroke="#ded8d3"/>
+<rect x="61" y="202" width="37" height="37" rx="8" fill="#eee7f4"/>
+<text x="79.5" y="226" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#70558f" text-anchor="middle">C</text>
+<text x="111" y="215" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Claude Code</text>
+<text x="111" y="233" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Native authentication</text>
+<circle cx="481" cy="219" r="5" fill="#8f6231"/>
+<text x="494" y="224" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#8f6231" text-anchor="start">Setup required</text>
+<rect x="738" y="204" width="141" height="32" rx="7" fill="#eee7f4"/>
+<text x="808.5" y="225.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Open setup</text>
+<rect x="48" y="256" width="844" height="55" rx="7" fill="#fff" stroke="#ded8d3"/>
+<rect x="61" y="265" width="37" height="37" rx="8" fill="#eee7f4"/>
+<text x="79.5" y="289" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#70558f" text-anchor="middle">G</text>
+<text x="111" y="278" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">GitHub Copilot</text>
+<text x="111" y="296" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Native custom provider</text>
+<circle cx="481" cy="282" r="5" fill="#376e58"/>
+<text x="494" y="287" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#376e58" text-anchor="start">Ready</text>
+<rect x="738" y="267" width="141" height="32" rx="7" fill="#eee7f4"/>
+<text x="808.5" y="288.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Manage</text>
+<rect x="48" y="319" width="844" height="55" rx="7" fill="#fff" stroke="#ded8d3"/>
+<rect x="61" y="328" width="37" height="37" rx="8" fill="#eee7f4"/>
+<text x="79.5" y="352" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#70558f" text-anchor="middle">C</text>
+<text x="111" y="341" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Cline</text>
+<text x="111" y="359" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Native ACP route</text>
+<circle cx="481" cy="345" r="5" fill="#6a646e"/>
+<text x="494" y="350" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#6a646e" text-anchor="start">Not installed</text>
+<rect x="738" y="330" width="141" height="32" rx="7" fill="#eee7f4"/>
+<text x="808.5" y="351.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Install guide</text>
+<rect x="48" y="382" width="844" height="55" rx="7" fill="#fff" stroke="#ded8d3"/>
+<rect x="61" y="391" width="37" height="37" rx="8" fill="#eee7f4"/>
+<text x="79.5" y="415" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#70558f" text-anchor="middle">O</text>
+<text x="111" y="404" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">OpenCode</text>
+<text x="111" y="422" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">OpenChamber via OpenCode</text>
+<circle cx="481" cy="408" r="5" fill="#4e708b"/>
+<text x="494" y="413" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#4e708b" text-anchor="start">Detected</text>
+<rect x="738" y="393" width="141" height="32" rx="7" fill="#eee7f4"/>
+<text x="808.5" y="414.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="middle">Check readiness</text>
+<text x="48" y="478" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#6a646e" text-anchor="start">Select an agent to inspect its models, MCP servers, plugins and skills.</text>
+</svg>

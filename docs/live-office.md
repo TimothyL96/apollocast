@@ -1,0 +1,53 @@
+# Live Office
+
+Open Live Office from your [plan preview](user-guide.md#plan-jobs-in-crew-portrait), or choose **Plan a run** in Live Office and select a saved assignment with a plan draft. Select a run to see what each seat is doing and inspect the evidence behind its status. Admitted work continues after the browser tab closes.
+
+The office follows the selected run’s local scheduler journal. **Live journal** follows active work, **Current snapshot** shows the latest recorded state, and **Last observed state** preserves the last successful update if the connection drops. **Recorded replay** shows an earlier point you selected. Check the timestamp to tell when the displayed state was observed.
+
+**Concurrent attempts** shows occupancy and the run, project and workspace limits. The roster count includes seats with no assigned work. Select a working seat to see whether it is running a local tool or a harness job. Desk movement illustrates recorded activity. [How launch limits work](run-engine.md#parallel-work)
+
+## Follow active work
+
+- **Studio** shows active and waiting seats. With more than four seats, **Follow activity** brings working seats and recent handoffs into view. Use **Previous seats** and **Next seats** to browse the roster. Select a seat for its job, wait reason, attempts and evidence. **Whole office** closes the inspector.
+- **Hierarchy** shows reporting lines, job states and wait reasons. On a large team, use **Find a seat** to search by name, role or seat ID. Select a match to inspect its job and evidence. Reduced motion uses stationary poses and the same status labels.
+- **Activity** links to the exact receipt or report passed between jobs. When a check fails, the overview shows its owner and any blocked dependents. **Open failed receipt** opens the recorded check result when available. [See MCP usage in a tool receipt](tools.md#see-mcp-usage-in-live-office)
+
+Open **Inspect attempts** to see available milestones, elapsed time, and provider guidance. [Harness support and observed usage](harness-qualification.md#read-observed-usage)
+
+Use **Pause** to settle active attempts and stop dispatch, **Resume** to continue, or **Cancel run** to request cancellation. **Reconcile** checks ownership after an interruption. **Retry launch** resends a recorded launch request while admission is pending. If your control was based on a stale run revision, inspect the refreshed state before issuing a new request. [Control and recovery details](run-engine.md#pause-retry-and-recover)
+
+## Replay from the journal
+
+Choose **Replay run** to step, scrub, or play the recorded event sequence. The office reconstructs the run and attempts at the selected event. Evidence links point to the original attempts, including the progress and usage recorded by that point. Replay and evidence inspection are read-only. Select **Return to current run** to use the live controls again.
+
+## Read a run trace
+
+Choose **Run trace** beside **Studio** and **Hierarchy**. Start with the blocker and next action. Open **Observed routes** to count scheduler dispatches, handoffs between seats, and calls to registered tools. Use **Recorded sequence** to inspect individual attempts. The same trace is available from the CLI.
+
+```sh
+python -I orchestrate.py run RUN_ID --project PROJECT --trace
+```
+
+The daily summary covers the selected run. Use the displayed date and timezone when comparing activity across midnight. To inspect the same point later, use the trace's `through` cursor.
+
+```sh
+python -I orchestrate.py run RUN_ID --project PROJECT --trace --through CURSOR
+```
+
+Follow an attempt from its start through dispatch to its outcome. Several attempts can overlap. Preparation time includes work before dispatch. Execution time includes the interval from dispatch to finish. A retry request and a second execution appear separately.
+
+A handoff links the producing attempt to the intended recipient. Inspect the evidence to see which check, report or observed fields supplied the input. A reporting line in Crew Portrait describes team structure. An order-only prerequisite makes a job wait without sending the earlier job's output. Review notes belong to the decision that recorded them.
+
+Counts with partial coverage describe only the activity the journal can establish. A recorded zero is different from an unknown count. The [harness usage guide](harness-qualification.md#read-observed-usage) explains the difference between observed tokens, a provider's cost estimate, and a bill.
+
+## Move from execution to review
+
+When a run reaches its checkpoint, open **Review handoff** from the overview. A request for changes brings the reviewer note, returned job owners, and rework controls into view. **Review decision and exports** opens the approved handoff and verified downloads. [Review and rework](run-review.md) · [Approved exports](issue-intake.md#export-an-approved-handoff)
+
+## Browser verification
+
+A historical 500-seat scheduler run used local catalog checks, not 500 simultaneous native inference sessions. The browser test suite also exercises controls, replay and review with synthetic harness replies. For runs that contacted a model provider, see [harness qualification](harness-qualification.md).
+
+Run `node tests/office-browser.mjs` for runs, replay, and review, and `node tests/builder-browser.mjs` for project switching, profile replacement, and planning. To run both, use Node 24+, Python, Git, and a Chromium browser. See the [browser environment settings](../.env.example) for the executable and optional capture directories.
+
+[Local API](live-office-api.md)

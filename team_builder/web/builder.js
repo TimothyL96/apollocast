@@ -1,0 +1,1275 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const roles = ["coordinator", "sub-orchestrator", "worker", "reviewer"];
+const labels = {coordinator:"Coordinator", "sub-orchestrator":"Sub-orchestrator", worker:"Worker", reviewer:"Reviewer"};
+const presets = {
+  Delivery:"Two workers, a coordinator and a reviewer.",
+  "Checks only":"Run checks without agent seats.",
+  Custom:"Start with a coordinator and add your own seats."
+};
+const runtime = ["harness", "provider", "model", "reasoning"];
+const contextDescriptions = {
+  assignment_note:"Background written for this assignment.",
+  written_scope:"The seat’s responsibilities in the assignment.",
+  source:"Files within the job’s approved read paths.",
+  dependency_outputs:"Prerequisites still run in order when their outputs are withheld.",
+  native_tool:"Requires a pinned tool and a separate job grant.",
+};
+const sourceBlind = "source-blind-acceptance";
+const standardRoute = "standard";
+const optionalGroups = () => catalog.seat_defaults.context.inputs;
+const baseRoute = node => node.context?.mode || standardRoute;
+const contextRoute = node => node.context_mode || baseRoute(node);
+const contextDefault = node => node.context_default?.inputs ?? optionalGroups();
+const roleInstructions = node => catalog.seat_defaults.instructions[node.role];
+const instructionsDefault = node => node.instructions_default ?? roleInstructions(node);
+const defaultSource = (node, field) => node[field + "_default_source"] ?? "role";
+const defaultSourceLabel = (node, field) => defaultSource(node, field) === "profile" ?
+  "Saved profile default" : labels[node.role] + " role default";
+function contextFor(node, override = node.context_override) {
+  const inherited = contextDefault(node);
+  if (override?.mode === "replace") return override.inputs;
+  return optionalGroups().filter(key => inherited.includes(key) || override?.inputs.includes(key));
+}
+function instructionsFor(node, override = node.instructions_override) {
+  const inherited = instructionsDefault(node);
+  const text = override?.text.trim();
+  if (!text) return inherited;
+  return override.mode === "replace" ? text : [inherited, text].filter(Boolean).join("\n\n");
+}
+let catalog, draft, selected, dirty = false, busy = false;
+let submitDialog, dialogTrigger;
+let profileChoice = "Delivery", profileRequest = 0, profilePreview;
+let boardView = "crew";
+let reportObserver, selectionTrigger;
+const portraitArt = new WeakMap();
+const nodes = () => draft.team.nodes;
+const seat = id => nodes().find(node => node.id === id);
+const coordinator = () => nodes().find(node => node.role === "coordinator" && node.parent === null);
+const manager = node => node && ["coordinator", "sub-orchestrator"].includes(node.role);
+const display = node => node.name_mode === "custom" ? (node.name || node.id) :
+  node.name_mode === "generated" ? (node.display_name || node.id) : node.id;
+const say = message => { $("notice").textContent = message; };
+const counted = (count, word) => count + " " + word + (count === 1 ? "" : "s");
+
+function element(tag, value, className) {
+  const el = document.createElement(tag);
+  if (value !== undefined) el.textContent = value;
+  if (className) el.className = className;
+  return el;
+}
+function button(text, fn) {
+  const el = element("button", text);
+  el.type = "button";
+  el.onclick = fn;
+  return el;
+}
+function field(parent, name, control) {
+  const label = element("label", name, "field");
+  label.append(control);
+  parent.append(label);
+  return control;
+}
+function select(items, value) {
+  const el = element("select");
+  for (const [key, text] of items) el.add(new Option(text, key));
+  el.value = value;
+  return el;
+}
+function input(parent, name, value, update, multiline = false) {
+  const el = element(multiline ? "textarea" : "input");
+  el.value = value || "";
+  if (multiline) el.rows = 2;
+  el.oninput = () => update(el.value);
+  return field(parent, name, el);
+}
+function identity(node) {
+  return ApolloCast.portrait(node);
+}
+function runtimeFor(team, node) {
+  return {...team.defaults, ...team.role_defaults[node.role], ...node.settings};
+}
+function editableDraft({team, ...assignment}) {
+  const nodes = team.nodes.map(({
+    display_name, effective, context_default, context_default_source, effective_context,
+    instructions_default, instructions_default_source, effective_instructions, ...seat
+  }) => seat);
+  return {...assignment, team:{...team, nodes}};
+}
+async function api(action, body = {}) {
+  const request = action === "preview" || action === "update" ? editableDraft(body) : body;
+  const {ok, status, data} = await ApolloProjects.request(action, request);
+  if (action === "tools-list" && status === 404) {
+    throw Error("This editor server predates the tool catalog. Save any open drafts, then reopen the editor from the updated CLI.");
+  }
+  if (!ok) throw Error(data.error || "Request failed");
+  return data;
+}
+const planning = ApolloPlanning.bind(api, () => selected, () => catalog.planning_limits);
+const issueIntake = ApolloIssueWorkflow.bindIntake(api, {
+  project: () => $("project-name").textContent || catalog.project,
+  assignment: () => draft?.id,
+  refreshAssignments: () => work(async () => {
+    await refreshCatalog();
+    if (!draft && catalog.tickets.length) accept(await api("get", {id: catalog.tickets[0].id}));
+  }),
+  selectAssignment: (id, dismiss) => {
+    if (id === draft?.id && (dirty || planning.isDirty())) {
+      dismiss();
+      $("tickets").focus();
+      return;
+    }
+    if (discard()) work(async () => {
+      const next = await api("get", {id});
+      dismiss();
+      accept(next);
+      $("subtitle").focus();
+      say("");
+    });
+  },
+});
+function status() {
+  $("status").textContent = dirty ? "Unsaved draft" : "Saved · revision " + draft.revision;
+  $("save").hidden = !dirty;
+  $("save").disabled = !dirty || busy;
+  $("execution-open").disabled = busy;
+  $("execution-open").classList.toggle("primary", !dirty);
+  $("team-facts").textContent = counted(nodes().length, "seat") +
+    " · " + counted(draft.team.slots, "parallel slot");
+  planning.sync(draft, dirty, catalog.tools);
+}
+function changed() { dirty = true; status(); }
+function accept(value) {
+  if (draft?.id !== value.id) {
+    selected = null;
+    selectionTrigger = null;
+    $("add-seat").open = $("find-seat").open = false;
+    boardView = "crew";
+  }
+  draft = value; dirty = false;
+  $("tickets").value = draft.id;
+  sessionStorage.setItem(ApolloProjects.key("builder-assignment"), draft.id);
+  if (!seat(selected)) selected = null;
+  render();
+}
+async function refreshCatalog() {
+  const [project, tools, integrations] = await Promise.all([api("list"), api("tools-list"),
+    api("runs-integrations").catch(() => null)]);
+  catalog = {...project, tools, integrations};
+  updateIntegrationHints(integrations);
+  $("tickets").replaceChildren(...catalog.tickets.map(t => new Option(t.title, t.id)));
+  if (!catalog.tickets.length) $("tickets").add(new Option("No saved assignments", ""));
+  $("tickets").disabled = !catalog.tickets.length;
+  if (draft) {
+    $("tickets").value = draft.id;
+    planning.sync(draft, dirty, catalog.tools);
+  }
+}
+function discard() {
+  return !(dirty || planning.isDirty()) || window.confirm("Discard the unsaved changes to this assignment or plan?");
+}
+function lock(value) {
+  busy = value;
+  $("editor").inert = value;
+  document.querySelector(".assignment-bar").inert = value || !catalog;
+  document.querySelector(".setup-nav").inert = value || !catalog;
+  $("reload").disabled = value;
+  if (draft) status();
+}
+async function work(fn) {
+  if (busy) return;
+  lock(true);
+  try { await fn(); } catch (err) { say(err.message); }
+  finally { lock(false); }
+}
+function modal(title, action, build, submit) {
+  dialogTrigger = document.activeElement;
+  $("dialog-title").textContent = title; $("confirm").textContent = action;
+  $("fields").replaceChildren(); $("dialog-error").textContent = "";
+  build($("fields")); submitDialog = submit; $("dialog").showModal();
+}
+$("close").onclick = () => $("dialog").close();
+$("dialog").oncancel = e => { if ($("confirm").disabled) e.preventDefault(); };
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  if ($("confirm").disabled) return;
+  $("confirm").disabled = $("close").disabled = true;
+  try {
+    const destination = await submitDialog();
+    $("dialog").close();
+    if (destination) destination.focus();
+    else if (!dialogTrigger.isConnected) focusSeat();
+  }
+  catch (err) { $("dialog-error").textContent = err.message; }
+  finally { $("confirm").disabled = $("close").disabled = false; }
+};
+function newTicket(startingProfile = "Delivery") {
+  if (!discard()) return;
+  let title, criteria, profile;
+  modal("New assignment", "Create assignment", area => {
+    title = input(area, "Title", "", () => {}); title.required = true; title.maxLength = 180;
+    criteria = input(area, "Acceptance criteria", "", () => {}, true);
+    profile = field(area, "Start from profile", select(catalog.profiles.map(p => [p,p]), startingProfile));
+    area.append(element("p", "The profile supplies the starting seats, context choices, runtime and tool pins.", "hint"));
+  }, async () => {
+    const result = await api("create", {title:title.value, criteria:criteria.value, profile:profile.value});
+    accept(result); await refreshCatalog(); say("");
+    return $("subtitle");
+  });
+}
+$("new").onclick = $("start").onclick = () => newTicket();
+$("tickets").onchange = () => {
+  const id = $("tickets").value;
+  if (draft) $("tickets").value = draft.id;
+  if (discard()) work(async () => { accept(await api("get", {id})); say(""); });
+};
+$("save").onclick = async () => {
+  const moveFocus = document.activeElement === $("save");
+  await work(async () => {
+    accept(await api("update", draft)); await refreshCatalog(); say("");
+  });
+  if (moveFocus && document.activeElement === document.body) {
+    const planTarget = $("execution-editor").hidden ? $("execution-open") : $("execution-heading");
+    (dirty ? $("save") : planTarget).focus();
+  }
+};
+$("reload").onclick = () => {
+  if (discard()) work(async () => {
+    const saved = await api("get", {id:draft.id});
+    planning.reset();
+    accept(saved); say("");
+  });
+};
+window.addEventListener("beforeunload", event => {
+  if (dirty || planning.isDirty()) { event.preventDefault(); event.returnValue = ""; }
+});
+$("title").oninput = () => { draft.title = $("title").value; renderBrief(); changed(); };
+$("criteria").oninput = () => { draft.criteria = $("criteria").value; renderBrief(); changed(); };
+$("templates").onclick = () => {
+  let name;
+  modal("Save team as profile", "Save profile", area => {
+    area.append(element("p", "Uses the saved team’s context, instructions, runtime and tool pins as profile defaults. Criteria, notes, scope and dependencies stay with this assignment.", "hint"));
+    name = input(area, "Profile name", "", () => {}); name.required = true; name.maxLength = 80;
+  }, async () => {
+    if (dirty) throw Error("Save the draft before saving a profile.");
+    const result = await api("save-profile", {id:draft.id, revision:draft.revision, name:name.value});
+    profileChoice = result.name;
+    await refreshCatalog(); say("Profile saved. Choose it when creating an assignment.");
+  });
+};
+function addDifference(rows, label, before, after) {
+  if (before !== after) rows.push([label, before || "None", after || "None"]);
+}
+function runtimeDifferences(rows, before, after, prefix = "") {
+  for (const key of runtime) {
+    addDifference(rows, prefix + key, before[key], after[key]);
+  }
+}
+function describeContext(node) {
+  if (contextRoute(node) === sourceBlind) return "Source-blind acceptance only";
+  return describeContextGroups(contextFor(node));
+}
+function describeContextGroups(groups) {
+  if (groups.length === optionalGroups().length) return "All optional input groups";
+  return groups.map(key => ApolloReadiness.contextLabels[key]).join(", ") || "Required job context only";
+}
+function customizationLabel(setting) {
+  const labels = {add:"Add to default", replace:"Replace default"};
+  return labels[setting?.mode] || "Use default";
+}
+function profileComparison(before, after) {
+  const section = element("details", undefined, "profile-comparison");
+  const oldSeats = new Map(before.nodes.map(n => [n.id,n]));
+  const newSeats = new Map(after.nodes.map(n => [n.id,n]));
+  const describe = (map, id) => map.has(id) ? display(map.get(id)) : "";
+  const toolLabel = pins => [...(pins || [])].sort().join(", ");
+  const jobs = (map, needs) => [...(needs || [])].sort().map(id => describe(map, id)).join(", ");
+  const changes = element("div", undefined, "profile-changes");
+  function group(name, rows) {
+    if (!rows.length) return;
+    const box = element("section", undefined, "profile-change");
+    const list = element("dl");
+    for (const [label, from, to] of rows) {
+      list.append(element("dt", label));
+      const value = element("dd");
+      value.append(element("span", from, "change-from"), element("span", " → "), element("span", to, "change-to"));
+      list.append(value);
+    }
+    box.append(element("h4", name), list);
+    changes.append(box);
+  }
+  const totals = [];
+  addDifference(totals, "Seats", String(before.nodes.length), String(after.nodes.length));
+  addDifference(totals, "Parallel slots", String(before.slots), String(after.slots));
+  runtimeDifferences(totals, before.defaults, after.defaults, "Default ");
+  group("Team", totals);
+  for (const role of roles) {
+    const roleChanges = [];
+    runtimeDifferences(roleChanges, before.role_defaults[role] || {}, after.role_defaults[role] || {});
+    group(labels[role] + " defaults", roleChanges);
+  }
+  const ids = new Set([...oldSeats.keys(), ...newSeats.keys()]);
+  for (const id of ids) {
+    const old = oldSeats.get(id), next = newSeats.get(id);
+    const rows = [];
+    let label;
+    if (old && next) {
+      const naming = {id:"Role ID", custom:"Custom name", generated:"Generated name"};
+      addDifference(rows, "Name", display(old), display(next));
+      addDifference(rows, "Naming", naming[old.name_mode], naming[next.name_mode]);
+      addDifference(rows, "Role", labels[old.role], labels[next.role]);
+      label = display(old) + " · " + labels[old.role];
+    } else {
+      addDifference(rows, "Seat", old ? labels[old.role] : "", next ? labels[next.role] : "");
+      label = (next ? "Add " : "Remove ") + display(next || old);
+    }
+    if (old?.parent !== next?.parent)
+      addDifference(rows, "Reports to", describe(oldSeats, old?.parent), describe(newSeats, next?.parent));
+    const instructions = node => {
+      if (!node || contextRoute(node) === sourceBlind) return "";
+      const effective = instructionsFor(node);
+      return (old && next) || effective !== roleInstructions(node) ? effective : "";
+    };
+    const previousInstructions = instructions(old);
+    const nextInstructions = instructions(next);
+    addDifference(rows, "Effective instructions", previousInstructions, nextInstructions);
+    addDifference(rows, ApolloReadiness.contextLabels.assignment_note, old?.note || "", next?.note || "");
+    addDifference(rows, "Assignment scope", old?.scope || "", next?.scope || "");
+    const previousContext = old && describeContext(old);
+    const nextContext = next && describeContext(next);
+    if (old?.context || next?.context || old?.context_override || next?.context_override ||
+        old?.context_mode || next?.context_mode)
+      addDifference(rows, "Seat context", previousContext, nextContext);
+    if (old && next) {
+      addDifference(rows, "Context customization", customizationLabel(old.context_override), customizationLabel(next.context_override));
+      if (defaultSource(old, "context") !== defaultSource(next, "context"))
+        addDifference(rows, "Context default source", defaultSourceLabel(old, "context"), defaultSourceLabel(next, "context"));
+      if (old.context_override || next.context_override || previousContext === nextContext)
+        addDifference(rows, "Context default", describeContextGroups(contextDefault(old)), describeContextGroups(contextDefault(next)));
+      addDifference(rows, "Instructions customization", customizationLabel(old.instructions_override), customizationLabel(next.instructions_override));
+      if (defaultSource(old, "instructions") !== defaultSource(next, "instructions"))
+        addDifference(rows, "Instructions default source", defaultSourceLabel(old, "instructions"), defaultSourceLabel(next, "instructions"));
+      if (old.instructions_override || next.instructions_override || previousInstructions === nextInstructions)
+        addDifference(rows, "Instructions default", instructionsDefault(old), instructionsDefault(next));
+    }
+    if ([...(old?.needs || [])].sort().join(",") !== [...(next?.needs || [])].sort().join(","))
+      addDifference(rows, "Job dependencies", jobs(oldSeats, old?.needs), jobs(newSeats, next?.needs));
+    addDifference(rows, "Permitted tools", toolLabel(old?.tools), toolLabel(next?.tools));
+    runtimeDifferences(rows, old?.settings || {}, next?.settings || {}, "Runtime override · ");
+    group(label, rows);
+  }
+  const count = changes.querySelectorAll("dt").length;
+  section.append(element("summary", "Compare with draft · " + counted(count, "change")));
+  section.append(count ? changes : element("p", "The team settings match.", "hint"));
+  return section;
+}
+function renderProfile(name, team) {
+  const area = $("profile-content");
+  const heading = element("div", undefined, "profile-heading");
+  heading.append(element("h3", name),
+    element("p", counted(team.nodes.length, "seat") + " · " + counted(team.slots, "parallel slot"), "hint"));
+  area.append(heading);
+  if (team.nodes.length) {
+    const names = new Map(team.nodes.map(n => [n.id,display(n)]));
+    const roster = element("ul", undefined, "profile-roster");
+    for (const node of team.nodes) {
+      const card = element("li");
+      const text = element("div");
+      text.append(element("small", labels[node.role]), element("strong", display(node)));
+      if (node.parent) text.append(element("small", "Reports to " + names.get(node.parent)));
+      const {harness} = runtimeFor(team, node);
+      if (harness) text.append(element("small", "Harness · " + harness));
+      if (contextRoute(node) === sourceBlind || contextFor(node).length !== optionalGroups().length)
+        text.append(element("small", describeContext(node)));
+      if (node.tools?.length) text.append(element("small", node.tools.join(", ")));
+      card.append(identity(node), text); roster.append(card);
+    }
+    area.append(roster);
+  } else {
+    area.append(element("p", "Checks only. This profile has no agent seats.", "profile-no-seats"));
+  }
+  if (draft) area.append(profileComparison(draft.team, team));
+}
+async function showProfile(name) {
+  const request = ++profileRequest;
+  profileChoice = name; profilePreview = null;
+  $("profile-apply").disabled = true;
+  $("profile-content").replaceChildren();
+  $("profile-status").textContent = "Loading " + name + "…";
+  for (const card of $("profile-list").children)
+    card.setAttribute("aria-pressed", String(card.dataset.profile === name));
+  try {
+    const {team} = await api("export", {name});
+    const candidate = (await api("preview", {
+      id:draft?.id || "profile", title:draft?.title.trim() || "Profile preview", criteria:"", team
+    })).team;
+    if (request !== profileRequest) return;
+    if (!draft) {
+      for (const node of candidate.nodes) if (node.name_mode === "generated") node.display_name = node.id;
+    }
+    renderProfile(name, candidate);
+    $("profile-view").scrollTop = 0;
+    $("profile-status").textContent = "";
+    profilePreview = candidate;
+    $("profile-apply").disabled = false;
+  } catch (err) {
+    if (request === profileRequest) $("profile-status").textContent = err.message;
+  }
+}
+const profileDialog = $("profile-dialog");
+let applyingProfile = false;
+$("apply-profile").onclick = async () => {
+  if (!catalog) return;
+  const request = ++profileRequest;
+  const list = $("profile-list");
+  list.replaceChildren();
+  $("profile-content").replaceChildren();
+  $("profile-status").textContent = "Loading profiles…";
+  $("profile-apply").disabled = true;
+  $("profile-apply").textContent = draft ? "Replace team in draft" : "Start assignment";
+  $("profile-impact").textContent = draft ?
+    "Replace the team, including seat scope, context choices, runtime settings and tool pins. Save the draft to use this team for the current brief." :
+    "Start a new assignment with this team and add your own brief.";
+  profileDialog.showModal();
+  try {
+    const profiles = await api("profile-library");
+    if (request !== profileRequest || !profileDialog.open) return;
+    catalog.profiles = profiles.map(profile => profile.name);
+    for (const {name, built_in, seats, slots, cast} of profiles) {
+      const card = button("", () => showProfile(name));
+      card.className = "profile-card";
+      card.dataset.profile = name;
+      card.setAttribute("aria-controls", "profile-content");
+      const marks = element("span", undefined, "profile-marks");
+      if (cast.length) marks.append(...cast.map(identity));
+      else {
+        const mark = element("span", "✓", "check-mark");
+        mark.setAttribute("aria-hidden", "true");
+        marks.append(mark);
+      }
+      card.append(marks, element("small", built_in ? "Built-in" : "Saved"),
+        element("strong", name), element("small", counted(seats, "seat") + " · " + counted(slots, "slot")));
+      if (built_in) card.append(element("small", presets[name], "profile-purpose"));
+      list.append(card);
+    }
+    if (!profiles.some(profile => profile.name === profileChoice)) profileChoice = profiles[0].name;
+    if (document.activeElement === $("profile-close"))
+      Array.from(list.children).find(card => card.dataset.profile === profileChoice)?.focus();
+    showProfile(profileChoice);
+  } catch (err) {
+    if (request === profileRequest) $("profile-status").textContent = err.message;
+  }
+};
+$("profile-close").onclick = () => profileDialog.close();
+profileDialog.oncancel = event => { if (applyingProfile) event.preventDefault(); };
+profileDialog.onclose = () => {
+  // A close can be dispatched after another dialog has already opened.
+  if (!profileDialog.open) ++profileRequest;
+};
+$("profile-apply").onclick = async () => {
+  if (!profilePreview || applyingProfile) return;
+  if (!draft) {
+    profileDialog.close();
+    newTicket(profileChoice);
+    return;
+  }
+  applyingProfile = true;
+  $("profile-apply").disabled = $("profile-close").disabled = true;
+  $("profile-list").inert = true;
+  try {
+    const result = await api("preview", {...draft, team:profilePreview});
+    draft.team = result.team;
+    selected = null;
+    changed(); render();
+    say(profileChoice + " is in the draft. Save the draft to keep these changes.");
+    profileDialog.close();
+    $("save").focus();
+  } catch (err) {
+    $("profile-status").textContent = err.message;
+  } finally {
+    $("profile-list").inert = false;
+    applyingProfile = false;
+    $("profile-apply").disabled = $("profile-close").disabled = false;
+  }
+};
+function reachableSeats(id, linked) {
+  const found = new Set([id]);
+  const pending = [id];
+  while (pending.length) {
+    const from = pending.pop();
+    for (const node of nodes()) {
+      if (!found.has(node.id) && linked(node, from)) {
+        found.add(node.id);
+        pending.push(node.id);
+      }
+    }
+  }
+  return found;
+}
+function parentChoices(id) {
+  const exclude = reachableSeats(id, (node, parent) => node.parent === parent);
+  return nodes().filter(n => manager(n) && !exclude.has(n.id)).map(n => [n.id, display(n)]);
+}
+function add(role, parent) {
+  const maxSeats = catalog.planning_limits.seats;
+  if (nodes().length >= maxSeats) { say("This team already has " + maxSeats + " seats."); return; }
+  let id;
+  do { id = role + "-" + draft.team.next_id++; } while (seat(id));
+  nodes().push({id, role, parent, name_mode:"id", name:"", instructions:"", note:"", scope:"", needs:[], tools:[], settings:{}});
+  $("add-seat").open = false;
+  selected = id; selectionTrigger = null; changed(); render(); focusSeat();
+}
+function addAtSelection(role) {
+  const current = seat(selected);
+  const parent = manager(current) ? current.id : current && current.parent;
+  add(role, role === "coordinator" ? null : parent || coordinator().id);
+}
+function reparent(id, parent, fromInspector = false) {
+  const node = seat(id);
+  if (!node || node.role === "coordinator" || !parentChoices(id).some(([key]) => key === parent)) {
+    say("Choose a manager outside this seat's own branch."); return;
+  }
+  if (node.parent === parent && selected === id) return;
+  if (selected !== id) selectionTrigger = null;
+  node.parent = parent; selected = id; changed(); tree(); inspect();
+  if (fromInspector) $("reports-to").focus(); else focusSeat();
+}
+function removeRole(role, initial) {
+  const candidates = nodes().filter(n => n.role === role);
+  if (!candidates.length) return;
+  let choose, replacement, info;
+  modal("Remove a " + labels[role].toLowerCase(), "Remove seat", area => {
+    choose = field(area, "Seat to remove", select(candidates.map(n => [n.id,display(n)]), initial || candidates[0].id));
+    replacement = field(area, "Move direct reports to", select([], ""));
+    info = element("p", "", "hint"); area.append(info);
+    function sync() {
+      const node = seat(choose.value);
+      const children = nodes().filter(n => n.parent === node.id);
+      replacement.replaceChildren(...parentChoices(node.id).map(([k,v]) => new Option(v,k)));
+      replacement.value = node.parent; replacement.disabled = !children.length;
+      const dependents = nodes().filter(n => n.needs.includes(node.id));
+      info.textContent = "Direct reports: " + (children.map(display).join(", ") || "none") +
+        ". Dependency removed from: " + (dependents.map(display).join(", ") || "none") + ".";
+    }
+    choose.onchange = sync; sync();
+  }, () => {
+    const removed = seat(choose.value);
+    for (const n of nodes()) {
+      if (n.parent === removed.id) n.parent = replacement.value;
+      n.needs = n.needs.filter(id => id !== removed.id);
+    }
+    draft.team.nodes = nodes().filter(n => n.id !== removed.id);
+    if (selected === removed.id) selected = removed.parent;
+    changed(); render();
+  });
+}
+function drag(el, type, key) {
+  el.draggable = true;
+  el.ondragstart = e => { e.dataTransfer.setData("text/plain", type + "/" + key); e.dataTransfer.effectAllowed = "move"; };
+}
+function fullPortrait(node) {
+  const cached = portraitArt.get(node);
+  if (cached) return cached;
+  const art = element("span", undefined, "identity full-portrait");
+  art.dataset.cast = ApolloCast.styleFor(node);
+  art.setAttribute("aria-hidden", "true");
+  const canvas = element("canvas");
+  canvas.width = 240;
+  canvas.height = 224;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ApolloCast.draw(ctx, node, 120, 205, 2.02, 0, true);
+    art.append(canvas);
+    portraitArt.set(node, art);
+  } else {
+    art.textContent = Array.from(display(node)).slice(0, 2).join("").toUpperCase();
+  }
+  return art;
+}
+function selectSeat(id, focusInspector, trigger = null) {
+  selected = id;
+  selectionTrigger = trigger;
+  tree();
+  inspect();
+  if (focusInspector) $("seat-heading").focus();
+  else focusSeat(id, {preventScroll:true});
+}
+function seatCard(node) {
+  const portrait = boardView === "crew";
+  const card = button("", event => selectSeat(node.id, !event.detail || matchMedia("(max-width: 999px)").matches));
+  card.className = "seat"; card.dataset.id = node.id; card.dataset.role = node.role;
+  card.setAttribute("aria-pressed", String(selected === node.id));
+  card.setAttribute("aria-controls", "seat-inspector");
+  const content = element("span", undefined, "seat-content");
+  content.append(element("strong", display(node)), element("small", labels[node.role], "seat-role"));
+  if (!portrait) {
+    if (node.parent) content.append(element("small", "Reports to " + display(seat(node.parent)), "deep-parent"));
+    if (node.scope) content.append(element("small", node.scope, "seat-scope"));
+    if (node.needs.length) {
+      const dependencies = "Needs " + node.needs.map(id => display(seat(id))).join(", ");
+      content.append(element("small", dependencies, "seat-deps"));
+    }
+    const {harness} = runtimeFor(draft.team, node);
+    if (harness) content.append(element("small", harness, "seat-harness"));
+  }
+  card.append(portrait ? fullPortrait(node) : identity(node), content);
+  if (node.role !== "coordinator") drag(card, "seat", node.id);
+  if (manager(node)) {
+    card.ondragover = e => { e.preventDefault(); card.classList.add("over"); };
+    card.ondragleave = () => card.classList.remove("over");
+    card.ondrop = e => {
+      e.preventDefault(); card.classList.remove("over");
+      const [kind, key] = e.dataTransfer.getData("text/plain").split("/");
+      if (kind === "seat") reparent(key, node.id);
+      if (kind === "role" && roles.slice(1).includes(key)) add(key, node.id);
+    };
+  }
+  return card;
+}
+function branch(node) {
+  const holder = element("div", undefined, "branch");
+  holder.append(seatCard(node));
+  const children = nodes().filter(n => n.parent === node.id);
+  if (children.length) {
+    const row = element("div", undefined, "children");
+    row.append(...children.map(branch)); holder.append(row);
+  }
+  return holder;
+}
+function crewPortrait() {
+  const area = element("div", undefined, "crew");
+  const compact = nodes().length <= 4;
+  area.classList.toggle("ensemble", compact);
+  area.dataset.size = nodes().length;
+  const cast = roles.flatMap(role => nodes().filter(n => n.role === role));
+  const seats = element("ul", undefined, "crew-seats");
+  const items = new Map();
+  for (const node of cast) {
+    const item = element("li");
+    const card = seatCard(node);
+    item.append(card);
+    items.set(node.id, card);
+    seats.append(item);
+  }
+  area.append(seats);
+  const parent = seat(selected)?.parent;
+  if (compact && parent) {
+    const line = element("canvas", undefined, "report-line");
+    line.setAttribute("aria-hidden", "true");
+    area.prepend(line);
+    const redraw = () => drawReportingLine(line, area, items.get(selected), items.get(parent));
+    reportObserver = new ResizeObserver(redraw);
+    reportObserver.observe(area);
+  }
+  return area;
+}
+function drawReportingLine(canvas, area, source, target) {
+  const frame = area.getBoundingClientRect();
+  if (!frame.width || !frame.height || !source || !target) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(frame.width * scale);
+  canvas.height = Math.round(frame.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const point = card => {
+    const bounds = card.getBoundingClientRect();
+    return [bounds.left + bounds.width / 2 - frame.left, bounds.bottom + 3 - frame.top];
+  };
+  const [x1, y1] = point(source), [x2, y2] = point(target);
+  const valley = Math.min(frame.height - 3, Math.max(y1, y2) + 38);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = "#a56850";
+  ctx.fillStyle = "#8a432f";
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.setLineDash([1, 5]);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  if (Math.abs(x1 - x2) < 16) {
+    const side = x1 > frame.width / 2 ? x1 + 80 : x1 - 80;
+    ctx.bezierCurveTo(side, y1, side, y2, x2, y2);
+  } else {
+    ctx.bezierCurveTo(x1, valley, x2, valley, x2, y2);
+  }
+  ctx.stroke();
+  for (const [x, y] of [[x1, y1], [x2, y2]]) {
+    ctx.beginPath();
+    ctx.arc(x, y, 2.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+function showHandoffs() {
+  const area = $("handoffs");
+  area.replaceChildren();
+  if (!nodes().length) return;
+  const list = element("ul", undefined, "handoff-list");
+  for (const dependent of nodes().filter(n => n.needs.length)) {
+    const row = element("li");
+    const sources = dependent.needs.map(seat);
+    row.append(element("span", sources.map(display).join(" + "), "handoff-source"));
+    const arrow = element("span", "→", "handoff-arrow");
+    arrow.setAttribute("aria-hidden", "true");
+    row.append(arrow, element("span", display(dependent), "handoff-target"));
+    row.setAttribute("aria-label", display(dependent) + " depends on " + sources.map(display).join(", "));
+    list.append(row);
+  }
+  area.append(element("h3", "Job handoffs"), list.childElementCount ? list :
+    element("p", "No job dependencies set. Choose a seat to add one."));
+}
+function tree() {
+  reportObserver?.disconnect();
+  reportObserver = null;
+  const root = coordinator();
+  const hierarchy = boardView === "hierarchy";
+  const area = $("tree");
+  const current = seat(selected);
+  if (current) $("seat-picker").value = current.id;
+  $("canvas").dataset.view = boardView;
+  $("board-title").textContent = hierarchy ? "Reporting hierarchy" : "The cast";
+  $("stage-instruction").textContent = hierarchy ? "Select a seat to edit it. Drag it to a manager to change who it reports to." :
+    "Select a seat to edit its assignment.";
+  $("stage-instruction").hidden = !root;
+  $("reviewer-count").textContent = counted(nodes().filter(node => node.role === "reviewer").length, "reviewer");
+  $("reviewer-count").hidden = !root || hierarchy;
+  $("reporting").hidden = hierarchy || !root;
+  $("reporting-caption").textContent = current?.parent ?
+    display(current) + " reports to " + display(seat(current.parent)) :
+    current ? display(current) + " coordinates the team." : "";
+  $("reporting-caption").classList.toggle("has-line", Boolean(current?.parent) && nodes().length <= 4);
+  $("quick-reviewer").disabled = nodes().length >= catalog.planning_limits.seats;
+  $("crew-view").setAttribute("aria-pressed", String(!hierarchy));
+  $("hierarchy-view").setAttribute("aria-pressed", String(hierarchy));
+  area.replaceChildren(root ? (hierarchy ? branch(root) : crewPortrait()) :
+    element("p", "Checks only · no agent seats", "crew-empty"));
+  showHandoffs();
+}
+function renderSeatPicker() {
+  const picker = $("seat-picker");
+  const preferred = selected || picker.value;
+  const groups = roles.map(role => {
+    const group = element("optgroup"); group.label = labels[role];
+    for (const node of nodes().filter(n => n.role === role)) {
+      group.append(new Option(display(node) === node.id ? node.id : display(node) + " (" + node.id + ")", node.id));
+    }
+    return group;
+  }).filter(group => group.childElementCount);
+  picker.replaceChildren(...groups);
+  if (seat(preferred)) picker.value = preferred;
+  $("find-seat").hidden = !groups.length;
+}
+function focusSeat(id = selected, options) {
+  const card = Array.from($("tree").querySelectorAll(".seat")).find(el => el.dataset.id === id);
+  if (card) card.focus(options);
+}
+function showBoard(view) {
+  boardView = view;
+  tree();
+  $("canvas").scrollTo(0, 0);
+}
+$("crew-view").onclick = () => showBoard("crew");
+$("hierarchy-view").onclick = () => showBoard("hierarchy");
+$("quick-reviewer").onclick = () => addAtSelection("reviewer");
+$("edit-picked-seat").onclick = () => {
+  const id = $("seat-picker").value;
+  const menu = $("find-seat");
+  menu.open = false;
+  if (seat(id)) selectSeat(id, true, menu.querySelector("summary"));
+};
+$("find-seat").ontoggle = () => {
+  if ($("find-seat").open) {
+    $("add-seat").open = false;
+    renderSeatPicker();
+  }
+};
+$("add-seat").ontoggle = () => { if ($("add-seat").open) $("find-seat").open = false; };
+for (const id of ["add-seat", "find-seat"]) {
+  const menu = $(id);
+  menu.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !menu.open) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  });
+  document.addEventListener("click", event => {
+    if (!menu.contains(event.target)) menu.open = false;
+  });
+}
+$("close-seat").onclick = () => {
+  const previous = selected;
+  selected = null; tree(); inspect();
+  if (selectionTrigger?.isConnected) selectionTrigger.focus();
+  else focusSeat(previous);
+  selectionTrigger = null;
+};
+function renderCounts() {
+  const area = $("counts"); area.replaceChildren();
+  for (const [role, label] of [["reviewer","Reviewers"], ["sub-orchestrator","Sub-orchestrators"]]) {
+    const n = nodes().filter(s => s.role === role).length;
+    const step = element("div", undefined, "step");
+    const minus = button("−", () => removeRole(role)), plus = button("+", () => addAtSelection(role));
+    minus.setAttribute("aria-label", "Fewer " + label.toLowerCase());
+    plus.setAttribute("aria-label", "More " + label.toLowerCase());
+    minus.disabled = !n; plus.disabled = !nodes().length || nodes().length >= catalog.planning_limits.seats;
+    step.append(element("span", label), minus, element("strong", n), plus); area.append(step);
+  }
+  const maxSlots = catalog.planning_limits.slots;
+  const label = element("label", "Parallel slots per run ", "step"), slots = element("input");
+  slots.type = "number"; slots.min = 1; slots.max = maxSlots; slots.value = draft.team.slots;
+  slots.onchange = () => {
+    if (!slots.checkValidity() || !Number.isInteger(slots.valueAsNumber)) {
+      say("Choose between 1 and " + maxSlots + " parallel slots.");
+      slots.value = draft.team.slots;
+      return;
+    }
+    draft.team.slots = slots.valueAsNumber; changed();
+  };
+  label.append(slots); area.append(label);
+}
+let runtimeListId = 0;
+function updateIntegrationHints(data) {
+  if (!catalog) return;
+  catalog.integrations = data;
+  for (const area of document.querySelectorAll("[data-runtime-fields]")) area.refreshRuntimeHints?.();
+}
+function runtimeFields(area, settings, inherited, onChange = () => {}) {
+  const lists = {};
+  area.dataset.runtimeFields = "true";
+  const guidance = element("p", undefined, "runtime-hint");
+  guidance.id = "runtime-guidance-" + (++runtimeListId);
+  const choices = () => catalog.integrations?.harnesses || [];
+  function optionsFor(key, entries) {
+    if (!lists[key]) return;
+    lists[key].replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+  }
+  function refreshHints() {
+    const harness = settings.harness || inherited.harness;
+    const row = choices().find(item => item.harness === harness);
+    optionsFor("harness", choices().map(item => [item.harness, item.label + " · " +
+      (item.version_compatibility === "mismatch" ? "version incompatible" :
+       item.state === "check-required" ? "checks required" : item.state === "host-blocked" ? "host blocked" :
+        item.state === "discovery-only" ? "execution pending" : item.state === "missing" ? "not detected" : "check setup")]));
+    // These are current route constraints, not a live model/effort catalog.
+    optionsFor("provider", harness === "codex" ? [["chatgpt", "Existing restricted route"]] :
+      harness === "claude" ? [["anthropic", "Explicit Anthropic API billing"]] :
+      ["copilot", "cline", "opencode"].includes(harness) ? [["native", "Native account or configured provider"]] : []);
+    optionsFor("reasoning", harness === "codex" ? ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(value => [value, value]) : harness === "cline" ? ["none", "low", "medium", "high", "xhigh"].map(value => [value, value]) : []);
+    guidance.textContent = !harness ? "Choose a harness or inherit a team setting. No provider or model will be selected for you." :
+      (row ? row.reason : "This runtime has not been recognized by local discovery.") +
+      (row?.version_compatibility === "mismatch" ? " The observed version is incompatible with the current route pin." : "") +
+      (harness === "codex" ? " Existing route: ChatGPT; explicit reasoning values are shown as suggestions, not verified model capabilities." :
+       harness === "claude" ? " Existing route: explicit Anthropic API billing; reasoning override is unsupported." :
+       ["copilot", "cline", "opencode"].includes(harness) ? " For the opt-in ACP report route, select provider native. Leave model blank to inherit native defaults, or enter a native model ID. Only Cline has explicit reasoning options; selections remain unverified until native qualification." : "") +
+      " Native model lists are not queried; requested settings still require job readiness checks.";
+  }
+  for (const key of runtime) {
+    const el = input(area, key[0].toUpperCase() + key.slice(1), settings[key], val => {
+      if (val.trim()) settings[key] = val; else delete settings[key];
+      changed();
+      if (boardView === "hierarchy") tree();
+      refreshHints();
+      onChange();
+    });
+    el.maxLength = 160; el.placeholder = inherited[key] || "Use runtime default";
+    el.dataset.setting = key;
+    el.setAttribute("aria-describedby", guidance.id);
+    if (key !== "model") {
+      const list = element("datalist");
+      list.id = guidance.id + "-" + key;
+      el.setAttribute("list", list.id);
+      lists[key] = list;
+      area.append(list);
+    }
+  }
+  area.append(guidance, button("Manage integrations", () => $("integrations-setup").click()));
+  // Effective inheritance may change while the inspector stays open.
+  area.refreshRuntimeHints = values => { if (values !== undefined) inherited = values; refreshHints(); };
+  refreshHints();
+}
+function showRuntime(node) {
+  const list = $("seat-runtime");
+  if (!list) return;
+  const teamSettings = draft.team.defaults;
+  const roleSettings = draft.team.role_defaults[node.role] || {};
+  const effective = runtimeFor(draft.team, node);
+  list.closest(".seat-overrides")?.refreshRuntimeHints?.({...teamSettings, ...roleSettings});
+  list.replaceChildren();
+  for (const key of runtime) {
+    const source = node.settings[key] ? "Seat override" : roleSettings[key] ? labels[node.role] + " default" :
+      teamSettings[key] ? "Team default" : "Runtime default";
+    const item = element("div");
+    const value = element("dd");
+    value.append(element("strong", effective[key] || "Automatic"), element("small", source));
+    item.append(element("dt", key[0].toUpperCase() + key.slice(1)), value);
+    list.append(item);
+    $("inspector").querySelector(`[data-setting="${key}"]`).placeholder =
+      roleSettings[key] || teamSettings[key] || "Use runtime default";
+  }
+}
+function renderDefaults() {
+  const area = $("defaults"); area.replaceChildren();
+  const choose = field(area, "Apply defaults to", select([["all","All roles"], ...roles.map(r=>[r,labels[r]])], "all"));
+  const settings = element("div"); area.append(settings);
+  function show() {
+    settings.replaceChildren();
+    const r = choose.value;
+    if (r !== "all" && !draft.team.role_defaults[r]) draft.team.role_defaults[r] = {};
+    runtimeFields(settings, r === "all" ? draft.team.defaults : draft.team.role_defaults[r],
+                  r === "all" ? {} : draft.team.defaults, () => { if (seat(selected)) showRuntime(seat(selected)); });
+  }
+  choose.onchange = show; show();
+}
+async function previewNames() {
+  const key = () => JSON.stringify([draft.id, ...nodes().map(n => [n.id, n.name_mode, n.name])]);
+  const version = key();
+  try {
+    const result = await api("preview", draft);
+    if (key() !== version) return;
+    for (const n of result.team.nodes) {
+      seat(n.id).display_name = n.display_name;
+      if (n.name_mode === "generated") seat(n.id).name = n.name;
+    }
+    const hadFocus = $("tree").contains(document.activeElement);
+    tree(); if (hadFocus) focusSeat();
+    if (seat(selected)) updateInspectorIdentity(seat(selected));
+  } catch (err) { if (key() === version) say(err.message); }
+}
+function updateInspectorIdentity(node) {
+  $("seat-portrait").replaceChildren(identity(node));
+  const name = display(node);
+  $("seat-heading").textContent = name;
+  const role = $("seat-label");
+  role.textContent = labels[node.role];
+  if (name !== node.id) role.append(" · Seat ID ", element("code", node.id));
+}
+const contextDialog = $("seat-context-dialog");
+const contextMode = $("seat-context-mode");
+const contextCustomization = $("context-customization");
+const instructionsCustomization = $("instructions-customization");
+const instructionText = $("seat-instructions");
+const contextChoices = $("context-choices");
+const effectiveContext = $("context-effective");
+let contextSeat, contextInputs, draggedContext;
+
+function clearContextDrag() {
+  draggedContext = null;
+  for (const target of [contextChoices, effectiveContext.parentElement]) target.classList.remove("context-drop-target");
+}
+function allowContextDrag(item, key) {
+  item.draggable = true;
+  item.ondragstart = event => {
+    event.dataTransfer.setData("text/plain", ApolloReadiness.contextLabels[key]);
+    event.dataTransfer.effectAllowed = "move";
+    draggedContext = key;
+  };
+  item.ondragend = clearContextDrag;
+}
+function updateContextInput(key, include) {
+  if (include) contextInputs.add(key);
+  else contextInputs.delete(key);
+}
+for (const [target, include] of [[contextChoices, false], [effectiveContext.parentElement, true]]) {
+  target.ondragover = event => {
+    if (!draggedContext || contextInputs.has(draggedContext) === include) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    target.classList.add("context-drop-target");
+  };
+  target.ondragleave = event => {
+    if (!target.contains(event.relatedTarget)) target.classList.remove("context-drop-target");
+  };
+  target.ondrop = event => {
+    if (!draggedContext) return;
+    event.preventDefault();
+    updateContextInput(draggedContext, include);
+    clearContextDrag();
+    renderContextChoices();
+  };
+}
+
+function contextOverride() {
+  const mode = contextCustomization.value;
+  const inherited = contextDefault(contextSeat);
+  const inputs = optionalGroups().filter(key => contextInputs.has(key) && (mode !== "add" || !inherited.includes(key)));
+  return mode === "replace" || (mode === "add" && inputs.length) ? {mode, inputs} : null;
+}
+function instructionsOverride() {
+  const mode = instructionsCustomization.value;
+  const text = instructionText.value.trim();
+  return mode && text ? {mode, text} : null;
+}
+function renderEffectiveContext() {
+  const override = contextOverride();
+  const inputs = contextFor(contextSeat, override);
+  const items = inputs.map(key => {
+    const item = element("li", ApolloReadiness.contextLabels[key]);
+    item.dataset.context = key;
+    if (override?.inputs.includes(key)) allowContextDrag(item, key);
+    return item;
+  });
+  effectiveContext.replaceChildren(...items);
+  if (!inputs.length) effectiveContext.append(element("li", "Required job context only"));
+  $("context-default-source").hidden = override?.mode === "replace";
+  $("context-default-source").textContent = defaultSourceLabel(contextSeat, "context");
+}
+function renderContextChoices() {
+  const mode = contextCustomization.value;
+  $("context-reset").hidden = !mode;
+  $("context-options").hidden = !mode;
+  contextChoices.replaceChildren();
+  if (mode) {
+    const inherited = contextDefault(contextSeat);
+    const available = optionalGroups().filter(key => mode !== "add" || !inherited.includes(key));
+    $("context-options-title").textContent = mode === "add" ? "Additional groups" : "Replacement groups";
+    for (const key of available) {
+      const label = element("label", undefined, "check");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.value = key;
+      checkbox.checked = contextInputs.has(key);
+      checkbox.setAttribute("aria-label", ApolloReadiness.contextLabels[key]);
+      checkbox.onchange = () => {
+        updateContextInput(key, checkbox.checked);
+        renderEffectiveContext();
+      };
+      const detail = element("span", ApolloReadiness.contextLabels[key]);
+      const description = element("small", contextDescriptions[key]);
+      description.id = "context-description-" + key;
+      checkbox.setAttribute("aria-describedby", description.id);
+      detail.append(description);
+      label.append(checkbox, detail);
+      label.dataset.context = key;
+      allowContextDrag(label, key);
+      contextChoices.append(label);
+    }
+    if (available.length)
+      contextChoices.prepend(element("p", "Select groups or drag them to and from the preview.", "hint"));
+    else
+      contextChoices.append(element("p", "The default already includes every optional group.", "hint"));
+  }
+  renderEffectiveContext();
+}
+function renderInstructions() {
+  const custom = Boolean(instructionsCustomization.value);
+  $("instructions-reset").hidden = !custom;
+  $("seat-instructions-field").hidden = !custom;
+  const override = instructionsOverride();
+  const effective = instructionsFor(contextSeat, override);
+  $("instructions-effective").textContent = effective;
+  $("instructions-default-source").hidden = override?.mode === "replace";
+  $("instructions-default-source").textContent = defaultSourceLabel(contextSeat, "instructions");
+  const {override_limit, instructions_limit} = catalog.seat_defaults;
+  const customLength = override ? Array.from(override.text).length : 0;
+  const limitMessage = (field, limit) => "Keep the " + field + " to " + limit.toLocaleString() + " characters.";
+  const error = customLength > override_limit ? limitMessage("custom instructions", override_limit) :
+    Array.from(effective).length > instructions_limit ? limitMessage("combined instructions", instructions_limit) : "";
+  instructionText.setCustomValidity(error);
+}
+function renderContextRoute() {
+  const restricted = contextMode.value === sourceBlind;
+  $("seat-context-baseline-title").textContent = restricted ? "Approved acceptance context" : "Required job context";
+  $("seat-context-baseline").textContent = restricted ?
+    "Assignment intent, job instruction, and approved numeric or boolean check observations at a human review checkpoint." :
+    "Assignment intent, job instruction, seat identity, and the plan’s commit.";
+  $("seat-context-edits").hidden = restricted;
+  $("seat-customizations").hidden = restricted;
+  $("seat-context-protected").hidden = !restricted;
+  if (restricted) {
+    contextChoices.replaceChildren();
+    effectiveContext.replaceChildren();
+    $("instructions-effective").textContent = "";
+    $("acceptance-instructions-effective").textContent = catalog.seat_defaults.acceptance_instructions;
+  } else {
+    renderContextChoices();
+    renderInstructions();
+  }
+}
+function openContext(node) {
+  contextSeat = node;
+  contextMode.value = contextRoute(node);
+  contextCustomization.value = node.context_override?.mode || "";
+  contextInputs = new Set(node.context_override?.inputs || []);
+  instructionsCustomization.value = node.instructions_override?.mode || "";
+  instructionText.value = node.instructions_override?.text || "";
+  instructionText.maxLength = 2 * catalog.seat_defaults.override_limit;
+  $("seat-context-mode-field").hidden = node.role !== "reviewer";
+  $("seat-context-name").textContent = display(node) + " · " + labels[node.role];
+  renderContextRoute();
+  contextDialog.showModal();
+  contextDialog.querySelector(".seat-context-body").scrollTop = 0;
+}
+function updateSeatOverride(key, value) {
+  if (JSON.stringify(contextSeat[key] ?? null) === JSON.stringify(value)) return false;
+  if (value === null) delete contextSeat[key];
+  else contextSeat[key] = value;
+  return true;
+}
+function contextSummary(node) {
+  if (contextRoute(node) === sourceBlind) return "Source-blind acceptance only";
+  const state = {add:"Added", replace:"Replaced"};
+  return "Context · " + (state[node.context_override?.mode] || "Default") +
+    " / Instructions · " + (state[node.instructions_override?.mode] || "Default");
+}
+function applyContext() {
+  const setting = contextMode.value;
+  const restricted = setting === sourceBlind;
+  if (!restricted && !instructionText.reportValidity()) return;
+  const modified = [updateSeatOverride("context_mode", setting === baseRoute(contextSeat) ? null : setting)];
+  if (!restricted) {
+    modified.push(updateSeatOverride("context_override", contextOverride()));
+    modified.push(updateSeatOverride("instructions_override", instructionsOverride()));
+  }
+  if (modified.some(Boolean)) {
+    changed();
+    $("seat-context-summary").textContent = contextSummary(contextSeat);
+  }
+  contextDialog.close();
+}
+contextMode.onchange = renderContextRoute;
+contextDialog.onclose = clearContextDrag;
+contextCustomization.onchange = renderContextChoices;
+instructionsCustomization.onchange = instructionText.oninput = renderInstructions;
+$("seat-context-close").onclick = () => contextDialog.close();
+$("seat-context-apply").onclick = applyContext;
+$("context-reset").onclick = () => {
+  contextCustomization.value = "";
+  contextInputs.clear();
+  renderContextChoices();
+  contextCustomization.focus();
+};
+$("instructions-reset").onclick = () => {
+  instructionsCustomization.value = instructionText.value = "";
+  renderInstructions();
+  instructionsCustomization.focus();
+};
+function inspect() {
+  const area = $("inspector"); area.replaceChildren();
+  const node = seat(selected);
+  $("seat-inspector").hidden = !node;
+  $("editor").classList.toggle("has-seat", !!node);
+  if (!node) return;
+  updateInspectorIdentity(node);
+  const context = element("div", undefined, "seat-context-control");
+  const editContext = button("Context & instructions", () => openContext(node));
+  editContext.setAttribute("aria-haspopup", "dialog");
+  editContext.setAttribute("aria-controls", contextDialog.id);
+  editContext.setAttribute("aria-describedby", "seat-context-summary");
+  const summary = element("small", contextSummary(node));
+  summary.id = "seat-context-summary";
+  context.append(editContext, summary);
+  area.append(context);
+  input(area, "Assignment scope", node.scope, v => {
+    node.scope = v; changed();
+    if (boardView === "hierarchy") tree();
+  }, true).maxLength = 4000;
+  if (node.role !== "coordinator") {
+    const parent = field(area, "Reports to", select(parentChoices(node.id), node.parent));
+    parent.id = "reports-to";
+    parent.onchange = () => reparent(node.id, parent.value, true);
+  }
+  const deps = element("fieldset", undefined, "seat-inputs");
+  const inputs = element("div", undefined, "dependency-options");
+  const excluded = reachableSeats(node.id, (other, input) => other.needs.includes(input));
+  const availableInputs = nodes().filter(other => other.id !== node.id &&
+    (!excluded.has(other.id) || node.needs.includes(other.id)));
+  deps.append(element("legend", "Job inputs"), element("p",
+    availableInputs.length ? "Require a receipt before this seat starts." : "No other seats can supply an input.", "hint"), inputs);
+  for (const other of availableInputs) {
+    const label = element("label", undefined, "check"), check = element("input");
+    check.type = "checkbox"; check.checked = node.needs.includes(other.id);
+    check.onchange = () => {
+      node.needs = node.needs.filter(id => id !== other.id);
+      if (check.checked) node.needs.push(other.id);
+      changed();
+      if (boardView === "hierarchy") tree(); else showHandoffs();
+    };
+    label.append(check, document.createTextNode(display(other))); inputs.append(label);
+  }
+  area.append(deps);
+  const settings = element("details", undefined, "seat-overrides");
+  settings.append(element("summary", "Runtime overrides"), element("h3", "Effective runtime", "runtime-title"));
+  const effective = element("dl", undefined, "seat-runtime"); effective.id = "seat-runtime";
+  settings.append(effective);
+  runtimeFields(settings, node.settings, {...draft.team.defaults, ...draft.team.role_defaults[node.role]}, () => showRuntime(node));
+  area.append(settings);
+  const options = element("details", undefined, "seat-options");
+  options.append(element("summary", "Seat options"));
+  const mode = field(options, "Naming", select([["id","Role ID"],["custom","Custom name"],["generated","Generated name"]], node.name_mode));
+  mode.id = "name-mode";
+  mode.onchange = () => {
+    node.name_mode = mode.value;
+    if (mode.value === "generated") node.name = "";
+    if (mode.value === "custom" && !node.name) node.name = node.display_name || node.id;
+    changed(); tree(); inspect();
+    const naming = $("name-mode");
+    naming.closest("details").open = true;
+    naming.focus();
+    if (mode.value === "generated") previewNames();
+  };
+  if (node.name_mode === "custom") {
+    input(options, "Seat name", node.name, v => {
+      node.name = v; changed(); tree(); updateInspectorIdentity(node);
+    }).maxLength = 80;
+  }
+  options.append(element("p", "Generated names stay with this assignment. Starting a new assignment from a profile runs the generator again.", "hint"));
+  input(options, ApolloReadiness.contextLabels.assignment_note, node.note, v => {node.note = v; changed();}, true).maxLength = 4000;
+  const pins = element("details");
+  const pinSummary = element("summary");
+  const updateTools = () => pinSummary.replaceChildren(document.createTextNode("Permitted tools"),
+    element("small", node.tools.length ? node.tools.join(", ") : "None"));
+  node.tools = node.tools || [];
+  updateTools();
+  pins.append(pinSummary);
+  pins.append(element("p", "Prepare and approve reusable checks in Tool catalog, then pin the version here. A native tool call also needs an exact job grant.", "hint"));
+  const available = new Map(catalog.tools.map(t => [t.ref, t]));
+  for (const ref of new Set([...available.keys(), ...node.tools])) {
+    const label = element("label", undefined, "check"), check = element("input");
+    check.type = "checkbox"; check.checked = node.tools.includes(ref);
+    check.onchange = () => {
+      node.tools = node.tools.filter(p => p !== ref);
+      if (check.checked) node.tools.push(ref);
+      changed(); updateTools();
+    };
+    label.append(check, document.createTextNode(ref + (available.has(ref) ? "" : " (unavailable here)")));
+    pins.append(label);
+  }
+  options.append(pins);
+  area.append(options);
+  showRuntime(node);
+  if (node.role !== "coordinator") {
+    const del = button("Remove seat", () => removeRole(node.role, node.id)); del.className = "danger"; options.append(del);
+  }
+}
+function renderBrief() {
+  $("subtitle").textContent = draft.title || "Untitled assignment";
+  $("hero-brief").hidden = !draft.criteria.trim();
+  $("hero-brief").textContent = draft.criteria;
+}
+function render() {
+  $("empty").hidden = !!draft; $("editor").hidden = $("actions").hidden = !draft;
+  document.querySelector(".assignment-bar").hidden = false;
+  $("assignment-picker").hidden = $("new").hidden = !draft;
+  issueIntake.sync(draft);
+  if (!draft) return;
+  renderBrief();
+  $("title").value = draft.title; $("criteria").value = draft.criteria;
+  $("palette").replaceChildren();
+  for (const role of nodes().length ? roles.slice(1) : ["coordinator"]) {
+    const addButton = button("+ " + labels[role], () => addAtSelection(role));
+    addButton.setAttribute("aria-label", "Add " + labels[role]);
+    if (role !== "coordinator") drag(addButton, "role", role);
+    $("palette").append(addButton);
+  }
+  status(); tree(); renderCounts(); renderDefaults(); renderSeatPicker(); inspect();
+}
+work(async () => {
+  await ApolloProjects.init(() => {
+    if (busy || planning.isBusy()) return "Wait for the current operation before switching projects.";
+    if (dirty || planning.isDirty()) return "Save or reload the assignment and plan drafts before switching projects.";
+  });
+  await refreshCatalog();
+  const last = catalog.tickets.find(ticket => ticket.id === sessionStorage.getItem(ApolloProjects.key("builder-assignment"))) ||
+    catalog.tickets[0];
+  if (last) accept(await api("get", {id:last.id}));
+  else render();
+});

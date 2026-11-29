@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 95" width="140" height="95" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Task dependency DAG</title>
+  <desc>Which work depends on other work.</desc>
+<path d="M12 47 L50 19 L88 19 L128 47 M12 47 L50 76 L88 76 L128 47 M50 19 L88 76" stroke="#94a3b8" stroke-width="1.5" fill="none"/><rect x="6" y="41" width="12" height="12" rx="2" fill="#0d9488"/><rect x="44" y="13" width="12" height="12" rx="2" fill="#0d9488"/><rect x="82" y="13" width="12" height="12" rx="2" fill="#0d9488"/><rect x="44" y="70" width="12" height="12" rx="2" fill="#0d9488"/><rect x="82" y="70" width="12" height="12" rx="2" fill="#0d9488"/><rect x="122" y="41" width="12" height="12" rx="2" fill="#0d9488"/>
+</svg>

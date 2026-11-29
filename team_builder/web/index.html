@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup · Apollo Cast</title>
+  <link rel="stylesheet" href="/cast.css">
+  <link rel="stylesheet" href="/builder.css">
+  <link rel="stylesheet" href="/projects.css">
+  <link rel="stylesheet" href="/readiness.css">
+  <link rel="stylesheet" href="/issue-workflow.css">
+  <script defer src="/cast.js"></script>
+  <script defer src="/projects.js"></script>
+  <script defer src="/readiness.js"></script>
+  <script defer src="/plan-editor.js"></script>
+  <script defer src="/issue-workflow.js"></script>
+  <script defer src="/builder.js"></script>
+  <script defer src="/setup.js"></script>
+  <script defer src="/catalog.js"></script>
+</head>
+<body>
+  <header class="app-header"><a class="brand" href="/"><i aria-hidden="true">✳</i> Apollo Cast</a>
+    <nav aria-label="Workspace"><a href="/" aria-current="page">Setup</a><a href="/office">Live Office</a></nav>
+    <div class="project-control" id="project-control" hidden>
+      <span>Project</span><span id="project-name"></span>
+      <button id="project-picker" type="button" aria-haspopup="dialog" aria-controls="project-dialog" hidden>Switch <span aria-hidden="true">⇄</span></button>
+    </div>
+  </header>
+  <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+    <header><h2 id="project-dialog-title">Switch project</h2><button id="project-close" type="button">Close</button></header>
+    <p class="project-picker-hint">Open another project's assignments, plans and runs in this tab.</p>
+    <ul id="project-choices"></ul>
+    <p id="project-message" role="status"></p>
+  </dialog>
+  <main>
+    <div class="setup-nav" role="group" aria-label="Setup views">
+      <button id="team-setup" aria-controls="team-page" aria-pressed="true">Team builder</button>
+      <button id="integrations-setup" class="integrations-nav" aria-controls="integrations-page" aria-pressed="false">Integrations</button>
+      <button id="project-setup" aria-controls="project-page" aria-pressed="false">Project setup</button>
+      <button id="inventory-setup" aria-controls="inventory-page" aria-pressed="false">MCP inventory</button>
+      <button id="provider-setup" aria-controls="provider-page" aria-pressed="false">Provider access</button>
+    </div>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <section id="team-page" aria-labelledby="subtitle">
+    <div class="heading"><div><h1 id="subtitle" tabindex="-1">Team builder</h1><p id="hero-brief" hidden></p></div>
+      <div id="actions" hidden>
+        <span id="status" role="status"></span>
+        <button id="reload">Reload draft</button>
+        <button id="save" class="primary" hidden>Save draft</button>
+        <button id="execution-open" class="primary" aria-controls="execution-editor" aria-expanded="false">Plan jobs</button>
+      </div></div>
+    <div class="assignment-bar" hidden>
+      <label id="assignment-picker" class="picker">Assignment <select id="tickets" aria-label="Open assignment"></select></label>
+      <button id="new">New assignment</button>
+      <button id="issue-import" type="button">Import issue</button>
+      <button id="issue-source" type="button" hidden>Saved issue</button>
+      <div class="assignment-library"><button id="apply-profile">Profile library</button><button id="tools">Tool catalog</button></div>
+    </div>
+    <section id="empty" class="empty" hidden><h2>Create your first assignment</h2>
+      <p>Give the crew a goal and choose a starting team. You can also import an issue to use as the brief.</p>
+      <button id="start" class="primary">Create assignment</button></section>
+    <div id="editor" hidden>
+      <div class="team-bar">
+        <div class="team-summary"><h2 id="team-heading">Team</h2><p id="team-facts"></p></div>
+        <div class="team-actions">
+          <details id="add-seat" class="team-menu"><summary>Add seat</summary>
+            <div class="palette" id="palette" role="group" aria-label="Add roles"></div>
+          </details>
+          <details id="find-seat" class="team-menu"><summary>Find a seat</summary>
+            <div class="find-controls">
+              <label class="field">Seat<select id="seat-picker"></select></label>
+              <button id="edit-picked-seat" type="button">Edit seat</button>
+            </div>
+          </details>
+          <div class="view-selector" role="group" aria-label="Team view">
+            <button id="crew-view" aria-pressed="true" aria-controls="canvas">Crew Portrait</button>
+            <button id="hierarchy-view" aria-pressed="false" aria-controls="canvas">Hierarchy</button>
+          </div>
+        </div>
+      </div>
+      <div class="layout"><section class="planning" aria-labelledby="board-title">
+        <div class="canvas" id="canvas">
+          <div class="cast-header"><div><h3 id="board-title">The cast</h3><p id="stage-instruction">Select a seat to edit its assignment.</p></div>
+            <span id="reviewer-count"></span>
+          </div>
+          <div id="tree"></div>
+          <div id="reporting" class="stage-footer">
+            <p id="reporting-caption"></p>
+            <button id="quick-reviewer" type="button">+ Add reviewer</button>
+          </div>
+        </div>
+        <div id="handoffs"></div>
+      </section>
+      <aside class="seat-inspector" id="seat-inspector" aria-labelledby="seat-heading" hidden>
+        <div class="sectionhead"><div id="seat-identity" class="seat-identity"><span id="seat-portrait"></span>
+          <div><h2 id="seat-heading" tabindex="-1"></h2><p id="seat-label"></p></div></div>
+          <button id="close-seat" type="button" aria-label="Close seat details">×</button></div>
+        <div id="inspector"></div>
+      </aside></div>
+      <div class="team-settings">
+        <details id="brief"><summary>Edit assignment brief</summary>
+          <label>Title<input id="title" maxlength="180" required></label>
+          <label>Acceptance criteria<textarea id="criteria" rows="3" maxlength="8000"></textarea></label>
+        </details>
+        <details class="team-options"><summary>Capacity &amp; seat counts</summary>
+          <div class="counts" id="counts"></div>
+        </details>
+        <details class="team-options"><summary>Team runtime defaults</summary><div id="defaults"></div></details>
+        <button id="templates" type="button">Save as profile</button>
+      </div>
+      <section id="execution-editor" aria-labelledby="execution-heading" hidden>
+        <div class="execution-header">
+          <div><h2 id="execution-heading" tabindex="-1">Plan jobs</h2><p id="execution-state" role="status"></p></div>
+          <div class="execution-actions">
+            <button id="execution-back" type="button">Back to crew</button>
+            <button id="execution-reload" type="button">Reload plan</button>
+            <button id="execution-save" type="button">Save plan draft</button>
+            <button id="execution-preview" class="primary" type="button">Preview plan</button>
+          </div>
+        </div>
+        <div class="execution-guidance">
+          <p id="execution-guidance"></p>
+          <button id="execution-team-save" type="button" hidden>Go to Save draft</button>
+        </div>
+        <p id="execution-message" role="status"></p>
+        <div id="execution-fields">
+          <div class="execution-layout">
+            <div class="execution-roster">
+              <div class="execution-subhead"><h3>Jobs</h3><button id="execution-add" type="button">Add job</button></div>
+              <label id="execution-job-search" class="field" hidden>Find job<input id="execution-job-filter" type="search" autocomplete="off"></label>
+              <ul id="execution-jobs"></ul>
+              <p id="execution-job-empty" role="status" hidden>No matching jobs.</p>
+            </div>
+            <section id="execution-job" aria-label="Selected job"></section>
+          </div>
+          <section id="execution-review" aria-labelledby="execution-review-heading"></section>
+          <details class="execution-import">
+            <summary>Import JSON specification</summary>
+            <label class="field">Execution specification <input id="execution-import" type="file" accept=".json,application/json"></label>
+          </details>
+        </div>
+        <section id="execution-result" aria-labelledby="execution-preview-heading" hidden></section>
+        <div id="execution-readiness" hidden></div>
+      </section>
+    </div>
+    </section>
+    <section id="integrations-page" aria-labelledby="integrations-heading" hidden>
+      <div class="heading integrations-heading">
+        <div><p class="integration-eyebrow">LOCAL WORKSPACE · AI AGENTS</p><h1 id="integrations-heading" tabindex="-1">Integrations</h1>
+          <p>Use the AI agents you already have. Apollo finds installed CLIs without opening your accounts or sending model requests.</p></div>
+        <button id="integrations-refresh" type="button">Refresh discovery</button>
+      </div>
+      <p id="integrations-message" role="status" aria-live="polite"></p>
+      <div id="integrations-content" hidden>
+        <section class="integration-host" aria-labelledby="integration-host-heading">
+          <div><h2 id="integration-host-heading">Local execution</h2><p id="integration-host-summary"></p></div>
+          <span id="integration-host-state" class="integration-status"></span>
+        </section>
+        <div id="integration-cards" class="integration-grid" aria-label="Installed and supported AI agents"></div>
+        <p id="integration-openchamber" class="integration-footnote"></p>
+        <section class="integration-support" aria-labelledby="integration-support-heading">
+          <h2 id="integration-support-heading">Your existing setup</h2>
+          <div class="integration-support-grid">
+            <article><h3>Extensions &amp; tools</h3><p>Inspect known Codex, Claude Code and Copilot MCP configuration sources. Inspection and endpoint checks remain opt-in.</p><button id="integrations-mcp" type="button">Open MCP inventory</button></article>
+            <article><h3>Account access</h3><p>Use native account and provider setup. See the current restricted routes and project credential settings.</p><button id="integrations-provider" type="button">Open provider access</button></article>
+            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Shared resource linking and effective skill inventory are planned, not available yet.</p><span class="integration-status">Planned</span></article>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section id="project-page" class="project-page" aria-labelledby="project-heading" hidden>
+      <div class="heading"><div><h1 id="project-heading">Project setup</h1><p id="bound-project"></p></div><button id="setup-refresh" type="button">Refresh discovery</button></div>
+      <p id="setup-message" role="status"></p>
+      <div class="project-grid" id="project-grid" hidden>
+        <section class="discovery" aria-labelledby="discovery-heading">
+          <h2 id="discovery-heading">Local discovery</h2>
+          <p>Executable discovery checks the server’s PATH and supported local installation locations. Run planning checks readiness for each requested job.</p>
+          <dl id="setup-environment"></dl><div id="setup-harnesses"></div>
+          <p class="hint">These are project preparation markers, not installed-agent readiness. Open Integrations for the complete local CLI inventory.</p>
+          <button id="setup-open-integrations" type="button">Open Integrations</button>
+        </section>
+        <section class="setup-plan" aria-labelledby="setup-plan-heading">
+          <h2 id="setup-plan-heading">Prepare workspace files</h2>
+          <p>Select the project entries to preview.</p>
+          <fieldset id="setup-options"><legend>Project entries</legend>
+            <label><input type="checkbox" value="workspace">Workspace</label>
+            <label><input type="checkbox" value="codex">Codex</label>
+            <label><input type="checkbox" value="claude">Claude Code</label>
+            <label><input type="checkbox" value="copilot">GitHub Copilot</label>
+          </fieldset>
+          <div class="setup-actions"><button id="setup-preview" type="button" disabled>Preview files</button><button id="setup-apply" class="primary" type="button" disabled>Apply preview</button></div>
+          <section id="setup-result" aria-labelledby="setup-result-heading" hidden>
+            <h3 id="setup-result-heading">File preview</h3><ul id="setup-files"></ul>
+          </section>
+        </section>
+      </div>
+      <details class="first-setup"><summary>Prepare a different project</summary>
+        <p>From the Apollo Cast checkout, prepare the project with the CLI, then open a new editor bound to that path.</p>
+        <pre><code>python -I orchestrate.py prepare --project "PATH" --select workspace --apply
+python -I orchestrate.py ui --project "PATH"</code></pre>
+      </details>
+    </section>
+    <section id="inventory-page" aria-labelledby="inventory-heading" hidden>
+      <div class="heading inventory-heading">
+        <div><h1 id="inventory-heading">MCP inventory</h1><p>Review configuration and the last approved endpoint checks for the current project.</p></div>
+        <div class="inventory-actions">
+          <button id="inventory-open-providers" type="button" aria-controls="provider-page">Provider access</button>
+          <button id="inventory-refresh" type="button">Reload inventory</button>
+        </div>
+      </div>
+      <p id="inventory-message" role="status"></p>
+      <div id="inventory-content" hidden>
+        <details id="inventory-overview" class="inventory-panel">
+          <summary>Inspected servers by harness <span id="inventory-overview-counts"></span></summary>
+          <div id="inventory-overview-groups"></div>
+        </details>
+        <div class="inventory-grid">
+          <div class="inventory-sidebar">
+            <section class="inventory-sources" aria-labelledby="inventory-sources-heading">
+              <h2 id="inventory-sources-heading">Configuration sources</h2>
+              <p>Select the file you want to inspect.</p>
+              <ul id="inventory-sources"></ul>
+            </section>
+            <section class="inventory-harnesses" aria-labelledby="inventory-harnesses-heading">
+              <h2 id="inventory-harnesses-heading">Harness discovery</h2>
+              <dl id="inventory-harnesses"></dl>
+            </section>
+          </div>
+          <section id="inventory-source" class="inventory-panel" tabindex="-1" aria-label="Selected configuration source"></section>
+        </div>
+      </div>
+    </section>
+    <section id="provider-page" aria-labelledby="provider-heading" hidden>
+      <div class="heading inventory-heading">
+        <div><h1 id="provider-heading" tabindex="-1">Provider access</h1><p>Manage the credentials used for model jobs.</p></div>
+        <button id="provider-refresh" type="button">Refresh status</button>
+      </div>
+      <p id="provider-message" role="status"></p>
+      <div id="provider-content" hidden></div>
+    </section>
+  </main>
+  <dialog id="inventory-approval" aria-labelledby="inventory-approval-heading" aria-describedby="inventory-approval-scope inventory-approval-description">
+    <form id="inventory-approval-form">
+      <h2 id="inventory-approval-heading"></h2>
+      <p id="inventory-approval-scope"></p>
+      <p id="inventory-approval-description"></p>
+      <label id="inventory-endpoint-field" class="field" hidden>Configured MCP endpoint URL
+        <input id="inventory-endpoint" type="url" maxlength="512" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8000/mcp" aria-describedby="inventory-endpoint-help">
+        <span id="inventory-endpoint-help">Use a public HTTPS hostname or a numeric loopback address with an explicit port. Enter the exact configured URL without credentials, a query, or a fragment.</span>
+      </label>
+      <div class="inventory-actions">
+        <button id="inventory-approval-cancel" type="button">Cancel</button>
+        <button id="inventory-approval-submit" class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="provider-approval" aria-labelledby="provider-approval-heading" aria-describedby="provider-approval-project provider-approval-description">
+    <form id="provider-approval-form" autocomplete="off">
+      <h2 id="provider-approval-heading"></h2>
+      <p id="provider-approval-project"></p>
+      <p id="provider-approval-description"></p>
+      <label id="provider-key-field" class="field" for="provider-key">Anthropic Console API key
+        <input id="provider-key" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" aria-describedby="provider-approval-description provider-key-error">
+      </label>
+      <p id="provider-key-error" role="alert"></p>
+      <div class="provider-actions">
+        <button id="provider-approval-cancel" type="button">Cancel</button>
+        <button id="provider-approval-submit" class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="issue-dialog" aria-labelledby="issue-heading">
+    <div class="issue-dialog-body">
+      <div class="sectionhead">
+        <div><h2 id="issue-heading" tabindex="-1">Import issue</h2><p id="issue-project"></p></div>
+        <button id="issue-close" type="button" aria-label="Close issue intake">×</button>
+      </div>
+      <form id="issue-form">
+        <label class="issue-field">Source
+          <select id="issue-origin">
+            <option value="local">Local JSON export</option>
+            <option value="public">Public GitHub issue</option>
+          </select>
+        </label>
+        <div id="issue-local">
+          <div class="issue-inputs">
+            <label class="issue-field">Provider
+              <select id="issue-provider">
+                <option value="github">GitHub</option><option value="jira">Jira</option><option value="linear">Linear</option>
+              </select>
+            </label>
+            <label class="issue-field">Open a JSON export
+              <input id="issue-file" type="file" accept=".json,application/json">
+            </label>
+          </div>
+          <label class="issue-field">Issue JSON
+            <textarea id="issue-document" rows="5" spellcheck="false" placeholder="Paste the contents of a single issue export"></textarea>
+          </label>
+        </div>
+        <div id="issue-public" hidden>
+          <div class="issue-inputs">
+            <label class="issue-field">GitHub repository
+              <input id="issue-repository" type="text" placeholder="OWNER/REPO" maxlength="140" spellcheck="false">
+            </label>
+            <label class="issue-field">Issue number
+              <input id="issue-number" type="text" inputmode="numeric" maxlength="10">
+            </label>
+          </div>
+          <p class="hint">Apollo Cast sends the repository and issue number to GitHub in a read-only request.</p>
+        </div>
+        <button id="issue-preview" class="primary" type="submit">Preview issue</button>
+      </form>
+      <section id="issue-result" aria-labelledby="issue-result-heading" hidden>
+        <h3 id="issue-result-heading" tabindex="-1"></h3>
+        <div id="issue-snapshot"></div>
+        <div class="issue-actions">
+          <button id="issue-apply" type="button" class="primary" hidden></button>
+          <button id="issue-edit" type="button" hidden>Edit source input</button>
+          <button id="issue-open-assignment" type="button" class="primary" hidden>Open assignment</button>
+        </div>
+        <p class="hint" id="issue-apply-hint" hidden>Applying this preview reads the public issue again to verify it is unchanged.</p>
+      </section>
+      <p id="issue-status" role="status"></p>
+    </div>
+  </dialog>
+  <dialog id="dialog" aria-labelledby="dialog-title"><form id="form"><div class="sectionhead"><h2 id="dialog-title"></h2>
+    <button id="close" type="button" aria-label="Close">×</button></div><div id="fields"></div>
+    <p id="dialog-error" role="alert"></p><button type="submit" class="primary" id="confirm"></button>
+  </form></dialog>
+  <dialog id="seat-context-dialog" aria-labelledby="seat-context-title">
+    <div class="sectionhead">
+      <div><h2 id="seat-context-title">Context &amp; instructions</h2><p id="seat-context-name" class="hint"></p></div>
+      <button id="seat-context-close" type="button" aria-label="Close context and instructions" autofocus>×</button>
+    </div>
+    <div class="seat-context-body">
+      <label id="seat-context-mode-field" class="field">Job route
+        <select id="seat-context-mode">
+          <option value="standard">Standard jobs</option>
+          <option value="source-blind-acceptance">Source-blind acceptance only</option>
+        </select>
+      </label>
+      <div class="seat-context-baseline">
+        <h3 id="seat-context-baseline-title"></h3><p id="seat-context-baseline" class="hint"></p>
+        <p id="seat-context-edits" class="hint">Files, tool calls, and edit destinations require approval for each job.</p>
+      </div>
+      <div id="seat-customizations" class="seat-context-columns">
+        <section class="seat-context-column" aria-labelledby="context-customization-title">
+          <h3 id="context-customization-title">Context</h3>
+          <p class="hint">Choose what this seat can receive.</p>
+          <div class="seat-customization-controls">
+            <label class="field">Context customization
+              <select id="context-customization">
+                <option value="">Use default</option>
+                <option value="add">Add to default</option>
+                <option value="replace">Replace default</option>
+              </select>
+            </label>
+            <button id="context-reset" type="button">Restore context default</button>
+          </div>
+          <fieldset id="context-options" hidden>
+            <legend id="context-options-title">Optional input groups</legend>
+            <div id="context-choices"></div>
+          </fieldset>
+          <div class="seat-effective">
+            <h4>Effective optional context</h4>
+            <p id="context-default-source" class="hint"></p>
+            <ul id="context-effective"></ul>
+          </div>
+        </section>
+        <section class="seat-context-column" aria-labelledby="instructions-customization-title">
+          <h3 id="instructions-customization-title">Instructions</h3>
+          <p class="hint">Choose how this seat should approach its job.</p>
+          <div class="seat-customization-controls">
+            <label class="field">Instructions customization
+              <select id="instructions-customization">
+                <option value="">Use default</option>
+                <option value="add">Add to default</option>
+                <option value="replace">Replace default</option>
+              </select>
+            </label>
+            <button id="instructions-reset" type="button">Restore instructions default</button>
+          </div>
+          <label id="seat-instructions-field" class="field" hidden>Custom instructions
+            <textarea id="seat-instructions" rows="3"></textarea>
+          </label>
+          <div class="seat-effective">
+            <h4>Effective instructions</h4>
+            <p id="instructions-default-source" class="hint"></p>
+            <p id="instructions-effective"></p>
+          </div>
+        </section>
+      </div>
+      <div id="seat-context-protected" class="seat-effective" hidden>
+        <h4>Fixed acceptance instructions</h4>
+        <p id="acceptance-instructions-effective"></p>
+      </div>
+    </div>
+    <div class="seat-context-actions">
+      <button id="seat-context-apply" type="button" class="primary">Apply to draft</button>
+    </div>
+  </dialog>
+  <dialog id="profile-dialog" aria-labelledby="profile-title">
+    <div class="sectionhead"><h2 id="profile-title">Profile library</h2>
+      <button id="profile-close" aria-label="Close profile library">×</button></div>
+    <div class="profile-layout">
+      <div id="profile-list" aria-label="Team profiles" role="group"></div>
+      <div id="profile-view">
+        <div id="profile-content"></div><p id="profile-status" role="status"></p>
+      </div>
+    </div>
+    <div class="profile-actions">
+      <p id="profile-impact"></p>
+      <button id="profile-apply" class="primary" aria-describedby="profile-impact" disabled>Use in draft</button>
+    </div>
+  </dialog>
+  <dialog id="catalog-dialog" aria-labelledby="catalog-title">
+    <div class="catalog-content"><div class="sectionhead"><h2 id="catalog-title">Tool catalog</h2>
+      <button id="catalog-close" aria-label="Close catalog">×</button></div>
+      <label class="field">Registered version<select id="catalog-choice"></select></label>
+      <button id="catalog-test">Verify fixtures</button>
+      <details><summary>Contract and fixtures</summary><pre id="catalog-contract"></pre></details>
+      <hr><h3>Prepare a reusable check</h3>
+      <label class="field">Instruction<input id="tool-instruction" placeholder="List removed CLI options" maxlength="1024"></label>
+      <button id="tool-propose">Preview</button><button id="tool-prepare" hidden>Prepare candidate</button>
+      <button id="tool-approve" hidden>Approve this version</button>
+      <pre id="catalog-result" role="status"></pre></div>
+  </dialog>
+</body></html>

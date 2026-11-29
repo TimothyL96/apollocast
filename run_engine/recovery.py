@@ -1,0 +1,254 @@
+"""Revision-bound run controls and conservative recovery of interrupted admissions."""
+
+import json
+import re
+from collections import Counter
+from contextlib import ExitStack
+
+from team_builder.store import database
+from tool_catalog.checks import HASH, KEY, validate
+from . import claude, journal, process, registration, scheduler
+
+
+ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover")
+DISPATCH = journal.DISPATCH_STATES
+REVISION = re.compile(r"e-[a-f0-9]{32}")
+
+
+def inactive(db, run, row, admission):
+    return (admission is None and row["owner"] is None and not db.execute(
+        "SELECT 1 FROM attempts WHERE run=? AND state IN (?,?)", (run, *scheduler.ACTIVE)).fetchone())
+
+
+def change_state(db, run, state, *, reason=None, release_owner=False):
+    db.execute("UPDATE execution SET state=?,reason=? WHERE id=?", (state, reason, run))
+    if release_owner:
+        db.execute("UPDATE execution SET owner=NULL WHERE id=?", (run,))
+
+
+def cancel_pending(db, run):
+    for row in db.execute("SELECT id FROM jobs WHERE run=? AND state='pending'", (run,)).fetchall():
+        journal.set_job(db, run, row["id"], "cancelled", "Cancelled before dispatch")
+
+
+def proven_stopped(attempt):
+    evidence = attempt["evidence"]
+    if evidence in (None, "process-free"):
+        return True
+    return process.attempt_stopped(attempt["id"], evidence)
+
+
+def reconcile(db, project, run, row, admission):
+    state = row["state"]
+    if admission is None or admission.owner is None or row["owner"] != admission.owner:
+        if state in ("running", "pausing", "cancelling", "interrupted") or admission is not None:
+            return "unknown", "The journal and registry lack matching scheduler ownership", {}
+        return "rejected", "This run has no interrupted admission", {}
+    owner = process.owner_state(admission.pid, admission.identity)
+    if owner == "alive":
+        return "rejected", "The recorded scheduler is still alive", {}
+    if owner != "stopped":
+        return "unknown", "The recorded scheduler's identity or exit could not be verified", {}
+
+    attempts = db.execute("SELECT id,job,evidence FROM attempts WHERE run=? AND state IN (?,?) ORDER BY rowid",
+                          (run, *scheduler.ACTIVE)).fetchall()
+    unknown = [attempt["id"] for attempt in attempts if not proven_stopped(attempt)]
+    if unknown:
+        reason = "Recorded process lifecycle could not be reconciled for the listed attempts"
+        change_state(db, run, "cancelling" if state == "cancelling" else "interrupted", reason=reason)
+        registration.save_checkpoint(db, admission)
+        return "unknown", reason, {"attempts": unknown}
+
+    cancelled = state == "cancelling"
+    plan = json.loads(row["plan"])
+    claude_seats = {seat["id"] for seat in plan["assignment"]["team"]["nodes"]
+                    if seat["effective"].get("harness") == "claude"}
+    claude_jobs = {job["id"] for job in plan["jobs"] if job["seat"] in claude_seats and job["kind"] == "harness"}
+    for attempt in attempts:
+        if attempt["job"] in claude_jobs:
+            try:
+                claude.discard_scratch(claude.scratch_root(project), attempt["id"])
+            except (OSError, ValueError):
+                journal.event(db, run, "attempt-scratch-retained", job=attempt["job"], attempt=attempt["id"],
+                              reason="The Claude Code scratch directory could not be removed")
+        outcome = "cancelled" if cancelled else "interrupted"
+        reason = "Scheduler exited before publishing a verified result"
+        db.execute("UPDATE attempts SET state=?,result=? WHERE id=?",
+                   (outcome, journal.encoded({"reason": reason}), attempt["id"]))
+        journal.set_job(db, run, attempt["job"], outcome, reason)
+        journal.event(db, run, "attempt-" + outcome, job=attempt["job"], attempt=attempt["id"], reason=reason)
+    if cancelled:
+        cancel_pending(db, run)
+    next_state = "cancelled" if cancelled else "paused"
+    reason = "Scheduler exit and recorded attempt lifecycle reconciled"
+    change_state(db, run, next_state, reason=reason, release_owner=True)
+    registration.release(db, admission)
+    journal.event(db, run, "run-" + next_state, reason=reason)
+    return "accepted", reason, {"attempts": [attempt["id"] for attempt in attempts]}
+
+
+def returned_jobs(db, run):
+    from .review import recorded_verdict
+
+    verdict = recorded_verdict(db, run)
+    return set(verdict["jobs"]) if verdict and verdict["verdict"] == "changes-requested" else set()
+
+
+def affected_by(plan, roots):
+    affected = set(roots)
+    while True:
+        descendants = {item["id"] for item in plan["jobs"] if affected.intersection(item["needs"])}
+        if descendants <= affected:
+            return affected
+        affected.update(descendants)
+
+
+def retry_counts(db, run):
+    counts = Counter()
+    admitted = {event.get("details", {}).get("intent")
+                for event in journal.matching_events(db, run, kind="run-started")}
+    for previous in db.execute("SELECT job,response FROM controls WHERE run=? AND action='retry'", (run,)):
+        response = json.loads(previous["response"])
+        if response["outcome"] == "accepted" and (not response.get("pending_admission") or response["event"] in admitted):
+            counts.update(response.get("retry_jobs", [previous["job"]]))
+    return counts
+
+
+def retry_plan(db, run, plan, job):
+    jobs = {item["id"]: item["state"] for item in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
+    retryable = ("failed", "blocked", "interrupted")
+    returned = returned_jobs(db, run)
+    if jobs.get(job) not in retryable and not (job in returned and jobs.get(job) == "passed"):
+        return "rejected", "Select a failed, blocked, interrupted or explicitly returned job", {}
+    roots = returned | {job}
+    for key in sorted(returned):
+        if jobs.get(key) not in (*retryable, "passed"):
+            return "rejected", "A returned job cannot be retried from its current state", {"affected_job": key}
+    affected = affected_by(plan, roots)
+    if roots.intersection(plan["satisfaction"]):
+        affected.update(key for key, value in jobs.items() if value == "skipped")
+    for key in sorted(affected):
+        if journal.chargeable_attempts(db, run, key) >= journal.MAX_ATTEMPTS:
+            return "rejected", "Attempt limit reached", {"affected_job": key, "limit": journal.MAX_ATTEMPTS}
+    counts = retry_counts(db, run)
+    for key in sorted(roots):
+        if counts[key] >= journal.MAX_ATTEMPTS - 1:
+            return "rejected", "Retry limit reached", {"affected_job": key, "limit": journal.MAX_ATTEMPTS - 1}
+    return "accepted", None, {"retry_jobs": sorted(roots), "requeued": sorted(affected)}
+
+
+def apply(db, project, run, row, admission, action, job, *, project_db):
+    state = row["state"]
+    if action == "recover":
+        return reconcile(db, project, run, row, admission)
+    if state in ("running", "pausing") and action in ("pause", "cancel"):
+        if admission is None or admission.owner is None or row["owner"] != admission.owner:
+            return "unknown", "Reconcile the scheduler's ownership before changing this run", {}
+        if action == "pause" and state == "pausing":
+            return "rejected", "A pause is already pending", {}
+        next_state = "pausing" if action == "pause" else "cancelling"
+        change_state(db, run, next_state)
+        registration.save_checkpoint(db, admission)
+        return "accepted", None, {}
+    if not inactive(db, run, row, admission):
+        return "rejected", "The run must settle or be reconciled before this control can apply", {}
+    if action == "pause" and state == "approved":
+        change_state(db, run, "paused", reason="Paused before dispatch")
+    elif action == "cancel" and state in ("approved", "paused"):
+        change_state(db, run, "cancelled", reason="Cancelled before dispatch")
+        cancel_pending(db, run)
+        journal.event(db, run, "run-cancelled", reason="Cancelled before dispatch")
+    elif state in DISPATCH.get(action, ()):
+        plan = json.loads(row["plan"])
+        try:
+            scheduler.current_inputs(project, plan, project_db)
+        except (ValueError, OSError) as error:
+            return "rejected", str(error), {}
+        if action == "retry":
+            return retry_plan(db, run, plan, job)
+    else:
+        return "rejected", "This control cannot apply to a " + state + " run", {}
+    return "accepted", None, {}
+
+
+def only_attempt_progress_since(db, run, expected):
+    anchor = db.execute("SELECT cursor FROM events WHERE run=? AND id=?", (run, expected)).fetchone()
+    if anchor is None:
+        return False
+    progress = {"attempt-started", "attempt-dispatched", "attempt-progress", "attempt-passed", "attempt-failed", "attempt-blocked",
+                "job-passed", "job-failed", "job-blocked", "dependency-handoff", "control-stale", "control-rejected"}
+    later = db.execute("SELECT document FROM events WHERE run=? AND cursor>?", (run, anchor[0]))
+    return all(json.loads(row[0])["kind"] in progress for row in later)
+
+
+def record_control(project, workspace, run, action, expected, job, *, allow_attempt_progress=False):
+    with journal.transaction(workspace) as db, ExitStack() as locks:
+        _, _, admissions = registration.inspect(db, workspace)
+        row = journal.get_run(db, project, workspace, run)
+        admission = next((item for item in admissions if item.run == run), None)
+        if journal.superseded_by(db, run):
+            raise ValueError("This run has been superseded. Open its successor.")
+        journal.initialize_recovery(db)
+        # Keep exact-revision and same-admission requests independently idempotent.
+        replay_key = "active/" + expected if allow_attempt_progress else expected
+        args = (run, action, replay_key, job or "")
+        previous = db.execute("SELECT response FROM controls WHERE run=? AND action=? AND expected=? AND job=?",
+                              args).fetchone()
+        if previous is not None:
+            return json.loads(previous["response"])
+        current = journal.revision(db, run)
+        project_db = None
+        stale = current != expected
+        if allow_attempt_progress:
+            stale = row["state"] != "running" or (stale and not only_attempt_progress_since(db, run, expected))
+        if stale:
+            outcome, reason, details = "rejected", "Stale run revision. Refresh run status and try again.", {}
+        elif action in DISPATCH and journal.dispatch_intent(db, run, row["state"], current):
+            outcome, reason, details = "rejected", journal.PENDING_DISPATCH, {}
+        elif action in DISPATCH and any(item.checkpoint is None for item in admissions):
+            outcome, reason, details = "rejected", registration.UNTRACKED_ADMISSION, {}
+        else:
+            if row["state"] in DISPATCH.get(action, ()) and inactive(db, run, row, admission):
+                project_db = locks.enter_context(database(project))
+                project_db.execute("BEGIN IMMEDIATE")
+            outcome, reason, details = apply(db, project, run, row, admission, action, job, project_db=project_db)
+            if outcome == "accepted" and action in DISPATCH:
+                details["pending_admission"] = True
+        if stale:
+            kind = "control-stale"
+        elif action == "recover" and outcome == "rejected" and admission is not None:
+            kind = "control-blocked"
+        else:
+            kind = "control-" + outcome
+        event = journal.event(db, run, kind, job=job, action=action, expected=expected, reason=reason, **details)
+        response = dict(action=action, outcome=outcome, reason=reason, event=event, **details)
+        db.execute("INSERT INTO controls VALUES (?,?,?,?,?)", (*args, journal.encoded(response)))
+        if project_db is not None:
+            db.commit()
+    return response
+
+
+def control(project, run, action, *, revision, job=None, dispatch=True, allow_attempt_progress=False):
+    """Apply an observed control revision once. Resume and retry dispatch their queued work."""
+    if action not in ACTIONS or (action == "retry") != (job is not None):
+        raise ValueError("Select a supported run control and specify a job only for retry")
+    if type(allow_attempt_progress) is not bool or (allow_attempt_progress and action not in ("pause", "cancel")):
+        raise ValueError("Only pause or cancel may allow intervening attempt progress")
+    if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+        raise ValueError("Supply the run revision from current status")
+    validate(HASH, run, "run ID")
+    if job is not None:
+        validate(KEY, job, "job ID")
+    workspace = journal.location(project)
+    try:
+        response = record_control(project, workspace, run, action, revision, job,
+                                  allow_attempt_progress=allow_attempt_progress)
+    except ValueError as error:
+        if str(error) == registration.JOURNAL_MISMATCH:
+            registration.record_issue(workspace, run, str(error))
+        raise
+    if dispatch and action in DISPATCH and response["outcome"] == "accepted":
+        result = scheduler.execute(project, run, expected=response["event"])
+    else:
+        result = journal.status(project, run)
+    return dict(result, control=response)

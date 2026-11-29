@@ -1,0 +1,73 @@
+.project-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  min-width: 0;
+  margin-inline-start: auto;
+  font-size: 13px;
+  font-weight: 680;
+}
+.project-control > :first-child { font-size: 12px; opacity: .75; }
+#project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#project-picker { flex: none; min-height: 36px; }
+#project-picker span { margin-inline-start: 3px; }
+.office-project-control #project-picker { border-color: #b99ab6; }
+.office-project-control #project-picker:hover { background: #513957; }
+.office-project-control #project-picker:focus-visible { outline-color: #ffc0a7; }
+
+#project-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--edge, var(--rule));
+  border-radius: 15px;
+  color: var(--ink);
+  background: var(--panel);
+}
+#project-dialog::backdrop { background: #2b1e29a8; }
+#project-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+#project-dialog h2 { margin: 0; font-size: 23px; line-height: 1.18; }
+#project-choices {
+  display: grid;
+  gap: 10px;
+  margin: 17px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#project-choices li[aria-current] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--accent-wash, #f4e4f3);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+#project-choices small { flex: none; color: var(--muted); font-weight: 650; }
+#project-choices button {
+  width: 100%;
+  min-height: 44px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#project-message { margin: 14px 0 0; color: var(--warning, #883d55); font-size: 13px; font-weight: 650; }
+#project-message:empty { margin: 0; }
+
+@media (max-width: 670px) {
+  .app-header:has(.office-project-control) { flex-wrap: wrap; gap: 6px 12px; padding-block: 9px; }
+  .project-control:not([hidden]) {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    margin-inline-start: 0;
+  }
+  .project-control #project-picker { margin-inline-start: auto; }
+}

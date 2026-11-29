@@ -1,0 +1,2056 @@
+"use strict";
+
+(() => {
+const $ = id => document.getElementById(id);
+const planLink = new URLSearchParams(location.search);
+
+const state = {
+  runs: [], assignments: [], run: null, id: "", events: [], cursor: 0, selection: null,
+  view: "room", deskOffset: null, replay: null, retryJobs: [], online: false, catchingUp: false, busy: false,
+};
+const desksPerView = 4;
+const slotScopes = ["run", "project", "workspace"];
+const planIndexes = new WeakMap();
+const reviewStates = new Set(["completed", "satisfied", "failed", "blocked"]);
+const retryStates = new Set(["failed", "blocked", "interrupted"]);
+const runningStates = new Set(["running", "pausing", "cancelling"]);
+const auditKinds = new Set(["review-verdict", "control-stale", "control-rejected", "control-unknown",
+  "attempt-progress", "run-superseded"]);
+const labels = {
+  approved: "Approved", running: "Running", pausing: "Pausing", paused: "Paused", cancelling: "Cancelling",
+  cancelled: "Cancelled", completed: "Completed", satisfied: "Criteria already met", failed: "Failed",
+  passed: "Passed", blocked: "Blocked", interrupted: "Interrupted", skipped: "Skipped", pending: "Waiting",
+  deferred: "Deferred before dispatch", "lease-unconfirmed": "Process exit unconfirmed",
+  "not-assigned": "No assigned job", launch: "Waiting for admission",
+};
+const actions = {start: "Start", pause: "Pause", resume: "Resume", cancel: "Cancel run",
+  retry: "Retry", recover: "Reconcile"};
+const localSeat = {id: "local-check", role: "local check", parent: null, name: "Local checks"};
+const mobile = matchMedia("(max-width:680px)");
+const emptyRoom = OfficeRoom.create($("empty-floor"), document.createElement("div"), () => {});
+const room = OfficeRoom.create($("floor"), $("markers"), selectSeat);
+emptyRoom?.show([], null, new Map());
+if (!emptyRoom) {
+  $("empty-floor").parentElement.hidden = true;
+  $("empty").classList.add("without-studio");
+}
+if (!room) $("view-room").disabled = true;
+state.view = !room || localStorage.getItem("office-view") === "team" ? "team" : "room";
+let pollTimer, playTimer, selectTrigger, planInput, planOperation;
+let dialogTicket = 0, planTicket = 0, runSelection = 0;
+const dialogTrail = [];
+let rosterSearch, hierarchyView;
+
+function element(tag, text, className) {
+  const item = document.createElement(tag);
+  if (text !== undefined && text !== null) item.textContent = text;
+  if (className) item.className = className;
+  return item;
+}
+
+function button(text, fn, key, className) {
+  const item = element("button", text, className);
+  item.type = "button";
+  if (key) item.dataset.focusKey = key;
+  item.addEventListener("click", () => {
+    if (item.getAttribute("aria-disabled") !== "true") fn(item);
+  });
+  return item;
+}
+
+function setText(item, value) {
+  if (item.textContent !== value) item.textContent = value;
+}
+
+function notice(text = "") {
+  setText($("notice"), text);
+}
+
+function describe(item) {
+  return labels[item] || item;
+}
+
+function portrait(seat, useArtwork = true) {
+  const mark = useArtwork ? ApolloCast.portrait(seat) : element("span", null, "identity");
+  if (!mark.childElementCount) {
+    mark.classList.add("identity-initial");
+    mark.setAttribute("aria-hidden", "true");
+    mark.textContent = seat.name.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+  }
+  return mark;
+}
+
+function elapsedText(milliseconds) {
+  if (milliseconds === null || milliseconds === undefined) return "";
+  if (milliseconds === 0) return "0s";
+  if (milliseconds < 1000) return "<1s";
+  const seconds = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return [hours && hours + "h", (hours || minutes) && minutes + "m", seconds % 60 + "s"].filter(Boolean).join(" ");
+}
+
+function clock(iso, hoursOnly = true) {
+  if (!iso) return "";
+  const time = new Date(iso);
+  return hoursOnly ? time.toLocaleTimeString() : time.toLocaleString();
+}
+
+function timeAt(iso) {
+  const time = element("time", clock(iso));
+  if (iso) {
+    time.dateTime = iso;
+    time.title = clock(iso, false);
+  }
+  return time;
+}
+
+function badge(value) {
+  const item = element("span", describe(value), "state-badge");
+  item.dataset.state = value;
+  return item;
+}
+
+function facts(fields) {
+  const list = element("dl", null, "facts");
+  for (const [name, value] of fields) {
+    if (value === null || value === undefined || value === "") continue;
+    list.append(element("dt", name), element("dd", String(value), name === "Digest" ? "hash" : ""));
+  }
+  return list;
+}
+
+async function api(action, values = {}, signal) {
+  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job"].includes(action) ? 120000 : 12000);
+  const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    background: action === "status" || action === "trace",
+  });
+  if (!ok) throw Error(data.error || "The local server could not complete this request.");
+  return data;
+}
+
+function planIndex(plan) {
+  if (!planIndexes.has(plan)) {
+    const jobs = new Map(plan.jobs.map(job => [job.id, job]));
+    const bySeat = new Map();
+    for (const job of plan.jobs) {
+      if (!bySeat.has(job.seat)) bySeat.set(job.seat, []);
+      bySeat.get(job.seat).push(job);
+    }
+    const seats = plan.assignment.seats.length ? plan.assignment.seats : bySeat.has(localSeat.id) ? [localSeat] : [];
+    planIndexes.set(plan, {seats, jobs, bySeat, people: new Map(seats.map(seat => [seat.id, seat]))});
+  }
+  return planIndexes.get(plan);
+}
+
+function seats(run = state.run) {
+  return planIndex(run.plan).seats;
+}
+
+function seatById(id, run = state.run) {
+  return run && planIndex(run.plan).people.get(id);
+}
+
+function specById(id, run = state.run) {
+  return planIndex(run.plan).jobs.get(id);
+}
+
+function seatRole(seat) {
+  if (seat === localSeat) return "Deterministic tools";
+  return seat.role[0].toUpperCase() + seat.role.slice(1) + " · " + seat.id;
+}
+
+function queueText(job, run) {
+  if (job.queue === null || !job.queue) return "";
+  const {reason, waiting_for: dependencies} = job.queue;
+  const refs = dependencies.map(id => {
+    const spec = specById(id, run);
+    const seat = spec && seatById(spec.seat, run);
+    return seat ? seat.name + " (" + id + ")" : id;
+  }).join(", ");
+  return {
+    dependencies: "Waiting for " + refs,
+    satisfaction: "Waiting for the prior satisfaction check from " + refs,
+    seat: "This seat is occupied by " + dependencies.join(", "),
+    capacity: "Waiting for a free slot in " + dependencies.join(", "),
+    dispatch: "Ready for the scheduler to dispatch",
+    launch: "Waiting for scheduler admission",
+    "approval-to-start": "Waiting for the operator to start the approved run",
+    paused: "Waiting for the operator to resume",
+    pausing: "Dispatch paused while active attempts settle",
+    cancelling: "Cancellation is settling",
+    interrupted: "Waiting for scheduler reconciliation",
+    recovery: "Waiting for process exit to be verified for " + refs,
+    recorded: "Pending at this point in the journal",
+  }[reason] || "Run " + describe(reason).toLowerCase();
+}
+
+function seatsJobs(seat, run) {
+  return (planIndex(run.plan).bySeat.get(seat.id) || []).map(spec => ({...run.jobs[spec.id], spec}));
+}
+
+function mainState(jobs) {
+  return ["running", "lease-unconfirmed", "interrupted", "failed", "blocked", "pending", "passed",
+    "skipped", "cancelled"].find(key => jobs.some(job => job.state === key)) || "not-assigned";
+}
+
+function jobOwner(spec, run) {
+  return spec && seatById(spec.seat, run);
+}
+
+function jobReason(job, run) {
+  return queueText(job, run) || job.reason || job.attempts.at(-1)?.reason;
+}
+
+function maxConcurrent(plan) {
+  return Math.min(...slotScopes.map(scope => plan.limits[scope]));
+}
+
+function formatLimits(plan) {
+  return slotScopes.map(scope => scope + " " + plan.limits[scope]).join(" · ");
+}
+
+function controlsReady() {
+  return state.online && !state.busy;
+}
+
+function replaceView(container, key, build, fallback) {
+  if (container.renderedKey === key) return;
+  const active = document.activeElement;
+  const hadFocus = container.contains(active);
+  const focusKey = hadFocus && active.dataset.focusKey;
+  container.replaceChildren(build());
+  container.renderedKey = key;
+  if (!hadFocus) return;
+  const target = Array.from(container.querySelectorAll("[data-focus-key]"))
+    .find(item => item.dataset.focusKey === focusKey);
+  (target || fallback?.())?.focus({preventScroll: true});
+}
+
+const harnessStages = {
+  "session-opened": "Harness opened a session",
+  "turn-started": "Model turn started",
+  "response-received": "Model response received",
+  "tool-observed": "Harness reported tool activity",
+  "provider-warning": "Provider warning reported",
+  "provider-failed": "Provider reported a failure",
+  "turn-completed": "Model turn completed",
+};
+const attemptOutcomes = new Set(["blocked", "cancelled", "deferred", "failed", "interrupted", "lease-unconfirmed", "passed"]);
+
+function eventMessage(event) {
+  const info = event.details;
+  const id = event.job;
+  if (event.kind === "attempt-progress") {
+    return [id + " · " + (harnessStages[info.stage] || "Harness progress") + (info.provisional ? " (provisional)" : "") + ".", info.advice].filter(Boolean).join(" ");
+  }
+  const fixed = {
+    "plan-approved": "Approved the frozen plan.",
+    "run-started": "Scheduler admitted the run.",
+    "run-launch-failed": "Scheduler launch failed.",
+    "run-cancel-requested": "Cancellation requested.",
+    "run-satisfied": "Satisfaction checks passed. Remaining work was skipped.",
+    "attempt-started": "Started " + id + ".",
+    "attempt-passed": "Finished " + id + ".",
+    "attempt-failed": "Failed " + id + ".",
+    "amendment-approved": "Approved a successor plan for selective rework.",
+    "run-superseded": "Approved successor " + (info.successor || "").slice(0, 12) + ".",
+    "job-carried": "Carried original evidence for " + id + ".",
+    "dependency-handoff": "Prepared inputs for " + id + " from " + (info.inputs || []).map(input => input.job).join(", ") + ".",
+    "attempt-dispatched": "Dispatched " + id + ".",
+    "review-verdict": (info.by || "Reviewer") + " recorded " +
+      (info.verdict === "approved" ? "acceptance." : "changes requested."),
+  };
+  let message = fixed[event.kind];
+  if (!message && event.kind.startsWith("control-")) {
+    const outcome = event.kind.slice(8);
+    message = (actions[info.action] || info.action || "Control") + " · " +
+      (outcome === "stale" ? "stale revision" : outcome) + ".";
+  }
+  if (!message && event.kind.startsWith("run-")) message = "Run " + describe(event.kind.slice(4)).toLowerCase() + ".";
+  if (!message && event.kind.startsWith("job-")) message = id + " · " + describe(event.kind.slice(4)) + ".";
+  if (!message && event.kind.startsWith("attempt-")) message = id + " · " + describe(event.kind.slice(8)) + ".";
+  return [message || event.kind, info.reason, event.kind === "review-verdict" && info.note].filter(Boolean).join(" ");
+}
+
+function ownEvidence(event) {
+  return event.attempt ? ["receipt", "candidate", "patch"].flatMap(kind => event.details[kind] ?
+    [{attempt: event.attempt, kind, sha256: event.details[kind], job: event.job}] : []) : [];
+}
+
+function dependencyEvidence(inputs) {
+  return (inputs || []).flatMap(input => ["receipt", "candidate", "patch"].flatMap(kind => input[kind] ?
+    [{attempt: input.attempt, kind, sha256: input[kind], job: input.job}] : []));
+}
+
+const evidenceNames = {receipt: "receipt", candidate: "candidate report", patch: "source patch"};
+
+function evidenceButton(run, reference, key, label) {
+  const text = label || "Open " + evidenceNames[reference.kind];
+  return button(text + " ↗", item => openEvidence(run.id, reference, item), key, "text-button");
+}
+
+function activityRows(events, run) {
+  const group = element("div");
+  if (!events.length) group.append(element("p", "No matching events at this point in the run."));
+  for (const event of events) {
+    const owner = specById(event.job, run);
+    const person = owner && seatById(owner.seat, run);
+    const operator = event.kind.startsWith("control-") || event.kind === "plan-approved";
+    const prepared = event.kind === "dependency-handoff" || event.kind === "attempt-started";
+    const actor = operator || prepared ? null : person;
+    const row = element("div", null, "activity-row");
+    if (actor) row.append(portrait(actor));
+    else {
+      const icon = element("span", "◒", "system-icon");
+      icon.setAttribute("aria-hidden", "true");
+      row.append(icon);
+    }
+    const contents = element("div");
+    const originLabel = actor ? actor.name : event.kind === "review-verdict" ? "Human review" :
+      operator ? "Run operator" : "Scheduler";
+    const source = (operator || prepared) && person ? originLabel + " → " + person.name : originLabel;
+    contents.append(element("strong", source), element("p", eventMessage(event)));
+    const origin = event.details.origin;
+    const carried = origin ? dependencyEvidence([{job: event.job, attempt: origin.attempt, ...origin.evidence}]) : [];
+    for (const ref of [...ownEvidence(event), ...dependencyEvidence(event.details.inputs), ...carried]) {
+      const label = event.kind === "dependency-handoff" ?
+        ({receipt: "Receipt", candidate: "Report", patch: "Patch"}[ref.kind]) + " from " + ref.job : undefined;
+      contents.append(evidenceButton(run, ref, event.id + ref.kind + ref.attempt, label));
+    }
+    row.append(contents, timeAt(event.at));
+    group.append(row);
+  }
+  return group;
+}
+
+function selectSeat(id, trigger) {
+  selectTrigger = trigger;
+  state.selection = id;
+  const index = seats().findIndex(seat => seat.id === id);
+  if (index >= 0) state.deskOffset = Math.floor(index / desksPerView) * desksPerView;
+  render();
+  $("inspector").querySelector("h2").focus({preventScroll: !mobile.matches});
+}
+
+function wholeOffice() {
+  const old = state.selection;
+  state.selection = null;
+  render();
+  const marker = [...$("markers").children].find(item => item.dataset.seat === old);
+  const tree = hierarchyView?.rows.get(old)?.select;
+  const target = selectTrigger?.isConnected && selectTrigger.getClientRects().length ?
+    selectTrigger : state.view === "room" ? marker : tree;
+  const visible = target?.getClientRects().length;
+  (visible ? target : $(state.view === "room" ? "view-room" : "view-team")).focus({preventScroll: !mobile.matches});
+}
+
+function recordedVerdict(events) {
+  const verdict = events.findLast(event => event.kind === "review-verdict")?.details;
+  const evidence = events.findLast(event => !auditKinds.has(event.kind) && event.kind !== "run-launch-failed" &&
+    !(event.kind === "control-accepted" && event.details.pending_admission));
+  return verdict && verdict.evidence_revision === evidence?.id ? verdict : null;
+}
+
+function runSummary(run, verdict) {
+  const jobs = run.plan.jobs.map(spec => ({...run.jobs[spec.id], spec}));
+  const pending = jobs.find(job => job.queue?.reason === "dependencies") || jobs.find(job => job.state === "pending");
+  const active = jobs.find(job => job.state === "running");
+  const problem = jobs.find(job => ["failed", "interrupted", "lease-unconfirmed"].includes(job.state)) ||
+    jobs.find(job => job.state === "blocked");
+  const reviewer = seatById(run.plan.reviewer, run);
+  const states = {
+    approved: run.reason ? "The run is still approved." : "Ready to start.",
+    running: "Waiting for dispatch.",
+    pausing: "Active attempts are settling.",
+    paused: "Dispatch is paused.",
+    cancelling: "Cancellation is settling.",
+    cancelled: "The run was cancelled.",
+    completed: "Planned work is complete.",
+    satisfied: "The acceptance check was already met.",
+    failed: "The run stopped with a failure.",
+    blocked: "The run is blocked.",
+    interrupted: "The scheduler needs reconciliation.",
+  };
+  const notes = {
+    approved: "Start dispatches the jobs from the approved plan.",
+    running: "Jobs move through the run as their recorded prerequisites clear.",
+    pausing: "New jobs wait while in-flight attempts settle.",
+    paused: "Resume continues the same approved plan.",
+    cancelling: "The scheduler is stopping active processes and cancelling pending work.",
+    cancelled: "Earlier recorded evidence remains available.",
+    completed: "Open a seat or activity entry to inspect the recorded results.",
+    satisfied: "Verified checks let the scheduler skip the remaining jobs.",
+    interrupted: "Reconciliation checks the last recorded admission before any replacement work can start.",
+  };
+  if (run.superseded_by) return {title: "A successor run was approved.",
+    detail: state.replay ? "The journal recorded a successor for selective rework." :
+      "Continue selective rework in the successor. This run holds the original evidence.", successor: run.superseded_by,
+    review: run.plan.review ? "View original review handoff" : null};
+  if (run.launch_pending) return {title: "Waiting for scheduler admission.",
+    detail: "The dispatch request was recorded. The local scheduler has yet to admit the run.",
+    review: run.plan.review && reviewStates.has(run.state) ? "View recorded handoff" : null};
+  if (verdict?.verdict === "changes-requested") {
+    const returned = jobs.filter(job => verdict.jobs.includes(job.spec.id));
+    const owners = [...new Set(returned.map(job => jobOwner(job.spec, run)?.name).filter(Boolean))];
+    return {title: "Changes requested.", detail: verdict.by + " · " + verdict.note,
+      work: returned.length ? "Returned to " + owners.join(", ") + " · " + returned.map(job => job.spec.id).join(", ") : "",
+      guidance: state.replay ? "" : returned.length && run.controls.includes("retry") ?
+        "Retry with the approved inputs, or open the handoff to amend the plan." :
+        "Open the handoff to inspect the decision and amend the plan.",
+      retry: returned.find(eligibleRetry)?.spec, retryLabel: "Retry returned jobs", review: "Open review and amendment"};
+  }
+  if (verdict?.verdict === "approved") return {title: "Acceptance recorded.", detail: verdict.by + " · " + verdict.note,
+    guidance: state.replay ? "" : "Open the handoff to verify current evidence and see available downloads.",
+    review: "Review decision and exports"};
+  if (run.state === "running" && pending?.queue?.reason === "dependencies") {
+    const receiver = jobOwner(pending.spec, run);
+    const from = pending.queue.waiting_for[0];
+    const upstream = specById(from, run);
+    const sender = jobOwner(upstream, run);
+    return {title: receiver.name + " is waiting.", work: pending.spec.id, person: receiver,
+      detail: queueText(pending, run), focus: sender || receiver, focusLabel: "Follow " + (sender || receiver).name};
+  }
+  if (run.state === "running" && active) {
+    const owner = jobOwner(active.spec, run);
+    return {title: owner.name + " is running a job.", work: active.spec.id, person: owner,
+      detail: active.spec.instruction, focus: owner, focusLabel: "Follow " + owner.name};
+  }
+  if (run.state === "running" && pending) {
+    const owner = jobOwner(pending.spec, run);
+    return {title: owner.name + " is waiting.", work: pending.spec.id, person: owner,
+      detail: jobReason(pending, run), focus: owner};
+  }
+  if (["failed", "blocked"].includes(run.state) && problem) {
+    const owner = jobOwner(problem.spec, run);
+    const blocked = jobs.filter(job => job.state === "blocked" && job.spec.needs.includes(problem.spec.id));
+    const attempt = problem.attempts.at(-1);
+    const receipt = attempt?.evidence.find(item => item.kind === "receipt");
+    return {title: problem.state === "failed" ? owner.name + "’s job failed." : states[run.state],
+      work: problem.spec.id, person: owner, detail: jobReason(problem, run) || run.reason,
+      guidance: blocked.length ? "Blocked downstream · " +
+        blocked.map(job => jobOwner(job.spec, run).name + " (" + job.spec.id + ")").join(", ") : "",
+      focus: owner, retry: eligibleRetry(problem) && problem.spec,
+      receipt: receipt && {...receipt, job: problem.spec.id, attempt: attempt.id},
+      review: run.plan.review ? "Open blocked review" : null};
+  }
+  if (run.plan.review && reviewStates.has(run.state)) {
+    const ready = ["completed", "satisfied"].includes(run.state);
+    return {title: ready ? "Ready for review." : states[run.state],
+      person: reviewer, work: reviewer && "Review evidence seat",
+      detail: ready ? (state.replay ? "The handoff was awaiting an independent human decision." :
+        "An independent human reviewer can inspect the handoff and record a decision.") : run.reason,
+      review: ready ? "Open review handoff" : "Open blocked review"};
+  }
+  return {title: states[run.state] || "Run activity", detail: run.recovery_blocker || run.reason || notes[run.state],
+    focus: problem && jobOwner(problem.spec, run)};
+}
+
+function renderOverview(run, summary) {
+  const section = element("div", null, "overview");
+  const heading = element("h2", summary.title);
+  heading.tabIndex = -1;
+  section.append(heading);
+  if (summary.person) {
+    const subject = element("div", null, "overview-person");
+    subject.append(portrait(summary.person), element("span", summary.person.name), element("span", summary.work));
+    section.append(subject);
+  } else if (summary.work) section.append(element("p", summary.work, "overview-work"));
+  if (summary.detail) section.append(element("p", summary.detail));
+  if (summary.guidance) section.append(element("p", summary.guidance));
+  const controls = element("div", null, "job-actions");
+  if (summary.receipt) controls.append(evidenceButton(run, summary.receipt, "failure-receipt", "Open failed receipt"));
+  if (summary.focus) controls.append(button((summary.focusLabel || "Inspect " + summary.focus.name) + " →",
+    item => selectSeat(summary.focus.id, item), "follow", "text-button"));
+  if (state.replay === null) {
+    if (summary.successor) controls.append(button("Open successor run", () => openRelatedRun(summary.successor),
+      "successor", "primary"));
+    if (summary.retry && !run.launch_pending) controls.append(retryButton(summary.retry, summary.retryLabel));
+    if (summary.review) controls.append(button(summary.review + " ↗", item => openReview(run.id, item, run.launch_pending),
+      "review", summary.retry || summary.successor || run.launch_pending ? "text-button" : "primary"));
+  }
+  if (controls.childElementCount) section.append(controls);
+  return section;
+}
+
+function eligibleRetry(job) {
+  return state.run?.controls.includes("retry") &&
+    (retryStates.has(job.state) || (job.state === "passed" && state.retryJobs.includes(job.spec.id)));
+}
+
+function retryButton(spec, label) {
+  const retry = button(label || "Retry " + spec.id, item => confirmControl("retry", spec.id, item), "retry-" + spec.id);
+  retry.dataset.mutation = "";
+  return retry;
+}
+
+function jobRow(job, run) {
+  const {spec} = job;
+  const row = element("div", null, "job-item");
+  const heading = element("h4", spec.id);
+  heading.append(badge(job.state));
+  row.append(heading, element("p", spec.instruction));
+  const blocker = jobReason(job, run);
+  if (blocker) row.append(element("p", blocker));
+  const links = element("div", null, "job-actions");
+  if (job.origin) {
+    const {attempt, evidence} = job.origin;
+    for (const ref of dependencyEvidence([{job: spec.id, attempt, ...evidence}])) {
+      links.append(evidenceButton(run, ref, null, "Original " + evidenceNames[ref.kind]));
+    }
+  }
+  const owners = new Map();
+  for (const prerequisite of spec.needs) {
+    const source = specById(prerequisite, run);
+    const owner = source && seatById(source.seat, run);
+    if (!owner || owner.id === spec.seat) continue;
+    if (!owners.has(owner.id)) owners.set(owner.id, {owner, jobs: []});
+    owners.get(owner.id).jobs.push(prerequisite);
+  }
+  for (const {owner, jobs} of owners.values()) {
+    const dependencies = jobs.map(id => id + " (" + describe(run.jobs[id].state).toLowerCase() + ")").join(", ");
+    const action = button(owner.name + " · " + dependencies + " →",
+      trigger => selectSeat(owner.id, trigger), "dependency-" + spec.id + "-" + owner.id, "text-button");
+    links.append(action);
+  }
+  if (job.attempts.length) {
+    const elapsed = element("span", elapsedText(job.attempts.at(-1).elapsed_ms), "elapsed");
+    elapsed.dataset.jobElapsed = spec.id;
+    links.append(elapsed, button("Inspect attempts ↗", item => openAttempts(run, spec.id, item), "attempts-" + spec.id, "text-button"));
+  }
+  if (!state.replay && eligibleRetry(job)) links.append(retryButton(spec));
+  row.append(links);
+  return row;
+}
+
+function renderSeat(seat, run) {
+  const group = element("div");
+  const jobs = seatsJobs(seat, run);
+  const top = element("div", null, "focus-header");
+  top.append(button("← Whole office", wholeOffice, "whole-office", "text-button"), badge(mainState(jobs)));
+  const item = element("div", null, "focus-person");
+  const title = element("div");
+  const name = element("h2", seat.name, "work-heading");
+  name.tabIndex = -1;
+  title.append(name, element("small", seatRole(seat)));
+  item.append(portrait(seat), title);
+  group.append(top, item);
+  const manager = seatById(seat.parent, run);
+  if (manager) group.append(button("Reports to " + manager.name + " →",
+    trigger => selectSeat(manager.id, trigger), "parent-" + manager.id, "text-button"));
+  if (seat.scope) group.append(element("p", seat.scope));
+  if (jobs.length) group.append(element("h3", "Assigned work"), ...jobs.map(job => jobRow(job, run)));
+  else group.append(element("p", "No job was assigned to this seat in the approved plan."));
+  return group;
+}
+
+function meaningful(event) {
+  return !["attempt-dispatched", "control-stale", "control-rejected"].includes(event.kind) &&
+    event.details.stage !== "tool-observations";
+}
+
+function buildInspector(run, events, verdict) {
+  const seat = seatById(state.selection, run);
+  const thread = events.filter(event => meaningful(event) && (!seat ||
+    specById(event.job, run)?.seat === seat.id ||
+    event.details.inputs?.some(input => specById(input.job, run)?.seat === seat.id)));
+  const visible = thread.slice(-5).reverse();
+  const summary = !seat && runSummary(run, verdict);
+  const jobKey = JSON.stringify(seat ? seatsJobs(seat, run).map(job =>
+    [job.spec.id, job.state, job.reason, job.queue, job.attempts.map(attempt => [attempt.id, attempt.state])]) :
+    summary);
+  const catchingUp = state.replay === null && state.catchingUp;
+  const key = JSON.stringify([run.id, state.replay !== null, run.state, seat?.id, jobKey,
+    catchingUp, visible.map(event => event.id), events.length, state.retryJobs]);
+  replaceView($("inspector"), key, () => {
+    const section = seat ? renderSeat(seat, run) : renderOverview(run, summary);
+    if (catchingUp) return section;
+    const activity = element("section", null, "activity");
+    activity.append(element("h3", seat ? "Work and handoffs" : "Activity"), activityRows(visible, run));
+    if (thread.length > visible.length || events.some(event => !visible.includes(event))) {
+      activity.append(button("Open event history ↗", trigger => openHistory(run, thread, events, trigger),
+        "event-history", "text-button"));
+    }
+    section.append(activity);
+    return section;
+  }, () => $("inspector").querySelector("h2"));
+  for (const item of $("inspector").querySelectorAll("[data-job-elapsed]")) {
+    setText(item, elapsedText(run.jobs[item.dataset.jobElapsed].attempts.at(-1).elapsed_ms));
+  }
+}
+
+function searchRoster(run) {
+  const query = $("seat-search").value.trim().toLowerCase();
+  if (rosterSearch?.plan === run.plan && rosterSearch.query === query) return rosterSearch;
+  const {seats: all, people} = planIndex(run.plan);
+  if (!query) return rosterSearch = {plan: run.plan, query};
+  const words = query.split(/\s+/u);
+  const results = all.filter(seat => {
+    const label = `${seat.name} ${seat.role} ${seat.id} ${seatRole(seat)}`.toLowerCase();
+    return words.every(word => label.includes(word));
+  });
+  const matches = new Set(results.map(seat => seat.id));
+  const branches = new Set(matches);
+  for (const seat of results) {
+    let parent = seat.parent;
+    while (parent && !branches.has(parent)) {
+      branches.add(parent);
+      parent = people.get(parent)?.parent;
+    }
+  }
+  const first = results.find(seat => seat.id.toLowerCase() === query || seat.name.toLowerCase() === query) || results[0];
+  return rosterSearch = {plan: run.plan, query, matches, branches, first};
+}
+
+function buildHierarchy(run) {
+  const all = seats(run);
+  const members = new Map();
+  for (const seat of all) {
+    if (!members.has(seat.parent)) members.set(seat.parent, []);
+    members.get(seat.parent).push(seat);
+  }
+  const rows = new Map();
+  const dense = all.length > 30;
+  function appendBranch(list, parent, depth) {
+    for (const seat of members.get(parent) || []) {
+      const row = element("li");
+      const select = button(null, trigger => selectSeat(seat.id, trigger), seat.id);
+      const who = element("span", null, "hierarchy-person");
+      const role = element("small");
+      const work = element("span", null, "hierarchy-job");
+      const reason = element("small");
+      const returned = element("small", null, "returned-jobs");
+      const status = badge("not-assigned");
+      who.append(element("strong", seat.name), role, work, reason, returned);
+      select.append(portrait(seat, !dense), who, status);
+      row.append(select);
+      list.append(row);
+      rows.set(seat.id, {row, select, role, work, reason, returned, status, depth});
+      if (!members.has(seat.id)) continue;
+      const nested = depth < 7 ? element("ul") : list;
+      if (nested !== list) row.append(nested);
+      appendBranch(nested, seat.id, Math.min(depth + 1, 7));
+    }
+  }
+  const list = element("ul");
+  appendBranch(list, null, 0);
+  $("hierarchy").classList.toggle("dense", dense);
+  $("hierarchy").replaceChildren(list);
+  return {plan: run.plan, rows};
+}
+
+function hierarchy(run, returnedJobs, search) {
+  if (hierarchyView?.plan !== run.plan) hierarchyView = buildHierarchy(run);
+  const filtered = Boolean(search.matches);
+  const changed = hierarchyView.search !== search;
+  if (changed) $("hierarchy").classList.toggle("filtered", filtered);
+  for (const seat of seats(run)) {
+    const {row, select, role, work, reason, returned, status, depth} = hierarchyView.rows.get(seat.id);
+    if (changed) {
+      row.hidden = filtered && !search.branches.has(seat.id);
+      select.hidden = filtered && !search.matches.has(seat.id);
+      const manager = (filtered || depth === 7) && seatById(seat.parent, run);
+      setText(role, seatRole(seat) + (manager ? " · reports to " + manager.name : ""));
+    }
+    if (select.hidden) continue;
+    const pressed = String(seat.id === state.selection);
+    if (select.getAttribute("aria-pressed") !== pressed) select.setAttribute("aria-pressed", pressed);
+    const jobs = seatsJobs(seat, run);
+    const value = mainState(jobs);
+    const job = jobs.find(item => item.state === value);
+    const returnedIds = jobs.filter(item => returnedJobs.has(item.spec.id)).map(item => item.spec.id);
+    setText(work, job?.spec.id || "");
+    setText(reason, (job && jobReason(job, run)) || "");
+    setText(returned, returnedIds.length ? "Returned for changes · " + returnedIds.join(", ") : "");
+    if (status.dataset.state !== value) status.dataset.state = value;
+    setText(status, describe(value));
+  }
+  hierarchyView.search = search;
+}
+
+function renderCapacity(run) {
+  const {plan, capacity} = run;
+  const limit = maxConcurrent(plan);
+  const roster = seats(run).length;
+  const jobs = plan.jobs.length;
+  setText($("capacity-effective"), capacity ? `${capacity.run.active} / ${limit} occupied` : `Up to ${limit} at once`);
+  setText($("capacity-roster"), `${roster} ${roster === 1 ? "seat" : "seats"} · ${jobs} planned ${jobs === 1 ? "job" : "jobs"}`);
+  for (const scope of slotScopes) {
+    const slots = capacity?.[scope];
+    setText($("capacity-" + scope), slots ? `${slots.active} / ${slots.limit} occupied` : `${plan.limits[scope]} max`);
+  }
+}
+
+function runDetails(run) {
+  const {plan} = run;
+  const capacity = Object.entries(run.capacity || {}).map(([scope, slots]) =>
+    scope + " " + slots.active + "/" + slots.limit).join(" · ");
+  const details = facts([
+    ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
+    ["Criteria", plan.assignment.criteria], ["Commit", plan.commit], ["Digest", run.id],
+    ["Recorded slots", capacity], ["Started", clock(run.started_at, false)],
+    ["Ended", clock(run.ended_at, false)], ["Observed", clock(run.captured_at, false)],
+    ["Run reason", run.reason],
+    ["Admission", run.recovery_blocker], ["Predecessor run", run.parent], ["Successor run", run.superseded_by],
+  ]);
+  replaceView($("run-facts"), details.textContent, () => details);
+  replaceView($("run-lineage"), JSON.stringify([run.parent, run.superseded_by]), () => {
+    const links = document.createDocumentFragment();
+    if (run.parent) links.append(button("Open predecessor run", () => openRelatedRun(run.parent), "predecessor"));
+    if (run.superseded_by) links.append(button("Open successor run", () => openRelatedRun(run.superseded_by), "successor"));
+    return links;
+  });
+}
+
+function render() {
+  if (!state.run) return;
+  const isReplay = state.replay !== null;
+  const {run, events} = isReplay ? replayProjection() : state;
+  const verdict = isReplay || !state.catchingUp ? recordedVerdict(events) : null;
+  const returnedJobs = new Set(!run.superseded_by && verdict?.verdict === "changes-requested" ? verdict.jobs : []);
+  $("run").hidden = false;
+  $("empty").hidden = true;
+  const status = run.launch_pending ? "launch" : run.state;
+  $("run-state").dataset.state = status;
+  setText($("run-state"), describe(status));
+  const runOption = [...$("run-select").options].find(item => item.value === run.id);
+  const currentStatus = state.run.launch_pending ? "launch" : state.run.state;
+  if (runOption) setText(runOption, runOptionText(run.plan.assignment.title, run.id, currentStatus));
+  setText($("run-elapsed"), elapsedText(run.elapsed_ms));
+  const live = !isReplay && state.online && !state.catchingUp && runningStates.has(run.state);
+  $("stage-mode").classList.toggle("is-live", live);
+  setText($("stage-mode"), isReplay ? "Recorded replay" : !state.online ? "Last observed state" : live ?
+    "Live journal" : "Current snapshot");
+  setText($("connection"), isReplay ? "" : !state.online ? "Connection lost" : state.catchingUp ? "Reading recorded history…" : "");
+  const asOf = isReplay ? events.at(-1)?.at : run.captured_at;
+  $("stage-time").dateTime = asOf || "";
+  $("stage-time").title = clock(asOf, false);
+  setText($("stage-time"), asOf ? "As of " + clock(asOf) : "");
+  renderCapacity(run);
+  const controls = (state.replay === null ? state.run.controls : []).filter(action => action !== "retry" &&
+    !(run.launch_pending && ["start", "resume"].includes(action)));
+  if (state.replay === null && run.launch_pending) {
+    const intent = state.events.findLast(event => event.id === run.revision);
+    if (intent?.details.expected) controls.unshift("launch");
+  }
+  replaceView($("run-controls"), controls.join(","), () => {
+    const group = document.createDocumentFragment();
+    for (const action of controls) {
+      const item = button(action === "launch" ? "Retry launch" : actions[action],
+        trigger => confirmControl(action, null, trigger), action,
+        ["start", "resume"].includes(action) ? "primary" : undefined);
+      item.dataset.control = action;
+      item.dataset.mutation = "";
+      group.append(item);
+    }
+    return group;
+  }, () => $("run-select"));
+  for (const item of $("run-controls").querySelectorAll("[data-mutation]")) {
+    item.setAttribute("aria-disabled", String(!controlsReady() || (state.catchingUp && item.dataset.control === "launch")));
+  }
+  $("notice").hidden = isReplay;
+  $("plan-open").setAttribute("aria-disabled", isReplay);
+  $("replay").hidden = !isReplay;
+  $("replay-toggle").setAttribute("aria-pressed", isReplay);
+  $("replay-toggle").setAttribute("aria-disabled", String(!isReplay && (state.catchingUp || !events.length)));
+  setText($("replay-toggle"), isReplay ? "Return to current run" : "Replay run");
+  $("room-surface").hidden = state.view !== "room";
+  $("hierarchy").hidden = state.view !== "team";
+  const tracing = state.view === "trace";
+  $("run-trace").hidden = !tracing;
+  $("office-details").hidden = tracing;
+  $("inspector").hidden = tracing;
+  $("run-trace").closest(".office").classList.toggle("trace-active", tracing);
+  $("view-room").setAttribute("aria-pressed", state.view === "room");
+  $("view-team").setAttribute("aria-pressed", state.view === "team");
+  $("view-trace").setAttribute("aria-pressed", tracing);
+  const all = seats(run);
+  const search = searchRoster(run);
+  $("seat-finder").hidden = tracing || !all.length;
+  setText($("seat-matches"), search.matches ? `${search.matches.size} of ${all.length} seats match` : "");
+  if (state.view === "team") hierarchy(run, returnedJobs, search);
+  if (state.view === "room") renderStudio(run, events, returnedJobs);
+  else setText($("room-hint"), !room && !tracing ? "Studio graphics are unavailable. Use Hierarchy to select a seat." : "");
+  $("room-pages").hidden = !room || state.view !== "room" || all.length <= desksPerView;
+  if (isReplay) renderReplay(events);
+  if (tracing) {
+    const frame = isReplay ? events.at(-1) : null;
+    trace.show(run.id, frame?.cursor, frame?.at);
+    return;
+  }
+  runDetails(run);
+  buildInspector(run, events, verdict);
+  for (const item of $("inspector").querySelectorAll("[data-mutation]")) {
+    item.setAttribute("aria-disabled", String(!controlsReady() || state.catchingUp || state.run.launch_pending));
+  }
+}
+
+function renderStudio(run, events, returnedJobs) {
+  const {seats: all, jobs, people} = planIndex(run.plan);
+  const offset = state.deskOffset;
+  const automatic = offset === null && all.length > desksPerView;
+  let displayed = all.slice(offset || 0, (offset || 0) + desksPerView);
+  if (automatic) {
+    const ordered = new Set();
+    for (const spec of run.plan.jobs) if (run.jobs[spec.id]?.state === "running") ordered.add(spec.seat);
+    for (let index = events.length - 1; index >= 0 && ordered.size < desksPerView; index--) {
+      const event = events[index];
+      if (jobs.has(event.job)) ordered.add(jobs.get(event.job).seat);
+      if (event.kind === "dependency-handoff") {
+        for (const input of event.details.inputs || []) {
+          if (jobs.has(input.job)) ordered.add(jobs.get(input.job).seat);
+        }
+      }
+    }
+    for (const spec of run.plan.jobs) ordered.add(spec.seat);
+    for (const seat of all) ordered.add(seat.id);
+    displayed = [...ordered].map(id => people.get(id)).filter(Boolean).slice(0, desksPerView);
+  }
+  room?.show(displayed, state.selection, new Map(displayed.map(seat => {
+    const jobs = seatsJobs(seat, run);
+    const status = mainState(jobs);
+    return [seat.id, {state: status, label: describe(status),
+      returned: jobs.some(job => returnedJobs.has(job.spec.id))}];
+  })));
+  setText($("room-hint"), all.length > desksPerView ? (automatic ? "Following activity across " + all.length + " seats." :
+    "Seats " + (offset + 1) + "–" + (offset + displayed.length) + " of " + all.length + " in the studio.") : "");
+  $("room-previous").disabled = offset === 0;
+  $("room-next").disabled = offset !== null && offset + desksPerView >= all.length;
+  $("room-follow").setAttribute("aria-pressed", String(offset === null));
+}
+
+function replayProjection() {
+  if (state.replay.renderedFrame === state.replay.index) return state.replay.projection;
+  const events = state.replay.events.slice(0, state.replay.index + 1);
+  const jobs = Object.fromEntries(state.run.plan.jobs.map(spec =>
+    [spec.id, {state: "pending", reason: null, queue: null, attempts: []}]));
+  const run = {id: state.id, plan: state.run.plan, jobs, state: "approved", launch_pending: false,
+    reason: null, started_at: null, ended_at: null, elapsed_ms: null};
+  const attempts = new Map();
+  for (const event of events) {
+    const job = Object.hasOwn(jobs, event.job) ? jobs[event.job] : null;
+    const missing = !event.attempt || !attempts.has(event.attempt);
+    const {kind, details, at} = event;
+    if (kind === "attempt-started" && job) {
+      const attempt = {id: event.attempt, state: "running", started_at: at, started_event: event.id, ended_at: null,
+        evidence: [], inputs: [], progress: [], elapsed_ms: null};
+      job.state = "running";
+      job.reason = null;
+      job.attempts.push(attempt);
+      attempts.set(event.attempt, attempt);
+    } else if (job && !missing) {
+      const attempt = attempts.get(event.attempt);
+      if (kind === "dependency-handoff") attempt.inputs = details.inputs;
+      else if (kind === "attempt-dispatched") {
+        attempt.dispatched_at = at;
+        attempt.dispatched_event = event.id;
+        for (const field of ["harness", "version", "requested", "confirmed"]) attempt[field] = details[field];
+      } else if (kind === "attempt-progress" && harnessStages[details.stage]) {
+        attempt.progress.push({stage: details.stage, advice: details.advice, provisional: details.provisional, at});
+        if (details.usage) attempt.usage = details.usage;
+      } else if (kind.startsWith("attempt-") && attemptOutcomes.has(kind.slice(8))) {
+        attempt.state = kind.slice(8);
+        attempt.ended_at = at;
+        attempt.ended_event = event.id;
+        attempt.reason = details.reason;
+        if (details.confirmed) attempt.confirmed = details.confirmed;
+        attempt.evidence = ownEvidence(event);
+        job.state = attempt.state === "deferred" ? "pending" : attempt.state;
+        job.reason = details.reason;
+      }
+    } else if (job && kind.startsWith("job-")) {
+      job.state = kind === "job-carried" ? "passed" : kind.slice(4);
+      job.reason = details.reason;
+      job.origin = kind === "job-carried" ? details.origin : null;
+    }
+    if (kind === "amendment-approved") run.parent = details.parent;
+    if (kind === "run-superseded") run.superseded_by = details.successor;
+    if (kind === "run-started") {
+      run.state = "running";
+      run.started_at ||= at;
+      run.ended_at = null;
+      run.launch_pending = false;
+      run.reason = null;
+    } else if (kind === "run-launch-failed") {
+      run.launch_pending = false;
+      run.reason = details.reason;
+      if (run.state === "approved") run.ended_at = at;
+    } else if (kind === "run-cancel-requested") {
+      run.state = "cancelling";
+      run.reason = details.reason;
+    } else if (kind.startsWith("run-") && Object.hasOwn(labels, kind.slice(4))) {
+      if (kind !== "run-interrupted" || run.state !== "cancelling") run.state = kind.slice(4);
+      run.reason = details.reason;
+      run.launch_pending = false;
+      if (run.state !== "cancelling") run.ended_at = at;
+    } else if (kind === "control-accepted") {
+      if (["start", "resume", "retry"].includes(details.action)) {
+        run.launch_pending = true;
+        if (!details.pending_admission) {
+          run.state = "approved";
+          run.ended_at = null;
+          run.reason = null;
+        }
+      } else if (details.action === "pause") {
+        run.launch_pending = false;
+        run.state = run.state === "running" ? "pausing" : "paused";
+        if (run.state === "paused") run.ended_at = at;
+      } else if (details.action === "cancel" && run.state !== "cancelled") {
+        run.state = "cancelling";
+      }
+    } else if (kind === "control-unknown" && details.action === "recover" && details.attempts?.length) {
+      if (run.state !== "cancelling") run.state = "interrupted";
+      run.reason = details.reason;
+      run.launch_pending = false;
+    }
+  }
+  const frameTime = events.at(-1)?.at;
+  run.captured_at = frameTime;
+  for (const attempt of attempts.values()) {
+    attempt.elapsed_ms = Math.max(0, Date.parse(attempt.ended_at || frameTime) - Date.parse(attempt.started_at));
+  }
+  const elapsedEnd = run.ended_at || (runningStates.has(run.state) ? frameTime : null);
+  if (elapsedEnd && run.started_at) run.elapsed_ms = Math.max(0, Date.parse(elapsedEnd) - Date.parse(run.started_at));
+  for (const spec of run.plan.jobs) {
+    const job = jobs[spec.id];
+    if (job.state !== "pending") continue;
+    const deps = spec.needs.filter(id => jobs[id]?.state !== "passed");
+    const reason = run.state === "approved" ? "approval-to-start" :
+      run.state === "running" ? deps.length ? "dependencies" : "recorded" : run.state;
+    job.queue = {reason: run.launch_pending ? "launch" : reason, waiting_for: reason === "dependencies" ? deps : []};
+  }
+  state.replay.renderedFrame = state.replay.index;
+  return state.replay.projection = {run, events};
+}
+
+function walkFor(events, run) {
+  if (state.view !== "room") return;
+  const arrivals = new Map();
+  for (const event of events) {
+    const spec = specById(event.job, run);
+    if (!spec) continue;
+    if (event.kind === "attempt-started" && !spec.needs.length) arrivals.set(spec.seat, null);
+  }
+  for (const [receiver, sender] of arrivals) room?.walk(receiver, sender);
+}
+
+function renderReplay(events) {
+  const replay = state.replay;
+  const item = events.at(-1);
+  const atStart = replay.index === 0;
+  const atEnd = replay.index >= replay.events.length - 1;
+  $("replay-frame").max = replay.events.length - 1;
+  $("replay-frame").value = replay.index;
+  $("replay-frame").setAttribute("aria-valuetext", "Event " + (replay.index + 1) + " of " + replay.events.length);
+  $("replay-prev").setAttribute("aria-disabled", atStart);
+  $("replay-next").setAttribute("aria-disabled", atEnd);
+  $("replay-play").setAttribute("aria-pressed", Boolean(playTimer));
+  setText($("replay-play"), playTimer ? "Pause replay" : atEnd ? "Play from beginning" : "Play replay");
+  setText($("replay-caption"), (replay.index + 1) + " of " + replay.events.length + " · " + eventMessage(item));
+}
+
+function stopReplay() {
+  clearInterval(playTimer);
+  playTimer = undefined;
+}
+
+function toggleReplay() {
+  room?.stop();
+  if (state.replay !== null) {
+    stopReplay();
+    state.replay = null;
+  } else {
+    if (state.catchingUp || !state.events.length) return;
+    state.replay = {events: [...state.events], index: 0};
+  }
+  render();
+}
+
+function seek(index, animate) {
+  const replay = state.replay;
+  if (!replay || index < 0 || index >= replay.events.length) return;
+  if (!animate) room?.stop();
+  replay.index = index;
+  if (index >= replay.events.length - 1) stopReplay();
+  render();
+  if (animate) walkFor([replay.events[index]], state.run);
+}
+
+function playReplay() {
+  if (playTimer) {
+    stopReplay();
+    render();
+    return;
+  }
+  if (!state.replay || state.replay.events.length < 2) return;
+  if (state.replay.index === state.replay.events.length - 1) seek(0, false);
+  playTimer = setInterval(() => seek(state.replay.index + 1, true), 1550);
+  render();
+}
+
+let pollGeneration = 0, pollRequest;
+
+function stopPoll() {
+  ++pollGeneration;
+  clearTimeout(pollTimer);
+  pollRequest?.abort();
+}
+
+async function sync(id, generation, first = false) {
+  const request = new AbortController();
+  pollRequest = request;
+  try {
+    const events = [];
+    let result;
+    do {
+      result = await api("status", {id, after: state.cursor, limit: first || state.catchingUp ? 500 : 100}, request.signal);
+      if (generation !== pollGeneration) return;
+      events.push(...result.events);
+      state.events.push(...result.events);
+      state.cursor = result.cursor;
+      // A status page includes the latest snapshot even while its event history is paginated.
+      const firstPage = !state.run;
+      const changed = state.run?.revision !== result.revision;
+      if (!firstPage) result.plan = state.run.plan;
+      state.run = result;
+      state.online = true;
+      const wasCatchingUp = state.catchingUp;
+      state.catchingUp = result.has_more;
+      if (firstPage) updateRunPicker();
+      if (state.catchingUp && (!wasCatchingUp || changed)) render();
+    } while (result.has_more);
+    const verdict = recordedVerdict(state.events);
+    state.retryJobs = verdict?.verdict === "changes-requested" ? verdict.jobs : [];
+    render();
+    trace.refresh();
+    if (!first && state.replay === null) walkFor(events, result);
+  } catch (error) {
+    if (generation !== pollGeneration) return;
+    state.online = false;
+    if (state.run) render();
+    else setEmpty("The selected run is unavailable", error.message);
+  } finally {
+    if (pollRequest === request) pollRequest = undefined;
+    if (generation === pollGeneration) pollTimer = setTimeout(() => sync(id, generation), 1500);
+  }
+}
+
+function restartPoll() {
+  if (!state.id) return;
+  stopPoll();
+  return sync(state.id, pollGeneration);
+}
+
+async function chooseRun(id) {
+  ++runSelection;
+  trace.reset();
+  stopReplay();
+  room?.stop();
+  stopPoll();
+  Object.assign(state, {run: null, id, events: [], cursor: 0, selection: null, deskOffset: null, replay: null,
+    retryJobs: [], online: false, catchingUp: false});
+  $("seat-search").value = "";
+  rosterSearch = hierarchyView = selectTrigger = null;
+  sessionStorage.setItem(ApolloProjects.key("office-run"), id);
+  $("run").hidden = true;
+  setEmpty("Opening the run", "Reading the approved plan and recorded events.");
+  await sync(id, pollGeneration, true);
+}
+
+function setEmpty(title, text, setup = false, plan = false) {
+  $("run").hidden = true;
+  $("empty").hidden = false;
+  $("notice").hidden = false;
+  setText($("empty-title"), title);
+  setText($("empty-text"), text);
+  $("empty-setup").hidden = !setup;
+  $("empty-plan").hidden = !plan;
+}
+
+function runOptionText(title, id, status) {
+  return title + " · " + describe(status) + " · " + id.slice(0, 8);
+}
+
+function updateRunPicker(keep = state.id) {
+  $("run-picker").hidden = state.runs.length === 0;
+  const current = state.run?.id === keep ? state.run : null;
+  const status = current && (current.launch_pending ? "launch" : current.state);
+  const values = state.runs.map(run => new Option(runOptionText(run.title, run.id,
+    (run.id === keep && status) || run.state), run.id));
+  const picker = $("run-select");
+  picker.replaceChildren(...values);
+  const found = state.runs.find(run => run.id === keep);
+  if (!found && current) {
+    picker.append(new Option(runOptionText(current.plan.assignment.title, keep, status), keep));
+  }
+  if (keep && [...picker.options].some(option => option.value === keep)) picker.value = keep;
+  else if (values.length) {
+    const placeholder = new Option("Choose an approved run", "", true, true);
+    placeholder.disabled = true;
+    picker.prepend(placeholder);
+    picker.value = "";
+  }
+  $("run-more").hidden = state.runBefore === null;
+}
+
+async function loadRuns(older = false) {
+  const result = await api("list", older ? {before: state.runBefore} : {});
+  state.runs = older ? state.runs.concat(result.runs) : result.runs;
+  state.runBefore = result.next_before;
+  updateRunPicker();
+}
+
+function activePlan(ticket) {
+  return $("plan-dialog").open && planTicket === ticket;
+}
+
+async function loadAssignments(older = false, ticket) {
+  const result = await api("projects", older ? {before: state.assignmentBefore} : {});
+  if (ticket !== undefined && !activePlan(ticket)) return;
+  state.planningLimits = result.planning_limits;
+  if (state.planningLimits) {
+    for (const scope of ["workspace", "project"]) $("plan-" + scope + "-slots").max = state.planningLimits.slots;
+  }
+  const previous = $("assignment-select").value;
+  state.assignments = older ? state.assignments.concat(result.assignments) : result.assignments;
+  state.assignments = [...new Map(state.assignments.map(item => [item.id, item])).values()];
+  state.assignmentBefore = result.next_before;
+  $("plan-open").hidden = !state.assignments.length;
+  $("assignment-select").replaceChildren(...state.assignments.map(assignmentOption));
+  if (state.assignments.some(assignment => assignment.id === previous)) $("assignment-select").value = previous;
+  $("assignment-more").hidden = state.assignmentBefore === null;
+}
+
+function assignmentOption(assignment) {
+  return new Option(assignment.title + " · revision " + assignment.revision, assignment.id);
+}
+
+async function openSetupHandoff() {
+  const id = planLink.get("assignment");
+  const revision = planLink.get("assignment_revision");
+  if (id === null && revision === null) return;
+  const returnToSetup = "Return to Setup to preview the saved plan again.";
+  if (!id || !/^[1-9]\d*$/.test(revision || "")) {
+    notice("The plan link is missing an assignment or revision. " + returnToSetup);
+    return;
+  }
+  try {
+    let assignment = state.assignments.find(item => item.id === id);
+    if (!assignment) {
+      const {ok, data} = await ApolloProjects.request("get", {id}, {signal: AbortSignal.timeout(12000)});
+      if (!ok) throw Error(data.error || "Could not find the linked assignment.");
+      assignment = {id: data.id, title: data.title, revision: data.revision};
+    }
+    if (String(assignment.revision) !== revision) {
+      notice("The saved assignment changed since this plan link was opened. " + returnToSetup);
+      return;
+    }
+    openPlan($("plan-open"), assignment);
+  } catch (error) {
+    notice(error.message + " " + returnToSetup);
+  }
+}
+
+async function init() {
+  try {
+    await ApolloProjects.init(() => state.busy ? "Wait for the current operation before switching projects." : "");
+    await Promise.all([loadAssignments(), loadRuns()]);
+    if (state.runs.length) {
+      const last = sessionStorage.getItem(ApolloProjects.key("office-run")) || state.runs[0].id;
+      await chooseRun(last);
+    } else if (state.assignments.length) {
+      setEmpty("The office is ready to plan.", "Choose a saved assignment and preview its jobs before approving a run.",
+        false, true);
+    } else {
+      setEmpty("Set up your first assignment.", "Save an assignment in Setup. Its approved runs and evidence will appear here.", true);
+    }
+    await openSetupHandoff();
+  } catch (error) {
+    setEmpty("The office couldn’t open.", error.message, true);
+  }
+}
+
+function replaceDialog(title, content) {
+  setText($("dialog-title"), title);
+  if (dialogTrail.length) {
+    const back = button("← Back to " + dialogTrail.at(-1).title.toLowerCase(), () => {
+      ++dialogTicket;
+      const previous = dialogTrail.pop();
+      $("dialog-title").textContent = previous.title;
+      $("dialog-body").replaceChildren(...previous.content);
+      previous.trigger.focus();
+    }, null, "text-button");
+    $("dialog-body").replaceChildren(back, content);
+    return;
+  }
+  $("dialog-body").replaceChildren(content);
+}
+
+function openDialog(title, content, trigger) {
+  const dialog = $("inspect-dialog");
+  if (!dialog.open) {
+    dialogTrail.length = 0;
+    dialog.trigger = trigger;
+    replaceDialog(title, content);
+    dialog.showModal();
+  } else {
+    dialogTrail.push({title: $("dialog-title").textContent, content: [...$("dialog-body").children], trigger});
+    replaceDialog(title, content);
+  }
+  $("dialog-title").focus();
+}
+
+async function openEvidence(id, reference, trigger) {
+  const ticket = ++dialogTicket;
+  const title = reference.kind === "combined" ? "Combined patch" : reference.kind === "committed" ? "Committed candidate" :
+    ({receipt: "Tool receipt", candidate: "Candidate report", patch: "Source patch"}[reference.kind]);
+  openDialog(title, element("p", "Verifying the recorded digest…"), trigger);
+  const {kind, sha256, attempt, path} = reference;
+  try {
+    const evidence = await api("evidence", kind === "committed" ? {id, kind, sha256, path} : {id, kind, sha256, attempt});
+    if (ticket !== dialogTicket) return;
+    const body = element("div");
+    body.append(facts([
+      ["Job", evidence.job], ["Attempt", evidence.attempt], ["Path", evidence.path],
+      ["Original run", evidence.id !== id ? evidence.id : null],
+      ["Commit", evidence.commit], ["Tool", evidence.receipt?.tool], ["Result", evidence.receipt?.disposition],
+      ["Native MCP call", evidence.mcp?.call],
+      ["Refused calls", evidence.mcp && (evidence.mcp.denials.map(denial => mcpDenials[denial]).join("\n") || "None recorded")],
+      ["Owner", evidence.owner], ["Event", evidence.event], ["Base commit", evidence.base], ["Target tree", evidence.target],
+      [evidence.kind === "combined" ? "Candidate digest" : evidence.patch_sha256 ? "Receipt digest" : "Digest", evidence.sha256],
+      ["Patch digest", evidence.patch_sha256], ["Patch bytes", evidence.patch_sha256 ? evidence.bytes : null],
+    ]));
+    const {redacted, truncated, text} = evidence.preview;
+    if (redacted || truncated) body.append(element("p",
+      "Local preview · " + [redacted && "sensitive fields hidden", truncated && "excerpt"].filter(Boolean).join(" · ")));
+    body.append(element("pre", text));
+    replaceDialog(title, body);
+  } catch (error) {
+    if (ticket === dialogTicket) replaceDialog(title, element("p", error.message));
+  }
+}
+
+function formatSettings(record) {
+  return Object.entries(record || {}).filter(([, value]) => value).map(([key, value]) => key + " " + value).join(" · ");
+}
+
+function openAttempts(run, id, trigger) {
+  ++dialogTicket;
+  // Inspect a projection from the selected replay frame, or the newest observed live snapshot.
+  const attempts = (state.replay ? run : state.run).jobs[id].attempts;
+  const body = element("div");
+  for (const attempt of [...attempts].reverse()) {
+    const section = element("section", null, "candidate-item");
+    const usage = Object.entries(attempt.usage?.tokens || {}).map(([key, value]) =>
+      key.replaceAll("_", " ") + " " + value.toLocaleString()).join(" · ");
+    const estimate = attempt.usage?.reported_cost_usd;
+    section.append(badge(attempt.state), facts([
+      ["Attempt", attempt.id], ["Start", clock(attempt.started_at, false)], ["End", clock(attempt.ended_at, false)],
+      ["Elapsed", elapsedText(attempt.elapsed_ms)], ["Dispatched", clock(attempt.dispatched_at, false)],
+      ["Harness", attempt.harness], ["Version", attempt.version], ["Requested", formatSettings(attempt.requested)],
+      ["Confirmed", formatSettings(attempt.confirmed)], ["Reported tokens", attempt.harness && (usage || "Unknown")],
+      ["CLI cost estimate", estimate === undefined ? null : estimate.toLocaleString(undefined, {maximumFractionDigits: 8}) + " USD"],
+      ["Billed cost", attempt.harness && "Unknown"], ["Reason", attempt.reason],
+      ["Start event", attempt.started_event], ["Dispatch event", attempt.dispatched_event], ["Finish event", attempt.ended_event],
+    ]));
+    if (attempt.progress?.length) {
+      section.append(element("h3", "Harness progress"), facts(attempt.progress.map(progress => {
+        const advice = progress.advice && !attempt.reason?.includes(progress.advice) ? progress.advice : null;
+        return [clock(progress.at), [harnessStages[progress.stage], progress.provisional ? "Provisional" : null, advice].filter(Boolean).join(" · ")];
+      })));
+    }
+    const links = element("div", null, "job-actions");
+    for (const ref of attempt.evidence) links.append(evidenceButton(run, {...ref, attempt: attempt.id}));
+    for (const ref of dependencyEvidence(attempt.inputs)) links.append(evidenceButton(run, ref, null,
+      ({receipt: "Receipt", candidate: "Report", patch: "Patch"}[ref.kind]) + " from " + ref.job));
+    section.append(links);
+    body.append(section);
+  }
+  openDialog("Attempts for " + id, body, trigger);
+}
+
+function openHistory(run, thread, all, trigger) {
+  ++dialogTicket;
+  const body = element("div");
+  const selected = seatById(state.selection, run);
+  const history = element("div");
+  const toggle = selected ? button("Show all events", () => {
+    const allEvents = toggle.getAttribute("aria-pressed") !== "true";
+    toggle.setAttribute("aria-pressed", allEvents);
+    setText(toggle, allEvents ? "Show only seat activity" : "Show all events");
+    page(allEvents ? all : thread);
+  }) : null;
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", "false");
+    body.append(toggle);
+  }
+  body.append(history);
+  function page(events, count = 30) {
+    const rows = [...events].slice(-count).reverse();
+    history.replaceChildren(activityRows(rows, run));
+    if (count < events.length) history.append(button("Show older events", () => {
+      page(events, count + 30);
+      const firstNew = history.querySelectorAll(".activity-row")[count];
+      firstNew.tabIndex = -1;
+      firstNew.focus();
+    }));
+  }
+  page(selected ? thread : all);
+  openDialog(selected ? "Event history · " + selected.name : "Run event history", body, trigger);
+}
+
+function retryImpact(run, job, returned) {
+  const roots = new Set([job, ...returned]);
+  const impact = new Set(roots);
+  let count;
+  do {
+    count = impact.size;
+    for (const spec of run.plan.jobs) {
+      if (spec.needs.some(id => impact.has(id))) impact.add(spec.id);
+    }
+  } while (impact.size > count);
+  const skipped = run.plan.satisfaction.some(id => roots.has(id)) ?
+    Object.keys(run.jobs).filter(id => run.jobs[id].state === "skipped") : [];
+  return facts([
+    ["Selected job", job],
+    ["Other returned jobs", returned.filter(id => id !== job).join(", ")],
+    ["Dependent jobs", [...impact].filter(id => !roots.has(id) && !skipped.includes(id)).sort().join(", ")],
+    ["Previously skipped jobs", skipped.sort().join(", ")],
+  ]);
+}
+
+function inspectIsCurrent(id, selection, ticket) {
+  return state.id === id && runSelection === selection && dialogTicket === ticket && $("inspect-dialog").open;
+}
+
+function confirmControl(action, job, trigger) {
+  if (!controlsReady() || state.replay || state.run.launch_pending && action === "start") return;
+  if (state.catchingUp && ["launch", "retry"].includes(action)) return;
+  const {id, revision} = state.run;
+  let args = job ? {id, action, revision, job} : {id, action, revision};
+  if (state.run.state === "running" && ["pause", "cancel"].includes(action)) args.allow_attempt_progress = true;
+  if (action === "launch") {
+    const intent = state.events.findLast(event => event.id === revision);
+    const previous = intent?.details.action;
+    if (!intent?.details.expected || !["start", "resume", "retry"].includes(previous)) return;
+    args = {id, action: previous, revision: intent.details.expected};
+    if (previous === "retry") args.job = intent.job;
+  }
+  const label = action === "launch" ? "Retry launch" : actions[action];
+  const messages = {
+    start: "Dispatch the jobs from this approved plan.",
+    pause: "Stop dispatching new jobs and let active attempts settle.",
+    resume: "Continue pending work using the same approved inputs.",
+    cancel: "Cancel pending jobs and stop active work. Earlier evidence stays in the journal.",
+    retry: "Requeue the jobs below and restart dispatch using the same frozen plan.",
+    recover: "Verify the last scheduler has exited and reconcile the recorded process lifecycle before releasing its admission.",
+    launch: "Resend the recorded launch request with its original revision.",
+  };
+  const body = element("div");
+  body.append(element("p", messages[action]));
+  if (["start", "resume", "retry", "launch"].includes(action)) {
+    const {plan} = state.run;
+    body.append(facts([
+      ["Maximum concurrent attempts", maxConcurrent(plan)], ["Slot limits", formatLimits(plan)],
+    ]));
+  }
+  if (action === "retry") body.append(retryImpact(state.run, job, state.retryJobs));
+  const ticket = ++dialogTicket;
+  const selection = runSelection;
+  const result = element("p");
+  result.setAttribute("role", "status");
+  const submit = button(label, async () => {
+    if (!controlsReady() || !inspectIsCurrent(id, selection, ticket) || state.replay) return;
+    if (state.catchingUp && ["launch", "retry"].includes(action)) return;
+    submit.setAttribute("aria-disabled", "true");
+    setText(result, "Sending to the local scheduler…");
+    state.busy = true;
+    render();
+    try {
+      const response = await api("control", args);
+      if (!inspectIsCurrent(id, selection, ticket)) return;
+      const decision = response.control;
+      if (decision.outcome === "accepted") {
+        $("inspect-dialog").close();
+        notice(decision.reason || label + " accepted by the journal.");
+      } else {
+        const reason = decision.reason || "The journal reported " + decision.outcome + ".";
+        setText(result, reason);
+        notice(reason);
+      }
+    } catch (error) {
+      if (inspectIsCurrent(id, selection, ticket)) {
+        setText(result, error.message);
+        notice(error.message);
+        submit.setAttribute("aria-disabled", "false");
+      }
+    } finally {
+      state.busy = false;
+      if (state.id === id && runSelection === selection) await restartPoll();
+      else render();
+    }
+  }, null, "primary");
+  body.append(submit, result);
+  openDialog(label + (job ? " " + job : ""), body, trigger);
+}
+
+async function openReview(id, trigger, readOnly) {
+  if (state.replay) return;
+  const ticket = ++dialogTicket;
+  openDialog("Review handoff", element("p", "Verifying the frozen candidate and recorded observations…"), trigger);
+  try {
+    const report = await api("review", {id});
+    if (ticket === dialogTicket) replaceDialog("Review handoff", reviewReport(report, id, readOnly));
+  } catch (error) {
+    if (ticket === dialogTicket) replaceDialog("Review handoff", element("p", error.message));
+  }
+}
+
+async function openRelatedRun(id) {
+  if ($("inspect-dialog").open) $("inspect-dialog").close();
+  await chooseRun(id);
+  await loadRuns();
+  if (state.id === id && state.run && !document.querySelector("dialog[open]")) $("run-select").focus();
+}
+
+function labeled(parent, name, control) {
+  const field = element("label", name, "field");
+  field.append(control);
+  parent.append(field);
+  return control;
+}
+
+const mcpDenials = {"inputs-outside-grant": "Arguments outside the grant", "grant-already-used": "Grant already used"};
+
+function findingsSection(findings, dispositions = {}, resolutions = {}, history = {}) {
+  const group = element("section", null, "candidate-item");
+  const open = findings.filter(item => !dispositions[item.id] && !resolutions[item.id] && !history[item.id]).length;
+  group.append(element("h3", "Review findings"), element("p", open + " open of " + findings.length));
+  for (const item of findings) {
+    const verified = resolutions[item.id];
+    const prior = history[item.id];
+    const detail = element("details");
+    const status = dispositions[item.id] || prior ? "Reviewer disposition" : verified ? "Verified on successor" : "Open";
+    detail.open = item.kind === "reviewer";
+    detail.append(element("summary", status + " · " + item.note), facts([
+      ["Recorded by", item.by], ["Returned jobs", item.jobs.join(", ")], ["Origin run", item.run],
+      ["Finding", item.id], ["Disposition", dispositions[item.id] || prior?.note],
+      ["Disposition by", prior?.by], ["Disposition run", prior?.run], ["Disposition handoff", prior?.handoff],
+      ["Disposition event", prior?.event],
+      ["Fresh attempts", verified && Object.entries(verified).map(([job, attempt]) => job + " · " + attempt).join("\n")],
+    ]));
+    group.append(detail);
+  }
+  return group;
+}
+
+function openAmendment(id, handoff, trigger) {
+  const ticket = ++dialogTicket;
+  const selection = runSelection;
+  const body = element("div");
+  body.append(element("p", "Save a revised plan draft in Crew Portrait, or paste the revised execution specification here."));
+  const input = labeled(body, "Execution specification (optional JSON)", element("textarea"));
+  input.rows = 5;
+  const result = element("p");
+  result.setAttribute("role", "status");
+  const preview = button("Preview amendment", async control => {
+    if (state.busy || !inspectIsCurrent(id, selection, ticket)) return;
+    const args = {id, handoff};
+    if (input.value.trim()) {
+      try {
+        args.spec = JSON.parse(input.value);
+        if (!args.spec || typeof args.spec !== "object" || Array.isArray(args.spec)) throw Error();
+      } catch {
+        setText(result, "Enter an execution specification as a JSON object.");
+        return;
+      }
+    }
+    state.busy = true;
+    control.disabled = true;
+    setText(result, "Verifying the original evidence and comparing the revised plan…");
+    try {
+      const plan = await api("amendment-preview", args);
+      if (inspectIsCurrent(id, selection, ticket)) {
+        replaceDialog("Amendment preview", amendmentReport(plan, args, selection, ticket));
+        $("dialog-title").focus();
+      }
+    } catch (error) {
+      if (inspectIsCurrent(id, selection, ticket)) setText(result, error.message);
+    } finally {
+      state.busy = false;
+      control.disabled = false;
+    }
+  }, null, "primary");
+  body.append(preview, result);
+  openDialog("Amend reviewed candidate", body, trigger);
+}
+
+function amendmentInputs(changes) {
+  const inputPreview = element("details");
+  inputPreview.append(element("summary", "Changed approved inputs"));
+  const labels = {instruction: "Job instruction", paths: "Read paths", write_paths: "Replace paths",
+    new_paths: "New file paths", needs: "Prerequisite jobs", inputs: "Tool inputs", input_file: "Input file",
+    observed_file: "Observed file", tool_sha256: "Tool contract digest", mcp: "Approved native tool call",
+    acceptance: "Selected acceptance fields", check: "Project check definition"};
+  for (const {field, previous, proposed} of changes) {
+    const entry = element("section", null, "candidate-item");
+    entry.append(element("strong", labels[field] || describe(field.replaceAll("_", "-"))));
+    for (const [label, value] of [["Before", previous], ["After", proposed]]) {
+      entry.append(facts([[label, value?.text ?? "—"]]));
+      if (value?.redacted || value?.truncated) {
+        entry.append(element("p", [value.redacted && "Sensitive text hidden", value.truncated && "Excerpt"]
+          .filter(Boolean).join(" · ")));
+      }
+    }
+    inputPreview.append(entry);
+  }
+  return inputPreview;
+}
+
+function amendmentReport(plan, args, selection, ticket) {
+  const body = element("div");
+  const approval = element("h3", "Approve the successor");
+  approval.tabIndex = -1;
+  const summary = element("section", null, "handoff-status");
+  summary.append(element("h3", "The successor needs a fresh independent review."),
+    element("p", "Approval creates a successor. Start it from the office to collect fresh evidence."),
+    button("Go to successor approval ↓", () => approval.focus(), null, "text-button"));
+  body.append(summary);
+  if (plan.approval_changes.length) body.append(amendmentInputs(plan.approval_changes));
+  const outcome = {carried: "Carry original evidence", rebuild: "Run again", removed: "Remove"};
+  body.append(element("h3", "Job and evidence impact"));
+  for (const item of plan.jobs) {
+    const section = element("section", null, "candidate-item");
+    section.dataset.amendmentJob = item.job;
+    section.append(element("strong", item.job + " · " + outcome[item.disposition]), element("p", item.reason));
+    if (item.input_changes.length) section.append(amendmentInputs(item.input_changes));
+    const details = element("details");
+    const previous = item.previous;
+    details.append(element("summary", "Job and evidence references"), facts([
+      ["Previous job", item.previous_job],
+      ["Proposed job", item.proposed_job], ["Original run", previous?.run], ["Original attempt", item.previous_attempt],
+      ...Object.entries(previous?.evidence || {}).map(([kind, value]) => [describe(kind), value]),
+    ]));
+    section.append(details);
+    body.append(section);
+  }
+  body.append(element("h3", "Review criteria"));
+  for (const item of plan.criteria) {
+    const section = element("section", null, "candidate-item");
+    section.append(element("strong", item.criterion + " · " + describe(item.disposition)), facts([
+      ["Previous criterion", item.previous?.requested], ["Previous jobs", item.previous?.evidence.join(", ")],
+      ["Proposed criterion", item.proposed?.requested], ["Proposed jobs", item.proposed?.evidence.join(", ")],
+    ]));
+    body.append(section);
+  }
+  if (plan.findings.length) body.append(findingsSection(plan.findings, {}, {}, plan.dispositions));
+  const frozen = element("details");
+  frozen.append(element("summary", "Amendment references"), facts([
+    ["Amendment", plan.depth + " of " + plan.limit], ["Approved inputs", plan.plan],
+    ["Previous Git commit", plan.previous_commit], ["New Git commit", plan.commit],
+    ["Previous assignment revision", plan.previous_assignment_revision], ["New assignment revision", plan.assignment_revision],
+    ["Successor run", plan.successor], ["Previous candidate", plan.previous_candidate],
+    ["Previous candidate scope receipt", plan.previous_candidate_scope], ["Preview digest", plan.digest],
+  ]));
+  const result = element("p");
+  result.setAttribute("role", "status");
+  body.append(frozen, approval, button("Approve and create successor", async control => {
+    if (state.busy || state.replay || !inspectIsCurrent(args.id, selection, ticket)) return;
+    state.busy = true;
+    control.disabled = true;
+    try {
+      const response = await api("amendment-apply", {...args, digest: plan.digest});
+      if (inspectIsCurrent(args.id, selection, ticket)) {
+        await openRelatedRun(response.successor);
+        notice("Approved the successor. Start the run to collect fresh evidence.");
+      }
+    } catch (error) {
+      if (inspectIsCurrent(args.id, selection, ticket)) setText(result, error.message);
+    } finally {
+      state.busy = false;
+      control.disabled = false;
+      render();
+    }
+  }, null, "primary"), result);
+  return body;
+}
+
+function reviewReport(report, id, readOnly = false) {
+  const body = element("div");
+  const {handoff, handoff_id: digest, verdict} = report;
+  const evidenceSeat = seatById(handoff.reviewer);
+  const reviewStatus = element("section", null, "handoff-status");
+  const editable = !readOnly && !report.superseded_by;
+  const decision = editable && !verdict && reviewStates.has(handoff.state) ? verdictForm(id, report) : null;
+  if (verdict) reviewStatus.append(element("h3", verdict.verdict === "approved" ? "Candidate accepted" : "Changes requested"),
+    facts([["Reviewer", verdict.by], ["Decision note", verdict.note], ["Returned jobs", verdict.jobs.join(", ")]]));
+  if (handoff.issues.length) {
+    const issues = element("ul");
+    for (const issue of handoff.issues) issues.append(element("li", issue));
+    reviewStatus.append(element("h3", "Review blocked"), issues);
+  } else if (decision) {
+    reviewStatus.append(element("h3", "Waiting for an independent human decision"));
+  }
+  if (decision) reviewStatus.append(element("p", handoff.assignment.criteria));
+  if (evidenceSeat) reviewStatus.append(facts([["Evidence seat", evidenceSeat.name]]));
+  if (decision) reviewStatus.append(button(handoff.issues.length ? "Go to request changes ↓" : "Go to review decision ↓",
+    () => decision.querySelector("h3").focus(), null, "text-button"));
+  if (reviewStatus.childElementCount) body.append(reviewStatus);
+  const exports = !readOnly && ApolloIssueWorkflow.approvedExports(api, report, id);
+  if (exports) body.append(exports);
+  if (report.superseded_by) {
+    body.append(element("p", "This historical handoff has a successor."),
+      button("Open successor run", () => openRelatedRun(report.superseded_by)));
+  } else if (editable && reviewStates.has(handoff.state)) {
+    body.append(button("Amend reviewed candidate", trigger => openAmendment(id, digest, trigger)));
+  }
+  if (handoff.amendment) {
+    body.append(button("Open predecessor run", () => openRelatedRun(handoff.amendment.parent)));
+    if (handoff.amendment.findings.length) {
+      body.append(findingsSection(handoff.amendment.findings, verdict?.dispositions, handoff.amendment.resolutions,
+        handoff.amendment.dispositions));
+    }
+  }
+  const metadata = element("details");
+  metadata.append(element("summary", "Frozen handoff details"), facts([
+    ["Run", id], ["Commit", handoff.commit], ["Digest", digest],
+    ["Assignment", "Revision " + handoff.assignment.revision], ["Criteria", handoff.assignment.criteria],
+  ]));
+  body.append(metadata);
+  if (handoff.delivery) {
+    const candidate = handoff.delivery;
+    const item = element("section", null, "candidate-item");
+    const actions = element("div", null, "job-actions");
+    item.append(element("h3", "Combined candidate"), facts([
+      ["Base commit", candidate.base], ["Target tree", candidate.target],
+      ["Candidate digest", candidate.id], ...(!exports ? [["Changed files", candidate.paths.join(", ")]] : []),
+    ]), actions);
+    actions.append(evidenceButton({id}, {kind: "combined", sha256: candidate.id}, null, "Open combined patch"));
+    body.append(item);
+  }
+  body.append(element("h3", "Verified observations"));
+  for (const criterion of handoff.criteria) {
+    const item = element("div", null, "candidate-item");
+    item.append(element("strong", criterion.requested), facts([
+      ["Criterion", criterion.id], ["Result", describe(criterion.state)], ["Evidence jobs", criterion.evidence.join(", ")],
+    ]));
+    const links = element("div", null, "job-actions");
+    for (const idOfJob of criterion.evidence) {
+      const record = handoff.jobs[idOfJob];
+      const observed = record?.observation;
+      if (record?.origin) item.append(facts([["Carried from run", record.origin.run], ["Original attempt", record.attempt]]));
+      if (observed?.receipt) links.append(evidenceButton({id}, {
+        kind: "receipt", attempt: record.attempt, sha256: observed.receipt.id,
+      }, null, "Receipt for " + idOfJob));
+      if (observed?.report) links.append(evidenceButton({id}, {
+        kind: "candidate", attempt: record.attempt, sha256: observed.report.sha256,
+      }, null, "Report for " + idOfJob));
+      if (observed?.acceptance_proof) item.append(facts([["Tool-free turn proof", observed.acceptance_proof]]));
+    }
+    item.append(links);
+    body.append(item);
+  }
+  if (handoff.candidates.length) {
+    body.append(element("h3", "Committed candidate files"));
+    for (const {path, sha256} of handoff.candidates) {
+      const item = element("div", null, "candidate-item");
+      item.append(facts([["File", path], ["Digest", sha256]]),
+        evidenceButton({id}, {kind: "committed", path, sha256}, null, "Open file"));
+      body.append(item);
+    }
+  }
+  const patches = Object.entries(handoff.jobs).filter(([, job]) => job.observation?.patch);
+  if (patches.length) {
+    const items = element("div", null, "job-actions");
+    for (const [job, {attempt, observation, origin}] of patches) {
+      items.append(evidenceButton({id}, {kind: "patch", attempt, sha256: observation.patch.id},
+        null, "Source patch for " + job + (origin ? " (carried)" : "")));
+    }
+    body.append(element("h3", "Source patch receipts"), items);
+  }
+  if (decision) body.append(decision);
+  return body;
+}
+
+function verdictForm(id, {handoff, handoff_id: digest}) {
+  const form = element("section", null, "candidate-item");
+  const heading = element("h3", "Record a human decision");
+  heading.tabIndex = -1;
+  form.append(heading);
+  const by = labeled(form, "Reviewer name", element("input"));
+  by.maxLength = 80;
+  const note = labeled(form, "Decision note", element("textarea"));
+  note.rows = 3;
+  note.maxLength = 4000;
+  const jobs = element("details");
+  jobs.append(element("summary", "Return jobs with changes (optional)"));
+  const boxes = Object.keys(handoff.jobs).map(idOfJob => {
+    const box = element("input");
+    box.type = "checkbox";
+    box.value = idOfJob;
+    labeled(jobs, idOfJob, box).parentElement.classList.add("compact");
+    return box;
+  });
+  const choices = element("div", null, "job-actions");
+  const findings = (handoff.amendment?.findings || []).filter(finding =>
+    !handoff.amendment.resolutions[finding.id] && !handoff.amendment.dispositions?.[finding.id])
+    .map(finding => {
+      const field = labeled(form, "Disposition for finding " + finding.id.slice(0, 12), element("textarea"));
+      field.rows = 2;
+      field.maxLength = 4000;
+      return [finding.id, field];
+    });
+  const result = element("p");
+  result.setAttribute("role", "status");
+  async function submit(verdict) {
+    if (state.busy || state.replay || id !== state.id) return;
+    if (!by.value.trim() || !note.value.trim()) {
+      setText(result, "Enter a reviewer name and a note.");
+      (by.value.trim() ? note : by).focus();
+      return;
+    }
+    if (verdict === "approved" && findings.some(([, field]) => !field.value.trim())) {
+      setText(result, "Record a disposition for each open finding.");
+      findings.find(([, field]) => !field.value.trim())[1].focus();
+      return;
+    }
+    state.busy = true;
+    for (const item of choices.children) item.setAttribute("aria-disabled", "true");
+    const args = {id, handoff: digest, verdict, by: by.value, note: note.value};
+    if (verdict === "changes-requested") args.jobs = boxes.filter(box => box.checked).map(box => box.value);
+    if (findings.length) args.dispositions = Object.fromEntries(findings.filter(([, field]) => field.value.trim())
+      .map(([key, field]) => [key, field.value]));
+    const ticket = dialogTicket;
+    const selection = runSelection;
+    try {
+      const report = await api("verdict", args);
+      if (inspectIsCurrent(id, selection, ticket)) {
+        replaceDialog("Review handoff", reviewReport(report, id));
+        $("dialog-title").focus();
+        notice(verdict === "approved" ? "Accepted this exact reviewed handoff." : "Recorded changes for this reviewed handoff.");
+      }
+    } catch (error) {
+      if (inspectIsCurrent(id, selection, ticket)) {
+        setText(result, error.message);
+        for (const item of choices.children) item.setAttribute("aria-disabled", "false");
+      }
+    } finally {
+      state.busy = false;
+      if (state.id === id && runSelection === selection) await restartPoll();
+      else render();
+    }
+  }
+  if (!handoff.issues.length && ["completed", "satisfied"].includes(handoff.state)) {
+    choices.append(button("Accept this candidate", () => submit("approved"), null, "primary"));
+  }
+  choices.append(button("Request changes", () => submit("changes-requested")));
+  form.append(jobs, choices, result);
+  return form;
+}
+
+async function openPlan(trigger, assignment) {
+  const dialog = $("plan-dialog");
+  if (state.replay || dialog.open) return;
+  const ticket = ++planTicket;
+  resetPlanFields();
+  dialog.trigger = trigger;
+  $("plan-status").textContent = "";
+  dialog.showModal();
+  const picker = $("assignment-select");
+  if (assignment) {
+    if (!state.assignments.some(item => item.id === assignment.id)) {
+      state.assignments.push(assignment);
+      picker.append(assignmentOption(assignment));
+    }
+    picker.value = assignment.id;
+    picker.focus();
+  } else {
+    try {
+      await loadAssignments(false, ticket);
+    } catch (error) {
+      if (activePlan(ticket)) setText($("plan-status"), error.message);
+    }
+  }
+}
+
+function invalidatePlan() {
+  planInput = undefined;
+  const result = $("plan-result");
+  if (result.childElementCount) {
+    result.replaceChildren();
+    setText($("plan-status"), "Preview the edited specification before approval.");
+  }
+}
+
+function resetPlanFields() {
+  for (const id of ["plan-file", "plan-spec", "plan-workspace", "plan-workspace-slots", "plan-project-slots"]) {
+    $(id).value = "";
+  }
+  invalidatePlan();
+}
+
+function planningArgs() {
+  const assignment = state.assignments.find(item => item.id === $("assignment-select").value);
+  if (!assignment) throw Error("Choose a saved assignment.");
+  const args = {assignment: assignment.id, revision: assignment.revision};
+  const specification = $("plan-spec").value.trim();
+  try {
+    if (specification) args.spec = JSON.parse(specification);
+  } catch {
+    throw Error("Enter the execution specification as valid JSON.");
+  }
+  const workspace = $("plan-workspace").value.trim();
+  if (workspace) args.workspace = workspace;
+  for (const key of ["workspace", "project"]) {
+    const slots = $("plan-" + key + "-slots");
+    if (!slots.validity.valid) throw Error("Enter valid " + key + " slots. " + slots.validationMessage);
+    if (slots.value) args[key + "_slots"] = Number(slots.value);
+  }
+  return args;
+}
+
+async function previewPlan() {
+  const ticket = planTicket;
+  if (!activePlan(ticket) || planOperation?.ticket === ticket || state.replay) return;
+  const operation = {ticket};
+  planOperation = operation;
+  try {
+    const args = planningArgs();
+    const key = JSON.stringify(args);
+    invalidatePlan();
+    setText($("plan-status"), "Reading the saved assignment and verifying plan inputs…");
+    const result = await api("plan", args);
+    if (!activePlan(ticket)) return;
+    if (key !== JSON.stringify(planningArgs())) {
+      setText($("plan-status"), "The plan fields changed. Preview the current values.");
+      return;
+    }
+    planInput = {...args, digest: result.id};
+    if (result.draft_revision != null) planInput.draft_revision = result.draft_revision;
+    $("plan-result").replaceChildren(planPreview(result));
+    setText($("plan-status"), "");
+    $("plan-result").querySelector("h3").focus();
+  } catch (error) {
+    if (activePlan(ticket)) setText($("plan-status"), error.message);
+  } finally {
+    if (planOperation === operation) planOperation = undefined;
+  }
+}
+
+function planPreview(result) {
+  const node = element("section", null, "candidate-item");
+  const input = planInput;
+  const heading = element("h3", "Frozen plan preview");
+  heading.tabIndex = -1;
+  const plan = result.plan;
+  node.append(heading, facts([
+    ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
+    ["Criteria", plan.assignment.criteria], ["Commit", plan.commit], ["Workspace", plan.workspace],
+    ["Maximum concurrent attempts", maxConcurrent(plan)], ["Slot limits", formatLimits(plan)],
+    ["Planned jobs", plan.jobs.length],
+    ["Digest", result.id], ["Satisfaction checks", plan.satisfaction.join(", ")],
+    ["Review", plan.review ? "Independent review checkpoint" : "No review checkpoint"],
+  ]));
+  const largePlan = plan.jobs.length > 20;
+  const jobDetails = largePlan ? element("details", null, "preview-details") : node;
+  if (largePlan) jobDetails.append(element("summary", `Review ${plan.jobs.length} planned jobs`));
+  for (const job of plan.jobs) {
+    const who = planIndex(plan).people.get(job.seat);
+    const item = element("div", null, "candidate-item");
+    item.append(element("strong", job.id), facts([
+      ["Owner", who ? who.name + " · " + who.id : job.seat],
+      ["Job instruction", job.instruction],
+      ["Effective seat instructions", ApolloReadiness.seatInstructions(job, who)],
+      ["Fixed acceptance instructions", job.acceptance_instructions],
+      ...ApolloReadiness.contextFacts(job.context),
+      ["Permission profile", job.acceptance_profile],
+      ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
+    ]));
+    jobDetails.append(item);
+  }
+  if (largePlan) node.append(jobDetails);
+  const checkpoint = plan.review_checkpoint;
+  if (checkpoint) {
+    const review = element("section", null, "candidate-item");
+    review.append(element("h3", "Review checkpoint"), facts([
+      ["Author jobs", checkpoint.authors.map(item => item.job + " · " + item.seat).join("\n")],
+      ["Reviewer seat", checkpoint.reviewer || "Independent human reviewer"],
+    ]));
+    for (const criterion of checkpoint.criteria) {
+      const notes = [criterion.requested_redacted && "sensitive fields hidden", criterion.requested_truncated && "excerpt"]
+        .filter(Boolean).join(" · ");
+      const pins = criterion.evidence.map(id => {
+        const observation = checkpoint.observations[id];
+        return id + (observation ? " · " + observation.seat + " · " + (observation.tool || observation.kind) : "");
+      });
+      review.append(facts([
+        ["Criterion", criterion.id], ["Requested observation", criterion.requested], ["Preview", notes],
+        ["Evidence jobs", pins.join("\n")],
+      ]));
+    }
+    for (const file of checkpoint.candidates) review.append(facts([
+      ["Candidate file", file.path], ["Preview", file.path_redacted ? "Sensitive path fields hidden" : ""],
+      ["Git blob", file.blob], ["Bytes", file.bytes], ["Digest", file.sha256],
+    ]));
+    node.append(review);
+  }
+  const readiness = element("div");
+  const approve = button("Approve this plan", approvePlan, null, "primary");
+  function approvalAvailability() {
+    approve.disabled = Object.values(result.readiness).some(report => report.approval_blocked);
+  }
+  ApolloReadiness.render(readiness, result, {
+    prepare: fields => {
+      if (input !== planInput || state.replay) throw Error("Preview the current plan before preparing a grant.");
+      const {digest: plan_id, ...args} = input;
+      return api("prepare-job", {...args, ...fields, plan_id});
+    },
+    refresh: previewPlan,
+    changed: approvalAvailability,
+  });
+  approvalAvailability();
+  if (largePlan) {
+    const readinessDetails = element("details", null, "preview-details");
+    readinessDetails.append(element("summary", "Job readiness"), readiness);
+    node.append(readinessDetails);
+  } else node.append(readiness);
+  node.append(element("p", "Approval saves this exact plan. Start is a separate control."), approve);
+  return node;
+}
+
+async function approvePlan(trigger) {
+  const ticket = planTicket;
+  if (!activePlan(ticket) || planOperation?.ticket === ticket || !planInput || state.replay) return;
+  const current = planInput;
+  const selection = runSelection;
+  const id = state.id;
+  const operation = {ticket};
+  const active = () => activePlan(ticket) && state.id === id && runSelection === selection && planInput === current;
+  planOperation = operation;
+  trigger.setAttribute("aria-disabled", "true");
+  try {
+    const result = await api("approve", current);
+    if (!state.runs.some(run => run.id === result.id)) state.runs.unshift({
+      id: result.id, state: result.state, title: result.plan.assignment.title,
+    });
+    updateRunPicker();
+    if (!active()) return;
+    invalidatePlan();
+    $("plan-dialog").close();
+    notice("Approved the frozen plan. Start when ready.");
+    $("run-select").value = result.id;
+    await chooseRun(result.id);
+    if (runSelection === selection + 1 && state.id === result.id && !document.querySelector("dialog[open]")) {
+      $("run-select").focus();
+    }
+  } catch (error) {
+    if (active()) {
+      setText($("plan-status"), error.message);
+      trigger.setAttribute("aria-disabled", "false");
+    }
+  } finally {
+    if (planOperation === operation) planOperation = undefined;
+  }
+}
+
+for (const dialog of document.querySelectorAll("#inspect-dialog, #plan-dialog")) {
+  dialog.querySelector(".dialog-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    if (dialog.id === "inspect-dialog") {
+      ++dialogTicket;
+      dialogTrail.length = 0;
+    } else ++planTicket;
+    if (document.querySelector("dialog[open]")) return;
+    const trigger = dialog.trigger;
+    if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll: true});
+    else if (trigger?.dataset.focusKey) {
+      const replacement = [...document.querySelectorAll("[data-focus-key]")].find(item =>
+        item.dataset.focusKey === trigger.dataset.focusKey && item.getClientRects().length);
+      (replacement || $("inspector").querySelector("h2"))?.focus({preventScroll: true});
+    }
+  });
+}
+
+function setView(view, remember = true) {
+  if (state.view === "trace" && view !== "trace") trace.reset();
+  if (state.view === "room" && view !== "room") room?.stop();
+  state.view = view;
+  if (remember && view !== "trace") localStorage.setItem("office-view", view);
+  render();
+}
+
+const trace = OfficeTrace.create({api, evidence: openEvidence, badge, elapsedText, openRun: openRelatedRun,
+  seatName: id => seatById(id)?.name || id || "Unassigned seat"});
+$("view-room").addEventListener("click", () => { if (room) setView("room"); });
+$("view-team").addEventListener("click", () => setView("team"));
+$("view-trace").addEventListener("click", () => {
+  setView("trace");
+  $("trace-title").focus({preventScroll: true});
+});
+$("seat-search").addEventListener("input", event => {
+  if (event.target.value.trim() && state.view !== "team") setView("team", false);
+  else render();
+});
+$("seat-finder").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!state.run) return;
+  const {first} = searchRoster(state.run);
+  if (first) selectSeat(first.id, $("seat-search"));
+});
+function browseDesks(offset) {
+  state.deskOffset = offset;
+  state.selection = null;
+  render();
+}
+$("room-previous").addEventListener("click", () => browseDesks(Math.max(0, (state.deskOffset || 0) - desksPerView)));
+$("room-next").addEventListener("click", () => browseDesks((state.deskOffset || 0) + desksPerView));
+$("room-follow").addEventListener("click", () => browseDesks(null));
+$("replay-toggle").addEventListener("click", toggleReplay);
+$("replay-prev").addEventListener("click", () => { stopReplay(); seek(state.replay.index - 1, false); });
+$("replay-next").addEventListener("click", () => { stopReplay(); seek(state.replay.index + 1, true); });
+$("replay-play").addEventListener("click", playReplay);
+$("replay-frame").addEventListener("input", event => { stopReplay(); seek(Number(event.target.value), false); });
+$("plan-open").addEventListener("click", event => openPlan(event.currentTarget));
+$("empty-plan").addEventListener("click", event => openPlan(event.currentTarget));
+$("plan-preview").addEventListener("click", previewPlan);
+$("plan-fields").addEventListener("input", invalidatePlan);
+$("assignment-select").addEventListener("change", resetPlanFields);
+$("empty-refresh").addEventListener("click", () => window.location.reload());
+$("assignment-more").addEventListener("click", async () => {
+  const ticket = planTicket;
+  try { await loadAssignments(true, ticket); }
+  catch (error) { if (activePlan(ticket)) setText($("plan-status"), error.message); }
+});
+$("plan-file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const ticket = planTicket;
+  try {
+    const limit = state.planningLimits?.spec_bytes || 1024 * 1024;
+    if (file.size > limit) throw Error(`Use a JSON specification of up to ${limit / (1024 * 1024)} MiB.`);
+    const contents = await file.text();
+    if (!activePlan(ticket) || event.target.files[0] !== file) return;
+    $("plan-spec").value = contents.replace(/^\uFEFF/, "");
+    invalidatePlan();
+  } catch (error) {
+    if (activePlan(ticket)) setText($("plan-status"), error.message);
+  }
+});
+$("run-select").addEventListener("change", event => {
+  notice();
+  chooseRun(event.target.value);
+});
+$("run-more").addEventListener("click", async () => {
+  try { await loadRuns(true); } catch (error) { notice(error.message); }
+});
+$("run-refresh").addEventListener("click", async () => {
+  try { await loadRuns(); await restartPoll(); } catch (error) { notice(error.message); }
+});
+window.addEventListener("pagehide", () => { stopPoll(); trace.reset(); });
+window.addEventListener("pageshow", event => {
+  if (event.persisted) restartPoll();
+});
+init();
+})();

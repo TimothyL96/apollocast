@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 95" width="140" height="95" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Authority graph</title>
+  <desc>Who can approve, interrupt or modify.</desc>
+<path d="M35 17 L35 73 M105 17 L105 73 M35 17 L105 73 M105 17 L35 73" stroke="#94a3b8" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/><circle cx="35" cy="17" r="9" fill="#8b5cf6"/><circle cx="105" cy="17" r="9" fill="#8b5cf6"/><circle cx="35" cy="73" r="9" fill="#64748b"/><circle cx="105" cy="73" r="9" fill="#64748b"/>
+</svg>

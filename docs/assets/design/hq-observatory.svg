@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="900" viewBox="0 0 1280 900" role="img" aria-labelledby="title desc"><title id="title">Apollo HQ / Observatory</title><desc id="desc">A spatial view of real teams, with graph, timeline, context and evidence inspection.. Illustrative concept, not a live product screenshot or experimental result.</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#82758d"/></marker></defs>
+<rect x="0" y="0" width="1280" height="900" rx="0" fill="#f6f2ed" stroke="none" stroke-width="1"/>
+<text x="36" y="32" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#70558f" font-weight="700" text-anchor="start">APOLLO CAST   /   SCIENTIFIC HARNESS</text>
+<text x="1244" y="32" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#675f70" font-weight="600" text-anchor="end">CONCEPT 18   /   PROPOSED</text>
+<text x="36" y="73" font-family="DejaVu Sans, sans-serif" font-size="30" fill="#302b39" font-weight="700" text-anchor="start">Apollo HQ / Observatory</text>
+<text x="36" y="101" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#675f70" font-weight="400" text-anchor="start">A spatial view of real teams, with graph, timeline, context and evidence inspection.</text>
+<path d="M36 119 L1244 119" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M36 860 L1244 860" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="36" y="884" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="400" text-anchor="start">Illustrative design only. All actions, access and native observations remain capability- and approval-bound.</text>
+<rect x="36" y="141" width="1208" height="50" rx="10" fill="#fffdf9" stroke="#d9d1cd" stroke-width="1"/>
+<text x="54" y="171" font-family="DejaVu Sans, sans-serif" font-size="16" fill="#302b39" font-weight="700" text-anchor="start">Selected run: Retrieval investigation</text>
+<rect x="922" y="153" width="140" height="26" rx="7" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<text x="992.0" y="169.96" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#302b39" font-weight="600" text-anchor="middle">Run A · selected</text>
+<rect x="1074" y="153" width="151" height="26" rx="7" fill="#f0e4d2" stroke="none" stroke-width="1"/>
+<text x="1149.5" y="169.96" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#302b39" font-weight="600" text-anchor="middle">Run B · separate</text>
+<rect x="36" y="209" width="823" height="416" rx="12" fill="#fffdf9" stroke="#d9d1cd" stroke-width="1"/>
+<text x="54" y="239" font-family="DejaVu Sans, sans-serif" font-size="17" fill="#302b39" font-weight="700" text-anchor="start">Office</text>
+<text x="837" y="239" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="end">Topology   ·   Dependencies   ·   Trace</text>
+<rect x="54" y="257" width="381" height="205" rx="10" fill="#dce6f1" stroke="none" stroke-width="1"/>
+<text x="68" y="281" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#302b39" font-weight="700" text-anchor="start">Team A  /  private</text>
+<rect x="451" y="257" width="390" height="205" rx="10" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<text x="465" y="281" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#302b39" font-weight="700" text-anchor="start">Team B  /  private</text>
+<rect x="54" y="478" width="787" height="129" rx="10" fill="#f0e4d2" stroke="none" stroke-width="1"/>
+<text x="68" y="502" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#302b39" font-weight="700" text-anchor="start">Shared authorized observatory</text>
+<g transform="translate(135 323) rotate(-15)">
+<rect x="-36" y="-18" width="72" height="36" rx="6" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<rect x="-13" y="-9" width="26" height="13" rx="3" fill="#acb7c9" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="11" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="5" fill="#ede4da" stroke="none" stroke-width="1"/>
+</g>
+<text x="135" y="372" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#675f70" font-weight="600" text-anchor="middle">Scout A1</text>
+<g transform="translate(328 327) rotate(12)">
+<rect x="-36" y="-18" width="72" height="36" rx="6" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<rect x="-13" y="-9" width="26" height="13" rx="3" fill="#acb7c9" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="11" fill="#8977a4" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="5" fill="#ede4da" stroke="none" stroke-width="1"/>
+</g>
+<text x="328" y="376" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#675f70" font-weight="600" text-anchor="middle">Lead A</text>
+<g transform="translate(186 403) rotate(90)">
+<rect x="-36" y="-18" width="72" height="36" rx="6" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<rect x="-13" y="-9" width="26" height="13" rx="3" fill="#acb7c9" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="11" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="5" fill="#ede4da" stroke="none" stroke-width="1"/>
+</g>
+<text x="186" y="452" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#675f70" font-weight="600" text-anchor="middle">Scout A2</text>
+<circle cx="277" cy="405" r="29" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<circle cx="247" cy="404" r="9" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="300" cy="386" r="9" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="400" cy="427" r="11" fill="#9ab6a3" stroke="none" stroke-width="1"/>
+<circle cx="395" cy="423" r="5" fill="#6f997d" stroke="none" stroke-width="1"/>
+<circle cx="405" cy="423" r="5" fill="#6f997d" stroke="none" stroke-width="1"/>
+<g transform="translate(529 321) rotate(12)">
+<rect x="-36" y="-18" width="72" height="36" rx="6" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<rect x="-13" y="-9" width="26" height="13" rx="3" fill="#acb7c9" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="11" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="5" fill="#ede4da" stroke="none" stroke-width="1"/>
+</g>
+<text x="529" y="370" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#675f70" font-weight="600" text-anchor="middle">Scout B1</text>
+<g transform="translate(738 332) rotate(-12)">
+<rect x="-36" y="-18" width="72" height="36" rx="6" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<rect x="-13" y="-9" width="26" height="13" rx="3" fill="#acb7c9" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="11" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="5" fill="#ede4da" stroke="none" stroke-width="1"/>
+</g>
+<text x="738" y="381" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#675f70" font-weight="600" text-anchor="middle">Lead B</text>
+<g transform="translate(583 407) rotate(-90)">
+<rect x="-36" y="-18" width="72" height="36" rx="6" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<rect x="-13" y="-9" width="26" height="13" rx="3" fill="#acb7c9" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="11" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="24" r="5" fill="#ede4da" stroke="none" stroke-width="1"/>
+</g>
+<text x="583" y="456" font-family="DejaVu Sans, sans-serif" font-size="10.5" fill="#675f70" font-weight="600" text-anchor="middle">Scout B2</text>
+<rect x="699" y="396" width="96" height="29" rx="10" fill="#fffdf9" stroke="#c8bbb0" stroke-width="1"/>
+<circle cx="714" cy="433" r="8" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="780" cy="433" r="8" fill="#82a293" stroke="none" stroke-width="1"/>
+<circle cx="812" cy="284" r="11" fill="#9ab6a3" stroke="none" stroke-width="1"/>
+<circle cx="807" cy="280" r="5" fill="#6f997d" stroke="none" stroke-width="1"/>
+<circle cx="817" cy="280" r="5" fill="#6f997d" stroke="none" stroke-width="1"/>
+<rect x="73" y="521" width="211" height="63" rx="8" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="88" y="544" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#302b39" font-weight="600" text-anchor="start">Protected contract</text>
+<text x="88" y="565" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="start">Common authorized facts</text>
+<rect x="300" y="521" width="249" height="63" rx="8" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="315" y="544" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#302b39" font-weight="600" text-anchor="start">Evidence exchange</text>
+<text x="315" y="565" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="start">Scoped releases · not open chat</text>
+<rect x="566" y="521" width="255" height="63" rx="8" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="581" y="544" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#302b39" font-weight="600" text-anchor="start">Observers / verification</text>
+<text x="581" y="565" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="start">Actual events and check results</text>
+<rect x="877" y="209" width="367" height="416" rx="10" fill="#fffdf9" stroke="#d9d1cd" stroke-width="1"/>
+<text x="895" y="239" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Selected agent  /  Lead A</text>
+<text x="895" y="260" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="400" text-anchor="start">Illustrative inspector</text>
+<text x="895" y="290" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Role</text>
+<text x="1226" y="290" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Team lead</text>
+<path d="M895 301 L1226 301" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="323" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Model / effort</text>
+<text x="1226" y="323" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Requested profile</text>
+<path d="M895 334 L1226 334" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="356" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Native route</text>
+<text x="1226" y="356" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Capability-gated</text>
+<path d="M895 367 L1226 367" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="389" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Status</text>
+<text x="1226" y="389" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Waiting for two reports</text>
+<path d="M895 400 L1226 400" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="422" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Context</text>
+<text x="1226" y="422" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Private team + protected goal</text>
+<path d="M895 433 L1226 433" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="455" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Passed evidence</text>
+<text x="1226" y="455" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Authorized digest / refs</text>
+<path d="M895 466 L1226 466" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="488" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Tools</text>
+<text x="1226" y="488" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Effective grant / unknowns</text>
+<path d="M895 499 L1226 499" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="521" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Usage / cost</text>
+<text x="1226" y="521" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Reported / partial / unknown</text>
+<path d="M895 532 L1226 532" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="895" y="554" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#675f70" font-weight="400" text-anchor="start">Observer</text>
+<text x="1226" y="554" font-family="DejaVu Sans, sans-serif" font-size="11.5" fill="#302b39" font-weight="600" text-anchor="end">Scoped, advisory</text>
+<path d="M895 565 L1226 565" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="895" y="591" width="331" height="22" rx="5" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<text x="1060" y="606" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#302b39" font-weight="600" text-anchor="middle">Inspect context manifest / evidence</text>
+<rect x="36" y="642" width="1208" height="190" rx="10" fill="#fffdf9" stroke="#d9d1cd" stroke-width="1"/>
+<text x="54" y="672" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Recorded timeline / causal view</text>
+<text x="1225" y="672" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="400" text-anchor="end">Synthetic events, not measured durations</text>
+<text x="54" y="710" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="start">Lead A</text>
+<path d="M208 705 L1209 705" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="208.0" y="697" width="150.15" height="17" rx="4" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<rect x="358.15" y="697" width="520.52" height="17" rx="4" fill="#f0e4d2" stroke="none" stroke-width="1"/>
+<rect x="878.67" y="697" width="130.13" height="17" rx="4" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<text x="54" y="738" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="start">Scout A1</text>
+<path d="M208 733 L1209 733" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="308.1" y="725" width="360.36" height="17" rx="4" fill="#dce9df" stroke="none" stroke-width="1"/>
+<rect x="698.49" y="725" width="80.08" height="17" rx="4" fill="#dce6f1" stroke="none" stroke-width="1"/>
+<text x="54" y="766" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="start">Scout A2</text>
+<path d="M208 761 L1209 761" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="388.18" y="753" width="430.43" height="17" rx="4" fill="#dce9df" stroke="none" stroke-width="1"/>
+<text x="54" y="794" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="start">Verifier</text>
+<path d="M208 789 L1209 789" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="858.65" y="781" width="230.23" height="17" rx="4" fill="#dce6f1" stroke="none" stroke-width="1"/>
+<rect x="724" y="807" width="16" height="10" rx="3" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<rect x="744" y="807" width="16" height="10" rx="3" fill="#dce9df" stroke="none" stroke-width="1"/>
+<text x="767" y="816" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="start">Active</text>
+<rect x="830" y="807" width="16" height="10" rx="3" fill="#f0e4d2" stroke="none" stroke-width="1"/>
+<text x="853" y="816" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="start">Waiting</text>
+<rect x="935" y="807" width="16" height="10" rx="3" fill="#dce6f1" stroke="none" stroke-width="1"/>
+<text x="958" y="816" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="start">Observed check</text>
+</svg>

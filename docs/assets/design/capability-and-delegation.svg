@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 748" width="1320" height="748" role="img" aria-labelledby="title desc"><title id="title">Guidance, capabilities and controlled delegation</title><desc id="desc">A proposed agent inspector shows shared guidance and role-specific instructions separately from permission presets. A planned team may propose new tasks or children but cannot self-approve or silently inherit authority.</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M1 1L7 4L1 7" fill="none" stroke="#547e9d" stroke-width="1.3"/></marker></defs>
+<rect x="0" y="0" width="1320" height="748" rx="0" fill="#f4f0ec"/>
+<text x="28" y="40" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#29262e" text-anchor="start">Guidance, capabilities and controlled delegation</text>
+<text x="28" y="66" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Illustrative data and states; not a runtime screenshot.</text>
+<rect x="20" y="85" width="632" height="645" rx="13" fill="#ffffff" stroke="#ded8d3"/>
+<text x="42" y="118" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#29262e" text-anchor="start">Agent inspector: Vega</text>
+<text x="42" y="140" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Reviewer | native harness | actual capabilities shown at review</text>
+<text x="42" y="169" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Instructions</text>
+<rect x="42" y="185" width="588" height="72" rx="7" fill="#f4f0ec" stroke="#ded8d3"/>
+<text x="55" y="207" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="start">Team guidance  /  Inherited</text>
+<text x="55" y="233" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Follow coding conventions and verify the change.</text>
+<rect x="42" y="270" width="588" height="71" rx="7" fill="#ffffff" stroke="#ded8d3"/>
+<text x="55" y="291" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="start">Agent-specific responsibility</text>
+<text x="55" y="316" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Review independently. Report actionable findings.</text>
+<text x="42" y="373" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#29262e" text-anchor="start">Capabilities</text>
+<rect x="42" y="385" width="126" height="30" rx="7" fill="#f4f0ec"/>
+<text x="105.0" y="405" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Researcher</text>
+<rect x="176" y="385" width="126" height="30" rx="7" fill="#f4f0ec"/>
+<text x="239.0" y="405" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Developer</text>
+<rect x="310" y="385" width="126" height="30" rx="7" fill="#70558f"/>
+<text x="373.0" y="405" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">Reviewer</text>
+<text x="52" y="442" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Read approved context</text>
+<text x="614" y="442" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#376e58" text-anchor="end">Allowed</text>
+<path d="M42 454 H630" fill="none" stroke="#ded8d3" stroke-width="1.5"/>
+<text x="52" y="481" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Git status / diff / log</text>
+<text x="614" y="481" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#6a646e" text-anchor="end">If supported</text>
+<path d="M42 493 H630" fill="none" stroke="#ded8d3" stroke-width="1.5"/>
+<text x="52" y="520" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Run reviewed checks</text>
+<text x="614" y="520" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="end">Selected</text>
+<path d="M42 532 H630" fill="none" stroke="#ded8d3" stroke-width="1.5"/>
+<text x="52" y="559" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Edit project files</text>
+<text x="614" y="559" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#8e6742" text-anchor="end">Denied</text>
+<path d="M42 571 H630" fill="none" stroke="#ded8d3" stroke-width="1.5"/>
+<text x="52" y="598" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Commit / push</text>
+<text x="614" y="598" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#8e6742" text-anchor="end">Denied</text>
+<path d="M42 610 H630" fill="none" stroke="#ded8d3" stroke-width="1.5"/>
+<text x="52" y="637" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Additional agent spawning</text>
+<text x="614" y="637" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#8e6742" text-anchor="end">Denied</text>
+<path d="M42 649 H630" fill="none" stroke="#ded8d3" stroke-width="1.5"/>
+<text x="42" y="698" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Permissions are approved separately from instructions.</text>
+<rect x="670" y="85" width="630" height="645" rx="13" fill="#ffffff" stroke="#ded8d3"/>
+<text x="692" y="118" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#29262e" text-anchor="start">Approved team and delegation</text>
+<text x="692" y="140" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Apollo dispatches approved tasks; no native team by default.</text>
+<rect x="870" y="155" width="230" height="60" rx="8" fill="#eee7f4" stroke="#70558f"/>
+<text x="985.0" y="178" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Mira</text>
+<text x="985.0" y="197" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Coordinator | approved</text>
+<path d="M985 215 V245 H815 V266 M985 245 H1155 V266" fill="none" stroke="#9e939f" stroke-width="2"/>
+<rect x="712" y="266" width="206" height="60" rx="8" fill="#e6eef4" stroke="#547e9d"/>
+<text x="815.0" y="289" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Atlas</text>
+<text x="815.0" y="308" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Developer | scoped edits</text>
+<rect x="1052" y="266" width="206" height="60" rx="8" fill="#f4e9d9" stroke="#8e6742"/>
+<text x="1155.0" y="289" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Vega</text>
+<text x="1155.0" y="308" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Reviewer | read only</text>
+<path d="M815 326 V357" fill="none" stroke="#547e9d" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<rect x="698" y="369" width="574" height="151" rx="8" fill="#f4f0ec" stroke="#ded8d3"/>
+<text x="720" y="397" font-family="system-ui, sans-serif" font-size="17" font-weight="600" fill="#29262e" text-anchor="start">Proposed additional work</text>
+<text x="720" y="425" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Atlas requests a separate test task for an approved teammate.</text>
+<text x="720" y="452" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Check scope, owner, dependencies, runtime and remaining slots.</text>
+<text x="720" y="475" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Requires existing explicit grant or fresh human approval.</text>
+<rect x="720" y="483" width="149" height="30" rx="7" fill="#f4f0ec"/>
+<text x="794.5" y="503" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Review proposal</text>
+<rect x="698" y="539" width="574" height="139" rx="8" fill="#e6f1ea" stroke="#b6c9bb"/>
+<text x="720" y="568" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#376e58" text-anchor="start">No inherited authority</text>
+<text x="720" y="594" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#29262e" text-anchor="start">A manager cannot confer commit, push or shell access.</text>
+<text x="720" y="616" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#29262e" text-anchor="start">Native child telemetry is optional, not a proof of enforcement.</text>
+<text x="720" y="638" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#29262e" text-anchor="start">Unsupported scope stays restricted or unqualified.</text>
+<text x="698" y="708" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Use one scheduler and one plan, not two competing agent trees.</text>
+</svg>

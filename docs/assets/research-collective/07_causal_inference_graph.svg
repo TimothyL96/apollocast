@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 206" color="#334155" role="img">
+  <title>07 causal inference graph</title>
+  <desc>Simplified causal model of influences on topology and verified outcomes.</desc>
+  <g font-family="Arial, Helvetica, sans-serif">
+<g stroke="#94a3b8" stroke-width="1.5" fill="none">
+<path d="M58 40 L58 81 M170 40 L170 81 M282 40 L282 81 M58 110 L170 158 M170 110 L170 158 M282 110 L170 158"/>
+<path d="M58 40 L170 81" stroke-dasharray="3 3"/>
+<path d="M282 40 L170 81" stroke-dasharray="3 3"/>
+</g><rect x="11" y="12" width="94" height="28" rx="6" fill="#64748b"/><text x="58" y="29" text-anchor="middle" font-size="10" fill="white">Task difficulty</text><rect x="123" y="12" width="94" height="28" rx="6" fill="#64748b"/><text x="170" y="29" text-anchor="middle" font-size="10" fill="white">Model</text><rect x="235" y="12" width="94" height="28" rx="6" fill="#64748b"/><text x="282" y="29" text-anchor="middle" font-size="10" fill="white">Harness</text><rect x="14" y="81" width="88" height="29" rx="6" fill="#8b5cf6"/><text x="58" y="99" text-anchor="middle" font-size="10" fill="white">Resources</text><rect x="126" y="81" width="88" height="29" rx="6" fill="#8b5cf6"/><text x="170" y="99" text-anchor="middle" font-size="10" fill="white">Topology</text><rect x="238" y="81" width="88" height="29" rx="6" fill="#8b5cf6"/><text x="282" y="99" text-anchor="middle" font-size="10" fill="white">Context</text><rect x="100" y="158" width="140" height="29" rx="6" fill="#16a34a"/>
+<text x="170" y="176" text-anchor="middle" font-size="11" fill="white">Verified outcome</text>
+  </g>
+</svg>

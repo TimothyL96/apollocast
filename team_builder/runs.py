@@ -1,0 +1,706 @@
+"""Authenticated Team Builder read model and controls for the local run engine."""
+
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+from harness_discovery import discover
+from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
+from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
+from run_engine import acceptance, amendment, context, review, scheduler
+from run_engine.limits import planning_limits
+from tool_catalog.checks import HASH, KEY, digest, validate
+
+from . import mcp_inventory, plan_drafts, run_launch
+from .run_evidence import display, preview
+from .store import Conflict, Missing, database
+
+
+ACTIONS = {"integrations", "integration-version", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
+           "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           *mcp_inventory.REQUESTS}
+MAX_CURSOR = (1 << 63) - 1
+SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
+
+
+def number(args, key, default, low, high):
+    value = args.get(key, default)
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{key} must be an integer from {low} to {high}")
+    return value
+
+
+def window(args, key="after", initial_cursor=0, max_size=100):
+    return number(args, key, initial_cursor, 0, MAX_CURSOR), number(args, "limit", 100, 1, max_size)
+
+
+def project_assignments(project, args):
+    before, limit = window(args, "before", MAX_CURSOR)
+    with database(project, read_only=True) as db:
+        rows = db.execute("SELECT rowid,id,revision,draft FROM tickets WHERE rowid<? ORDER BY rowid DESC LIMIT ?",
+                          (before, limit + 1)).fetchall() if journal.exists_table(db, "tickets") else []
+    return dict(project=dict(name=display(project.name), path=str(project)), planning_limits=planning_limits(), assignments=[
+        dict(id=row[1], revision=row[2], title=display(json.loads(row[3])["title"])) for row in rows[:limit]],
+        next_before=rows[limit - 1][0] if len(rows) > limit else None)
+
+
+def project_setup(project, args, apply):
+    selected = args.get("selections", [])
+    if (not isinstance(selected, list) or len(selected) > len(SELECTIONS) or
+            any(item not in SELECTIONS for item in selected) or len(set(selected)) != len(selected)):
+        raise ValueError("Choose valid, unique setup selections")
+    selected = [item for item in SELECTIONS if item in selected]
+    changes = [dict(path=path.as_posix(), kind=kind, present=exists_as(project, path, kind))
+               for path, kind in entries_for(selected).items()] if selected else []
+    approval = digest(dict(project=str(project), selected=selected, changes=changes)) if selected else None
+    if apply:
+        validate(HASH, args["digest"], "setup digest")
+        if not selected or args["digest"] != approval:
+            raise Conflict("The project setup changed. Preview the selected entries again.")
+        cli = Path(__file__).resolve().parents[1] / "orchestrate.py"
+        flags = [argument for item in selected for argument in ("--select", item)]
+        try:
+            result = subprocess.run([sys.executable, "-I", "-B", str(cli), "prepare", "--project", str(project),
+                                     *flags, "--apply"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("Project setup did not return in time. Inspect the prepared entries.") from error
+        if result.returncode:
+            raise ValueError("Could not apply project setup. Inspect the prepared entries.")
+        return project_setup(project, {"selections": selected}, False)
+    installations = {name: discover(name) for name in HARNESSES}
+    return dict(project=project.name, git=dict(discovered=shutil.which("git") is not None),
+                process_containment=process.capabilities(),
+                harnesses={name: dict(configured=exists_as(project, marker(name), "empty file"),
+                                      discovered=installations[name]["detected"],
+                                      discovery=installations[name]["status"],
+                                      readiness="unverified") for name in HARNESSES},
+                selections=selected, changes=changes, digest=approval)
+
+
+def run_row(db, project, workspace, run):
+    validate(HASH, run, "run ID")
+    if not journal.exists_table(db, "execution") or not db.execute(
+            "SELECT 1 FROM execution WHERE id=? AND project=?", (run, journal.project_key(project, workspace))
+    ).fetchone():
+        raise Missing("No approved run with that ID in this project")
+    return journal.get_run(db, project, workspace, run)
+
+
+def run_list(project, args):
+    before, limit = window(args, "before", MAX_CURSOR)
+    assignment = args.get("assignment")
+    if assignment is not None:
+        validate(KEY, assignment, "assignment ID")
+    bound = journal.binding(project)
+    if bound is None:
+        return dict(runs=[], next_before=None)
+    with journal.connection(bound[0]) as db:
+        rows = db.execute("SELECT e.*,min(v.cursor) AS first_cursor FROM execution e JOIN events v ON e.id=v.run "
+                          "WHERE e.project=? GROUP BY e.id HAVING first_cursor<? ORDER BY first_cursor DESC",
+                          (journal.project_key(project, bound[0]), before)) if journal.exists_table(db, "execution") else ()
+        runs = []
+        for row in rows:
+            plan = json.loads(row["plan"])
+            ticket = plan["assignment"]
+            if assignment is None or assignment == ticket["id"]:
+                runs.append(dict(id=row["id"], state=row["state"], assignment=ticket["id"],
+                                 assignment_revision=ticket["revision"], title=display(ticket["title"]),
+                                 commit=plan["commit"], review="review" in plan, cursor=row["first_cursor"]))
+                if len(runs) > limit:
+                    break
+    return dict(runs=runs[:limit], next_before=runs[limit - 1]["cursor"] if len(runs) > limit else None)
+
+
+PLAN_OPTIONS = ("spec", "draft_revision", "workspace", "workspace_slots", "project_slots")
+
+
+def resolved_plan(project, args):
+    workspace = args.get("workspace")
+    if workspace is not None:
+        if not isinstance(workspace, str) or Path(workspace) not in (project, *project.parents):
+            raise ValueError("Choose this project or a containing local workspace")
+        workspace = Path(workspace)
+    required_revision = number(args, "revision", None, 1, MAX_CURSOR)
+    draft_revision = None
+    if "spec" in args:
+        if "draft_revision" in args:
+            raise ValueError("Choose a saved plan draft or an execution specification")
+        spec = args["spec"]
+    else:
+        expected_draft = number(args, "draft_revision", None, 1, MAX_CURSOR) if "draft_revision" in args else None
+        saved = plan_drafts.spec_for_plan(project, args["assignment"], expected_draft)
+        spec, draft_revision = saved["spec"], saved["revision"]
+        if saved["assignment_revision"] != required_revision:
+            raise Conflict("The assignment changed. Reload it before continuing.")
+    plan = planner.make_plan(project, args["assignment"], spec, workspace=workspace,
+                             workspace_slots=args.get("workspace_slots"), project_slots=args.get("project_slots"),
+                             allow_unready=True)
+    if plan["assignment"]["revision"] != required_revision:
+        raise Conflict("The assignment changed. Reload it before previewing or approving the run.")
+    return plan, draft_revision
+
+
+def plan_inputs(project, args, approving):
+    plan, draft_revision = resolved_plan(project, args)
+    key = digest(plan)
+    if approving:
+        validate(HASH, args["digest"], "plan digest")
+        if args["digest"] != key:
+            raise Conflict("Plan inputs changed. Preview the plan before approving this revision.")
+        journal.save_approval(project, plan, key, draft_revision=draft_revision)
+        return read_status(project, key)
+    readiness = {key: readiness_text({k: v for k, v in info.items() if k != "executable"})
+                 for key, info in planner.readiness(plan, project).items()}
+    return dict(id=key, approved=False, draft_revision=draft_revision,
+                plan=dict(plan_view(plan, full_text=True), review_checkpoint=review_checkpoint(plan)),
+                readiness=readiness)
+
+
+def readiness_text(value):
+    if isinstance(value, dict):
+        return {key: readiness_scope(item) if key == "scope" else readiness_text(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [readiness_text(item) for item in value]
+    return display(value) if isinstance(value, str) else value
+
+
+def readiness_scope(scope):
+    # These lists contain the validated, typed project-relative paths in the
+    # frozen input. Free-text redaction would corrupt an exact grant preview.
+    return {key: item if key in ("files", "write_paths", "new_paths", "allowed_paths", "acceptance") else
+            readiness_scope(item) if key == "mcp" else readiness_text(item)
+            for key, item in scope.items()}
+
+
+def prepare_job(project, args):
+    validate(HASH, args["plan_id"], "displayed plan digest")
+    if ("digest" in args) != ("selection" in args):
+        raise ValueError("Apply a grant with both the preview digest and its selection")
+    if "digest" in args:
+        validate(HASH, args["digest"], "grant preview digest")
+    plan, draft_revision = resolved_plan(project, args)
+    if args["plan_id"] != digest(plan):
+        raise Conflict("Plan inputs changed. Preview the current plan before preparing a grant.")
+    result = preparation.prepare(project, plan, args["job"], approval=args.get("digest"),
+                                 selection=args.get("selection"), draft_revision=draft_revision)
+    return readiness_text(result)
+
+
+def settings(raw):
+    return {key: display(raw.get(key)) for key in SETTING_FIELDS} if isinstance(raw, dict) else None
+
+
+def review_checkpoint(plan):
+    checkpoint = plan.get("review")
+    if checkpoint is None:
+        return None
+    jobs = {job["id"]: job for job in plan["jobs"]}
+    cited = dict.fromkeys(key for criterion in checkpoint["criteria"] for key in criterion["evidence"])
+    criteria = []
+    for criterion in checkpoint["criteria"]:
+        requested = preview(criterion["requested"], limit=None)
+        criteria.append(dict(id=criterion["id"], evidence=criterion["evidence"], requested=requested["text"],
+                             requested_redacted=requested["redacted"], requested_truncated=requested["truncated"]))
+    candidates = []
+    for entry in checkpoint["candidates"]:
+        path = display(entry["path"])
+        candidates.append(dict(path=path, path_redacted=path != entry["path"], blob=entry["blob"],
+                               sha256=entry["sha256"], bytes=entry["bytes"]))
+    return dict(reviewer=checkpoint["reviewer"], criteria=criteria, candidates=candidates,
+                authors=[dict(job=key, seat=jobs[key]["seat"]) for key in checkpoint["authors"]],
+                observations={key: {field: jobs[key][field] for field in
+                                     ("seat", "kind", "tool", "tool_sha256", "input_sha256", "candidate",
+                                      "acceptance", "acceptance_profile", "acceptance_protocol")
+                                     if field in jobs[key]} for key in cited},
+                **({"delivery": True} if checkpoint.get("delivery") else {}))
+
+
+def plan_view(plan, *, full_text=False):
+    assignment = plan["assignment"]
+    team = assignment["team"]
+    def instruction_text(value):
+        return preview(value, limit=None)["text"] if full_text else display(value)
+
+    seats = [dict(id=seat["id"], role=seat["role"], parent=seat["parent"], name=display(seat["display_name"]),
+                  scope=instruction_text(seat["scope"]), needs=seat["needs"], tools=seat["tools"],
+                  instructions=instruction_text(seat["instructions"]), note=instruction_text(seat["note"]),
+                  settings=settings(seat["effective"]),
+                  **({"context": seat["context"]} if "context" in seat else {}),
+                  settings_source={key: next((label for values, label in (
+                      (seat["settings"], "Seat"), (team["role_defaults"].get(seat["role"], {}), "Role"),
+                      (team["defaults"], "Team")) if key in values), None) for key in SETTING_FIELDS})
+             for seat in team["nodes"]]
+    jobs = []
+    for job in plan["jobs"]:
+        item = {key: job[key] for key in ("id", "seat", "kind", "needs", "permissions")}
+        item["instruction"] = instruction_text(job["instruction"])
+        if "seat_instructions" in job:
+            item["seat_instructions"] = instruction_text(job["seat_instructions"])
+        if "acceptance" in job:
+            item["acceptance_instructions"] = acceptance.instructions(job)
+        for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
+                      "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile"):
+            if field in job:
+                item[field] = job[field]
+        if "mcp" in job:
+            item["mcp"] = {key: job["mcp"][key] for key in ("tool", "input_sha256", "observed_file")}
+        jobs.append(item)
+    return dict(commit=plan["commit"], project=plan["project"], workspace=plan["workspace"],
+                limits={kind: plan[kind + "_slots"] for kind in ("run", "project", "workspace")},
+                assignment=dict(id=assignment["id"], revision=assignment["revision"], title=display(assignment["title"]),
+                                criteria=instruction_text(assignment["criteria"]), seats=seats),
+                satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
+                reviewer=plan.get("review", {}).get("reviewer"))
+
+
+def controls(state):
+    return {
+        "approved": ["start", "pause", "cancel"], "running": ["pause", "cancel", "recover"],
+        "pausing": ["cancel", "recover"], "paused": ["resume", "retry", "cancel"],
+        "cancelling": ["recover"], "interrupted": ["recover"], "failed": ["retry"],
+        "blocked": ["retry"], "completed": ["retry"], "satisfied": ["retry"],
+    }.get(state, [])
+
+
+def inputs(details):
+    return [{key: item[key] for key in ("job", "attempt", "candidate", "receipt", "patch", "mcp") if key in item}
+            for item in details.get("inputs", [])]
+
+
+def proof_view(proof):
+    return {key: proof[key] for key in ("id", "input_manifest_sha256", "prompt_sha256")}
+
+
+def clean_event(event, proofs):
+    details = event["details"]
+    if event["kind"] == "attempt-progress":
+        progress = diagnostics.safe_progress(details) or {}
+        progress["advice"] = diagnostics.REASONS.get(progress.pop("reason", None))
+        return {**event, "details": progress}
+    visible = {key: details[key] for key in ("assignment", "assignment_revision", "seat", "active", "receipt",
+                                             "candidate", "patch", "mcp", "action", "expected", "attempts", "requeued", "limit",
+                                             "job", "affected_job", "handoff", "verdict", "jobs", "evidence_revision",
+                                             "parent", "successor", "digest", "origin", "pending_admission")
+               if key in details}
+    if event["kind"] == "dependency-handoff":
+        visible["inputs"] = inputs(details)
+    proof = proofs.get(event.get("attempt"))
+    if proof and event["kind"] == "attempt-dispatched":
+        visible["context_proof"] = proof
+    elif proof and event["kind"].startswith("attempt-") and details.get("context_proof") == proof["id"]:
+        visible["context_proof"] = proof["id"]
+    for key in ("reason", "harness", "version", "permission_profile", "protocol", "by", "note"):
+        if key in details:
+            visible[key] = display(details[key])
+    for key in ("requested", "confirmed"):
+        if key in details:
+            visible[key] = settings(details[key])
+    return {**event, "details": visible}
+
+
+def decode(row):
+    return dict(json.loads(row["document"]), cursor=row["cursor"])
+
+
+def attempt_proof(item, job, dispatch, finish, result, duplicates):
+    if "context" not in job or duplicates.intersection(("attempt-dispatched", "attempt-" + item["state"])):
+        return None
+    identity = dict(run=item["run"], job=job["id"], attempt=item["id"])
+    try:
+        details = dispatch["details"]
+        proof = details["context_proof"]
+        expected = context.proof(item["run"], job, item["id"], proof["prompt_sha256"])
+        if details.get("seat") != job["seat"] or any(dispatch.get(k) != v for k, v in identity.items()):
+            return None
+        if proof != expected:
+            return None
+        if item["state"] != "running" and (result.get("context_proof") != expected
+                or any(finish.get(k) != v for k, v in identity.items())
+                or finish["details"].get("context_proof") != expected["id"]):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return proof_view(expected)
+
+
+def attempt_view(item, events, captured_at, job):
+    result = json.loads(item["result"]) if item["result"] else {}
+    origin = events.get("attempt-started", {})
+    dispatch = events.get("attempt-dispatched", {})
+    finish = events.get("attempt-" + item["state"], {}) if item["state"] != "running" else {}
+    evidence = []
+    for kind, field in (("receipt", "id"), ("candidate", "sha256"), ("patch", "id")):
+        if kind in result and result[kind].get(field) == finish.get("details", {}).get(kind):
+            evidence.append(dict(kind=kind, sha256=result[kind][field], event=finish["id"],
+                                 bytes=result[kind].get("bytes"), disposition=result[kind].get("disposition")))
+    execution = {**dispatch.get("details", {}), **result}
+    handoff = events.get("dependency-handoff", {})
+    proof = attempt_proof(item, job, dispatch, finish, result, events.get("duplicate_kinds", set()))
+    return dict(id=item["id"], state=item["state"], started_at=origin.get("at"), dispatched_at=dispatch.get("at"),
+                ended_at=finish.get("at"),
+                started_event=origin.get("id"), dispatched_event=dispatch.get("id"), ended_event=finish.get("id"),
+                reason=display(finish.get("details", {}).get("reason")),
+                harness=display(execution.get("harness")), version=display(execution.get("version")),
+                requested=settings(execution.get("requested")), confirmed=settings(execution.get("confirmed")),
+                evidence=evidence, inputs=inputs(handoff.get("details", {})),
+                **({"context_proof": proof} if proof else {}),
+                **journal.attempt_metrics(item["state"], events, result, captured_at))
+
+
+def capacity(db, run, plan):
+    counts = db.execute("SELECT count(*),count(CASE WHEN e.project=? THEN 1 END),"
+                        "count(CASE WHEN e.id=? THEN 1 END) FROM attempts a JOIN execution e ON a.run=e.id "
+                        "WHERE a.state IN (?,?)", (plan["project"], run, *scheduler.ACTIVE)).fetchone()
+    return {scope: dict(active=active, limit=plan[scope + "_slots"])
+            for scope, active in zip(("workspace", "project", "run"), counts)}
+
+
+def queues(jobs, plan, state, slots, launch_pending):
+    specs = {job["id"]: job for job in plan["jobs"]}
+    gates = [key for key in plan["satisfaction"] if jobs[key]["state"] in ("pending", "running")]
+    unreconciled = [key for key, job in jobs.items() if job["state"] == "lease-unconfirmed"]
+    occupied = {}
+    for key, job in jobs.items():
+        if job["state"] in scheduler.ACTIVE:
+            occupied.setdefault(specs[key]["seat"], []).append(key)
+    full_scopes = [scope for scope, slot in slots.items() if slot["active"] >= slot["limit"]]
+    for key, item in jobs.items():
+        if item["state"] != "pending":
+            item["queue"] = None
+            continue
+        spec = specs[key]
+        inputs = [job for job in spec["needs"] if jobs[job]["state"] != "passed"]
+        seat = occupied.get(spec["seat"])
+        if state != "running":
+            reason = {"approved": "launch" if launch_pending else "approval-to-start"}.get(state, state)
+            waiting = []
+        elif unreconciled:
+            reason, waiting = "recovery", unreconciled
+        elif gates and key not in plan["satisfaction"]:
+            reason, waiting = "satisfaction", gates
+        elif inputs:
+            reason, waiting = "dependencies", inputs
+        elif seat:
+            reason, waiting = "seat", seat
+        elif full_scopes:
+            reason, waiting = "capacity", full_scopes
+        else:
+            reason, waiting = "dispatch", []
+        item["queue"] = dict(reason=reason, waiting_for=waiting)
+
+
+def status_snapshot(db, project, workspace, run, after, limit):
+    row = run_row(db, project, workspace, run)
+    plan, state = json.loads(row["plan"]), row["state"]
+    captured_at = journal.timestamp()
+    activity, started, ended = journal.timing_events(db, run, state)
+    jobs = {r["id"]: dict(state=r["state"], reason=display(r["reason"]), attempts=[]) for r in
+            db.execute("SELECT id,state,reason FROM jobs WHERE run=? ORDER BY rowid", (run,))}
+    specs = {item["id"]: item for item in plan["jobs"]}
+    proofs = {}
+    for item in db.execute("SELECT * FROM attempts WHERE run=? ORDER BY rowid", (run,)):
+        attempt = attempt_view(item, activity.get(item["id"], {}), captured_at, specs[item["job"]])
+        jobs[item["job"]]["attempts"].append(attempt)
+        if "context_proof" in attempt:
+            proofs[item["id"]] = attempt["context_proof"]
+    lineage = plan.get("amendment", {})
+    for key, origin in lineage.get("carried", {}).items():
+        if jobs[key]["state"] == "passed" and not jobs[key]["attempts"]:
+            jobs[key]["origin"] = origin
+    successor = journal.superseded_by(db, run)
+    revision = journal.revision(db, run)
+    launch_pending = successor is None and journal.dispatch_intent(db, run, state, revision) is not None
+    slots = capacity(db, run, plan)
+    queues(jobs, plan, state, slots, launch_pending)
+    events = [clean_event(decode(item), proofs) for item in db.execute(
+        "SELECT cursor,document FROM events WHERE run=? AND cursor>? ORDER BY cursor LIMIT ?", (run, after, limit + 1))]
+    return dict(id=run, state=state, reason=display(row["reason"]) if "reason" in row.keys() else None,
+                launch_pending=launch_pending,
+                captured_at=captured_at, started_at=started, ended_at=ended,
+                elapsed_ms=journal.elapsed(started, captured_at if state in ("running", "pausing", "cancelling") else ended),
+                revision=revision, controls=[] if successor else controls(state), plan=plan_view(plan), jobs=jobs,
+                parent=lineage.get("parent"), superseded_by=successor, capacity=slots,
+                events=events[:limit], cursor=events[min(len(events), limit) - 1]["cursor"] if events else after,
+                has_more=len(events) > limit)
+
+
+def read_status(project, run, after=0, limit=100):
+    workspace = journal.location(project)
+    try:
+        with journal.connection(workspace) as db:
+            db.execute("BEGIN")
+            result = status_snapshot(db, project, workspace, run, after, limit)
+    except sqlite3.OperationalError as error:
+        if "readonly" not in str(error):
+            raise
+        with journal.transaction(workspace) as db:
+            result = status_snapshot(db, project, workspace, run, after, limit)
+    try:
+        result["recovery_blocker"] = display(registration.issue(workspace, run))
+    except (OSError, ValueError, sqlite3.Error):
+        result["recovery_blocker"] = "The account admission registry could not be read"
+    return result
+
+
+def apply_control(project, args):
+    run, action = args["id"], args["action"]
+    result = recovery.control(project, run, action, revision=args["revision"], job=args.get("job"), dispatch=False,
+                              allow_attempt_progress=args.get("allow_attempt_progress", False))
+    accepted = result["control"]
+    if (action in recovery.DISPATCH and accepted["outcome"] == "accepted" and result["launch_pending"] and
+            result["revision"] == accepted["event"]):
+        run_launch.launch(project, run, accepted["event"])
+    result = read_status(project, run)
+    return dict(result, control=dict(accepted, reason=display(accepted.get("reason"))))
+
+
+def receipt_fields(receipt):
+    return {key: receipt[key] for key in ("id", "assignment", "plan_revision", "seat", "attempt", "revision",
+                                          "tool", "input_sha256", "disposition")}
+
+
+def review_view(report):
+    handoff = report["handoff"]
+    if "delivery" in handoff and handoff["delivery"]:
+        candidate = handoff["delivery"]
+        handoff["delivery"] = {key: candidate[key] for key in ("id", "base", "target", "commit", "sha256", "bytes")}
+        # The combined patch has validated, project-relative paths. Keep them exact for the local export.
+        handoff["delivery"]["paths"] = candidate["scope"]["outputs"]["changed"]
+    handoff["assignment"]["criteria"] = display(handoff["assignment"]["criteria"])
+    for criterion in handoff["criteria"]:
+        criterion["requested"] = display(criterion["requested"])
+    for job in handoff["jobs"].values():
+        observation = job["observation"]
+        if observation:
+            receipt = observation.get("receipt")
+            if observation.get("mcp"):
+                job["observation"] = dict(receipt=receipt_fields(receipt), mcp=observation["mcp"],
+                                          report={key: observation["report"][key] for key in ("sha256", "bytes")})
+            elif receipt:
+                job["observation"] = dict(receipt=receipt_fields(receipt))
+            elif "patch" in observation:
+                job["observation"] = dict(patch={key: observation["patch"][key] for key in ("id", "sha256", "bytes")})
+            else:
+                job["observation"] = dict(report={key: observation["report"][key] for key in ("sha256", "bytes")})
+                if observation.get("acceptance_proof"):
+                    job["observation"]["acceptance_proof"] = observation["acceptance_proof"]["id"]
+            if observation.get("context_proof"):
+                job["observation"]["context_proof"] = proof_view(observation["context_proof"])
+    handoff["issues"] = [display(issue) for issue in handoff["issues"]]
+    if "amendment" in handoff:
+        handoff["amendment"]["findings"] = findings_view(handoff["amendment"]["findings"])
+        if "dispositions" in handoff["amendment"]:
+            handoff["amendment"]["dispositions"] = dispositions_view(handoff["amendment"]["dispositions"])
+    if report["verdict"]:
+        for key in ("by", "note"):
+            report["verdict"][key] = display(report["verdict"][key])
+        if "dispositions" in report["verdict"]:
+            report["verdict"]["dispositions"] = {key: display(value)
+                                                  for key, value in report["verdict"]["dispositions"].items()}
+    return report
+
+
+def findings_view(findings):
+    return [dict(item, note=preview(item["note"], limit=None)["text"], **(
+        {"by": display(item["by"])} if "by" in item else {})) for item in findings]
+
+
+def dispositions_view(dispositions):
+    return {key: dict(value, by=display(value["by"]), note=display(value["note"]))
+            for key, value in dispositions.items()}
+
+
+def approval_changes_view(changes):
+    def value_details(value):
+        if value is None:
+            return None
+        content = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
+        return preview(content, limit=4096)
+
+    return [dict(item, previous=value_details(item["previous"]), proposed=value_details(item["proposed"]))
+            for item in changes]
+
+
+def amendment_view(result):
+    for item in result["criteria"]:
+        for side in ("previous", "proposed"):
+            if item[side]:
+                item[side]["requested"] = preview(item[side]["requested"], limit=None)["text"]
+    for job in result["jobs"]:
+        job["input_changes"] = approval_changes_view(job["input_changes"])
+    return dict(result, findings=findings_view(result["findings"]),
+                approval_changes=approval_changes_view(result["approval_changes"]),
+                dispositions=dispositions_view(result["dispositions"]))
+
+
+def evidence(project, args, *, raw_patch=False):
+    run, kind, key = args["id"], args["kind"], args["sha256"]
+    validate(HASH, key, "evidence digest")
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        row = run_row(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+        if kind == "combined":
+            if "attempt" in args or "path" in args:
+                raise ValueError("Choose an exact combined candidate digest")
+            if not review.closed_for_review(db, run, row):
+                raise ValueError("Close the run before inspecting the combined candidate")
+            with delivery.resolve(project, db, run, plan) as (candidate, patch, _):
+                delivery.verify_seal(db, run, candidate)
+                if key != candidate["id"]:
+                    raise ValueError("The combined candidate digest changed")
+                return dict(id=run, kind=kind, sha256=key, base=candidate["base"], target=candidate["target"],
+                            patch_sha256=candidate["sha256"], bytes=len(patch), preview=preview(patch.decode("utf-8")))
+        if kind == "committed":
+            if "attempt" in args or not isinstance(args.get("path"), str):
+                raise ValueError("Choose a committed review candidate by path and digest")
+            entry = next((file for file in plan.get("review", {}).get("candidates", [])
+                          if (file["path"], file["sha256"]) == (args["path"], key)), None)
+            if entry is None:
+                raise Missing("No approved committed candidate matches this reference")
+            raw = review.candidate_bytes(project, entry)
+            return dict(id=run, kind=kind, sha256=key, commit=plan["commit"], path=entry["path"], bytes=len(raw),
+                        preview=preview(raw.decode("utf-8")))
+        job_kind = {"candidate": "harness", "receipt": "tool", "patch": "edit"}
+        if not isinstance(kind, str) or kind not in job_kind or "path" in args:
+            raise ValueError("Choose a candidate report, tool receipt or patch receipt by attempt and digest")
+        attempt = args.get("attempt")
+        validate(KEY, attempt, "attempt ID")
+        item = db.execute("SELECT * FROM attempts WHERE run=? AND id=?", (run, attempt)).fetchone()
+        if item is None:
+            origin = next((ref["run"] for ref in plan.get("amendment", {}).get("carried", {}).values()
+                           if ref["attempt"] == attempt and ref["evidence"].get(kind) == key), None)
+            if origin:
+                run = origin
+                row = run_row(db, project, workspace, run)
+                plan = json.loads(row["plan"])
+                item = db.execute("SELECT * FROM attempts WHERE run=? AND id=?", (run, attempt)).fetchone()
+        if item is None or not item["result"]:
+            raise Missing("No completed attempt matches this reference")
+        observed = json.loads(item["result"]).get(kind)
+        records, _, _ = journal.timing_events(db, run, row["state"])
+        lifecycle = records.get(attempt, {})
+        started = lifecycle.get("attempt-started", {})
+        finished = lifecycle.get("attempt-" + item["state"], {})
+        job = next(job for job in plan["jobs"] if job["id"] == item["job"])
+        native_receipt = kind == "receipt" and "mcp" in job
+        if (not isinstance(observed, dict) or observed.get("sha256" if kind == "candidate" else "id") != key or
+                (job["kind"] != job_kind[kind] and not native_receipt) or
+                (kind == "patch" and item["state"] != "passed") or
+                started.get("job") != item["job"] or started["details"].get("seat") != job["seat"] or
+                finished.get("job") != item["job"] or finished["details"].get(kind) != key):
+            raise Missing("No recorded evidence matches this exact attempt and digest")
+        binding = dict(id=run, job=job["id"], attempt=attempt, kind=kind, sha256=key, event=finished["id"])
+        if kind == "candidate":
+            raw = review.candidate_report_bytes(project, run, attempt, observed)
+            return dict(binding, bytes=len(raw), preview=preview(raw.decode("utf-8")))
+        if kind == "patch":
+            root = scheduler.attempt_path(project, run, attempt)
+            raw = edits.verify(project, root, plan, run, job, attempt, observed)
+            if raw_patch:
+                return raw
+            return dict(binding, commit=observed["base"], owner=observed["owner"], bytes=len(raw),
+                        patch_sha256=observed["sha256"], preview=preview(raw.decode("utf-8")))
+        with database(project, read_only=True) as project_db:
+            if native_receipt:
+                recorded = json.loads(item["result"])
+                if (finished["details"].get("mcp") != digest(recorded.get("mcp")) or
+                        finished["details"].get("candidate") != recorded.get("candidate", {}).get("sha256")):
+                    raise ValueError("The recorded native MCP evidence could not be verified")
+                _, observation, issue = review.native_observation(project, project_db, plan, run, job, attempt,
+                                                                  recorded, [], {})
+            else:
+                combined = None
+                if job.get("candidate"):
+                    result = json.loads(item["result"])
+                    if (item["state"] not in ("passed", "failed") or
+                            (item["state"] == "passed") != (observed.get("disposition") == "pass")):
+                        raise ValueError("Candidate check evidence has no completed observation")
+                    scheduler.verify_candidate_receipt_events(
+                        db, run, dict(job=job["id"], attempt=attempt, receipt=observed,
+                                      delivery=result.get("delivery")), state=item["state"])
+                    with delivery.resolve(project, db, run, plan) as (combined, _, _):
+                        if review.closed_for_review(db, run, row):
+                            delivery.verify_seal(db, run, combined)
+                    if finished["details"].get("delivery") != combined["id"]:
+                        raise ValueError("The check observation references a different candidate")
+                _, observation, issue = review.tool_observation(project, project_db, plan, run, job, attempt,
+                                                                observed, [], {}, combined=combined)
+        if issue or observation is None:
+            raise ValueError("The recorded tool evidence could not be verified")
+        output = observation["receipt"]
+        if native_receipt:
+            binding["mcp"] = native_mcp.public_evidence(observation["mcp"])
+        return dict(binding, receipt=receipt_fields(output),
+                    preview=preview(json.dumps(output["outputs"], ensure_ascii=False, indent=2)))
+
+
+def perform(project, action, args, *, expected_identity=None):
+    if project.resolve(strict=True) != project:
+        raise ValueError("The selected project path now points to a different directory")
+    if action in mcp_inventory.REQUESTS:
+        return mcp_inventory.perform(project, action, args, expected_identity=expected_identity)
+    shapes = {
+        "integrations": ((), ()), "integration-version": (("harness", "stamp", "approved"), ()),
+        "projects": ((), ("before", "limit")), "list": ((), ("assignment", "before", "limit")),
+        "setup": ((), ("selections",)), "setup-apply": (("selections", "digest"), ()),
+        "plan": (("assignment", "revision"), PLAN_OPTIONS),
+        "approve": (("assignment", "revision", "digest"), PLAN_OPTIONS),
+        "prepare-job": (("assignment", "revision", "job", "plan_id"), (*PLAN_OPTIONS, "digest", "selection")),
+        "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
+        "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
+        "review": (("id",), ()), "verdict": (("id", "handoff", "verdict", "by", "note"), ("jobs", "dispositions")),
+        "amendment-preview": (("id", "handoff"), ("spec",)),
+        "amendment-apply": (("id", "handoff", "digest"), ("spec",)),
+        "export-handoff": (("id", "handoff"), ()), "export-patch": (("id", "handoff"), ()),
+        "evidence": (("id", "kind", "sha256"), ("attempt", "path")),
+    }
+    required, optional = shapes[action]
+    planner.known_fields(args, required, optional, "run request")
+    if action == "integrations":
+        return integration.overview()
+    if action == "integration-version":
+        return integration.version_check(args["harness"], args["stamp"], args["approved"])
+    if action == "projects":
+        return project_assignments(project, args)
+    if action in ("setup", "setup-apply"):
+        return project_setup(project, args, action == "setup-apply")
+    if action == "list":
+        return run_list(project, args)
+    if action in ("plan", "approve"):
+        return plan_inputs(project, args, action == "approve")
+    if action == "prepare-job":
+        return prepare_job(project, args)
+    validate(HASH, args["id"], "run ID")
+    if action == "status":
+        return read_status(project, args["id"], *window(args, max_size=500))
+    if action == "trace":
+        from run_engine import trace
+
+        return trace.read(project, args["id"], after=args.get("after", 0), through=args.get("through"),
+                          limit=args.get("limit", 50), timezone_name=args.get("timezone", "UTC"),
+                          utc_offset_minutes=args.get("utc_offset_minutes"))
+    if action == "control":
+        return apply_control(project, args)
+    if action == "review":
+        return review_view(review.inspect(project, args["id"]))
+    if action in ("amendment-preview", "amendment-apply"):
+        return amendment_view(amendment.perform(project, args["id"], handoff=args["handoff"],
+                                                spec=args.get("spec"), approval=args.get("digest")))
+    if action == "verdict":
+        jobs = planner.keys(args.get("jobs", []), "returned job ID")
+        return review_view(review.decide(project, args["id"], handoff=args["handoff"], verdict=args["verdict"],
+                                         by=args["by"], note=args["note"], jobs=jobs,
+                                         dispositions=args.get("dispositions")))
+    if action == "export-handoff":
+        artifact = review.inspect(project, args["id"], export_handoff=args["handoff"])
+        return dict(summary=artifact.decode("utf-8"))
+    if action == "export-patch":
+        artifact = review.inspect(project, args["id"], export_patch=args["handoff"])
+        return dict(patch=artifact.decode("utf-8"))
+    return evidence(project, args)

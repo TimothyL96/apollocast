@@ -1,0 +1,834 @@
+"use strict";
+
+window.ApolloPlanning = (() => {
+  const $ = id => document.getElementById(id);
+  const kinds = {harness: "Harness response", edit: "Scoped edit", tool: "Tool check"};
+  const names = {commit: "Commit", base: "Base commit", head: "Head commit", path: "CSV path",
+    column: "Identity column", expected: "Expected row IDs", allowed: "Allowed paths", before: "Before", after: "After"};
+  const idPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
+  const scopeTool = "change-scope@1.0.0";
+  const nativeCsvTool = "csv-rows@1.0.0";
+  const lines = text => text.split(/\r?\n/).filter(line => line.length);
+  const object = item => item !== null && typeof item === "object" && !Array.isArray(item);
+  const contract = ref => ref !== "evidence-join@1.0.0";
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+  function button(text, action) {
+    const node = element("button", text);
+    node.type = "button";
+    node.onclick = action;
+    return node;
+  }
+  function field(parent, name, control) {
+    const label = element("label", name, "field");
+    label.append(control);
+    parent.append(label);
+    return control;
+  }
+  function textField(parent, label, value, update, multiline = false) {
+    const input = element(multiline ? "textarea" : "input");
+    input.value = value ?? "";
+    if (multiline) input.rows = 2;
+    input.oninput = () => update(input.value);
+    return field(parent, label, input);
+  }
+  function selectField(parent, label, options, value, update) {
+    const node = element("select");
+    for (const [key, name] of options) node.add(new Option(name, key));
+    node.value = value ?? "";
+    node.onchange = () => update(node.value);
+    return field(parent, label, node);
+  }
+  function numbered(prefix, items) {
+    const ids = new Set(items.map(item => item.id));
+    let index = 1;
+    while (ids.has(prefix + "-" + index)) index++;
+    return prefix + "-" + index;
+  }
+  function pickList(parent, title, items, assigned, update) {
+    const choices = element("fieldset", null, "execution-choices");
+    choices.append(element("legend", title));
+    const keys = new Set(items.map(job => job.id));
+    const current = items.concat(assigned.filter(id => !keys.has(id)).map(id => ({id, missing: true})));
+    if (!current.length) choices.append(element("p", "No jobs available."));
+    for (const item of current) {
+      const label = element("label");
+      const check = element("input");
+      check.type = "checkbox";
+      check.value = item.id;
+      check.checked = assigned.includes(item.id);
+      check.onchange = () => {
+        const next = changeSelection(assigned, item.id, check.checked);
+        assigned = next;
+        update(next, item.id);
+      };
+      label.append(check, item.id + (item.missing ? " · unavailable" : ""));
+      choices.append(label);
+    }
+    parent.append(choices);
+    return choices;
+  }
+  function changeSelection(items, value, on) {
+    return on ? [...items, value] : items.filter(item => item !== value);
+  }
+  function facts(items) {
+    const list = element("dl", null, "execution-facts");
+    for (const [label, value, className] of items) {
+      if (value == null || value === "") continue;
+      list.append(element("dt", label), element("dd", value, className));
+    }
+    return list;
+  }
+  function basicImport(raw, limit) {
+    const stringList = input => Array.isArray(input) && input.every(item => typeof item === "string");
+    const optionalList = input => input === undefined || stringList(input);
+    if (object(raw) && Array.isArray(raw.jobs) && raw.jobs.length > limit) {
+      throw Error("A plan can contain up to " + limit + " jobs.");
+    }
+    if (!object(raw) || !Array.isArray(raw.jobs) ||
+        !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
+          !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
+          typeof job.instruction !== "string" || !optionalList(job.needs) ||
+          (job.kind === "tool" && (typeof job.tool !== "string" ||
+            ("input_file" in job && typeof job.input_file !== "string"))) ||
+          (job.kind !== "tool" && !job.acceptance && !stringList(job.paths)) ||
+          ("acceptance" in job && (job.kind !== "harness" || !object(job.acceptance) ||
+            Object.values(job.acceptance).some(fields => !stringList(fields)))) ||
+          ("mcp" in job && (job.kind !== "harness" || !object(job.mcp) ||
+            job.mcp.tool !== nativeCsvTool || !object(job.mcp.input))) ||
+          (job.kind === "edit" && (!optionalList(job.write_paths) || !optionalList(job.new_paths))))) {
+      throw Error("Import a specification with named jobs, supported job types and list fields.");
+    }
+    if (new Set(raw.jobs.map(job => job.id)).size !== raw.jobs.length) throw Error("Use unique job IDs.");
+    if (raw.review !== undefined && (!object(raw.review) || !stringList(raw.review.authors) ||
+        !optionalList(raw.review.candidates) || !Array.isArray(raw.review.criteria) ||
+        raw.review.criteria.some(item => !object(item) || typeof item.id !== "string" ||
+          typeof item.requested !== "string" || !stringList(item.evidence)))) {
+      throw Error("Import a review checkpoint with author jobs and evidence-backed criteria.");
+    }
+    return raw;
+  }
+
+  function bind(api, selectedSeat, planningLimits) {
+    let assignment, teamDirty, catalog, spec, revision, basedOn, head, reviewKinds, active, busy, dirty = false;
+    const contracts = new Map();
+    const panel = $("execution-editor");
+    const open = $("execution-open");
+    const jobFilter = $("execution-job-filter");
+    const message = text => { $("execution-message").textContent = text; };
+    const getArgs = () => ({assignment: assignment.id, revision: assignment.revision, draft_revision: revision});
+    const seatFor = id => assignment.team.nodes.find(seat => seat.id === id);
+    const seatName = id => seatFor(id)?.display_name || id;
+    const editable = () => spec && !teamDirty && !busy;
+
+    function controls() {
+      const stale = basedOn && basedOn !== assignment.revision;
+      $("execution-state").textContent = teamDirty ? "Save the assignment to plan from its latest revision." :
+        stale ? "Review and save this plan against assignment revision " + assignment.revision + "." :
+        dirty ? "Unsaved plan draft" : revision ? "Plan draft · revision " + revision :
+        spec ? "No saved plan draft" : "";
+      $("execution-guidance").textContent = teamDirty || stale || !spec ? "" :
+        !spec.jobs.length ? "Add a job or import a specification to begin." :
+        dirty ? "Save your plan to preview its jobs and permissions." :
+        "Preview the saved plan against committed files and check job readiness.";
+      $("execution-team-save").hidden = !teamDirty;
+      $("execution-fields").inert = !editable();
+      $("execution-reload").disabled = Boolean(teamDirty || busy);
+      $("execution-save").disabled = !editable() || (!dirty && !stale);
+      $("execution-save").classList.toggle("primary", !teamDirty && Boolean(dirty || stale));
+      $("execution-preview").classList.toggle("primary", !teamDirty && !dirty && !stale && Boolean(revision));
+      $("execution-preview").disabled = !editable() || !revision || !spec.jobs.length || dirty || Boolean(stale);
+      $("execution-add").disabled = !spec || spec.jobs.length >= planningLimits().jobs;
+    }
+    function clearPreview() {
+      for (const id of ["execution-result", "execution-readiness"]) {
+        $(id).replaceChildren();
+        $(id).hidden = true;
+      }
+    }
+    function changed(refresh = false) {
+      dirty = true;
+      message("");
+      clearPreview();
+      if (refresh) render();
+      else controls();
+    }
+    function satisfactionIssue(job) {
+      if (!job || job.kind !== "tool" || !job.tool || job.tool === scopeTool || !("input_file" in job)) {
+        return "Use a supported tool check with a committed input file.";
+      }
+      if (!assignment.criteria.trim()) return "Save the assignment acceptance criteria.";
+      if (job.needs?.length || seatFor(job.seat)?.needs?.length) return "This check needs to run independently.";
+      if (spec.jobs.some(item => item !== job &&
+        (item.needs?.includes(job.id) || seatFor(item.seat)?.needs?.includes(job.seat)))) {
+        return "This check is a prerequisite for another job.";
+      }
+      return "";
+    }
+    function jobChanged(note = "") {
+      const dropped = (spec.satisfaction || []).filter(id => satisfactionIssue(spec.jobs.find(job => job.id === id)));
+      if (dropped.length) spec.satisfaction = spec.satisfaction.filter(id => !dropped.includes(id));
+      changed(true);
+      const gateNote = dropped.length ? "Cleared the satisfaction gate for " + dropped.join(", ") + "." : "";
+      message([note, gateNote].filter(Boolean).join(" "));
+    }
+    function reset() {
+      spec = revision = basedOn = head = reviewKinds = active = busy = undefined;
+      dirty = false;
+      panel.hidden = true;
+      open.setAttribute("aria-expanded", "false");
+      $("execution-import").value = "";
+      jobFilter.value = "";
+      clearPreview();
+      message("");
+    }
+    function togglePanel(show) {
+      panel.hidden = !show;
+      open.setAttribute("aria-expanded", String(show));
+      (show ? $("execution-heading") : open).focus();
+    }
+    function sync(ticket, hasChanges, tools) {
+      if (ticket.id !== assignment?.id) reset();
+      const updated = ticket.revision !== assignment?.revision;
+      const catalogChanged = tools !== catalog;
+      const saved = teamDirty && !hasChanges;
+      assignment = ticket;
+      teamDirty = hasChanges;
+      catalog = tools;
+      if (updated || hasChanges) clearPreview();
+      if (!panel.hidden && saved && !spec && !busy) load();
+      else if (!panel.hidden && (updated || catalogChanged) && spec) render();
+      else controls();
+    }
+    async function request(work) {
+      if (busy) return;
+      const task = {};
+      busy = task;
+      controls();
+      try {
+        await work(() => busy === task);
+      } catch (error) {
+        if (busy === task) message(error.message);
+      } finally {
+        if (busy === task) {
+          busy = undefined;
+          controls();
+        }
+      }
+    }
+    function load() {
+      return request(async current => {
+        message("Loading the plan draft…");
+        const result = await api("plan-draft", {assignment: assignment.id});
+        if (!current()) return;
+        if (result.assignment_revision !== assignment.revision) {
+          throw Error("The assignment changed. Reload the assignment draft first.");
+        }
+        spec = result.draft ? basicImport(result.draft.spec, planningLimits().jobs) : {jobs: []};
+        revision = result.draft?.revision || 0;
+        basedOn = result.draft?.assignment_revision || assignment.revision;
+        head = result.commit;
+        reviewKinds = new Set(result.review_job_kinds);
+        active = spec.jobs.some(job => job.id === active) ? active : spec.jobs[0]?.id;
+        clearPreview();
+        dirty = false;
+        message("");
+        render();
+      });
+    }
+    open.onclick = async () => {
+      togglePanel(panel.hidden);
+      if (!panel.hidden && !spec && !teamDirty) await load();
+    };
+    $("execution-back").onclick = () => togglePanel(false);
+    $("execution-team-save").onclick = () => $("save").focus();
+    $("execution-reload").onclick = () => {
+      if (!dirty || window.confirm("Discard unsaved changes to the plan draft?")) load();
+    };
+    $("execution-save").onclick = async () => {
+      const save = $("execution-save");
+      const moveFocus = document.activeElement === save;
+      await request(async current => {
+        const saved = await api("plan-draft-save", {...getArgs(), spec});
+        if (!current()) return;
+        revision = saved.revision;
+        basedOn = saved.assignment_revision;
+        dirty = false;
+        message("Plan draft saved.");
+      });
+      if (moveFocus && !panel.hidden && document.activeElement === document.body) {
+        const next = [save, $("execution-preview"), $("execution-add")].find(control => !control.disabled);
+        (next || $("execution-heading")).focus();
+      }
+    };
+    $("execution-preview").onclick = () => preview();
+    $("execution-import").onchange = async event => {
+      const input = event.currentTarget;
+      const file = input.files[0];
+      if (!file) return;
+      await request(async current => {
+        const {jobs, spec_bytes} = planningLimits();
+        if (file.size > spec_bytes) throw Error("Choose a JSON specification of up to " + spec_bytes / (1024 * 1024) + " MiB.");
+        const parsed = basicImport(JSON.parse((await file.text()).replace(/^\uFEFF/, "")), jobs);
+        if (!current()) return;
+        if (spec.jobs.length && !window.confirm("Replace the jobs and criteria in this plan draft?")) return;
+        spec = parsed;
+        active = spec.jobs[0]?.id;
+        jobFilter.value = "";
+        changed(true);
+        message("Specification imported. Save the plan draft to keep it.");
+      });
+      input.value = "";
+    };
+    $("execution-add").onclick = () => {
+      if (!editable() || spec.jobs.length >= planningLimits().jobs) return;
+      const seats = assignment.team.nodes;
+      const seat = selectedSeat() || seats.find(node => node.role === "worker")?.id || seats[0]?.id || "local-check";
+      const job = {id: numbered("job", spec.jobs), seat, kind: "tool", instruction: "", tool: "", input: {}};
+      spec.jobs.push(job);
+      active = job.id;
+      jobFilter.value = "";
+      jobChanged();
+      $("execution-job").querySelector("h3").focus();
+    };
+    jobFilter.oninput = () => {
+      $("execution-jobs").scrollTop = 0;
+      renderRoster();
+    };
+
+    function rename(job, next) {
+      if (!idPattern.test(next) || spec.jobs.some(item => item !== job && item.id === next)) {
+        message("Enter a unique job ID using letters, numbers, periods, underscores or hyphens.");
+        return false;
+      }
+      const original = job.id;
+      job.id = active = next;
+      replaceId(original, next);
+      return true;
+    }
+    function replaceId(previous, next) {
+      const revise = ids => next === undefined ? ids.filter(id => id !== previous) :
+        ids.map(id => id === previous ? next : id);
+      for (const job of spec.jobs) {
+        if (job.needs) job.needs = revise(job.needs);
+        if (job.acceptance && Object.hasOwn(job.acceptance, previous)) {
+          if (next !== undefined) job.acceptance[next] = job.acceptance[previous];
+          delete job.acceptance[previous];
+        }
+      }
+      if (spec.satisfaction) spec.satisfaction = revise(spec.satisfaction);
+      if (spec.review) {
+        spec.review.authors = revise(spec.review.authors);
+        for (const item of spec.review.criteria) item.evidence = revise(item.evidence);
+      }
+    }
+    function editJob(parent, job) {
+      const heading = element("h3", "Job details");
+      heading.tabIndex = -1;
+      parent.append(heading);
+      const identifiers = element("div", null, "execution-pair");
+      parent.append(identifiers);
+      const jobId = textField(identifiers, "Job ID", job.id, () => {});
+      jobId.maxLength = 80;
+      jobId.onchange = () => {
+        if (jobId.value === job.id) return;
+        if (!rename(job, jobId.value)) {
+          jobId.value = job.id;
+          return;
+        }
+        changed();
+        renderRoster();
+        editReview();
+      };
+      const seats = assignment.team.nodes;
+      const owner = seatFor(job.seat);
+      const ownerContext = owner?.effective_context ?? owner?.context;
+      const owners = seats.length ? seats.map(node => [node.id, seatName(node.id) + " · " + node.role]) :
+        [["local-check", "Local check"]];
+      if (!owners.some(([id]) => id === job.seat)) owners.unshift([job.seat, job.seat + " · unavailable"]);
+      selectField(identifiers, "Owning seat", owners, job.seat, value => {
+        job.seat = value;
+        jobChanged();
+        $("execution-job").querySelector("[data-job-owner]").focus();
+      }).dataset.jobOwner = "";
+      const types = seats.length || job.kind !== "tool" ? Object.entries(kinds) : [["tool", kinds.tool]];
+      const kind = selectField(parent, "Job type", types, job.kind, value => {
+        const oldPaths = job.paths || [];
+        for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
+          "mcp", "candidate", "acceptance"]) delete job[key];
+        job.kind = value;
+        if (value === "tool") Object.assign(job, {tool: "", input: {}});
+        else job.paths = oldPaths;
+        const cleared = !reviewKinds.has(value) && clearReviewJob(job.id);
+        jobChanged(cleared ? "Cleared the review references for " + job.id + ". Choose eligible jobs for the checkpoint." : "");
+        $("execution-job").querySelector("[data-job-type]").focus();
+      });
+      kind.dataset.jobType = "";
+      if (ownerContext?.mode === "source-blind-acceptance")
+        parent.append(element("p", "Choose Harness response and enable Source-blind acceptance reviewer for this seat.", "hint"));
+      textField(parent, "Job instruction", job.instruction, value => { job.instruction = value; changed(); }, true)
+        .maxLength = 4000;
+      if (job.kind === "tool") editTool(parent, job);
+      else {
+        const sourceExcluded = ownerContext && !ownerContext.inputs.includes("source");
+        if (job.kind === "harness" && (job.acceptance || owner?.role === "reviewer")) {
+          editAcceptance(parent, job);
+        }
+        if (!job.acceptance) {
+          textField(parent, "Approved read paths (one per line)", (job.paths || []).join("\n"), value => {
+            job.paths = lines(value); changed();
+          }, true);
+          parent.append(element("p", sourceExcluded ?
+            "The owning seat’s context excludes committed files. Read paths are withheld." :
+            "Use project-relative files. End a directory in / to include its committed files.", "hint"));
+        }
+        if (job.kind === "edit") {
+          const destinations = element("div", null, "execution-pair");
+          textField(destinations, "Existing files to replace (one per line)",
+            (job.write_paths || []).join("\n"), value => { job.write_paths = lines(value); changed(); }, true);
+          textField(destinations, "New files to create (one per line)",
+            (job.new_paths || []).join("\n"), value => { job.new_paths = lines(value); changed(); }, true);
+          const guidance = sourceExcluded ? "With committed files excluded, enter only new file destinations." :
+            "Replacements must also be in the read scope.";
+          parent.append(destinations, element("p", "The edit job receives the edit protocol and approved project-relative destinations. " + guidance, "hint"));
+        } else {
+          const nativeEligible = !ownerContext || ownerContext.inputs.includes("native_tool");
+          if (!job.acceptance && (job.mcp || (nativeEligible && owner?.effective?.harness === "codex" && owner.tools?.includes(nativeCsvTool)))) {
+            editNativeCheck(parent, job);
+            if (!nativeEligible)
+              parent.append(element("p", "Remove this tool call or include approved native tool calls in the owning seat’s context.", "hint"));
+          }
+        }
+        const timeout = textField(parent, "Timeout in seconds (optional)", job.timeout_seconds, value => {
+          if (value) job.timeout_seconds = Number(value);
+          else delete job.timeout_seconds;
+          changed();
+        });
+        timeout.type = "number";
+        timeout.min = 1;
+        timeout.max = 1800;
+        timeout.placeholder = "300";
+      }
+      if (!job.acceptance) pickList(parent, "Job dependencies", spec.jobs.filter(item =>
+        item !== job && (!job.candidate || item.kind === "edit")), job.needs || [], (values, id) => {
+        job.needs = values;
+        jobChanged();
+        [...$("execution-job").querySelectorAll("[data-job-dependencies] input")]
+          .find(input => input.value === id)?.focus();
+      }).dataset.jobDependencies = "";
+      editSatisfaction(parent, job);
+      parent.append(button("Remove job", () => {
+        if (!window.confirm("Remove " + job.id + " from the plan draft and its job references?")) return;
+        spec.jobs = spec.jobs.filter(item => item !== job);
+        replaceId(job.id);
+        active = spec.jobs[0]?.id;
+        changed(true);
+        $("execution-add").focus();
+      }));
+    }
+    function editAcceptance(parent, job) {
+      const label = element("label", null, "check-row");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = Boolean(job.acceptance);
+      check.onchange = () => {
+        if (check.checked) {
+          job.acceptance = {};
+          job.needs = [];
+          delete job.paths;
+          delete job.mcp;
+        } else {
+          delete job.acceptance;
+          job.paths = [];
+        }
+        jobChanged();
+      };
+      label.append(check, "Source-blind acceptance reviewer");
+      parent.append(label);
+      if (!job.acceptance) return;
+      parent.append(element("p", "Enter the approved numeric or boolean output fields for each candidate check.", "hint"));
+      for (const dependency of spec.jobs.filter(item => item.candidate)) {
+        const fields = job.acceptance[dependency.id] || [];
+        textField(parent, "Approved fields from " + dependency.id, fields.join(", "), value => {
+          const fields = value.split(",").map(field => field.trim()).filter(Boolean);
+          if (fields.length) job.acceptance[dependency.id] = fields;
+          else delete job.acceptance[dependency.id];
+          job.needs = Object.keys(job.acceptance);
+          changed();
+        });
+      }
+    }
+    function editNativeCheck(parent, job) {
+      const label = element("label", null, "check-row");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = Boolean(job.mcp);
+      check.dataset.nativeMcp = "";
+      check.onchange = () => {
+        if (check.checked) job.mcp = {tool: nativeCsvTool, input: head ? {commit: head} : {}};
+        else delete job.mcp;
+        jobChanged();
+        $("execution-job").querySelector("[data-native-mcp]")?.focus();
+      };
+      label.append(check, document.createTextNode("Verify one committed CSV through Codex MCP"));
+      parent.append(label);
+      if (job.mcp) showToolInputs(parent, job.mcp);
+    }
+    function editTool(parent, job) {
+      const pins = catalog.filter(tool => contract(tool.ref)).map(tool => [tool.ref, tool.ref]);
+      if (job.tool && !pins.some(([ref]) => ref === job.tool)) pins.push([job.tool, job.tool + " · unavailable"]);
+      const picker = selectField(parent, "Pinned tool version", [["", "Choose a version"], ...pins], job.tool, value => {
+        job.tool = value;
+        delete job.candidate;
+        if (catalog.find(item => item.ref === value)?.recipe === "project-python") {
+          job.candidate = true;
+          delete job.input_file;
+          job.needs = spec.jobs.filter(item => item.kind === "edit").map(item => item.id);
+        }
+        if (!("input_file" in job)) job.input = {};
+        jobChanged();
+        $("execution-job").querySelector("[data-tool-pin]").focus();
+      });
+      picker.dataset.toolPin = "";
+      if (!job.tool) return;
+      const summary = catalog.find(tool => tool.ref === job.tool);
+      if (summary) parent.append(element("p", summary.description, "hint"));
+      if (job.candidate || summary?.recipe === "project-python") {
+        parent.append(element("p", "Runs on the combined tree from every edit job.", "hint"));
+        return;
+      }
+      const modes = [["inline", "Enter values here"], ["file", "Use a committed JSON file"]];
+      selectField(parent, "Tool inputs", modes, "input_file" in job ? "file" : "inline", value => {
+        if (value === "file") { delete job.input; job.input_file = ""; }
+        else { delete job.input_file; job.input = {}; }
+        jobChanged();
+        $("execution-job").querySelector("[data-tool-input-mode]").focus();
+      }).dataset.toolInputMode = "";
+      if ("input_file" in job) {
+        textField(parent, "Committed input file", job.input_file, value => { job.input_file = value; changed(); });
+        if (job.tool === nativeCsvTool) parent.append(element("p",
+          "Include path, column and expected IDs in the file. The plan supplies the commit.", "hint"));
+      } else if (summary && contract(job.tool)) showToolInputs(parent, job);
+      else parent.append(element("p", "Select a registered tool version to edit input values.", "hint"));
+    }
+    function editSatisfaction(parent, job) {
+      const selected = (spec.satisfaction || []).includes(job.id);
+      if (!selected && (job.kind !== "tool" || !job.tool || job.tool === scopeTool || !("input_file" in job))) return;
+      const group = element("fieldset", null, "execution-choices");
+      group.append(element("legend", "Satisfaction gate"));
+      const check = element("input");
+      const issue = satisfactionIssue(job);
+      check.type = "checkbox";
+      check.dataset.satisfactionCheck = "";
+      check.checked = selected;
+      check.disabled = Boolean(issue && !selected);
+      check.onchange = () => {
+        spec.satisfaction = changeSelection(spec.satisfaction || [], job.id, check.checked);
+        if (issue) {
+          changed(true);
+          parent.querySelector("h3").focus();
+        } else changed();
+      };
+      const label = element("label");
+      label.append(check, "Skip other work if this independent check passes");
+      group.append(label);
+      if (issue) group.append(element("p", issue));
+      parent.append(group);
+    }
+    function showToolInputs(parent, job) {
+      const group = element("div", null, "execution-inputs");
+      parent.append(group);
+      const ref = job.tool;
+      if (!contracts.has(ref)) {
+        contracts.set(ref, api("tools-show", {ref}).catch(error => {
+          contracts.delete(ref);
+          throw error;
+        }));
+      }
+      group.append(element("p", "Loading input fields…", "hint"));
+      contracts.get(ref).then(tool => {
+        if (!group.isConnected || job.tool !== ref) return;
+        group.replaceChildren();
+        if (tool.inputs.type !== "object" || Object.values(tool.inputs.properties).some(schema =>
+          schema.type !== "string" && !(schema.type === "array" && schema.items.type === "string"))) {
+          group.append(element("p", "Use a committed input file for this tool contract.", "hint"));
+          return;
+        }
+        const values = object(job.input) ? job.input : {};
+        for (const [key, schema] of Object.entries(tool.inputs.properties)) {
+          const multi = schema.type === "array";
+          const row = element("div", null, "execution-input-row");
+          group.append(row);
+          const value = multi && Array.isArray(values[key]) ? values[key].join("\n") : values[key];
+          const write = next => {
+            job.input = values;
+            values[key] = multi ? lines(next) : next;
+            changed();
+          };
+          const input = textField(row, (names[key] || key) + (multi ? " (one per line)" : ""), value, write, multi);
+          if (!multi) input.maxLength = schema.maxLength;
+          if (head && ["commit", "base", "head"].includes(key)) {
+            row.append(button("Use current commit", () => { input.value = head; write(head); }));
+          }
+          if (multi && schema.minItems === 0) {
+            row.append(button("Use empty list", () => { input.value = ""; write(""); }));
+          }
+        }
+      }).catch(error => {
+        if (group.isConnected) group.replaceChildren(element("p", error.message, "hint"));
+      });
+    }
+    function clearReviewJob(id) {
+      const review = spec.review;
+      if (!review) return false;
+      const cleared = review.authors.includes(id) || review.criteria.some(criterion => criterion.evidence.includes(id));
+      review.authors = changeSelection(review.authors, id, false);
+      for (const criterion of review.criteria) criterion.evidence = changeSelection(criterion.evidence, id, false);
+      return cleared;
+    }
+    function editReview() {
+      const parent = $("execution-review");
+      parent.replaceChildren();
+      const header = element("div", null, "execution-subhead");
+      const title = element("h3", "Acceptance criteria");
+      title.id = "execution-review-heading";
+      header.append(title);
+      parent.append(header);
+      const savedCriteria = assignment.criteria.trim();
+      if (!savedCriteria && !spec.review) {
+        parent.append(element("p", "Save acceptance criteria in Edit assignment brief to bind them to job observations.", "hint"));
+        return;
+      }
+      if (savedCriteria) parent.append(element("p", savedCriteria, "execution-criteria"));
+      const choices = [...new Set([savedCriteria, ...lines(savedCriteria).map(line => line.trim())])]
+        .filter(text => text && text.length <= 4000);
+      const evidenceJobs = spec.jobs.filter(job => reviewKinds.has(job.kind));
+      const editJobs = spec.jobs.filter(job => job.kind === "edit");
+      const candidate = spec.jobs.some(job => job.candidate) || spec.review?.authors.some(id => editJobs.some(job => job.id === id));
+      const authorJobs = (candidate ? [...editJobs, ...evidenceJobs] : evidenceJobs)
+        .filter(job => seatFor(job.seat)?.role !== "reviewer");
+      const add = button("Bind criterion", () => {
+        spec.review ??= {authors: candidate ? editJobs.map(job => job.id) : [authorJobs[0].id], criteria: []};
+        const requested = choices.find(text => !spec.review.criteria.some(item => item.requested === text)) || choices[0];
+        spec.review.criteria.push({id: numbered("criterion", spec.review.criteria), requested, evidence: []});
+        changed(true);
+        [...parent.querySelectorAll("[data-criterion]")].at(-1)?.querySelector("select").focus();
+      });
+      add.disabled = !authorJobs.length || !choices.length || (spec.review?.criteria.length || 0) >= 128;
+      header.append(add);
+      if (editJobs.length && !candidate) {
+        parent.append(element("p", "Open a scoped edit’s attempt in Live Office to inspect its patch. " +
+          "Add a project check on the combined candidate to use edit jobs as review authors.", "hint"));
+      }
+      if (spec.jobs.length && !authorJobs.length) {
+        parent.append(element("p", "Assign an author job to a non-reviewer seat to bind a criterion.", "hint"));
+      }
+      if (!spec.review) return;
+      const review = spec.review;
+      pickList(parent, "Author jobs", authorJobs, review.authors, ids => {
+        const removedUnavailable = review.authors.some(id => !ids.includes(id) && !authorJobs.some(job => job.id === id));
+        review.authors = ids;
+        changed();
+        if (removedUnavailable) editReview();
+      });
+      if (!review.authors.length) {
+        parent.append(element("p", "Choose an author job or remove the criterion bindings.", "hint"));
+      }
+      const reviewers = assignment.team.nodes.filter(seat => seat.role === "reviewer")
+        .map(seat => [seat.id, seatName(seat.id)]);
+      if (review.reviewer && !reviewers.some(([id]) => id === review.reviewer)) {
+        reviewers.push([review.reviewer, review.reviewer + " · unavailable"]);
+      }
+      selectField(parent, "Reviewer seat", [["", "Independent human reviewer"], ...reviewers], review.reviewer,
+        value => { if (value) review.reviewer = value; else delete review.reviewer; changed(); });
+      parent.append(element("p", candidate ?
+        "Bind each criterion to an independent project check on the combined tree." :
+        "Bind each criterion to a check owned by the selected reviewer seat.", "hint"));
+      for (const criterion of review.criteria) {
+        const card = element("div", null, "execution-criterion");
+        card.dataset.criterion = "";
+        parent.append(card);
+        const options = choices.map(text => [text, text]);
+        if (!choices.includes(criterion.requested)) options.unshift([criterion.requested, criterion.requested]);
+        selectField(card, "Saved criterion", options, criterion.requested, value => { criterion.requested = value; changed(); });
+        pickList(card, "Observation jobs", evidenceJobs, criterion.evidence, values => {
+          const removedUnavailable = criterion.evidence.some(id =>
+            !values.includes(id) && !evidenceJobs.some(job => job.id === id));
+          criterion.evidence = values;
+          changed();
+          if (removedUnavailable) editReview();
+        });
+        card.append(button("Remove binding", () => {
+          review.criteria = review.criteria.filter(item => item !== criterion);
+          if (!review.criteria.length) delete spec.review;
+          changed(true);
+          $("execution-review .execution-subhead button")?.focus();
+        }));
+      }
+      if (!candidate) {
+        const inputs = element("details");
+        inputs.append(element("summary", "Review inputs"));
+        textField(inputs, "Committed candidate files (one per line)", (review.candidates || []).join("\n"),
+          value => { review.candidates = lines(value); changed(); }, true);
+        parent.append(inputs);
+      }
+    }
+    function renderRoster() {
+      const list = $("execution-jobs");
+      const position = list.scrollTop;
+      const search = $("execution-job-search");
+      search.hidden = spec.jobs.length <= 10;
+      const query = search.hidden ? "" : jobFilter.value.trim().toLowerCase();
+      list.replaceChildren();
+      for (const job of spec.jobs) {
+        const owner = seatName(job.seat);
+        const subtitle = kinds[job.kind] + " · " + owner;
+        if (query && ![job.id, job.seat, subtitle].some(text => text.toLowerCase().includes(query))) continue;
+        const row = element("li");
+        const item = button(job.id, () => {
+          active = job.id;
+          render();
+          $("execution-job").querySelector("h3").focus();
+        });
+        item.dataset.job = job.id;
+        item.setAttribute("aria-pressed", String(job.id === active));
+        item.append(element("small", subtitle));
+        row.append(item);
+        list.append(row);
+      }
+      list.scrollTop = position;
+      $("execution-job-empty").hidden = !query || list.childElementCount > 0;
+    }
+    function render() {
+      const current = spec.jobs.find(job => job.id === active);
+      $("execution-job").replaceChildren();
+      renderRoster();
+      if (current) editJob($("execution-job"), current);
+      else $("execution-job").append(element("p", "Add a job to set its owner, instructions and inputs.", "hint"));
+      editReview();
+      controls();
+    }
+    function preview() {
+      return request(async current => {
+        const args = getArgs();
+        clearPreview();
+        message("Resolving the saved plan against committed files…");
+        const result = await api("runs-plan", args);
+        if (!current() || teamDirty || assignment.revision !== args.revision) return;
+        const updateSummary = renderPreview(result);
+        const readiness = $("execution-readiness");
+        if (window.ApolloReadiness) {
+          readiness.hidden = false;
+          ApolloReadiness.render(readiness, result, {
+            prepare: values => api("runs-prepare-job", {...args, ...values, plan_id:result.id}),
+            refresh: preview,
+            changed: updateSummary,
+          });
+        }
+        message("");
+        if (!panel.hidden) $("execution-preview-heading").focus();
+      });
+    }
+    function handoff(result) {
+      const summary = element("div", null, "execution-handoff");
+      const status = element("p");
+      status.setAttribute("role", "status");
+      const office = element("a", "Open Live Office", "primary execution-office");
+      const url = new URL(ApolloProjects.url("/office"), location.origin);
+      url.searchParams.set("assignment", result.plan.assignment.id);
+      url.searchParams.set("assignment_revision", result.plan.assignment.revision);
+      office.href = url;
+      const review = button("Review blocking jobs", () => {
+        const job = [...$("execution-readiness").querySelectorAll(".readiness-job")]
+          .find(article => result.readiness[article.dataset.job].approval_blocked);
+        const heading = job?.querySelector("h4");
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus();
+        }
+      });
+      const update = () => {
+        const reports = Object.values(result.readiness);
+        const blocked = reports.filter(report => report.approval_blocked).length;
+        const held = reports.filter(report => !report.ready).length;
+        status.textContent = blocked ? blocked + (blocked === 1 ? " job blocks" : " jobs block") + " approval. Review the job readiness details." :
+          (held ? held + (held === 1 ? " job is" : " jobs are") + " held at preview. " : "All jobs are ready at preview. ") +
+          "Live Office checks this assignment again before run approval.";
+        office.hidden = Boolean(blocked);
+        review.hidden = !blocked;
+      };
+      summary.append(status, review, office);
+      update();
+      return {summary, update};
+    }
+    function renderPreview(result) {
+      const parent = $("execution-result");
+      const plan = result.plan;
+      const title = element("h3", "Frozen plan preview");
+      title.id = "execution-preview-heading";
+      title.tabIndex = -1;
+      const {summary, update} = handoff(result);
+      parent.append(title, summary, facts([
+        ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
+        ["Plan digest", result.id], ["Git commit", plan.commit],
+        ["Slots", Object.entries(plan.limits).map(([scope, value]) => scope + " " + value).join(" · ")],
+        ["Satisfaction checks", plan.satisfaction.join(", ")],
+      ]));
+      for (const job of plan.jobs) {
+        const owner = plan.assignment.seats.find(seat => seat.id === job.seat);
+        const guidance = key => !job.acceptance && (!job.context || job.context.effective.includes(key));
+        const card = element("details", null, "execution-preview-job");
+        card.open = job.id === active;
+        card.append(element("summary", job.id + " · " + (owner?.name || job.seat)),
+          facts([
+            ["Job type", kinds[job.kind]], ["Job instruction", job.instruction],
+            ["Owner role", owner?.role], ...ApolloReadiness.contextFacts(job.context),
+            ["Effective seat instructions", ApolloReadiness.seatInstructions(job, owner), "readiness-paths"],
+            ["Fixed acceptance instructions", job.acceptance_instructions],
+            [ApolloReadiness.contextLabels.assignment_note, guidance("assignment_note") ? owner?.note : null],
+            ["Seat scope", guidance("written_scope") ? owner?.scope : null],
+            ["Effective dependencies", job.needs.join(", ")],
+            ["Permission profile", job.acceptance_profile],
+            ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance), "readiness-paths"],
+            ["Requested read paths", ApolloReadiness.pathLines(job.paths), "readiness-paths"],
+            ["Approved input files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file])
+              .filter(Boolean).map(file => file.path)), "readiness-paths"],
+            ["Approved replacements", ApolloReadiness.pathLines(job.write_paths), "readiness-paths"],
+            ["Approved new files", ApolloReadiness.pathLines(job.new_paths), "readiness-paths"],
+            ["Permissions", job.permissions.join("\n")],
+            ["Pinned tool", job.tool], ["Tool digest", job.tool_sha256], ["Input digest", job.input_sha256],
+            ["Timeout", job.timeout_seconds ? job.timeout_seconds + " seconds" : null],
+            ["Runtime settings", job.kind === "tool" ? "Local catalog" :
+              Object.entries(owner?.settings || {}).map(([key, value]) => key + " · " +
+                (value ? value + " (" + owner.settings_source[key] + ")" : "Default")).join("\n")],
+          ]));
+        parent.append(card);
+      }
+      const review = plan.review_checkpoint;
+      if (review) {
+        const card = element("div", null, "execution-criterion");
+        card.append(element("h4", "Criterion observations"),
+          facts([["Review", review.reviewer ? seatName(review.reviewer) : "Independent human reviewer"],
+            ["Author jobs", review.authors.map(author => author.job).join(", ")]]));
+        for (const item of review.criteria) card.append(facts([
+          ["Criterion", item.requested],
+          ["Planned observations", item.evidence.map(id => {
+            const job = review.observations[id];
+            return id + " · " + seatName(job.seat) + " · " + (job.tool || kinds[job.kind]);
+          }).join("\n")],
+        ]));
+        parent.append(card);
+      }
+      parent.hidden = false;
+      return update;
+    }
+    return {sync, reset, isDirty: () => dirty, isBusy: () => Boolean(busy)};
+  }
+
+  return {bind};
+})();

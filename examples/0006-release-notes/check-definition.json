@@ -1,0 +1,17 @@
+{
+  "ref": "release-markdown@1.0.0",
+  "description": "Verify published-only deterministic Markdown",
+  "commit": "FIXTURE_BASE_COMMIT",
+  "script": "check_release.py",
+  "paths": [
+    "release_notes.py",
+    "publication.py",
+    "rendering.py"
+  ],
+  "limits": {
+    "timeout_seconds": 10,
+    "output_bytes": 4096,
+    "work_bytes": 65536,
+    "work_entries": 16
+  }
+}

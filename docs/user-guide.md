@@ -1,0 +1,123 @@
+# Prepare a project and build its team
+
+A prepared project is where Apollo Cast saves assignments and run evidence. Start with the checkout from the [quick start](../README.md#quick-start) or choose the Git project you want to work on.
+
+## Set up a project
+
+Run the CLI from the Apollo Cast checkout. Replace `PROJECT` with an existing local Git checkout with a committed `HEAD`. Quote paths with spaces. Omit `--project` to use the current directory.
+
+```sh
+python -I orchestrate.py doctor --project PROJECT
+python -I orchestrate.py prepare --project PROJECT --select workspace
+python -I orchestrate.py prepare --project PROJECT --select workspace --apply
+python -I orchestrate.py ui --project PROJECT --open
+```
+
+| Command | What it does |
+| --- | --- |
+| `doctor` | Reads the local setup and checks executable discovery. A selected harness that cannot be found, or a conflicting setup path, returns an error. |
+| `prepare` | Shows the selected files and directories. `--apply` creates the selected paths. Repeating it reports what already exists. |
+| `ui` | Serves Team Builder and Live Office over loopback while the command runs. `--open` opens the local address in your browser. |
+
+`--select workspace` prepares `.orchestrate/runs/`. Add `--select codex`, `--select claude`, or `--select copilot` to mark a CLI as required for discovery. Each marker is an empty file in `.orchestrate/harnesses/`. Removing a marker makes that CLI optional again. Install and authenticate any harness separately. A plan's [job readiness](readiness.md) checks its specific route, version, and scope.
+
+In the browser, **Setup → Project setup** offers the same discovery check and preparation preview. Inspect the paths, then apply the selected changes.
+
+To see which MCP servers a harness declares, open **Setup → MCP inventory** and choose the source you want to inspect. [Check a server and see its advertised tools](tools.md#find-mcp-servers-by-harness)
+
+To manage a project’s Anthropic Console API key, open **Setup → Provider access**. [Save, replace or remove a project key](harness-qualification.md#provider-access)
+
+## Switch between prepared projects
+
+Prepare each checkout first. Pass one `--include-project` per additional checkout. The first command also saves this group as an editor workspace. The second reopens it.
+
+```sh
+python -I orchestrate.py ui --project PROJECT --include-project OTHER_PROJECT --save-workspace release --open
+python -I orchestrate.py ui --workspace release --open
+```
+
+Use **Switch** in the header to choose the active project. **Enter** opens the selected project and **Escape** closes the picker. Save or reload unsaved edits before switching. A tab remembers the last assignment and run you opened in each project. Open the printed address in a second tab to work in another prepared project at the same time. Named editor workspaces group checkouts for navigation. [Scheduler workspace limits](run-engine.md#parallel-work) govern dispatch separately.
+
+## Create an assignment
+
+An **assignment** is the specification for one piece of work. Give it a short title and **acceptance criteria** someone can verify, such as “show the first 25 matching rows and export all 33.” The saved assignment holds those criteria and the team for this work. Use **Setup → Team builder → New assignment**, or start with a saved [issue snapshot](issue-intake.md#preview-and-import-one-issue).
+
+A **profile** is a reusable starting team. Choose **Start from profile** when you create the assignment. These three profiles are available in every prepared project.
+
+| Profile | Starting team |
+| --- | --- |
+| **Delivery** | Coordinator, two workers, and a reviewer. |
+| **Checks only** | An empty cast. Assign deterministic jobs to `local-check`. |
+| **Custom** | A coordinator. Use **Add seat** to build the rest of the team. |
+
+## Configure seats in Crew Portrait
+
+A **role** describes the kind of work. A **seat** is one instance of a role and has a stable ID used in plans. Select a character in **Crew Portrait** or use **Find a seat** to open its inspector. Add seats with **Add seat**, or drag a role or seat onto a manager. Set **Reports to** to change the reporting tree and **Job inputs** to set which seats provide prerequisites. **Capacity & seat counts** changes the run's parallel slot limit and lets you reassign direct reports when you remove a seat.
+
+On a narrow screen, **Hierarchy** stacks reporting lines vertically. **Job handoffs** shows work that must finish before a seat can start.
+
+Open **Seat options → Naming** to display the **Role ID**, enter a **Custom name**, or choose **Generated name**. A generated name stays with the seat in the saved assignment. Starting another assignment from the profile runs the generator for each seat in that mode. [Example crew voices](personas.md)
+
+Runtime settings inherit one field at a time. **Team runtime defaults** apply first, defaults for the role can override them, and **Runtime overrides** on the seat take precedence. Clear an override to inherit again. **Effective runtime** shows the requested values and where they came from. Set the harness, provider, model, and reasoning for the supported route. [Harness qualification](harness-qualification.md)
+
+## Choose what each seat receives
+
+You can plan a job without editing the team tree. An ordinary agent receives the assignment goal, its job, and the working instructions and context inherited from its profile or role. For example, a reviewer already has guidance for checking work against the acceptance criteria.
+
+To customize a seat, select it in Crew Portrait and open **Context & instructions**. **Context** selects what the agent can see. **Instructions** describe how it should approach its job. Choose the mode for each field independently.
+
+| Mode | Context | Instructions |
+| --- | --- | --- |
+| **Use default** | Inherit the seat’s input groups. | Inherit the profile’s guidance or the role’s built-in instructions. |
+| **Add to default** | Include additional groups alongside the inherited groups. | Append your guidance to the inherited instructions. |
+| **Replace default** | Choose the optional groups this seat receives. | Supply different working instructions for this seat. |
+
+For example, a reviewer can receive only its prerequisite results as optional context and still follow its usual review instructions plus “Flag any criterion the evidence doesn’t cover.” Return either field to **Use default** to restore it independently. Check the effective settings, apply them to the draft, and save. **Preview plan** shows what each model job will receive from its approved inputs.
+
+- **Assignment notes and scope.** These optional context groups carry text written for the current assignment. Selecting an input group or writing an instruction leaves the approved file and tool grants in force.
+- **Committed files and dependency receipts.** Including **Committed job files** lets a job receive the files from its approved read paths. Excluding it withholds these snapshots, so scoped edits cannot replace existing files. A separately included note, receipt, or tool result can still contain a source excerpt. Excluding **Dependency receipts and outputs** keeps the prerequisite order and withholds their contents.
+- **Scoped edits.** Every scoped edit receives the edit protocol and its exact approved destinations. With committed files excluded, approve new file destinations to run a creation-only edit. The frozen preview and **Job readiness** list the exact destinations.
+- **Tools.** Include **Approved native tool call** to let a seat use a tool through a directly authorized CLI or MCP session. A native call in a model job also needs its pinned tool and a grant for the exact inputs. You can allow that call while withholding source snapshots. Operator checks and scheduled deterministic jobs have their own grants. [Prepare a reusable check](tools.md#prepare-a-reusable-check) · [Grant one native Codex check](tools.md#grant-one-native-codex-check)
+- **Source-blind acceptance.** For a reviewer, choose **Source-blind acceptance only** to fix the seat’s inputs to assignment intent, job instruction, and approved numeric or boolean check observations. In the plan, choose **Harness response**, enable **Source-blind acceptance reviewer**, and bind the job to a criterion at the human review checkpoint. [Review a combined source change](run-review.md#review-a-combined-source-change)
+
+In the CLI, edit the seat in the JSON returned by `assignment show` and pass the assignment to `assignment update`. These two optional fields express the reviewer example above. Removing either field restores its default. Preview the plan to see the resolved inputs and instructions for the job.
+
+```json
+{
+  "context_override": {"mode": "replace", "inputs": ["dependency_outputs"]},
+  "instructions_override": {"mode": "add", "text": "Flag any criterion the evidence doesn’t cover."}
+}
+```
+
+## Save and reuse a team
+
+1. **Save a starting team.** Save the assignment draft, then choose **Save as profile** and give it a new name. The profile keeps the roster, reporting lines, naming modes and custom names, parallel slots, runtime settings, and tool pins. Customized context and instructions become profile defaults for the next assignment. A seat that used its built-in role defaults can keep inheriting them.
+2. **Reuse it in a new assignment.** Choose the profile in **Start from profile**, or browse **Profile library** and choose **Start assignment** when no draft is open. Write the assignment's acceptance criteria and set its seat notes, scope, and job inputs. Generated names are assigned for the new assignment. Create its plan separately.
+3. **Replace the team in an existing draft.** In **Profile library**, select the profile and open **Compare with draft**. The comparison shows what each seat will receive and which default **Restore** will use. A profile can pin the same wording a role uses today. Choose **Replace team in draft** to apply it. The assignment title and criteria stay in place. Re-enter any per-seat notes, scope, and job inputs you need, then save. If there is a plan draft, check its owners, inputs, and grants and save it against the new assignment revision.
+
+The CLI works with the same saved data. Replace `ASSIGNMENT_ID` and `REVISION` with the `id` and `revision` from the create response. For an existing draft, use `assignment show` to get the current revision. Save `assignment show` output as UTF-8 JSON to edit headlessly, keep its ID and revision, and pass the edited file to `assignment update`. A stale revision is rejected so a newer draft is preserved.
+
+```sh
+python -I orchestrate.py assignment --project PROJECT create --title "Fix CSV export" --criteria "Export all 33 filtered members"
+python -I orchestrate.py assignment --project PROJECT show ASSIGNMENT_ID
+python -I orchestrate.py assignment --project PROJECT update ASSIGNMENT_ID --file edited-assignment.json
+python -I orchestrate.py profile --project PROJECT save ASSIGNMENT_ID --revision REVISION --name "Export team"
+python -I orchestrate.py assignment --project PROJECT create --title "Export invoices" --profile "Export team" --criteria "The download contains every matching invoice"
+```
+
+To move a profile to another prepared checkout, export its versioned JSON and import it under an available name. Use a shell that preserves native output bytes when redirecting, such as POSIX `sh`, Command Prompt on Windows, or PowerShell 7.4 and newer. Register any project-specific checks the imported team uses in the receiving project before planning.
+
+```sh
+python -I orchestrate.py profile --project PROJECT export "Export team" > export-team.json
+python -I orchestrate.py profile --project OTHER_PROJECT import --name "Export team" --file export-team.json
+```
+
+## Plan jobs in Crew Portrait
+
+1. Save the assignment and choose **Plan jobs**. A **plan draft** describes who does each job, its instruction, inputs, and prerequisites. Choose **Tool check**, **Harness response**, or **Scoped edit**. A harness response takes committed read paths. An edit also needs the exact files it may replace or create. [Job kinds and JSON fields](run-engine.md#job-specification)
+2. For a tool job, choose a pinned version and enter its inputs or select committed JSON. [CSV inputs and commit inference](tools.md#check-a-committed-csv)
+3. To plan a review checkpoint, choose the author jobs, then **Bind criterion** to link the saved criteria to the evidence jobs. For example, attach a check of the downloaded rows to the export criterion. [Review checkpoint options](run-review.md)
+4. Select **Save plan draft**, then **Preview plan**. The preview resolves the Git commit, owners, effective runtime, dependencies, pins, and scope. Use **Review blocking jobs** to find held work and any available grant. If the saved assignment changes, review and resave the plan draft before previewing again.
+5. Choose **Open Live Office**. Check readiness there and choose **Approve this plan** to freeze the preview's exact digest as an **approved plan**. **Start** dispatches work separately. [Watch and steer the run](live-office.md)
+
+Use **Import JSON specification** to start a draft from a file. The [CLI](run-engine.md#preview-approve-and-start) can also preview and approve a specification directly.

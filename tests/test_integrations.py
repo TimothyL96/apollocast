@@ -1,0 +1,205 @@
+"""Local integration metadata, opt-in version observation, and API guards."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from run_engine import adapters, integration, process
+from team_builder import runs
+
+
+def installation(executable=None, status=None):
+    return dict(detected=bool(executable), executable=executable, launcher=None,
+                status=status or ('native' if executable else 'missing'))
+
+
+def host(available=False, probe=True):
+    return dict(available=available, probe_available=probe, backend='fixture', owner_identity=True, reason=None)
+
+
+class IntegrationTests(unittest.TestCase):
+    def test_native_profiles_require_explicit_supported_pins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory).resolve() / 'fixture'
+            executable.write_text('fixture')
+            with mock.patch.object(integration, 'discover', return_value=installation(str(executable))), \
+                    mock.patch.dict(os.environ, {'APOLLO_COPILOT_ACP_VERSION': '1.2.3',
+                        'APOLLO_CLINE_ACP_VERSION': '3.0.1', 'APOLLO_OPENCODE_ACP_VERSION': '2.2.6'}):
+                profiles = [integration.native_profile(kind) for kind in integration.ACP_PROFILES]
+                self.assertEqual(len({item['profile'] for item in profiles}), 3)
+                self.assertEqual(profiles[0]['profile'], 'trusted-native-acp-report-v1')
+                for kind in integration.ACP_PROFILES:
+                    self.assertEqual(integration.route_for(kind).job_types, ('harness',))
+                for pin in ('', '1.9.9', '2.2.5', '2.2.6-preview', '3.0.0'):
+                    with mock.patch.dict(os.environ, {'APOLLO_OPENCODE_ACP_VERSION': pin}):
+                        self.assertIsNone(integration.native_profile('opencode'))
+                        self.assertIsNone(integration.route_for('opencode').active_protocol)
+
+    def test_native_runtime_options_and_environment(self):
+        with mock.patch.dict(os.environ, {'CLINE_API_KEY': 'fixture-key', 'CLINE_AUTO_APPROVE': 'true',
+                'OPENAI_API_KEY': 'fixture-openai', 'OPENCODE_CONFIG_CONTENT': '{"permission":"allow"}',
+                'OPENCODE_PERMISSION': 'allow', 'COPILOT_PROVIDER_API_KEY': 'fixture-copilot'}):
+            requested = dict(model='provider/model', reasoning='high')
+            self.assertEqual(adapters.native_command('cline', '/fixture/cline', requested),
+                             ['/fixture/cline', '--acp', '--auto-approve', 'false', '--model', 'provider/model', '--thinking', 'high'])
+            cline_env = adapters.native_environment('cline', requested)
+            self.assertEqual(cline_env['CLINE_API_KEY'], 'fixture-key')
+            self.assertNotIn('CLINE_AUTO_APPROVE', cline_env)
+            self.assertNotIn('COPILOT_PROVIDER_API_KEY', cline_env)
+            opencode_env = adapters.native_environment('opencode', requested)
+            self.assertEqual(opencode_env['OPENAI_API_KEY'], 'fixture-openai')
+            self.assertNotIn('OPENCODE_PERMISSION', opencode_env)
+            config = json.loads(opencode_env['OPENCODE_CONFIG_CONTENT'])
+            self.assertEqual(config['model'], 'provider/model')
+            self.assertEqual(config['default_agent'], 'apollo-report')
+            self.assertEqual({p['action'] for p in config['policies']},
+                             {'tool.use','mcp.use','skill.use','plugin.use','websearch.use'})
+            self.assertTrue(all(p['effect'] == 'deny' for p in config['policies'] + config['permissions']))
+            self.assertIn('--model=provider/model', adapters.native_command('copilot', '/fixture/copilot', requested))
+        with mock.patch.object(adapters, 'probe_adapter', side_effect=AssertionError('blocked settings launched CLI')):
+            for harness, settings, kind, mcp in (
+                ('cline', {'provider':'native'}, 'edit', False),
+                ('opencode', {'provider':'native'}, 'harness', True),
+                ('cline', {'provider':'wrong'}, 'harness', False),
+                ('opencode', {'provider':'native','model':'not-qualified'}, 'harness', False),
+                ('copilot', {'provider':'native','reasoning':'high'}, 'harness', False),
+            ):
+                self.assertFalse(adapters.probe_seat({'effective':dict(harness=harness, **settings)},
+                    job_kind=kind, native_mcp=mcp)['ready'])
+
+    def test_inventory_states_and_desktop_boundary(self):
+        found = {name: installation('/fixture/' + name) for name in integration.ROUTES}
+        found['claude'] = installation(status='invalid-override')
+        found['cline'] = installation(status='missing')
+        found['opencode'] = dict(detected=True, executable=None, launcher='/fixture/launcher', status='launcher-only')
+        result = integration.inventory(host=host(), installations=found)
+        rows = {row['harness']: row for row in result['harnesses']}
+        self.assertEqual(set(rows), set(integration.ROUTES))
+        self.assertEqual({key: row['state'] for key, row in rows.items()}, dict(codex='host-blocked',
+            claude='invalid-location', copilot='discovery-only', cline='missing', opencode='launcher-only'))
+        self.assertEqual(rows['codex']['job_types'], ['harness', 'edit'])
+        self.assertEqual(rows['copilot']['job_types'], [])
+        self.assertEqual(result['openchamber']['state'], 'not-checked')
+        self.assertTrue(all(row['account_status'] == 'not-checked' for row in rows.values()))
+        self.assertEqual(integration.inventory(host=host(True), installations=found)['harnesses'][0]['state'], 'check-required')
+
+    def test_posix_lifecycle_does_not_qualify_claude_policy(self):
+        found = {name: installation('/fixture/' + name) for name in integration.ROUTES}
+        rows = {row['harness']: row for row in integration.inventory(
+            host=dict(host(True), backend='posix-process-group'), installations=found)['harnesses']}
+        self.assertEqual(rows['codex']['state'], 'check-required')
+        self.assertEqual(rows['claude']['state'], 'host-blocked')
+        self.assertIn('policy', rows['claude']['reason'])
+
+    def test_api_discovery_never_runs_vendor_or_reads_credentials(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(integration, 'discover',
+                side_effect=lambda _: installation()), mock.patch.object(process, 'capabilities', return_value=host()), \
+                mock.patch.object(adapters, '_probe', side_effect=AssertionError('No implicit process launch')):
+            project = Path(directory).resolve()
+            result = runs.perform(project, 'integrations', {})
+            self.assertEqual(len(result['harnesses']), 5)
+            with self.assertRaises(ValueError):
+                runs.perform(project, 'integrations', {'command': 'unexpected'})
+            with self.assertRaises(ValueError):
+                runs.perform(project, 'integration-version', {'harness': 'codex', 'stamp': '', 'approved': False})
+            with self.assertRaises(ValueError):
+                runs.perform(project, 'integration-version', {'harness': 'codex', 'stamp': '', 'approved': True,
+                                                              'argv': ['arbitrary']})
+
+    def test_version_observation_approval_revision_and_redaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory).resolve() / 'fixture'
+            executable.write_text('trusted fixture')
+            selected = installation(str(executable))
+            with mock.patch.object(integration, 'discover', return_value=selected), \
+                    mock.patch.object(process, 'capabilities', return_value=host()), \
+                    mock.patch.object(adapters, '_probe') as probe:
+                row = integration.overview()['harnesses'][0]
+                stamp = row['version_stamp']
+                self.assertTrue(stamp)
+                probe.assert_not_called()
+                for approved, supplied in ((False, stamp), (True, 'stale')):
+                    with self.assertRaises(ValueError):
+                        integration.version_check('codex', supplied, approved)
+                probe.assert_not_called()
+                probe.return_value = subprocess.CompletedProcess([], 0, 'codex-cli 0.166.0\n', '')
+                observed = integration.version_check('codex', stamp, True)
+                self.assertEqual(observed['version'], '0.166.0')
+                self.assertEqual(observed['version_compatibility'], 'matches-pin')
+                probe.return_value = subprocess.CompletedProcess([], 0, 'codex-cli 99.0.0', '')
+                self.assertEqual(integration.version_check('codex', stamp, True)['version_compatibility'], 'mismatch')
+                self.assertEqual(probe.call_args.args[0], [str(executable), '--version'])
+                self.assertNotEqual(probe.call_args.args[1], executable.parent)
+                self.assertTrue(probe.call_args.kwargs['trusted_posix'])
+                diagnostic = probe.call_args.kwargs['env']
+                self.assertNotEqual(diagnostic['HOME'], str(Path.home()))
+                self.assertEqual(Path(diagnostic['CODEX_HOME']).parent, Path(diagnostic['HOME']))
+                self.assertFalse(Path(diagnostic['HOME']).exists())
+                for stdout, stderr in (('other-cli 0.166.0', ''),
+                                       ('codex-cli 0.166.0', 'unexpected diagnostic'),
+                                       ('codex-cli 0.166.0 extra text', '')):
+                    probe.return_value = subprocess.CompletedProcess([], 0, stdout, stderr)
+                    self.assertEqual(integration.version_check('codex', stamp, True)['version_status'], 'unknown')
+                probe.return_value = subprocess.CompletedProcess([], 0, 'token=secret-1.2.3', '')
+                observed = integration.version_check('codex', stamp, True)
+                self.assertEqual(observed['version_status'], 'unknown')
+                self.assertNotIn('secret', repr(observed))
+                executable.write_text('changed installation content')
+                with self.assertRaises(ValueError):
+                    integration.version_check('codex', stamp, True)
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'linux'), 'POSIX local fixture')
+    def test_real_local_version_probe_requires_explicit_consent(self):
+        with tempfile.TemporaryDirectory(prefix='apollo version ') as directory:
+            root = Path(directory).resolve()
+            executable = root / 'codex'
+            marker = root / 'invoked'
+            executable.write_text('#!/bin/sh\nprintf "codex-cli 0.166.0\\n"\n' +
+                                  'touch "' + str(marker) + '"\n', encoding='utf-8')
+            executable.chmod(0o700)
+            with mock.patch.dict(os.environ, {'APOLLO_CODEX_EXECUTABLE':str(executable)}):
+                row = integration.overview()['harnesses'][0]
+                self.assertFalse(marker.exists())
+                self.assertTrue(row['version_check_available'])
+                result = integration.version_check('codex', row['version_stamp'], True)
+                self.assertEqual(result['version'], '0.166.0')
+                self.assertTrue(marker.exists())
+                self.assertEqual(integration.overview()['harnesses'][0]['state'],
+                                 'check-required' if process.available() else 'host-blocked')
+
+    def test_diagnostic_environment_is_disposable_and_does_not_import_credentials(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {
+                'CODEX_HOME': '/native-config', 'CLAUDE_CONFIG_DIR': '/native-claude',
+                'ANTHROPIC_API_KEY': 'sentinel', 'COPILOT_PROVIDER_KEY': 'sentinel',
+                'PATH': os.pathsep.join(('.', 'relative', str(Path(directory).resolve())))}):
+            root = Path(directory).resolve()
+            env = integration.diagnostic_environment(root)
+            for name in ('HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME'):
+                self.assertTrue(Path(env[name]).is_dir())
+                self.assertIn(root, Path(env[name]).parents)
+            self.assertNotIn('ANTHROPIC_API_KEY', env)
+            self.assertNotIn('COPILOT_PROVIDER_KEY', env)
+            self.assertTrue(all(Path(part).is_absolute() for part in env['PATH'].split(os.pathsep)))
+
+    def test_change_during_probe_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory).resolve() / 'fixture'
+            executable.write_text('fixture')
+            stamp = integration.executable_stamp(str(executable))
+            def replace(*args, **kwargs):
+                executable.write_text('replaced during probe')
+                return subprocess.CompletedProcess([], 0, '1.2.3', '')
+            with mock.patch.object(integration, 'discover', return_value=installation(str(executable))), \
+                    mock.patch.object(process, 'capabilities', return_value=host()), \
+                    mock.patch.object(adapters, '_probe', side_effect=replace):
+                with self.assertRaisesRegex(ValueError, 'changed during'):
+                    integration.version_check('codex', stamp, True)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,17 @@
+.identity {
+  --portrait-size: 48px;
+  display: inline-grid;
+  width: var(--portrait-size);
+  height: var(--portrait-size);
+  flex: none;
+  overflow: hidden;
+  vertical-align: middle;
+  border-radius: 32%;
+  background: #e6dbee;
+}
+
+.identity canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

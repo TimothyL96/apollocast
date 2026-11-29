@@ -1,0 +1,25 @@
+.DS_Store
+
+# Local environment files. Keep the root template available.
+.env
+.env.*
+!/.env.example
+
+# Clone-local onboarding choices and run data.
+/.orchestrate/harnesses/*.enabled
+/.orchestrate/runs/
+/.orchestrate/builder.sqlite3*
+
+# Playwright MCP scratch dir (session traces, console logs from one-off runs)
+.playwright-mcp/
+
+# Local pytest cache
+.pytest_cache/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# ChatGPT work tracker
+apollo-decisions.md
+apollo-audit-ledger.md

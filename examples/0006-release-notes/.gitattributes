@@ -1,0 +1,2 @@
+fixture/** text eol=lf
+reviewed.patch -text -whitespace

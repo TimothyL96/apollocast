@@ -1,0 +1,752 @@
+"use strict";
+
+(() => {
+  const options = $("setup-options");
+  const previewButton = $("setup-preview");
+  const applyButton = $("setup-apply");
+  const refreshButton = $("setup-refresh");
+  const message = $("setup-message");
+  const harnessNames = {codex:"Codex", claude:"Claude Code", copilot:"GitHub Copilot"};
+  const scopeNames = {user:"User scope", project:"Project scope", local:"Local project scope"};
+  let loaded = false;
+  let checking = false;
+  let preview;
+  const pages = ["team", "integrations", "project", "inventory", "provider"];
+
+  function selections() {
+    return Array.from(options.querySelectorAll(":checked"), input => input.value);
+  }
+
+  function controls() {
+    options.disabled = checking;
+    refreshButton.disabled = checking;
+    previewButton.disabled = checking || !selections().length;
+    applyButton.disabled = checking || !preview?.digest || preview.changes.every(entry => entry.present);
+  }
+
+  function clearPreview() {
+    preview = null;
+    $("setup-result").hidden = true;
+    $("setup-files").replaceChildren();
+  }
+
+  function renderDiscovery(data) {
+    $("setup-environment").replaceChildren(
+      element("dt", "Git"), element("dd", data.git.discovered ? "Found on PATH" : "Missing from PATH"),
+      element("dt", "Managed execution"), element("dd", data.process_containment.available ? "Local lifecycle available" : "Not yet qualified"));
+    if (data.process_containment.reason) {
+      $("setup-environment").append(element("dt", "Local lifecycle"), element("dd", data.process_containment.reason));
+    }
+    const harnesses = $("setup-harnesses");
+    harnesses.replaceChildren();
+    for (const [key, name] of Object.entries(harnessNames)) {
+      const row = element("section", undefined, "harness-row");
+      const dataRow = data.harnesses[key];
+      const facts = element("ul");
+      facts.append(element("li", dataRow.configured ? "Project marker present" : "Project marker missing"),
+        element("li", dataRow.discovery === "launcher-only" ? "Launcher found; native execution unavailable" :
+          dataRow.discovery === "invalid-override" ? "Check the explicit executable location" :
+          dataRow.discovered ? "Installation found" : "Installation not found"));
+      row.append(element("h3", name), facts, element("span", "Unverified", "readiness-label"));
+      harnesses.append(row);
+    }
+  }
+
+  function renderFiles(result, applied = false) {
+    $("setup-result-heading").textContent = applied ? "Prepared files" : "File preview";
+    const entries = result.changes.map(entry => {
+      const line = element("li");
+      const change = entry.present ? "Present" : "Create";
+      line.append(element("code", entry.path), element("span", change + " · " + entry.kind));
+      return line;
+    });
+    $("setup-files").replaceChildren(...entries);
+    $("setup-result").hidden = false;
+  }
+
+  async function perform(label, action) {
+    if (checking) return;
+    checking = true;
+    controls();
+    message.textContent = label;
+    try { await action(); }
+    catch (error) { message.textContent = error.message; }
+    finally { checking = false; controls(); }
+  }
+
+  function refresh() {
+    return perform("Checking local discovery…", async () => {
+      clearPreview();
+      const [setup, {project}] = await Promise.all([api("runs-setup"), api("runs-projects", {limit:1})]);
+      $("bound-project").textContent = project.path;
+      renderDiscovery(setup);
+      $("project-grid").hidden = false;
+      loaded = true;
+      message.textContent = "";
+    });
+  }
+
+  function showSetup(page) {
+    if (page !== "provider") closeProviderApproval();
+    for (const name of pages) {
+      $(name + "-page").hidden = name !== page;
+      $(name + "-setup").setAttribute("aria-pressed", String(name === page));
+    }
+    if (page === "integrations") refreshIntegrations();
+    if (page === "project" && !loaded) refresh();
+    if (page === "inventory" && !inventory) refreshInventory();
+    if (page === "provider") refreshProviders();
+  }
+
+  for (const name of pages) $(name + "-setup").onclick = () => showSetup(name);
+  refreshButton.onclick = refresh;
+  options.onchange = () => { clearPreview(); message.textContent = ""; controls(); };
+  previewButton.onclick = () => perform("Previewing selected project files…", async () => {
+    clearPreview();
+    const result = await api("runs-setup", {selections:selections()});
+    preview = result;
+    renderDiscovery(result);
+    renderFiles(result);
+    message.textContent = result.changes.every(entry => entry.present) ? "The selected entries are already present." :
+      "Preview ready. Apply it to create the listed files and folders.";
+  });
+  applyButton.onclick = () => perform("Applying the approved file preview…", async () => {
+    const approved = preview;
+    clearPreview();
+    const result = await api("runs-setup-apply", {selections:approved.selections, digest:approved.digest});
+    renderDiscovery(result);
+    renderFiles(result, true);
+    message.textContent = "Project entries prepared.";
+  });
+
+  // A single read-only view of the native resolver/route contract. Never mark
+  // a CLI ready solely because its executable or version was observed.
+  const integrationsRefresh = $("integrations-refresh");
+  const integrationsMessage = $("integrations-message");
+  const integrationsContent = $("integrations-content");
+  const integrationStates = {missing:"Not detected", "invalid-location":"Check installation path",
+    "launcher-only":"Launcher only", "discovery-only":"Detected · execution pending",
+    "host-blocked":"Detected · host blocked", "check-required":"Detected · checks required"};
+  const jobLabels = {harness:"Report", edit:"Scoped edit"};
+  let integrationSnapshot = null;
+  let integrationBusy = false;
+
+  function integrationFact(parent, title, value) {
+    const line = element("div");
+    line.append(element("dt", title), element("dd", value));
+    parent.append(line);
+  }
+  function nativeGuide(row) {
+    const link = element("a", row.state === "missing" ? "Installation guide" : "Native setup guide", "integration-link");
+    link.href = row.guide;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+  function renderIntegrations(data) {
+    $("integration-host-state").textContent = data.host.available ? "Local lifecycle available" : "Managed execution blocked";
+    $("integration-host-state").dataset.state = data.host.available ? "available" : "blocked";
+    $("integration-host-summary").textContent = data.host.reason || "Each job still requires a compatible harness, account and approved permissions.";
+    const cards = $("integration-cards");
+    cards.replaceChildren();
+    for (const row of data.harnesses) {
+      const card = element("article", undefined, "integration-card");
+      card.dataset.harness = row.harness;
+      const header = element("header", undefined, "integration-card-header");
+      const emblem = element("span", row.mark, "integration-mark");
+      emblem.setAttribute("aria-hidden", "true");
+      const heading = element("div");
+      const name = element("h2", row.label);
+      const mismatch = row.state === "check-required" && row.version_compatibility === "mismatch";
+      const status = element("span", mismatch ? "Version incompatible" : integrationStates[row.state] || "Unknown", "integration-status");
+      status.dataset.state = mismatch ? "blocked" : row.state;
+      heading.append(name, status); header.append(emblem, heading);
+      card.append(header, element("p", row.reason, "integration-reason"));
+      const facts = element("dl", undefined, "integration-facts");
+      const versionNote = {"matches-pin":"matches route pin", mismatch:"incompatible with current route pin",
+        unqualified:"no qualified version"}[row.version_compatibility];
+      integrationFact(facts, "Version", row.version ? row.version + (versionNote ? " · " + versionNote : "") :
+        (row.version_status === "unknown" ? "Could not verify" : "Not checked"));
+      integrationFact(facts, "Account", "Use native setup · not checked");
+      integrationFact(facts, "Apollo route", row.job_types.length ? row.job_types.map(key => jobLabels[key] || key).join(" · ") + (row.protocol === "acp-v1" ? " (opt-in native ACP)" : " (restricted)") : "Discovery only");
+      integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : "Inventory not implemented");
+      card.append(facts);
+      const actions = element("div", undefined, "integration-actions");
+      actions.append(nativeGuide(row));
+      if (row.version_check_available) {
+        const check = button(row.version_status === "not-checked" ? "Check version" : "Recheck version", () => checkIntegrationVersion(row));
+        check.dataset.versionCheck = row.harness;
+        actions.append(check);
+      }
+      card.append(actions);
+      const details = element("details", undefined, "integration-details");
+      details.append(element("summary", "Installation & route details"), element("p", row.setup));
+      const paths = element("dl", undefined, "integration-facts");
+      integrationFact(paths, "Executable", row.installation.executable || row.installation.launcher || "Not detected");
+      integrationFact(paths, "Active protocol", row.protocol || "None");
+      integrationFact(paths, "Current version pin", row.expected_version || "Not qualified");
+      if (row.activation) integrationFact(paths, "Experimental opt-in", row.activation + " = exact reviewed CLI version in Apollo's launching environment; restart and re-preview. Native qualification required.");
+      integrationFact(paths, "Candidate protocols", row.candidate_protocols.join(" · ") || "None");
+      integrationFact(paths, "Inference", "Not verified");
+      details.append(paths);
+      card.append(details); cards.append(card);
+    }
+    $("integration-openchamber").textContent = "OpenChamber · " + data.openchamber.reason;
+    integrationsContent.hidden = false;
+  }
+  async function refreshIntegrations() {
+    if (integrationBusy) return;
+    integrationBusy = true;
+    integrationsRefresh.disabled = true;
+    integrationsContent.inert = true;
+    integrationsMessage.textContent = "Finding local AI agents…";
+    try {
+      const data = await api("runs-integrations");
+      // Retain observations only while the exact executable revision remains.
+      for (const row of data.harnesses) {
+        const prior = integrationSnapshot?.harnesses.find(item => item.harness === row.harness);
+        if (prior && row.version_stamp && prior.version_stamp === row.version_stamp) {
+          row.version = prior.version;
+          row.version_status = prior.version_status;
+          row.version_compatibility = prior.version_compatibility;
+        }
+      }
+      integrationSnapshot = data;
+      updateIntegrationHints(data);
+      renderIntegrations(data);
+      integrationsMessage.textContent = "Discovery complete. No model requests or account checks were made.";
+    } catch {
+      integrationSnapshot = null;
+      updateIntegrationHints(null);
+      integrationsContent.hidden = true;
+      integrationsMessage.textContent = "Could not load local discovery. Refresh to try again.";
+    } finally {
+      integrationBusy = false;
+      integrationsRefresh.disabled = false;
+      integrationsContent.inert = false;
+    }
+  }
+  async function checkIntegrationVersion(row) {
+    if (integrationBusy || !integrationSnapshot || !row.version_stamp) return;
+    if (!window.confirm("Run the installed " + row.label + " CLI with --version? Only continue if you trust this executable. The check uses a temporary configuration; no model prompt or login is requested.\n\n" + row.installation.executable)) return;
+    integrationBusy = true;
+    integrationsRefresh.disabled = true;
+    integrationsContent.inert = true;
+    integrationsMessage.textContent = "Checking " + row.label + " version…";
+    try {
+      const observed = await api("runs-integration-version", {harness:row.harness, stamp:row.version_stamp, approved:true});
+      if (observed.version_stamp !== row.version_stamp || observed.harness !== row.harness) throw Error("Observation changed");
+      row.version = observed.version;
+      row.version_status = observed.version_status;
+      row.version_compatibility = observed.version_compatibility;
+      updateIntegrationHints(integrationSnapshot);
+      renderIntegrations(integrationSnapshot);
+      integrationsMessage.textContent = observed.note;
+    } catch {
+      integrationSnapshot = null;
+      updateIntegrationHints(null);
+      integrationsContent.hidden = true;
+      integrationsMessage.textContent = "Version check failed or the installation changed. Refresh before trying again.";
+    } finally {
+      integrationBusy = false;
+      integrationsRefresh.disabled = false;
+      integrationsContent.inert = false;
+      if (!$("integrations-page").hidden) {
+        (document.querySelector('[data-version-check="' + row.harness + '"]') || integrationsRefresh).focus();
+      }
+    }
+  }
+  integrationsRefresh.onclick = refreshIntegrations;
+  $("setup-open-integrations").onclick = () => showSetup("integrations");
+  $("integrations-mcp").onclick = () => showSetup("inventory");
+  $("integrations-provider").onclick = () => showSetup("provider");
+
+  const inventoryContent = $("inventory-content");
+  const inventorySources = $("inventory-sources");
+  const inventorySource = $("inventory-source");
+  const inventoryMessage = $("inventory-message");
+  const inventoryRefresh = $("inventory-refresh");
+  const approval = $("inventory-approval");
+  const endpointField = $("inventory-endpoint-field");
+  const endpoint = $("inventory-endpoint");
+  let inventory, selectedSource, inventoryBusy = false, approvedRequest;
+
+  const inspectionLabels = {inspected:"Inspected", missing:"File missing", unavailable:"Could not inspect"};
+  const checkLabels = {reachable:"Reachable", unreachable:"Unreachable", unknown:"Unknown"};
+  const transportLabels = {http:"Streamable HTTP", stdio:"Standard I/O", sse:"SSE", unknown:"Unknown transport"};
+
+  function sourceDetails({harness, scope, format}) {
+    return [harnessNames[harness], scopeNames[scope] ?? scope, format?.toUpperCase()].filter(Boolean).join(" · ");
+  }
+
+  function badge(text, state = "neutral") {
+    const label = element("span", text, "inventory-badge");
+    label.dataset.state = state;
+    return label;
+  }
+
+  function observation(label, value, tag = "p") {
+    const line = element(tag, label + " ", "inventory-meta");
+    const date = new Date(value);
+    if (!value || !Number.isFinite(date.valueOf())) {
+      line.append("Time unknown");
+    } else {
+      const time = element("time", date.toLocaleString(undefined, {
+        year:"numeric", month:"short", day:"numeric", hour:"numeric", minute:"2-digit", timeZoneName:"short",
+      }));
+      time.dateTime = date.toISOString();
+      line.append(time);
+    }
+    return line;
+  }
+
+  function toolList(names, wildcard = false) {
+    const list = element("ul", undefined, "inventory-tools");
+    for (const name of names) {
+      const item = element("li");
+      if (wildcard && name === "*") item.append("All tools (", element("code", name), ")");
+      else item.append(element("code", name));
+      list.append(item);
+    }
+    return list;
+  }
+
+  function toolNames(title, names, empty, note) {
+    const section = element("div", undefined, "inventory-tool-group");
+    section.append(element("h4", title), Array.isArray(names) && names.length ? toolList(names) : element("p", empty));
+    if (note) section.append(element("p", note));
+    return section;
+  }
+
+  function configuredTools({tool_filters:filters, declared_tools:declared}) {
+    const title = "Declared tool filters";
+    if (!filters) return toolNames(title, declared, declared === null ? "Unknown" : "No tool names declared in this file.");
+    const section = element("div", undefined, "inventory-tool-group");
+    const list = element("dl", undefined, "inventory-filters");
+    for (const [label, names] of [["Allow", filters.allow], ["Deny", filters.deny]]) {
+      const value = element("dd");
+      if (names?.length) value.append(toolList(names, true));
+      else value.append(names ? "Empty list" : "Not declared");
+      list.append(element("dt", label), value);
+    }
+    section.append(element("h4", title), list);
+    return section;
+  }
+
+  function serverCard(source, server) {
+    const {check, checkable, enabled, name, transport} = server;
+    const canCheck = transport === "http" && enabled !== false && checkable !== false;
+    const card = element("article", undefined, "inventory-server");
+    const header = element("header", undefined, "inventory-server-head");
+    header.append(element("h3", name), badge(transportLabels[transport] ?? transportLabels.unknown, "neutral"),
+      badge(enabled === true ? "Enabled in this file" : enabled === false ? "Disabled in this file" : "Enabled state unknown",
+        enabled === true ? "positive" : "neutral"));
+    card.append(header);
+
+    const columns = element("div", undefined, "inventory-server-body");
+    const observedTools = element("section", undefined, "inventory-observation");
+    const status = element("div", undefined, "inventory-observation-head");
+    status.append(element("h4", "Last endpoint check"),
+      badge(check ? checkLabels[check.status] ?? "Unknown" : "Unknown", check?.status));
+    observedTools.append(status);
+    if (check) {
+      observedTools.append(observation("Checked", check.checked_at));
+      observedTools.append(toolNames("Advertised tool names", check.tools,
+        Array.isArray(check.tools) && check.complete ? "The server advertised no tools." : "Unknown",
+        Array.isArray(check.tools) && !check.complete ? "The tool list is incomplete." : ""));
+      if (check.note) observedTools.append(element("p", check.note, "inventory-meta"));
+    } else if (canCheck) {
+      observedTools.append(element("p", "This endpoint has no saved check."));
+    } else if (enabled === false) {
+      observedTools.append(element("p", "This server is disabled in the file."));
+    } else if (checkable === false) {
+      observedTools.append(element("p", "This configuration leaves the server’s reachability from this host unknown."));
+    } else {
+      observedTools.append(element("p", "Endpoint checks support Streamable HTTP. Reachability for this transport is unknown."));
+    }
+    if (canCheck) {
+      const checkButton = button("Check endpoint", () => openCheck(source, server));
+      checkButton.setAttribute("aria-label", "Check endpoint for " + name);
+      observedTools.append(checkButton);
+    }
+    columns.append(configuredTools(server), observedTools);
+    card.append(columns);
+    return card;
+  }
+
+  function renderSource(source) {
+    inventorySource.replaceChildren();
+    if (!source) {
+      inventorySource.append(element("p", "No configuration sources are available."));
+      return;
+    }
+    const {id, label, inspection} = source;
+    const header = element("header", undefined, "inventory-source-head");
+    const title = element("div");
+    title.append(element("h2", label), element("p", sourceDetails(source), "inventory-meta"));
+    const actions = element("div", undefined, "inventory-actions");
+    actions.append(button(inspection ? "Inspect again…" : "Inspect source…", () => openInspection(source)));
+    if (inspection) {
+      actions.append(button("Forget observation", () => {
+        updateInventory("forget", {source:id, revision:inspection.revision}, "Removing the saved observation…", "Saved observation removed.");
+      }));
+    }
+    header.append(title, actions);
+    inventorySource.append(header);
+    if (!inspection) {
+      inventorySource.append(element("p", "Approval is required to read this file. Its configuration and server reachability are unknown."));
+      return;
+    }
+
+    const summary = element("div", undefined, "inventory-source-summary");
+    summary.append(badge(inspectionLabels[inspection.state] ?? "Unknown", inspection.state),
+      observation("Inspected", inspection.inspected_at));
+    inventorySource.append(summary);
+    if (inspection.note) inventorySource.append(element("p", inspection.note));
+    if (inspection.servers.length) {
+      inventorySource.append(element("p", "Results reflect the recorded times. A run receipt records tool execution separately.",
+        "inventory-explainer"));
+      const list = element("div", undefined, "inventory-servers");
+      list.append(...inspection.servers.map(server => serverCard(source, server)));
+      inventorySource.append(list);
+    } else if (inspection.state === "inspected") {
+      inventorySource.append(element("p", "This file declared no MCP servers when inspected."));
+    }
+  }
+
+  function overviewServer(source, {name, check}) {
+    const item = element("li");
+    const openSource = button("", () => {
+      selectedSource = source.id;
+      renderInventory();
+      inventorySource.focus();
+    });
+    openSource.dataset.source = source.id;
+    const title = element("span", undefined, "inventory-overview-server");
+    title.append(element("strong", name), badge(check ? checkLabels[check.status] ?? "Unknown" : "Unchecked", check?.status));
+    openSource.append(title, element("small", [scopeNames[source.scope] ?? source.scope, source.label].join(" · ")));
+    if (check) openSource.append(observation("Checked", check.checked_at, "span"));
+    const count = Array.isArray(check?.tools) ? counted(check.tools.length, "advertised tool") +
+      (check.complete ? "" : " · Partial listing") : "Tool count unknown";
+    openSource.append(element("small", count));
+    item.append(openSource);
+    return item;
+  }
+
+  function renderOverview() {
+    const counts = $("inventory-overview-counts");
+    const groups = $("inventory-overview-groups");
+    const totals = [];
+    groups.replaceChildren();
+    for (const harness of inventory.harnesses) {
+      const group = element("section");
+      const list = element("ul");
+      for (const source of inventory.sources.filter(source => source.harness === harness.id)) {
+        for (const server of source.inspection?.servers ?? []) list.append(overviewServer(source, server));
+      }
+      totals.push(harness.label + " " + list.children.length);
+      group.append(element("h3", harness.label));
+      group.append(list.children.length ? list : element("p", "No servers in saved inspections."));
+      groups.append(group);
+    }
+    counts.textContent = totals.join(" · ");
+  }
+
+  function renderInventory() {
+    const current = inventory.sources.find(source => source.id === selectedSource) ?? inventory.sources[0];
+    selectedSource = current?.id;
+    const restoreSourceFocus = inventorySources.contains(document.activeElement);
+    inventorySources.replaceChildren();
+    for (const source of inventory.sources) {
+      const row = element("li");
+      const selectSource = button("", () => { selectedSource = source.id; renderInventory(); });
+      const chosen = source.id === selectedSource;
+      selectSource.dataset.source = source.id;
+      selectSource.setAttribute("aria-pressed", String(chosen));
+      selectSource.append(element("strong", source.label),
+        element("small", sourceDetails(source)),
+        badge(source.inspection ? inspectionLabels[source.inspection.state] ?? "Unknown" : "Uninspected",
+          source.inspection?.state));
+      row.append(selectSource);
+      inventorySources.append(row);
+      if (restoreSourceFocus && chosen) selectSource.focus();
+    }
+    renderSource(current);
+    renderOverview();
+
+    $("inventory-harnesses").replaceChildren(...inventory.harnesses.flatMap(harness => [
+      element("dt", harness.label), element("dd", harness.detected ? "Detected" : "Not detected"),
+    ]));
+    inventoryContent.hidden = false;
+  }
+
+  async function updateInventory(action, args, pendingLabel, successLabel) {
+    if (inventoryBusy) return;
+    inventoryBusy = true;
+    inventoryRefresh.disabled = true;
+    inventoryContent.inert = true;
+    inventoryMessage.textContent = pendingLabel;
+    try {
+      inventory = await api("runs-mcp-" + action, args);
+      renderInventory();
+      inventoryMessage.textContent = successLabel;
+    } catch (error) {
+      inventoryMessage.textContent = args.endpoint ? error.message.replaceAll(args.endpoint, "the entered endpoint") : error.message;
+    } finally {
+      inventoryBusy = false;
+      inventoryRefresh.disabled = false;
+      inventoryContent.inert = false;
+      if (!$("inventory-page").hidden && document.activeElement === document.body) {
+        (inventorySources.querySelector('[aria-pressed="true"]') ?? inventoryRefresh).focus();
+      }
+    }
+  }
+
+  function refreshInventory() {
+    return updateInventory("inventory", {}, "Loading saved inventory…", "");
+  }
+
+  function showApproval(source, {title, description, submit, check = false}, request) {
+    approvedRequest = request;
+    $("inventory-approval-heading").textContent = title;
+    $("inventory-approval-scope").textContent = source.label + " · " + sourceDetails(source);
+    $("inventory-approval-description").textContent = description;
+    $("inventory-approval-submit").textContent = submit;
+    endpoint.value = "";
+    endpoint.setCustomValidity("");
+    endpoint.required = check;
+    endpoint.disabled = !check;
+    endpointField.hidden = !check;
+    approval.showModal();
+    (check ? endpoint : $("inventory-approval-cancel")).focus();
+  }
+
+  function openInspection(source) {
+    showApproval(source, {
+      title:"Allow one source inspection?",
+      description:"Apollo Cast will read this configuration file and save its server metadata. " +
+        "Inspecting it again replaces that source’s earlier endpoint observations.",
+      submit:"Approve and inspect",
+    }, () => updateInventory("inspect", {source:source.id, approved:true}, "Inspecting selected source…", "Source inspection recorded."));
+  }
+
+  function openCheck(source, server) {
+    showApproval(source, {
+      title:"Check " + server.name,
+      description:"Apollo Cast will reread this file to match the exact address to the configured server, then perform an unauthenticated MCP handshake and list advertised tools.",
+      submit:"Approve and check",
+      check:true,
+    }, address => updateInventory("check", {source:source.id, server:server.name, endpoint:address, approved:true},
+      "Checking endpoint and listing tools…", "Endpoint check recorded."));
+  }
+
+  inventoryRefresh.onclick = refreshInventory;
+  $("inventory-open-providers").onclick = () => {
+    showSetup("provider");
+    $("provider-heading").focus();
+  };
+  $("inventory-approval-cancel").onclick = () => approval.close();
+  approval.onclose = () => {
+    if (!approval.open) { endpoint.value = ""; approvedRequest = null; }
+  };
+  endpoint.oninput = () => endpoint.setCustomValidity("");
+  $("inventory-approval-form").onsubmit = event => {
+    event.preventDefault();
+    const request = approvedRequest;
+    const address = endpoint.value;
+    if (!endpoint.disabled) {
+      const url = new URL(address);
+      if (url.username || url.password || address.includes("?") || address.includes("#")) {
+        endpoint.setCustomValidity("Enter the endpoint without credentials, a query, or a fragment.");
+        endpoint.reportValidity();
+        return;
+      }
+      if (url.protocol !== "https:" && url.protocol !== "http:") {
+        endpoint.setCustomValidity("Enter an HTTP or HTTPS address.");
+        endpoint.reportValidity();
+        return;
+      }
+    }
+    endpoint.value = "";
+    approval.close();
+    request?.(address);
+  };
+
+  const providerContent = $("provider-content");
+  const providerRefresh = $("provider-refresh");
+  const providerMessage = $("provider-message");
+  const providerDialog = $("provider-approval");
+  const providerKey = $("provider-key");
+  const providerKeyError = $("provider-key-error");
+  const providerError = "Enter an API key with 1 to 4096 printable characters and no spaces.";
+  let providerBusy = false, providerRequest;
+
+  function providerFacts(facts) {
+    const list = element("dl", undefined, "provider-facts");
+    for (const [label, value] of facts) {
+      const fact = element("div");
+      fact.append(element("dt", label), element("dd", value));
+      list.append(fact);
+    }
+    return list;
+  }
+
+  function providerCard(provider, project) {
+    const card = element("article", undefined, "provider-card");
+    const header = element("header");
+    const title = element("div");
+    const heading = element("h2", provider.name);
+    heading.id = "provider-card-" + provider.id;
+    title.append(heading, element("p", provider.route));
+    header.append(title);
+    card.setAttribute("aria-labelledby", heading.id);
+    card.append(header);
+
+    if (provider.id !== "anthropic") {
+      header.append(badge(provider.credential === "managed by harness" ? "Managed by harness" : "Discovery only"));
+      card.append(element("p", provider.help, "provider-help"));
+      return card;
+    }
+
+    card.classList.add("provider-card-featured");
+    card.append(providerFacts([
+      ["Project key", provider.stored ? "Encrypted record saved" : "Missing"],
+      ["Runtime key", provider.environment_present ? "Environment variable detected" : "Environment variable missing"],
+      ["Provider acceptance", "Unverified"],
+    ]));
+    const policy = provider.manageable ?
+      "Claude Code uses the saved project key first, with ANTHROPIC_API_KEY as a fallback when a project key is absent." :
+      "Saving a project key and running Claude Code reports require Windows.";
+    card.append(element("p", policy, "provider-help"));
+    if (provider.manageable) {
+      const actions = element("div", undefined, "provider-actions");
+      const manageKey = button(provider.stored ? "Replace key…" : "Add key…",
+        () => openProviderApproval(provider, project, false));
+      manageKey.classList.add("primary");
+      manageKey.dataset.providerAction = "save";
+      manageKey.setAttribute("aria-haspopup", "dialog");
+      actions.append(manageKey);
+      if (provider.stored) {
+        const removeKey = button("Remove key…", () => openProviderApproval(provider, project, true));
+        removeKey.setAttribute("aria-haspopup", "dialog");
+        actions.append(removeKey);
+      }
+      card.append(actions);
+    }
+    return card;
+  }
+
+  function renderProviders({providers, project}) {
+    const featured = providers.filter(provider => provider.id === "anthropic");
+    const other = providers.filter(provider => provider.id !== "anthropic");
+    providerContent.replaceChildren(...featured.concat(other).map(provider => providerCard(provider, project)));
+    providerContent.hidden = false;
+  }
+
+  async function updateProviders(action, args, pending, success = "") {
+    if (providerBusy) return;
+    providerBusy = true;
+    providerRefresh.disabled = true;
+    providerContent.inert = true;
+    providerMessage.textContent = pending;
+    try {
+      renderProviders(await api("providers-" + action, args));
+      providerMessage.textContent = success;
+    } catch {
+      delete args.key;
+      providerContent.hidden = true;
+      providerMessage.textContent = action === "status" ? "Could not load provider status. Refresh status to try again." :
+        "Could not update the project key. Review its current status before trying again.";
+      if (action !== "status") {
+        try { renderProviders(await api("providers-status", {})); }
+        catch { providerMessage.textContent = "Could not load the current project key status. Refresh status to try again."; }
+      }
+    } finally {
+      delete args.key;
+      providerBusy = false;
+      providerRefresh.disabled = false;
+      providerContent.inert = false;
+      if (!$("provider-page").hidden && document.activeElement === document.body) {
+        const manageKey = !providerContent.hidden && providerContent.querySelector('[data-provider-action="save"]');
+        (action !== "status" && manageKey ? manageKey : providerRefresh).focus();
+      }
+    }
+  }
+
+  function refreshProviders() {
+    return updateProviders("status", {}, "Loading provider status…");
+  }
+
+  function clearProviderKey() {
+    providerKey.value = "";
+    providerKey.removeAttribute("aria-invalid");
+    providerKeyError.textContent = "";
+  }
+
+  function closeProviderApproval() {
+    clearProviderKey();
+    providerRequest = null;
+    if (providerDialog.open) providerDialog.close();
+  }
+
+  function openProviderApproval(provider, project, remove) {
+    if (providerBusy) return;
+    clearProviderKey();
+    const verb = remove ? "Remove" : provider.stored ? "Replace" : "Save";
+    $("provider-approval-heading").textContent = remove ? "Remove Anthropic API key?" :
+      provider.stored ? "Replace Anthropic API key?" : "Add an Anthropic API key";
+    $("provider-approval-project").textContent = "Project · " + project;
+    $("provider-approval-description").textContent = remove ?
+      "Remove this project’s encrypted key. Claude Code can use ANTHROPIC_API_KEY when it is available in the runtime environment." :
+      "Save this key encrypted for this project and Windows account. Claude Code will use it in preference to ANTHROPIC_API_KEY. Provider acceptance remains unverified.";
+    $("provider-approval-submit").textContent = verb + " project key";
+    $("provider-key-field").hidden = providerKey.disabled = remove;
+    providerRequest = {provider:provider.id, approved:true, expected_revision:provider.revision};
+    providerDialog.showModal();
+    (remove ? $("provider-approval-cancel") : providerKey).focus();
+  }
+
+  function invalidProviderKey() {
+    clearProviderKey();
+    providerKey.setAttribute("aria-invalid", "true");
+    providerKeyError.textContent = providerError;
+    providerKey.focus();
+  }
+
+  providerRefresh.onclick = refreshProviders;
+  $("provider-approval-cancel").onclick = closeProviderApproval;
+  providerDialog.addEventListener("cancel", event => { event.preventDefault(); closeProviderApproval(); });
+  providerDialog.addEventListener("close", () => { if (!providerDialog.open) closeProviderApproval(); });
+  window.addEventListener("pagehide", closeProviderApproval);
+  providerKey.oninput = () => {
+    providerKey.removeAttribute("aria-invalid");
+    providerKeyError.textContent = "";
+  };
+  providerKey.onpaste = event => {
+    // Password inputs discard pasted line breaks before validation can see them.
+    if (/[^\x21-\x7e]/.test(event.clipboardData?.getData("text") ?? "")) {
+      event.preventDefault();
+      invalidProviderKey();
+    }
+  };
+  providerKey.onbeforeinput = event => {
+    if (event.cancelable && /[^\x21-\x7e]/.test(event.data ?? "")) {
+      event.preventDefault();
+      invalidProviderKey();
+    }
+  };
+  $("provider-approval-form").onsubmit = event => {
+    event.preventDefault();
+    if (!providerRequest || providerBusy) return;
+    const args = providerRequest;
+    const remove = providerKey.disabled;
+    const hadKey = args.expected_revision !== null;
+    if (!remove) {
+      if (!/^[\x21-\x7e]{1,4096}$/.test(providerKey.value)) { invalidProviderKey(); return; }
+      args.key = providerKey.value;
+    }
+    closeProviderApproval();
+    if (remove) updateProviders("forget", args, "Removing the project key…", "Project key removed.");
+    else updateProviders("save", args, "Saving the project key…", hadKey ? "Project key replaced." : "Project key saved.");
+  };
+})();

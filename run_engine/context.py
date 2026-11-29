@@ -1,0 +1,99 @@
+"""Freeze and enforce the input groups delivered to a model job."""
+
+import tempfile
+from pathlib import Path
+
+from team_builder.model import (ACCEPTANCE_CONTEXT, CONTEXT_VERSION, SEAT_CUSTOMIZATION_FIELDS, SEAT_PREVIEW_FIELDS,
+                                SEAT_SETUP_FIELDS, seat_context, seat_setup)
+from tool_catalog.checks import HASH, digest, validate
+from . import acceptance, integration
+
+
+def check_route(seat, job):
+    policy = seat["effective_context"] if "effective_context" in seat else seat_context(seat)
+    if policy["mode"] == ACCEPTANCE_CONTEXT and (job["kind"] != "harness" or "acceptance" not in job):
+        raise ValueError(f"Seat {seat['id']} requires a source-blind acceptance job")
+    if "mcp" in job and "native_tool" not in policy["inputs"]:
+        raise ValueError(f"Seat {seat['id']} excludes native tool calls from job context")
+    return policy
+
+
+def require_seat_setup(seat):
+    if any(key in seat for key in (*SEAT_PREVIEW_FIELDS, *SEAT_CUSTOMIZATION_FIELDS)):
+        setup = seat_setup(seat)
+        if any(seat.get(key) != setup[key] for key in SEAT_PREVIEW_FIELDS if key in seat or key in SEAT_SETUP_FIELDS):
+            raise ValueError("The frozen seat setup differs from the saved assignment")
+
+
+def manifest(seat, job):
+    policy = check_route(seat, job)
+    effective = ["assignment_intent", "job_instruction"]
+    if "acceptance" in job:
+        return dict(version=CONTEXT_VERSION, mode=ACCEPTANCE_CONTEXT, selected=[],
+                    effective=[*effective, "acceptance_observations"], order_only_dependencies=[])
+    effective.extend(("seat_identity", "commit"))
+    if job["kind"] == "edit":
+        effective.append("edit_contract")
+    selected = policy["inputs"]
+    if seat.get("effective_instructions"):
+        effective.append("role_instructions")
+    available = dict(role_instructions=True, assignment_note=True, written_scope=True,
+                     source=bool(job["files"]), dependency_outputs=bool(job["needs"]), native_tool="mcp" in job)
+    effective.extend(key for key in selected if available[key])
+    return dict(version=CONTEXT_VERSION, mode=policy["mode"], selected=selected, effective=effective,
+                order_only_dependencies=job["needs"] if "dependency_outputs" not in selected else [])
+
+
+def require_manifest(seat, job):
+    check_route(seat, job)
+    if job["kind"] == "tool":
+        return
+    if "acceptance" in job:
+        acceptance.instructions(job)
+    current = "effective_context" in seat
+    if current:
+        expected = "" if "acceptance" in job else seat["effective_instructions"]
+        if job.get("seat_instructions") != expected:
+            raise ValueError("The job instructions differ from the approved seat guidance")
+    elif "seat_instructions" in job:
+        raise ValueError("The job instructions differ from the approved seat guidance")
+    if "context" not in job and "context" not in seat and not current:
+        return  # Approved before seat policies were introduced.
+    if job.get("context") != manifest(seat, job):
+        raise ValueError("The job context differs from the approved seat policy")
+    if (job["files"] or job["paths"]) and not includes(job, "source"):
+        raise ValueError("The job manifest contains excluded source")
+
+
+def includes(job, group):
+    return "context" not in job or group in job["context"]["effective"]
+
+
+def selected(job, group):
+    return "context" not in job or group in job["context"]["selected"]
+
+
+def isolated_workspace(seat, job):
+    return ("acceptance" in job or integration.native_acp(seat["effective"].get("harness")) or
+            (seat["effective"].get("harness") == "codex"
+             and not selected(job, "source")))
+
+
+def scratch_parent(project):
+    parent = Path(tempfile.gettempdir()).resolve(strict=True)
+    ancestry = (parent, *parent.parents)
+    if project in ancestry or any((path / ".git").exists() for path in ancestry):
+        raise ValueError("Isolated job context needs a scratch directory outside Git projects")
+    return parent
+
+
+def content_dependencies(job):
+    order_only = job.get("context", {}).get("order_only_dependencies", ())
+    return [key for key in job["needs"] if key not in order_only]
+
+
+def proof(run, job, attempt, prompt_sha256):
+    validate(HASH, prompt_sha256, "job prompt digest")
+    content = dict(version=CONTEXT_VERSION, run=run, job=job["id"], attempt=attempt,
+                   input_manifest_sha256=digest(job), prompt_sha256=prompt_sha256)
+    return dict(id=digest(content), **content)

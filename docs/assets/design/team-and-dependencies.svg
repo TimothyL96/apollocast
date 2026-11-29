@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 744" width="1320" height="744" role="img" aria-labelledby="title desc"><title id="title">Team &amp; work: two views, one approved plan</title><desc id="desc">The same step two draft can be viewed as a reporting hierarchy or as a graph of individual task dependencies. A worker can depend on a teammate in a different reporting branch. A compact task inspector explains waiting and input scope.</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M1 1L7 4L1 7" fill="none" stroke="#547e9d" stroke-width="1.3"/></marker></defs>
+<rect x="0" y="0" width="1320" height="744" rx="0" fill="#f4f0ec"/>
+<text x="28" y="40" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#29262e" text-anchor="start">Team &amp; work: two views, one approved plan</text>
+<text x="28" y="66" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Illustrative data and states; not a runtime screenshot.</text>
+<rect x="20" y="85" width="1280" height="75" rx="13" fill="#ffffff" stroke="#ded8d3"/>
+<text x="42" y="118" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#29262e" text-anchor="start">2  Team &amp; work</text>
+<text x="42" y="140" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">1 Goal   /   2 Team &amp; work   /   3 Review &amp; start   /   4 Live Office</text>
+<rect x="20" y="177" width="625" height="450" rx="13" fill="#ffffff" stroke="#ded8d3"/>
+<text x="42" y="210" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#29262e" text-anchor="start">Team hierarchy</text>
+<text x="42" y="232" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Who owns the work and who reports to whom?</text>
+<rect x="42" y="245" width="151" height="30" rx="7" fill="#70558f"/>
+<text x="117.5" y="265" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">Team hierarchy</text>
+<rect x="200" y="245" width="168" height="30" rx="7" fill="#f4f0ec"/>
+<text x="284.0" y="265" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Work dependencies</text>
+<path d="M332 347 V376 H185 V401 M332 376 H477 V401" fill="none" stroke="#9e939f" stroke-width="2"/>
+<path d="M185 455 V482 H114 V506 M185 482 H258 V506" fill="none" stroke="#9e939f" stroke-width="2"/>
+<rect x="248" y="291" width="168" height="56" rx="8" fill="#eee7f4" stroke="#70558f"/>
+<text x="332.0" y="314" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Mira</text>
+<text x="332.0" y="333" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Coordinator</text>
+<rect x="101" y="401" width="168" height="54" rx="8" fill="#e6eef4" stroke="#547e9d"/>
+<text x="185.0" y="424" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Atlas</text>
+<text x="185.0" y="443" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Sub-orchestrator</text>
+<rect x="393" y="401" width="168" height="54" rx="8" fill="#f4e9d9" stroke="#8e6742"/>
+<text x="477.0" y="424" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Vega</text>
+<text x="477.0" y="443" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Reviewer</text>
+<rect x="37" y="506" width="154" height="54" rx="8" fill="#e6f1ea" stroke="#376e58"/>
+<text x="114.0" y="529" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Nova</text>
+<text x="114.0" y="548" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Frontend worker</text>
+<rect x="198" y="506" width="120" height="54" rx="8" fill="#e6f1ea" stroke="#376e58"/>
+<text x="258.0" y="529" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Rook</text>
+<text x="258.0" y="548" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Backend worker</text>
+<text x="42" y="599" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Reporting lines do not start or authorize work.</text>
+<rect x="663" y="177" width="637" height="450" rx="13" fill="#ffffff" stroke="#ded8d3"/>
+<text x="685" y="210" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#29262e" text-anchor="start">Work dependencies</text>
+<text x="685" y="232" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">What finishes first? Which work can run in parallel?</text>
+<rect x="685" y="245" width="151" height="30" rx="7" fill="#f4f0ec"/>
+<text x="760.5" y="265" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Team hierarchy</text>
+<rect x="843" y="245" width="168" height="30" rx="7" fill="#70558f"/>
+<text x="927.0" y="265" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">Work dependencies</text>
+<path d="M982 347 V373 H816 V401" fill="none" stroke="#547e9d" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M982 373 H1148 V401" fill="none" stroke="#547e9d" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M816 455 V480 H982 V507" fill="none" stroke="#547e9d" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M1148 455 V480 H982" fill="none" stroke="#547e9d" stroke-width="2"/>
+<rect x="886" y="291" width="192" height="56" rx="8" fill="#eee7f4" stroke="#70558f"/>
+<text x="982.0" y="314" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Investigate</text>
+<text x="982.0" y="333" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Mira | Task 1</text>
+<rect x="720" y="401" width="192" height="54" rx="8" fill="#e6f1ea" stroke="#376e58"/>
+<text x="816.0" y="424" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Build frontend</text>
+<text x="816.0" y="443" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Nova | Task 2</text>
+<rect x="1052" y="401" width="192" height="54" rx="8" fill="#e6f1ea" stroke="#376e58"/>
+<text x="1148.0" y="424" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Build backend</text>
+<text x="1148.0" y="443" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Rook | Task 3</text>
+<rect x="886" y="507" width="192" height="54" rx="8" fill="#f4e9d9" stroke="#8e6742"/>
+<text x="982.0" y="530" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="middle">Review changes</text>
+<text x="982.0" y="549" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="middle">Vega | Task 4</text>
+<text x="685" y="599" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Arrows point from producer to consumer; owners may differ.</text>
+<rect x="20" y="642" width="1280" height="84" rx="12" fill="#ffffff" stroke="#ded8d3"/>
+<text x="42" y="670" font-family="system-ui, sans-serif" font-size="17" font-weight="600" fill="#29262e" text-anchor="start">Selected task: Review changes</text>
+<text x="42" y="696" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Wait for Build frontend and Build backend. Include their approved output. Inspect evidence only when needed.</text>
+<rect x="1103" y="662" width="173" height="30" rx="7" fill="#f4f0ec"/>
+<text x="1189.5" y="682" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="middle">Edit prerequisites</text>
+</svg>

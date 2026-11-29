@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 220" color="#334155" role="img">
+  <title>01 information loss and direct evidence</title>
+  <desc>Lossy hierarchical communication with direct evidence retrieval around the summary bottleneck.</desc>
+  <g font-family="Arial, Helvetica, sans-serif">
+<g stroke="#94a3b8" stroke-width="1.5" fill="none">
+<path d="M65 45 L65 90 L170 90 L170 116 M170 45 L170 116 M275 45 L275 90 L170 90"/>
+<path d="M170 145 L170 184"/>
+<path d="M65 45 L21 45 L21 198 L106 198" stroke="#0d9488" stroke-dasharray="4 3"/>
+<path d="M275 45 L319 45 L319 198 L234 198" stroke="#0d9488" stroke-dasharray="4 3"/>
+</g><rect x="22" y="14" width="86" height="31" rx="6" fill="#64748b"/><text x="65" y="33" fill="white" text-anchor="middle" font-size="10">Evidence A</text><rect x="127" y="14" width="86" height="31" rx="6" fill="#64748b"/><text x="170" y="33" fill="white" text-anchor="middle" font-size="10">Evidence B</text><rect x="232" y="14" width="86" height="31" rx="6" fill="#64748b"/><text x="275" y="33" fill="white" text-anchor="middle" font-size="10">Evidence C</text><rect x="106" y="116" width="128" height="29" rx="6" fill="#d97706"/>
+<text x="170" y="134" text-anchor="middle" font-size="10" fill="white">Team summary</text>
+<rect x="106" y="184" width="128" height="29" rx="6" fill="#8b5cf6"/>
+<text x="170" y="202" text-anchor="middle" font-size="10" fill="white">Decision-maker</text>
+<text x="28" y="167" font-size="9" fill="#0d9488">Direct</text>
+<text x="28" y="179" font-size="9" fill="#0d9488">retrieval</text>
+  </g>
+</svg>

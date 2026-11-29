@@ -1,0 +1,166 @@
+# Use the tool catalog
+
+Open **Tool catalog** in Team Builder to inspect a registered check and verify its fixtures. A **pin** identifies an exact tool version, such as `csv-rows@1.0.0`. Select a seat, open **Seat options → Permitted tools**, choose its pins, and save the assignment. For a grant that applies to one planned job, use [job readiness](readiness.md).
+
+## Find MCP servers by harness
+
+Open **Setup → MCP inventory** for the selected project. **Inspected servers by harness** groups saved observations under Codex, Claude Code and GitHub Copilot CLI. Select a server to see its source and tools. To add observations, choose a configuration source and **Inspect source…**. Each inspection needs your approval for that file and scope. Opening or refreshing the inventory displays saved observations. You can inspect a project configuration even if its harness executable is missing from `PATH`.
+
+| Question | What to look for |
+| --- | --- |
+| Which servers are configured? | An inspected source shows its server names, transport and any explicit tool filters. An uninspected, missing or unreadable source leaves that part of the inventory unknown. Other config layers, managed policies, built-in servers and account connectors can affect what the harness actually loads. |
+| Is a server reachable? | For an eligible Streamable HTTP server, enter its exact credential-free address and approve one check. Apollo Cast matches the address to the selected server before connecting. A reachable HTTP endpoint may still require authentication or fail the MCP handshake. Read the reason and **checked at** time. |
+| Which tools does it offer? | A successful MCP handshake and tool listing show the names the server advertised to this unauthenticated check. Configured filters describe the harness’s selection. A partial listing or authentication requirement can leave tools unknown. |
+| Can a seat use one? Did it? | Each job still needs a supported route and its own grant. A completed native MCP call appears in the job’s [receipt](#see-mcp-usage-in-live-office). |
+
+The check supports public HTTPS hostnames and numeric loopback endpoints. It sends MCP initialization and tool-list requests without configured headers or credentials. Stdio, legacy SSE and Codex remote-executor entries keep an unknown reachability status. The inspection and any check results are saved locally for this project. **Forget observation** clears that source’s saved metadata. Inspecting it again replaces the previous observations.
+
+Model credentials have their own page under **Setup → Provider access**. Saving a provider key grants no MCP server or tool access. [Manage provider access](harness-qualification.md#provider-access)
+
+Supported file layouts and discovery semantics are described in the [Codex MCP guide](https://developers.openai.com/codex/mcp/), [Claude Code MCP guide](https://code.claude.com/docs/en/mcp), [Copilot CLI MCP guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), and [MCP tool-list specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+## See MCP usage in Live Office
+
+In **Live Office**, select the run and the job's seat. Under **Assigned work**, find the job and choose **Inspect attempts**, then **Open receipt** on the attempt you want to inspect, if available. For a job carried forward by an amendment, use **Original receipt** on the job. [Find a seat in Live Office](live-office.md#follow-active-work)
+
+If a review checkpoint binds the job to a criterion, return to **Whole office** and choose the handoff action shown, such as **Open review handoff** when the run is ready for review. Under **Verified observations**, find the criterion and choose **Receipt for** followed by the job ID, when present. [Review a run](run-review.md)
+
+In **Tool receipt**, **Native MCP call** identifies the completed call for that attempt. **Refused calls** lists any recorded refusals.
+
+In the documented trial, the first request supplied two booking IDs and the server refused it. The next request used the three approved IDs. The receipt shows all three under `observed` and none under `missing`, `unexpected`, or `duplicates`. Apollo Cast matched the server audit with the completed Codex event. [Recorded trial](harness-qualification.md#codex-native-mcp-trial)
+
+**Permitted tools** shows what a seat may use. **Job readiness** shows which prerequisites Apollo Cast could verify before launch. For evidence that a harness actually called a tool through MCP, look for the call on the attempt’s receipt. A scheduled **Tool check** can also produce a passing receipt.
+
+## Decide when to enable a tool
+
+| What does the job need? | What to choose |
+| --- | --- |
+| The agent can answer from its approved inputs. | Assign the report to a seat with no tool pins, or exclude native tool calls from that seat's context. |
+| The same check should run every time and the agent needs its result. | Schedule a **Tool check**. Make it a prerequisite and include its result in the receiving seat’s context. |
+| The agent needs to invoke the check during its report and interpret the response. | Grant the owning seat the exact tool version and approve the inputs for that job. Apollo Cast supports one native CSV check on an eligible Codex report. [Grant one native Codex check](#grant-one-native-codex-check) |
+
+A pinned seat that includes **Approved native tool call** blocks an ordinary report without an exact job grant. To keep the pins for scheduled checks, open the seat's **Context & instructions**, choose **Replace default** under **Context**, and select the inputs you need with **Approved native tool call** cleared. Choose **Apply to draft** and save the assignment. Every report on that seat shares the context setting. Use a separate seat if another report needs native MCP. [Choose what each seat receives](user-guide.md#choose-what-each-seat-receives)
+
+## Run a check independently
+
+From the Apollo Cast checkout, run the commands below against a [prepared project](user-guide.md#set-up-a-project). To target another checkout, insert `--project PATH` immediately after `tool`.
+
+```sh
+python -I orchestrate.py tool list
+python -I orchestrate.py tool show change-scope@1.0.0
+python -I orchestrate.py tool test change-scope@1.0.0
+python -I orchestrate.py tool run change-scope@1.0.0 --input scope.json
+python -I orchestrate.py tool receipt RECEIPT_ID
+```
+
+For `scope.json`, replace the two placeholders below with full Git commit IDs, for example from `git rev-parse HEAD~1` and `git rev-parse HEAD`. The check reads committed changes, including both paths of a rename. A trailing slash selects a directory.
+
+```json
+{"base":"FULL_BASE_ID","head":"FULL_HEAD_ID","allowed":["src/export/","docs/export.md"]}
+```
+
+A **receipt** records the pinned version, seat, attempt, revision, input digest, outputs, and pass or fail disposition. Copy the receipt ID from the output or open the receipt from the attempt in Live Office. Scheduled receipts bind to the frozen run plan. Repeating identical inputs in the same context gives the same ID. For a standalone check, exit code 0 means the check passed, 2 means it found a failure, and 1 reports an invalid invocation or setup.
+
+To join receipts outside a run review, take the expected seat, tool, attempt, revision, and input digest from the approved work. Use `tool digest --input scope.json` for the digest. Run `tool run evidence-join@1.0.0 --input join.json` with the following shape. The join reads the named receipts from the project and reports missing, unexpected, duplicate, stale, or failing evidence. A reviewer decides whether the change meets the criteria.
+
+```json
+{"expected":[{"seat":"local","tool":"change-scope@1.0.0","attempt":"manual","revision":"FULL_HEAD_ID","input_sha256":"EXPECTED_INPUT_DIGEST"}],"received":["SCOPE_RECEIPT_ID"]}
+```
+
+This example uses a standalone operator run. For assigned work, use the actual seat and attempt, and give each seat its own session for the same assignment and plan revision.
+
+## Check a committed CSV
+
+`csv-rows@1.0.0` checks that each expected identity occurs exactly once, with no unexpected identities. Choose the project-relative CSV path, an identity column, and the exact expected IDs. Use the [first check specification](../examples/check-only/plan.json) for an inline `input`, or commit the following contents as `checks/member-criteria.json` alongside the CSV.
+
+```json
+{"path":"examples/check-only/members.csv","column":"id","expected":["m01","m02","m03"]}
+```
+
+In **Plan jobs**, select a **Tool check**, choose the CSV pin, and set **Tool inputs → Use a committed JSON file**. In a JSON specification, set `"tool": "csv-rows@1.0.0"` and `"input_file": "checks/member-criteria.json"` on the job in place of an inline `input`.
+
+During preview, Apollo Cast reads the criteria file from the plan's Git commit and fills in `commit` when the file omits it. The resolved arguments, criteria file and CSV identity are bound to the plan. An explicit `commit` has to match that same Git commit. Inline inputs, standalone checks and native MCP calls take an explicit full commit ID.
+
+## Prepare a reusable check
+
+In **Tool catalog**, enter “List removed CLI options” and choose **Preview**. Inspect the proposed version, contracts, and fixtures. **Prepare candidate** saves it for this project. **Approve this version** checks the fixtures again and registers that exact digest. A failing example should catch a removed option and a passing example should accept an addition.
+
+```sh
+python -I orchestrate.py tool propose --instruction "List removed CLI options"
+python -I orchestrate.py tool prepare --instruction "List removed CLI options"
+python -I orchestrate.py tool candidate CANDIDATE_DIGEST
+python -I orchestrate.py tool approve CANDIDATE_DIGEST
+python -I orchestrate.py tool run removed-cli-options@1.0.0 --input options.json
+```
+
+For example, `{"before":["--format","--quiet"],"after":["--quiet"]}` produces a failed receipt listing `--format`. The instruction first searches registered checks. The shipped “list removed …” recipe compares two supplied lists in memory. Other instructions need a matching check or a separately reviewed recipe. To test your own expectations, pass `--fixtures FILE` to preparation using the fixture array shown in the preview. A version is immutable once approved.
+
+## Run a project-owned Python check
+
+Executing a project-owned Python check requires its approved platform runtime: Windows Job Objects or the trusted macOS/Linux process-group lifecycle. New definitions default to the local runtime; existing approved definitions do not silently migrate. Register a new reviewed version for another runtime. Commit a reviewed Python script in the target project. The script receives the directory containing its selected candidate files as its first argument, runs with that directory as its working directory, and returns exit status 0 on success. Use the standard library and the selected committed files as dependencies. The [CSV export check](../examples/0005-csv-export/checks/export_csv.py) imports the candidate table module, opens its CSV result and verifies both the filtered export and adjacent filtering behavior.
+
+Save the definition below as `export-check.json` in a project with that script at `checks/export_csv.py` and the two application modules shown. Set `commit` to the full commit ID of the reviewed script. Use literal candidate paths or directory paths ending in `/`.
+
+```json
+{
+  "ref": "export-csv@1.0.0",
+  "description": "Check the filtered table and CSV export",
+  "commit": "REVIEWED_SCRIPT_COMMIT",
+  "script": "checks/export_csv.py",
+  "paths": ["table.py", "query.py"],
+  "limits": {"timeout_seconds": 10, "output_bytes": 4096, "work_bytes": 65536, "work_entries": 16}
+}
+```
+
+```sh
+python -I orchestrate.py tool prepare-project --definition export-check.json
+python -I orchestrate.py tool candidate DEFINITION_DIGEST
+python -I orchestrate.py tool approve DEFINITION_DIGEST
+python -I orchestrate.py tool show export-csv@1.0.0
+```
+
+Preparation and approval pin the script's Git blob, the candidate paths, the runtime, and the limits. `tool test` validates the pinned definition. To observe behavior locally, save `{"commit":"CANDIDATE_COMMIT"}` in `check-input.json` with a full commit ID, then run `python -I orchestrate.py tool run export-csv@1.0.0 --input check-input.json`. The receipt records the check process's own exit status. The CLI exits with status 2 when the check fails.
+
+To check combined edits, select the pinned version for the check's owning seat or approve the local job grant. Add a catalog job to the execution specification with `candidate` set to `true`, `input` set to `{}`, and `needs` listing every edit job. The scheduler supplies the combined candidate's commit after the edits pass scope and integration checks. A scheduled receipt binds the run, seat, attempt, check definition, exact commit and Git tree. The check's bounded stdout and stderr, exit status and stop reason are stored with that receipt.
+
+Both runtimes use a fresh working directory populated from approved regular UTF-8 Git files. Windows uses `isolated-python-windows@1` (Job Objects); macOS/Linux uses `local-python-posix-group@1` (ordinary group lifecycle, not a security sandbox). Before starting, the runner applies `work_bytes` to the combined size of the reviewed script and selected candidate files. It applies `work_entries` to files and directories, including the script and the candidate and scratch directories. It monitors both limits during execution and stops for an observed overrun. The working-directory check is sampled, so a burst between samples can exceed the limit. The runtime caps captured output and stops the managed job/group at its approved time limit. Deliberately detached POSIX descendants are outside that guarantee. It starts the check with a minimal environment and scratch home. The Python code, including imported candidate modules, runs with the local account's filesystem and network permissions. Use this route for project code you trust to run locally. The ordinary MCP tool grant cannot invoke this recipe.
+
+## Grant a local MCP session
+
+The operator supplies a session file outside the seat's writable area. Take the assignment ID, saved plan revision and seat ID from `assignment show`. Set the attempt and bind the approved inputs. A scope grant requires `base` and `allowed`. A join grant requires `expected`.
+
+```json
+{
+  "assignment": "t-EXAMPLE",
+  "plan_revision": 2,
+  "seat": "worker-2",
+  "attempt": "first",
+  "revision": "FULL_HEAD_ID",
+  "grants": {"change-scope@1.0.0":{"base":"FULL_BASE_ID","allowed":["src/export/","docs/export.md"]}}
+}
+```
+
+For direct CLI use, add `--session session.json` to `tool run`. A compatible MCP client can invoke the same pinned subset over stdio. Configure its command as Python and pass these separate arguments with your own absolute paths.
+
+```json
+["-I","/path/to/orchestrate.py","tool","--project","/path/to/project","mcp","--session","/path/to/session.json"]
+```
+
+The client can list and call the pinned subset granted to its seat. Saving a newer assignment revision invalidates that session. The API enforces grants on its own calls. Filesystem and shell access granted separately by the harness require separate controls. [MCP stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+## Grant one native Codex check
+
+Select `csv-rows@1.0.0` under **Permitted tools** for a Codex seat. If you customized its context, include **Approved native tool call**. Save the assignment. In the plan editor, open its **Harness response** job and select **Verify one committed CSV through Codex MCP**. Enter the committed CSV path, identity column, and expected IDs. Check the exact commit, file, and input digest in the preview before approving. The optional per-attempt grant allows one completed native call with those arguments.
+
+The JSON specification uses the job's `mcp` object. `FULL_COMMIT_ID` must be the plan's commit. The report's `paths` field supplies its committed report context. The local tool receives the exact CSV listed in the approved call.
+
+```json
+{
+  "mcp": {
+    "tool": "csv-rows@1.0.0",
+    "input": {"commit":"FULL_COMMIT_ID","path":"reservations.csv","column":"booking","expected":["b-104","b-105","b-106"]}
+  }
+}
+```
+
+A missing completed call or a failed CSV check fails the job. Review checks the exact file, pin, input, attempt, and event bindings again. [See MCP usage in Live Office](#see-mcp-usage-in-live-office)

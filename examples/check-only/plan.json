@@ -1,0 +1,17 @@
+{
+  "jobs": [
+    {
+      "id": "check-members",
+      "seat": "local-check",
+      "kind": "tool",
+      "instruction": "Verify that the committed CSV contains each expected member ID once.",
+      "tool": "csv-rows@1.0.0",
+      "input": {
+        "commit": "FULL_COMMIT_ID",
+        "path": "examples/check-only/members.csv",
+        "column": "id",
+        "expected": ["m01", "m02", "m03"]
+      }
+    }
+  ]
+}

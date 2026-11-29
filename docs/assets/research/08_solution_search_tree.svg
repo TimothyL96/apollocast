@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 95" width="140" height="95" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Solution search tree</title>
+  <desc>Which alternatives evolved from which candidates.</desc>
+<path d="M15 46 L49 20 M15 46 L49 74 M49 20 L89 10 M49 20 L89 37 M89 37 L126 24 M49 74 L89 74" stroke="#94a3b8" stroke-width="1.5" fill="none"/><circle cx="15" cy="46" r="6" fill="#64748b"/><circle cx="49" cy="20" r="6" fill="#64748b"/><circle cx="49" cy="74" r="6" fill="#cbd5e1"/><circle cx="89" cy="10" r="6" fill="#64748b"/><circle cx="89" cy="37" r="6" fill="#64748b"/><circle cx="126" cy="24" r="6" fill="#16a34a"/><circle cx="89" cy="74" r="6" fill="#cbd5e1"/>
+</svg>

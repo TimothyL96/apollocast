@@ -1,0 +1,9 @@
+{
+  "id": 452007,
+  "number": 7,
+  "html_url": "https://github.com/example-org/release-notes-fixture/issues/7",
+  "title": "Publish deterministic release notes",
+  "state": "open",
+  "updated_at": "2026-11-27T02:00:00Z",
+  "body": "Show published release entries only. Print Markdown newest first, order equal-date entries by slug, and retain the header for an empty publication."
+}

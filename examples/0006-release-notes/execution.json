@@ -1,0 +1,79 @@
+{
+  "jobs": [
+    {
+      "id": "filter-publication",
+      "seat": "worker-2",
+      "kind": "edit",
+      "paths": [
+        "publication.py"
+      ],
+      "write_paths": [
+        "publication.py"
+      ],
+      "timeout_seconds": 90,
+      "instruction": "Update published(entries) to return only entries marked status published, preserving their order and identity. Keep the function name and handle empty inputs. Edit only publication.py."
+    },
+    {
+      "id": "order-markdown",
+      "seat": "worker-3",
+      "kind": "edit",
+      "paths": [
+        "rendering.py"
+      ],
+      "write_paths": [
+        "rendering.py"
+      ],
+      "timeout_seconds": 90,
+      "instruction": "Deliver the initial date-ordering pass: render the supplied entries newest date first (ISO dates), keeping the original relative order of entries sharing a date. Leave the Markdown header and line format intact. Edit only rendering.py."
+    },
+    {
+      "id": "check-markdown",
+      "seat": "reviewer-4",
+      "kind": "tool",
+      "candidate": true,
+      "tool": "release-markdown@1.0.0",
+      "input": {},
+      "needs": [
+        "filter-publication",
+        "order-markdown"
+      ],
+      "instruction": "Independently run the release CLI with mixed publication states, tied dates, reordered input and no published entries. Verify the exact combined candidate."
+    },
+    {
+      "id": "review-observations",
+      "seat": "reviewer-4",
+      "kind": "harness",
+      "needs": [
+        "check-markdown"
+      ],
+      "acceptance": {
+        "check-markdown": [
+          "count",
+          "published_only",
+          "newest_first",
+          "stable_ties",
+          "empty"
+        ]
+      },
+      "timeout_seconds": 90,
+      "instruction": "Assess the exact candidate against the assignment criteria using only the approved observations. Give one brief statement of what each verifies."
+    }
+  ],
+  "review": {
+    "authors": [
+      "filter-publication",
+      "order-markdown"
+    ],
+    "reviewer": "reviewer-4",
+    "criteria": [
+      {
+        "id": "markdown-contract",
+        "requested": "Print only published entries in Markdown, newest first with slug-ordered ties, and retain the header for empty releases.",
+        "evidence": [
+          "check-markdown",
+          "review-observations"
+        ]
+      }
+    ]
+  }
+}

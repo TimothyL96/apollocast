@@ -1,0 +1,39 @@
+# Apollo Cast: research and design index
+
+**Reading map | 2026-11-29**
+
+These four complementary documents explain the complete intended Apollo product, the research behind it and the proposed architecture. They are deliberately separated so evidence, architectural decisions and product concepts are not mistaken for implementation status. This index is limited to the new design and research collection; it is not a general documentation catalogue.
+
+## 1. The four documents
+
+| Document | Owns | Read for |
+| --- | --- | --- |
+| [Design research](design-research.md) | Product and interaction direction | Native integrations, capability discovery, agent customization, profile library, guided setup, Crew Portrait, HQ, Office, Research Lab and opportunity register. |
+| [Collective inference](collective-inference.md) | Proposed engineering architecture | Execution contracts, logical identities, strategies, custom roles, teams, graphs, permissions, context, memory, evidence, observers, candidate selection, adaptive execution and evaluation. |
+| [Scientific research](scientific-research.md) | Broad scientific rationale and evidence | Neuroscience, biology, evolution, classical AI, distributed systems, graph algorithms, optimization, empirical comparisons, experimental foundations and the 25 supplied diagrams. |
+| [Advanced collective research](advanced-collective-research.md) | Detailed scientific optimization and evaluation methods | Distributed information, communication fidelity, algorithm portfolios, metareasoning, information acquisition, resource scheduling, calibrated judges, procedural learning, causal experiments, mechanism reliability and the 10 supplied diagrams. |
+
+## 2. Reading routes
+
+**New contributor, no prior context:** read the scientific research executive direction, then design research, then collective inference, then advanced collective research. Return to the relevant architecture and design sections before proposing implementation work. The authoritative implementation order, parent/child acceptance status, dependency-ordered delivery packets and full G11 end-goal gate remain in the main TODO; this index does not create a second backlog.
+
+| Question | Starting point |
+| --- | --- |
+| What are we building, and what is the end goal? | [Executive direction](collective-inference.md#1-executive-direction), [full capability first](collective-inference.md#12-full-capability-first-optimal-selection-later), [scientific identity](scientific-research.md#1-what-apollo-is-actually-building). |
+| How should the user configure, inspect and operate it? | [Guided product interaction](design-research.md#6-product-interaction-guided-not-menu-driven), [screen concepts](design-research.md#proposed-screen-concepts), [configuration library](collective-inference.md#31-reusable-configuration-library). |
+| How do native harnesses, tools and instructions work? | [Native integration](design-research.md#3-acp-and-native-integration), [extensions and provider access](design-research.md#4-harness-owned-extensions-and-provider-access), [effective configuration](scientific-research.md#4-the-foundation-and-effective-configuration). |
+| How are roles, teams, information and authority represented? | [Composable policies](collective-inference.md#4-one-runtime-composable-orchestration-policies), [independent populations](collective-inference.md#5-independent-populations-role-composition-and-controlled-exchange), [separate graphs](scientific-research.md#5-separate-the-organization-graph-from-work-and-information-flow). |
+| How are context and memory preserved? | [Context engineering](collective-inference.md#6-context-engineering-as-an-independent-subsystem), [memory foundations](scientific-research.md#7-context-and-memory-as-an-optimization-surface), [lifelong learning](advanced-collective-research.md#part-viii-memory-lifelong-learning-and-reusable-experience). |
+| How do we avoid groupthink and missing complementary facts? | [Information theory and collective reasoning](advanced-collective-research.md#part-i-information-theory-and-collective-reasoning), [active information acquisition](advanced-collective-research.md#part-v-active-learning-knowing-what-to-investigate-next), [collective judgment](advanced-collective-research.md#part-vii-collective-decision-making-and-the-reliability-of-judges). |
+| How do we make runtime decisions and allocate computation? | [Algorithm portfolios](advanced-collective-research.md#part-ii-algorithm-portfolios-an-established-solution-to-strategy-selection), [metareasoning](advanced-collective-research.md#part-iii-rational-metareasoning-deciding-how-much-to-think), [scheduling](advanced-collective-research.md#part-vi-distributed-systems-operations-research-and-scheduling), [intelligence engine](advanced-collective-research.md#part-xi-the-proposed-apollo-intelligence-engine). |
+| How can we scientifically evaluate Apollo? | [Experimental foundations](scientific-research.md#11-scientific-experimentation-how-to-test-apollos-advantage), [architecture experiments](collective-inference.md#10-experiments-prove-advantage-rather-than-count-agents), [harness reliability and causal evaluation](advanced-collective-research.md#part-ix-scientifically-proving-apollo-is-better), [Research Lab](advanced-collective-research.md#part-x-apollo-research-lab-turning-research-into-a-product). |
+| Where are the original scientific diagrams, evidence and limitations? | [Scientific diagram atlas](scientific-research.md#appendix-a-original-diagram-atlas-and-provenance), [advanced figure provenance](advanced-collective-research.md#appendix-c-original-diagram-provenance), [advanced source audit](advanced-collective-research.md#appendix-b-source-status-and-corrections), [research references](collective-inference.md#12-research-and-implementation-references). |
+| How does the research become implementation work? | [Implementation path](collective-inference.md#11-implementation-path-and-decisions-still-open), [opportunity register](design-research.md#8-refined-opportunity-register), [advanced design-to-roadmap crosswalk](advanced-collective-research.md#appendix-a-design-to-roadmap-crosswalk). |
+
+## 3. Shared interpretation rules
+
+- The end goal is complete **configurable, qualified** execution: one agent or multiple teams; functional custom roles, reusable presets, scoped memory/context, distinct graphs, observers, controlled decisions, bounded adaptive actions and repeatable experiments. Advanced mechanisms are optional to activate, not optional roadmap outcomes.
+- Build supported mechanisms and user-directed controls first. Static defaults and saved user configurations are sufficient initially. Learned selection, sophisticated optimization and empirical superiority are not prerequisites for exposing qualified choices. Runnable experimental learning and optimization are still required end-goal work; evidence gates the promotion of improved defaults, not the existence of the configurable mechanisms.
+- Keep one runtime and one admission/authority model. Use established deterministic and native mechanisms where sufficient. Do not assume model, provider, account, deployment, hardware, tool capability or unrestricted capacity.
+- Treat the scientific documents as evidence and hypotheses, not instructions to implement every cited algorithm. Preserve study conditions and limitations, distinguish checked sources from reported, withdrawn or illustrative claims, and never present concepts as shipped behavior.
+- Product design owns intended interaction, collective inference owns proposed architecture, and the two research companions preserve the rationale and scientific method. Resolve disagreements explicitly; do not silently expand approvals, weaken protected verification or invent performance evidence. Only the main TODO owns work commitments and completion status.

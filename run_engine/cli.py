@@ -1,0 +1,119 @@
+"""CLI bindings for plan approval, execution, status and run controls."""
+
+import json
+import sys
+from pathlib import Path
+
+from team_builder import plan_drafts
+from team_builder.app import read_document
+from team_builder.store import Conflict
+from tool_catalog.checks import digest
+from . import journal, planner, recovery, registration, scheduler
+from .limits import MAX_SLOTS
+
+
+def configure(parser, command):
+    if command == "plan":
+        parser.add_argument("assignment", help="saved assignment ID")
+        parser.add_argument("--file", help="execution specification JSON or - for stdin (default: saved plan draft)")
+        parser.add_argument("--workspace", type=Path, help="existing workspace root containing the project")
+        parser.add_argument("--workspace-slots", type=int,
+                            help=f"initial limit shared by workspace projects (1–{MAX_SLOTS}, default: 2)")
+        parser.add_argument("--project-slots", type=int,
+                            help=f"initial limit shared by this project's runs (1–{MAX_SLOTS}, default: workspace limit)")
+        actions = parser.add_mutually_exclusive_group()
+        actions.add_argument("--approve", metavar="DIGEST", help="approve exactly this previewed plan revision")
+        actions.add_argument("--prepare-job", metavar="JOB", help="preview or apply a specific local job grant")
+        parser.add_argument("--apply-grant", metavar="DIGEST", help="apply an exact preparation preview")
+        parser.add_argument("--grant", metavar="SELECTION", help="grant selection from the preparation preview")
+        return
+    parser.add_argument("id", help="approved plan digest")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--status", action="store_true", help="read the run, jobs, attempts and event history")
+    actions.add_argument("--trace", action="store_true", help="inspect a bounded local run trace")
+    actions.add_argument("--pause", action="store_true", help="pause new work and allow dispatched attempts to settle")
+    actions.add_argument("--resume", action="store_true", help="continue pending work from a paused run")
+    actions.add_argument("--cancel", action="store_true", help="request cancellation of this run")
+    actions.add_argument("--retry", metavar="JOB", help="retry a job and its dependent work")
+    actions.add_argument("--recover", action="store_true", help="reconcile an interrupted scheduler and its attempts")
+    actions.add_argument("--patch", metavar="ATTEMPT", help="write the verified patch bytes from an attempt")
+    parser.add_argument("--sha256", metavar="RECEIPT", help="exact patch receipt ID required with --patch")
+    parser.add_argument("--after", type=int, default=0, help="return status or trace events after this cursor")
+    parser.add_argument("--through", type=int, metavar="CURSOR", help="pin a trace to this historical cursor")
+    parser.add_argument("--limit", type=int, help="maximum events in one trace page (default: 50, maximum: 100)")
+    parser.add_argument("--timezone", metavar="ZONE", help="IANA timezone for the trace calendar day (default: UTC)")
+    parser.add_argument("--utc-offset-minutes", type=int, help="calendar offset for runtimes without IANA timezone data")
+    parser.add_argument("--revision", help="apply the control to this revision from current status")
+
+
+def execute(args, project):
+    if args.command == "plan":
+        if ((args.apply_grant is None) != (args.grant is None) or
+                (args.apply_grant is not None and args.prepare_job is None)):
+            raise ValueError("Use --prepare-job with both --apply-grant and --grant to apply a grant")
+        saved = plan_drafts.spec_for_plan(project, args.assignment) if args.file is None else None
+        draft_revision = saved["revision"] if saved else None
+        spec = saved["spec"] if saved else read_document(args.file)
+        plan = planner.make_plan(project, args.assignment, spec, workspace=args.workspace,
+                                 workspace_slots=args.workspace_slots, project_slots=args.project_slots,
+                                 allow_unready=True)
+        if saved and plan["assignment"]["revision"] != saved["assignment_revision"]:
+            raise Conflict("The assignment changed. Reload it before continuing.")
+        key = digest(plan)
+        if args.approve is not None:
+            journal.save_approval(project, plan, args.approve, draft_revision=draft_revision)
+        prepared = None
+        if args.prepare_job is not None:
+            from . import preparation
+
+            prepared = preparation.prepare(project, plan, args.prepare_job, approval=args.apply_grant,
+                                           selection=args.grant, draft_revision=draft_revision)
+        result = dict(id=key, approved=args.approve is not None, draft_revision=draft_revision, plan=plan,
+                      readiness=planner.readiness(plan, project),
+                      workspace_registry=str(registration.registry_path()))
+        if prepared is not None:
+            result["preparation"] = prepared
+    elif args.trace:
+        if args.sha256 is not None or args.revision is not None:
+            raise ValueError("--trace does not take --sha256 or --revision")
+        from . import trace
+
+        result = trace.read(project, args.id, after=args.after, through=args.through,
+                            limit=args.limit if args.limit is not None else 50,
+                            timezone_name=args.timezone if args.timezone is not None else "UTC",
+                            utc_offset_minutes=args.utc_offset_minutes)
+        print(json.dumps(result, indent=2))
+        return 0
+    elif any(value is not None for value in (args.through, args.limit, args.timezone, args.utc_offset_minutes)):
+        raise ValueError("--through, --limit, --timezone and --utc-offset-minutes need --trace")
+    elif args.patch is not None:
+        if not args.sha256 or args.after or args.revision is not None:
+            raise ValueError("Exporting a patch requires an exact receipt ID with --sha256")
+        from team_builder.runs import evidence
+
+        raw = evidence(project, dict(id=args.id, kind="patch", attempt=args.patch, sha256=args.sha256), raw_patch=True)
+        sys.stdout.buffer.write(raw)
+        return 0
+    elif args.sha256 is not None:
+        raise ValueError("--sha256 requires --patch")
+    elif args.after and (not args.status or args.after < 0):
+        raise ValueError("--after needs --status and a nonnegative event cursor")
+    elif args.status:
+        if args.revision is not None:
+            raise ValueError("--revision is used when starting or controlling a run")
+        result = journal.status(project, args.id, after=args.after)
+    else:
+        action = next((action for action in recovery.ACTIONS if getattr(args, action, False)), None)
+        if action is None and args.revision is not None:
+            action = "start"
+        if action:
+            result = recovery.control(project, args.id, action, revision=args.revision, job=args.retry)
+        else:
+            result = scheduler.execute(project, args.id, expected=args.revision)
+    print(json.dumps(result, indent=2))
+    if args.command == "run" and not args.status:
+        if action and result["control"]["outcome"] != "accepted":
+            return 1
+        if action not in ("pause", "cancel", "recover"):
+            return {"completed": 0, "satisfied": 0, "cancelled": 130}.get(result["state"], 1)
+    return 0

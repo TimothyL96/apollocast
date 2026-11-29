@@ -1,0 +1,48 @@
+#issue-dialog {
+  width: min(680px, calc(100% - 24px));
+  border-radius: 14px;
+  background: var(--panel);
+}
+.issue-dialog-body { padding: 0 clamp(14px, 4vw, 24px) 18px; }
+.issue-dialog-body > .sectionhead { padding-inline: 0; border-bottom: 1px solid var(--edge); }
+#issue-heading, #issue-project { margin: 0; }
+#issue-project { color: var(--muted); overflow-wrap: anywhere; }
+#issue-form { padding: 16px 0 0; }
+.issue-field { display: grid; gap: 4px; min-width: 0; margin-bottom: 12px; font-weight: 630; }
+.issue-field :is(input, select, textarea) { width: 100%; min-width: 0; font-weight: 400; }
+#issue-document { font-family: var(--meta); font-size: 13px; }
+.issue-inputs { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#issue-result { padding-top: 16px; overflow-wrap: anywhere; }
+#issue-result-heading { margin: 0; }
+#issue-snapshot h4 { margin: 12px 0 4px; }
+.issue-title { margin: 4px 0 8px; font-size: 1.17rem; font-weight: 640; unicode-bidi: plaintext; }
+.issue-facts {
+  margin: 8px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 16px;
+}
+.issue-facts dt { font-size: .8em; color: var(--muted); }
+.issue-facts dd { margin: 0; white-space: pre-wrap; line-height: 1.4; }
+.issue-facts code, .issue-paths code { overflow-wrap: anywhere; }
+.issue-description {
+  padding: 9px 11px;
+  max-height: 24vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.issue-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+#issue-apply-hint { margin: 7px 0 0; }
+#issue-status { margin: 8px 0 0; }
+#issue-status:empty, .issue-exports [role="status"]:empty { margin: 0; }
+.issue-exports h4 { margin: 12px 0 5px; }
+.issue-paths { margin: 0 0 12px; padding-inline-start: 22px; }
+.issue-paths code { white-space: pre-wrap; unicode-bidi: isolate; }
+@media (max-width: 540px) {
+  .issue-inputs { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .issue-facts { column-gap: 12px; }
+  .issue-facts code { font-size: .78rem; }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 95" width="140" height="95" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Communication graph</title>
+  <desc>Who exchanges information.</desc>
+<path d="M70 12 L119 37 L100 83 L40 83 L21 37 L70 12 L100 83 M21 37 L119 37 M40 83 L70 12" stroke="#94a3b8" stroke-width="1.4" fill="none"/><circle cx="70" cy="12" r="7" fill="#8b5cf6"/><circle cx="119" cy="37" r="7" fill="#8b5cf6"/><circle cx="100" cy="83" r="7" fill="#8b5cf6"/><circle cx="40" cy="83" r="7" fill="#8b5cf6"/><circle cx="21" cy="37" r="7" fill="#8b5cf6"/>
+</svg>

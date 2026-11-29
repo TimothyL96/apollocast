@@ -1,0 +1,539 @@
+import concurrent.futures
+import hashlib
+import http.client
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import closing
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from orchestrate import RUNS
+from run_engine import journal, planner, recovery, registration, scheduler
+from team_builder import run_launch
+from team_builder.app import Handler
+from team_builder.projects import Projects
+from team_builder.store import perform
+from tool_catalog.checks import CSV_ROWS
+
+
+class RunApiTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="apollo-run-api-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.project = self.work / "example project"
+        self.project.mkdir()
+        account = self.work / "account"
+        patch = mock.patch.object(registration, "account_state_dir", return_value=account)
+        patch.start()
+        self.addCleanup(patch.stop)
+        (self.project / RUNS).mkdir(parents=True)
+        self.git("init", "-q", "--template=")
+        (self.project / "members.csv").write_text("id\nm01\npassword=test-value-01\n", encoding="utf-8")
+        (self.project / "report.txt").write_text(
+            "Recorded result\napi_key: test-value-02\nOpened C:\\Users\\A Local User\\Docs\\one.txt\n"
+            "<analysis>test-value-03</analysis>\n" + ("Observed data. " * 1100), encoding="utf-8")
+        self.git("add", "members.csv", "report.txt")
+        self.git("commit", "-q", "-m", "Fixture")
+        self.head = self.git("rev-parse", "HEAD")
+        self.ticket = perform(self.project, "create", dict(title="Verify export", criteria="Match recorded identities",
+                                                          profile="Checks only"))
+        self.job = dict(id="check", seat="local-check", kind="tool", instruction="Check the committed input",
+                        tool=CSV_ROWS, input=dict(commit=self.head, path="members.csv", column="id",
+                                                  expected=["m01", "password=test-value-01"]))
+        self.spec = dict(jobs=[self.job], review=dict(
+            authors=["check"], criteria=[dict(id="identities", requested="Observe the recorded IDs", evidence=["check"])],
+            candidates=["report.txt"]))
+        server = self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = False
+        server.projects = Projects(self.project)
+        server.authority = f"127.0.0.1:{server.server_port}"
+        server.token = "fixture-local-token"
+        self.serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self.serving.start()
+        self.addCleanup(self.stop_server)
+        self.release = self.work / "allow-work"
+        self.release_start = self.work / "allow-start"
+        self.release_start.touch()
+        worker = self.work / "worker fixture.py"
+        worker.write_text(
+            "import runpy, sys, time\nfrom pathlib import Path\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "from run_engine import registration, scheduler\n"
+            f"registration.account_state_dir = lambda: Path({str(account)!r})\n"
+            "real_tool = scheduler.run_tool\n"
+            "def blocked_tool(*args):\n"
+            "    stop = time.monotonic() + 12\n"
+            f"    while not Path({str(self.release)!r}).exists() and time.monotonic() < stop:\n"
+            "        time.sleep(.025)\n"
+            "    return real_tool(*args)\n"
+            "scheduler.run_tool = blocked_tool\n"
+            "start_deadline = time.monotonic() + 12\n"
+            f"while not Path({str(self.release_start)!r}).exists() and time.monotonic() < start_deadline:\n"
+            "    time.sleep(.025)\n"
+            f"runpy.run_path({str(run_launch.WORKER)!r}, run_name='__main__')\n", encoding="utf-8")
+        launch = mock.patch.object(run_launch, "WORKER", worker)
+        launch.start()
+        self.addCleanup(launch.stop)
+        self.addCleanup(self.release_workers)
+
+    def stop_server(self):
+        if self.serving.is_alive():
+            self.server.shutdown()
+            self.server.server_close()
+            self.serving.join(3)
+
+    def release_workers(self):
+        self.release.touch(exist_ok=True)
+        self.release_start.touch(exist_ok=True)
+        with run_launch.LOCK:
+            workers = [child for (project, _, _), child in run_launch.PROCESSES.items() if project == self.project]
+        for child in workers:
+            child.wait(timeout=15)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with run_launch.LOCK:
+                if not any(project == self.project for project, _, _ in run_launch.PROCESSES):
+                    return
+            time.sleep(.03)
+        self.fail("Scheduler watcher did not release the fixture")
+
+    def git(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                                       cwd=self.project, env=env, text=True).strip()
+
+    def post(self, action, document, expected=200, *, origin=None, token=None):
+        url = "http://" + self.server.authority
+        headers = {"Content-Type": "application/json", "X-Builder-Token": token or self.server.token,
+                   "Origin": origin or url}
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=15)
+        try:
+            endpoint = "/api/" + (action if action.startswith("plan-draft") else "runs-" + action)
+            connection.request("POST", endpoint, json.dumps(document), headers)
+            response = connection.getresponse()
+            result = json.loads(response.read())
+            if isinstance(expected, tuple):
+                self.assertIn(response.status, expected, (action, result))
+            else:
+                self.assertEqual(response.status, expected, (action, result))
+        finally:
+            connection.close()
+        return result
+
+    def plan_args(self):
+        return dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=self.spec,
+                    workspace_slots=1)
+
+    def test_mcp_inventory_is_project_bound_and_requires_separate_approvals(self):
+        from team_builder import mcp_check
+        fixture = {"mcpServers": {"export-docs": {"type": "http", "url": "https://docs.example.org/mcp",
+                                                  "headers": {"Authorization": "fixture-private-header"}}}}
+        (self.project / ".mcp.json").write_text(json.dumps(fixture), encoding="utf-8")
+        def selected(data):
+            return next(row["inspection"] for row in data["sources"] if row["id"] == "claude-project")
+        approved = dict(source="claude-project", approved=True)
+        result = dict(status="reachable", tools=["read_guides"], complete=True, note="MCP tool discovery completed.")
+        with mock.patch.object(mcp_check, "check_endpoint", return_value=result) as probe:
+            self.assertIsNone(selected(self.post("mcp-inventory", {})))
+            self.post("mcp-inspect", approved, 403, token="wrong")
+            self.post("mcp-inspect", dict(approved, approved=False), 400)
+            record = selected(self.post("mcp-inspect", approved))
+            self.assertEqual(record["servers"][0]["name"], "export-docs")
+            self.assertIsNone(record["servers"][0]["check"])
+            check = dict(approved, server="export-docs", endpoint="https://docs.example.org/mcp")
+            self.post("mcp-check", dict(check, endpoint="https://other.example.org/mcp"), 409)
+            self.post("mcp-check", check, 403, origin="https://another.example.invalid")
+            probe.assert_not_called()
+            checked = self.post("mcp-check", check)
+            self.assertEqual(selected(checked)["servers"][0]["check"]["tools"], ["read_guides"])
+            self.assertNotIn("fixture-private-header", json.dumps(checked))
+            self.assertNotIn(check["endpoint"], json.dumps(checked))
+            self.post("mcp-forget", {"source": "claude-project", "revision": record["revision"]}, 409)
+            forgotten = self.post("mcp-forget", {"source": "claude-project", "revision": selected(checked)["revision"]})
+            self.assertIsNone(selected(forgotten))
+            probe.assert_called_once_with(check["endpoint"])
+
+    def approve(self):
+        args = self.plan_args()
+        plan = self.post("plan", args)
+        return self.post("approve", dict(args, digest=plan["id"]))
+
+    def wait_for(self, request, predicate):
+        stop = time.monotonic() + 12
+        while time.monotonic() < stop:
+            result = request()
+            if predicate(result):
+                return result
+            time.sleep(.03)
+        self.fail(f"Timed out at state {result['state']!r}")
+
+    def test_scope_setup_and_approval_are_explicit(self):
+        self.post("projects", {}, 403, origin="http://example.invalid")
+        self.post("projects", {}, 403, token="wrong")
+        data = self.post("projects", {})
+        self.assertEqual([row["id"] for row in data["assignments"]], [self.ticket["id"]])
+        self.assertEqual(data["project"]["path"], str(self.project))
+        self.assertEqual(self.post("list", {})["runs"], [])
+        choices = self.post("setup", {"selections": ["codex"]})
+        self.assertFalse(choices["harnesses"]["codex"]["configured"])
+        self.assertEqual(choices["harnesses"]["codex"]["readiness"], "unverified")
+        self.post("setup-apply", {"selections": ["claude"], "digest": choices["digest"]}, 409)
+        result = self.post("setup-apply", {"selections": ["codex"], "digest": choices["digest"]})
+        self.assertTrue(result["harnesses"]["codex"]["configured"])
+        self.assertFalse(result["harnesses"]["claude"]["configured"])
+
+        args = self.plan_args()
+        self.post("plan", dict(args, workspace=str(self.project / "not permitted")), 400)
+        self.post("plan", dict(args, revision=2), 409)
+        self.post("approve", dict(args, digest="f" * 64), 409)
+        self.assertFalse((self.project / RUNS / "execution.sqlite3").exists())
+        run = self.approve()
+        self.assertEqual(run["state"], "approved")
+        self.assertEqual(self.post("list", {"assignment": self.ticket["id"]})["runs"][0]["id"], run["id"])
+        self.post("status", {"id": "f" * 64}, 404)
+
+    def test_saved_plan_draft_is_scoped_and_preserves_approved_plans(self):
+        assignment = self.ticket["id"]
+        initial = {"assignment": assignment, "revision": 1}
+        allow = dict(initial, draft_revision=0, spec=self.spec)
+        self.post("plan-draft-save", allow, 403, origin="http://example.invalid")
+        self.assertIsNone(self.post("plan-draft", {"assignment": assignment})["draft"])
+        self.post("plan", initial, 404)
+        saved = self.post("plan-draft-save", allow)
+        self.assertEqual(saved, dict(revision=1, assignment_revision=1, spec=self.spec))
+        self.assertEqual(self.post("plan-draft", {"assignment": assignment})["draft"], saved)
+        other = perform(self.project, "create", dict(title="Separate assignment"))
+        self.assertIsNone(self.post("plan-draft", {"assignment": other["id"]})["draft"])
+
+        saved_args = dict(initial, draft_revision=1)
+        original = self.post("plan", saved_args)
+        self.assertEqual(original["id"], self.post("plan", dict(initial, spec=self.spec))["id"])
+        self.post("approve", dict(saved_args, digest=original["id"]))
+        new_spec = dict(self.spec, jobs=[dict(self.job, instruction="Review a new instruction")])
+        requests = (
+            dict(saved_args, spec=new_spec),
+            dict(saved_args, spec=dict(self.spec, jobs=[dict(self.job, instruction="Concurrent update")])),
+        )
+
+        def save_again(document):
+            return self.post("plan-draft-save", document, (200, 409))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(save_again, requests))
+        self.assertEqual(sum("revision" in item for item in results), 1)
+        self.assertIn("The plan draft changed", next(item["error"] for item in results if "error" in item))
+        winner = next(item for item in results if "revision" in item)
+        self.assertEqual(winner["revision"], 2)
+        self.post("plan", saved_args, 409)
+        self.post("approve", dict(saved_args, digest=original["id"]), 409)
+        approved = self.post("status", {"id": original["id"]})
+        self.assertEqual(approved["plan"]["jobs"][0]["instruction"], self.job["instruction"])
+        self.assertEqual(perform(self.project, "get", {"id": assignment}), self.ticket)
+
+        updated = perform(self.project, "update", dict(self.ticket, title="Updated export"))
+        self.post("plan", dict(initial, revision=updated["revision"]), 409)
+        self.post("plan-draft-save", dict(initial, draft_revision=2, spec=winner["spec"]), 409)
+        saved = self.post("plan-draft-save", dict(initial, revision=updated["revision"], draft_revision=2,
+                                                 spec=winner["spec"]))
+        self.assertEqual((saved["assignment_revision"], saved["revision"]), (2, 3))
+        revised = self.post("plan", dict(initial, revision=2, draft_revision=3))
+        self.assertNotEqual(revised["id"], original["id"])
+        self.assertEqual(revised["plan"]["assignment"]["title"], "Updated export")
+
+    def test_plan_preview_keeps_complete_redacted_instructions(self):
+        draft = perform(self.project, "create", dict(title="Verify before export", profile="Delivery"))
+        owner = next(seat for seat in draft["team"]["nodes"] if seat["id"] == "worker-2")
+        owner["tools"] = [CSV_ROWS]
+        labels = {"instructions": "Keep all role constraints", "note": "Keep the full seat note",
+                  "scope": "Keep the narrow assignment scope", "job": "Keep the last job constraint"}
+        for key, label in labels.items():
+            # More than the compact inspection limit, including multibyte text.
+            text = "🚦" * 340 + "\nAuthorization: Bearer fixture-value\n" + label
+            if key == "job":
+                job = dict(self.job, seat=owner["id"], instruction=text)
+            else:
+                owner[key] = text
+        draft = perform(self.project, "update", draft)
+        result = self.post("plan", dict(assignment=draft["id"], revision=draft["revision"], spec={"jobs": [job]}))
+        plan = result["plan"]
+        shown = next(seat for seat in plan["assignment"]["seats"] if seat["id"] == owner["id"])
+        shown["job"] = plan["jobs"][0]["instruction"]
+        for key, label in labels.items():
+            with self.subTest(field=key):
+                self.assertEqual(shown[key], "🚦" * 340 + "\n[redacted]\n" + label)
+
+    def test_detached_start_survives_http_shutdown_and_stale_control(self):
+        args = self.plan_args()
+        args["spec"] = dict(jobs=[self.job, dict(self.job, id="queued", needs=["check"])])
+        plan = self.post("plan", args)
+        run = self.post("approve", dict(args, digest=plan["id"]))
+        run_id = run["id"]
+        starting = dict(id=run_id, action="start", revision=run["revision"])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = list(pool.map(lambda data: self.post("control", data), [starting, starting]))
+        self.assertEqual(first["control"]["event"], second["control"]["event"])
+        self.assertEqual(first["control"]["outcome"], "accepted")
+        active = self.wait_for(lambda: self.post("status", {"id": run_id}),
+                               lambda data: data["jobs"]["check"]["state"] == "running")
+        self.assertEqual(active["jobs"]["queued"]["queue"], dict(reason="dependencies", waiting_for=["check"]))
+        self.assertEqual(active["capacity"]["run"]["active"], 1)
+        self.assertEqual(active["jobs"]["check"]["attempts"][0]["usage"], dict(tokens=None, cost=None))
+        self.assertIsInstance(active["jobs"]["check"]["attempts"][0]["elapsed_ms"], int)
+        with mock.patch.object(journal, "timestamp", return_value="2099-01-01T00:00:00.000+00:00"):
+            at_start = journal.status(self.project, run_id)["jobs"]["check"]["attempts"][0]["elapsed_ms"]
+        with mock.patch.object(journal, "timestamp", return_value="2099-01-01T00:00:01.000+00:00"):
+            later = journal.status(self.project, run_id)["jobs"]["check"]["attempts"][0]["elapsed_ms"]
+        self.assertEqual(later - at_start, 1000)
+        stale = self.post("control", dict(starting, action="cancel"))
+        self.assertEqual(stale["control"]["outcome"], "rejected")
+        self.stop_server()
+        self.release.touch()
+        done = self.wait_for(lambda: journal.status(self.project, run_id), lambda data: data["state"] == "completed")
+        self.assertEqual(sum(event["kind"] == "run-started" for event in done["events"]), 1)
+        self.assertEqual(len(done["jobs"]["check"]["attempts"]), 1)
+        self.assertEqual(len(done["jobs"]["queued"]["attempts"]), 1)
+
+    def test_active_control_accepts_attempt_activity_only_in_the_observed_admission(self):
+        args = self.plan_args()
+        plan = self.post("plan", args)
+        approved = self.post("approve", dict(args, digest=plan["id"]))
+        run = approved["id"]
+        request = dict(id=run, revision=approved["revision"], action="start")
+        self.post("control", dict(request, allow_attempt_progress=True), 400)
+        self.post("control", request)
+        active = self.wait_for(lambda: self.post("status", {"id": run}),
+                               lambda status: status["jobs"]["check"]["state"] == "running")
+        started = next(e["id"] for e in active["events"] if e["kind"] == "run-started")
+        self.assertNotEqual(started, active["revision"])
+        pause = dict(id=run, action="pause", revision=started)
+        self.assertEqual(self.post("control", pause)["control"]["outcome"], "rejected")
+        self.assertEqual(self.post("control", dict(pause, revision=approved["revision"],
+                                                   allow_attempt_progress=True))["control"]["outcome"], "rejected")
+        pause["allow_attempt_progress"] = True
+        accepted = self.post("control", pause)["control"]
+        self.assertEqual(accepted["outcome"], "accepted")
+        self.assertEqual(self.post("control", pause)["control"], accepted)
+        self.assertEqual(self.post("control", dict(pause, action="cancel"))["control"]["outcome"], "rejected")
+        self.release.touch()
+        self.wait_for(lambda: self.post("status", {"id": run}), lambda status: status["state"] == "paused")
+
+    def test_preview_distinguishes_frozen_review_jobs_criteria_and_candidates(self):
+        draft = perform(self.project, "create", dict(title="Review the export", criteria="Inspect the committed data",
+                                                     profile="Delivery"))
+        for seat in draft["team"]["nodes"]:
+            if seat["id"] in ("coordinator-1", "reviewer-4"):
+                seat["tools"] = [CSV_ROWS]
+        draft = perform(self.project, "update", draft)
+        jobs = [dict(self.job, id="author", seat="coordinator-1"), dict(self.job, id="reviewed", seat="reviewer-4")]
+        owner_criteria = dict(id="rows", requested="Observe the export rows", evidence=["author"])
+        review_criteria = dict(id="rows", requested="Observe the review rows\nAuthorization: Bearer test-review-key",
+                               evidence=["reviewed"])
+        common_args = dict(assignment=draft["id"], revision=draft["revision"])
+        owner_args = dict(common_args, spec=dict(jobs=jobs, review=dict(
+            authors=["author"], criteria=[owner_criteria], candidates=["members.csv"])))
+        review_args = dict(common_args, spec=dict(jobs=jobs, review=dict(
+            authors=["author"], reviewer="reviewer-4", criteria=[review_criteria], candidates=["report.txt"])))
+        first, second = self.post("plan", owner_args), self.post("plan", review_args)
+        self.assertNotEqual(first["id"], second["id"])
+        owner_view, review_view = (result["plan"]["review_checkpoint"] for result in (first, second))
+        self.assertIsNone(owner_view["reviewer"])
+        self.assertEqual(review_view["reviewer"], "reviewer-4")
+        self.assertEqual(review_view["authors"], [dict(job="author", seat="coordinator-1")])
+        self.assertEqual(owner_view["criteria"][0]["evidence"], ["author"])
+        self.assertEqual(review_view["criteria"][0]["evidence"], ["reviewed"])
+        self.assertEqual(review_view["observations"]["reviewed"]["seat"], "reviewer-4")
+        self.assertEqual(review_view["observations"]["reviewed"]["tool"], CSV_ROWS)
+        self.assertTrue(review_view["criteria"][0]["requested_redacted"])
+        self.assertIn("Observe the review rows", review_view["criteria"][0]["requested"])
+        self.assertEqual(owner_view["candidates"][0]["path"], "members.csv")
+        entry = review_view["candidates"][0]
+        self.assertEqual(entry["path"], "report.txt")
+        self.assertEqual(entry["sha256"], hashlib.sha256((self.project / "report.txt").read_bytes()).hexdigest())
+        for secret in ("test-review-key", "test-value-01", "test-value-02"):
+            self.assertNotIn(secret, json.dumps([first, second]))
+        self.post("approve", dict(review_args, digest=first["id"]), 409)
+
+    def test_replay_and_exact_redacted_evidence_can_be_reviewed(self):
+        run = self.approve()
+        run_id = run["id"]
+        self.release.touch()
+        self.post("control", dict(id=run_id, action="start", revision=run["revision"]))
+        done = self.wait_for(lambda: self.post("status", {"id": run_id}), lambda data: data["state"] == "completed")
+        cursor, replay = 0, []
+        while True:
+            page = self.post("status", {"id": run_id, "after": cursor, "limit": 2})
+            replay.extend(page["events"])
+            cursor = page["cursor"]
+            if not page["has_more"]:
+                break
+        self.assertEqual(replay, done["events"])
+        self.assertEqual(self.post("status", {"id": run_id, "limit": 500})["events"], replay)
+        self.post("status", {"id": run_id, "limit": 501}, 400)
+        empty = self.post("status", {"id": run_id, "after": cursor})
+        self.assertEqual((empty["events"], empty["cursor"]), ([], cursor))
+        self.assertNotIn("pid", next(event["details"] for event in replay if event["kind"] == "run-started"))
+        attempt = done["jobs"]["check"]["attempts"][0]
+        link = attempt["evidence"][0]
+        receipt = self.post("evidence", dict(id=run_id, kind="receipt", attempt=attempt["id"], sha256=link["sha256"]))
+        self.assertEqual(receipt["event"], link["event"])
+        self.assertEqual(receipt["receipt"]["attempt"], attempt["id"])
+        self.assertIn("m01", receipt["preview"]["text"])
+        self.assertNotIn("test-value-01", receipt["preview"]["text"])
+        self.post("evidence", dict(id=run_id, kind="receipt", attempt=attempt["id"], sha256="0" * 64), 404)
+
+        report = self.post("review", {"id": run_id})
+        self.assertEqual(report["handoff"]["criteria"][0]["state"], "passed")
+        self.assertIsNone(report["verdict"])
+        entry = report["handoff"]["candidates"][0]
+        proved = self.post("evidence", dict(id=run_id, kind="committed", path=entry["path"], sha256=entry["sha256"]))
+        self.assertTrue(proved["preview"]["truncated"])
+        self.assertTrue(proved["preview"]["redacted"])
+        self.assertIn("Recorded result", proved["preview"]["text"])
+        for secret in ("test-value-02", "test-value-03", "A Local User"):
+            self.assertNotIn(secret, proved["preview"]["text"])
+        self.post("evidence", dict(id=run_id, kind="committed", path="../report.txt", sha256=entry["sha256"]), 404)
+        args = dict(id=run_id, handoff=report["handoff_id"], verdict="approved", by="Quinn", note="Evidence checked")
+        self.post("verdict", dict(args, handoff="0" * 64), 400)
+        self.assertEqual(self.post("verdict", args)["verdict"]["verdict"], "approved")
+
+    def test_failed_worker_start_is_recorded_before_retry(self):
+        run = self.approve()
+        self.release_start.unlink()
+        starting = dict(id=run["id"], action="start", revision=run["revision"])
+        reply = self.post("control", starting)
+        self.assertEqual(reply["control"]["outcome"], "accepted")
+        self.assertTrue(reply["launch_pending"])
+        self.git("commit", "--allow-empty", "-qm", "Changed HEAD after control")
+        self.release_start.touch()
+        failed = self.wait_for(lambda: self.post("status", {"id": run["id"]}),
+                               lambda data: any(event["kind"] == "run-launch-failed" for event in data["events"]))
+        self.assertEqual(failed["state"], "approved")
+        self.assertFalse(failed["launch_pending"])
+        self.assertIn("HEAD changed", failed["reason"])
+        self.assertEqual(failed["jobs"]["check"]["attempts"], [])
+        already_stale = self.post("control", dict(starting, revision=failed["revision"]))
+        self.assertEqual(already_stale["control"]["outcome"], "rejected")
+        self.assertIn("HEAD changed", already_stale["control"]["reason"])
+
+    def test_retry_waits_to_requeue_and_keeps_the_review_available_after_stale_admission(self):
+        run = self.approve()["id"]
+        complete = scheduler.execute(self.project, run)
+        report = self.post("review", {"id": run})
+        reviewed = self.post("verdict", dict(id=run, handoff=report["handoff_id"], verdict="changes-requested",
+                                             by="Quinn", note="Recheck the identities.", jobs=["check"]))
+        current = self.post("status", {"id": run})
+        retry = dict(id=run, action="retry", revision=current["revision"], job="check")
+        original = recovery.retry_plan
+
+        def require_project_reservation(*args):
+            with closing(sqlite3.connect(self.project / RUNS.parent / "builder.sqlite3", timeout=0)) as competing:
+                with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
+                    competing.execute("BEGIN IMMEDIATE")
+            return original(*args)
+
+        self.release_start.unlink()
+        with mock.patch.object(recovery, "retry_plan", side_effect=require_project_reservation):
+            reply = self.post("control", retry)
+        self.assertEqual(reply["control"]["outcome"], "accepted")
+        self.assertTrue(reply["launch_pending"])
+        self.assertEqual(reply["state"], "completed")
+        self.assertEqual(reply["jobs"], current["jobs"])
+        self.assertEqual(self.post("review", {"id": run}), reviewed)
+
+        perform(self.project, "update", dict(self.ticket, title="Update the reviewed assignment"))
+        self.release_start.touch()
+        failed = self.wait_for(lambda: self.post("status", {"id": run}), lambda data: not data["launch_pending"])
+        self.assertEqual(failed["state"], "completed")
+        self.assertEqual(failed["jobs"], current["jobs"])
+        self.assertIn("assignment changed", failed["reason"])
+        self.assertEqual(sum(event["kind"] == "run-launch-failed" for event in failed["events"]), 1)
+        self.assertEqual([event["id"] for event in failed["events"] if event["kind"] == "run-started"],
+                         [event["id"] for event in complete["events"] if event["kind"] == "run-started"])
+        self.assertEqual(self.post("control", retry)["control"], reply["control"])
+        with journal.connection(journal.location(self.project)) as db:
+            self.assertEqual(recovery.retry_counts(db, run)["check"], 0)
+        stale = self.post("review", {"id": run})
+        self.assertIn("stale assignment revision", stale["handoff"]["issues"])
+        amended = self.post("amendment-preview", dict(id=run, handoff=stale["handoff_id"], spec=self.spec))
+        self.assertEqual(amended["previous_verdict"], "changes-requested")
+        self.assertTrue(any(finding["note"] == "Recheck the identities." for finding in amended["findings"]))
+
+    def test_pending_retry_rejects_competing_launch_verdict_and_amendment(self):
+        self.job["input"]["expected"] = ["m01"]
+        run = self.approve()["id"]
+        failed = scheduler.execute(self.project, run)
+        self.assertEqual(failed["state"], "failed")
+        report = self.post("review", {"id": run})
+        self.release_start.unlink()
+        retry = dict(id=run, action="retry", revision=failed["revision"], job="check")
+        queued = self.post("control", retry)
+        self.assertTrue(queued["launch_pending"])
+        self.assertEqual(self.post("review", {"id": run}), report)
+
+        competing = self.post("control", dict(retry, revision=queued["revision"]))
+        self.assertEqual(competing["control"]["outcome"], "rejected")
+        self.assertIn("launch is pending", competing["control"]["reason"])
+        self.assertEqual(self.post("control", retry)["control"], queued["control"])
+        decision = dict(id=run, handoff=report["handoff_id"], verdict="changes-requested",
+                        by="Quinn", note="Check the expected row count.")
+        self.assertIn("launch is pending", self.post("verdict", decision, 409)["error"])
+        self.job["instruction"] = "Recheck the exact count after reviewing the criterion"
+        amendment = dict(id=run, handoff=report["handoff_id"], spec=self.spec)
+        preview = self.post("amendment-preview", amendment)
+        result = self.post("amendment-apply", dict(amendment, digest=preview["digest"]), 409)
+        self.assertIn("launch is pending", result["error"])
+
+        self.release.touch()
+        self.release_start.touch()
+        retried = self.wait_for(lambda: self.post("status", {"id": run}),
+                                lambda data: data["state"] == "failed" and len(data["jobs"]["check"]["attempts"]) == 2)
+        self.assertFalse(retried["launch_pending"])
+        self.assertEqual(sum(event["kind"] == "run-started" for event in retried["events"]), 2)
+        with journal.connection(journal.location(self.project)) as db:
+            self.assertEqual(recovery.retry_counts(db, run)["check"], 1)
+
+    def test_candidate_artifact_preview_requires_unchanged_attempt_bytes(self):
+        assignment = perform(self.project, "create", {"title": "Inspect candidate", "profile": "Delivery"})
+        args = dict(assignment=assignment["id"], revision=assignment["revision"], spec=dict(jobs=[
+            dict(id="report", seat="worker-2", kind="harness", instruction="Create a report", paths=["report.txt"])]))
+        plan = self.post("plan", args)
+        run = self.post("approve", dict(args, digest=plan["id"]))
+        produced = []
+        body = b"The exact fixture has two identities.\nBearer dummy-value-for-test"
+
+        def adapter_fixture(project, workspace, run_id, frozen, job, attempt, deps, cancel, admission, *, communications):
+            path = scheduler.attempt_path(project, run_id, attempt, create=True) / "candidate.txt"
+            path.write_bytes(body)
+            produced.append(path)
+            return "passed", dict(candidate=dict(sha256=hashlib.sha256(body).hexdigest(), bytes=len(body),
+                                                  path=path.relative_to(project).as_posix())), None
+
+        with mock.patch.object(planner, "readiness", return_value={"report": {"ready": True}}), \
+                mock.patch.object(scheduler, "do_harness", side_effect=adapter_fixture):
+            scheduler.execute(self.project, run["id"])
+        attempt = self.post("status", {"id": run["id"]})["jobs"]["report"]["attempts"][0]
+        link = attempt["evidence"][0]
+        lookup = dict(id=run["id"], kind="candidate", attempt=attempt["id"], sha256=link["sha256"])
+        output = self.post("evidence", lookup)
+        self.assertIn("The exact fixture has two identities.", output["preview"]["text"])
+        self.assertNotIn("dummy-value-for-test", output["preview"]["text"])
+        produced[0].write_bytes(body.replace(b"exact", b"other"))
+        self.post("evidence", lookup, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

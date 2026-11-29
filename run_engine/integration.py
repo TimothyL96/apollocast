@@ -1,0 +1,325 @@
+"""Shared integration inventory. Discovery never starts a vendor process.
+
+Route contracts describe implemented code, not the installed account's readiness.
+Version observation is an explicit, bounded native executable action.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+import os
+import re
+import tempfile
+
+from harness_discovery import discover, search_directories
+
+
+@dataclass(frozen=True)
+class Route:
+    harness: str
+    active_protocol: object
+    candidate_protocols: tuple
+    job_types: tuple
+    native_mcp: str
+    authentication: str
+
+    def describe(self):
+        return dict(harness=self.harness, protocol=self.active_protocol,
+                    candidate_protocols=list(self.candidate_protocols), job_types=list(self.job_types),
+                    native_mcp=self.native_mcp, authentication=self.authentication,
+                    qualification=('operator-opt-in-unqualified' if self.active_protocol == 'acp-v1' else
+                                   'restricted-route' if self.active_protocol else 'not-qualified'))
+
+
+# These are implemented route contracts, not claims about an installed CLI or
+# host. New structured adapters must be qualified before becoming active here.
+ROUTES = {
+    'codex': Route('codex', 'restricted-cli', ('codex-app-server', 'acp-v1'),
+                   ('harness', 'edit'), 'exact-csv-grant', 'chatgpt'),
+    'claude': Route('claude', 'restricted-cli', ('agent-sdk', 'acp-v1'),
+                    ('harness',), 'blocked', 'anthropic-api-key'),
+    'copilot': Route('copilot', None, ('acp-v1', 'copilot-sdk'), (), 'blocked', 'native'),
+    'cline': Route('cline', None, ('acp-v1',), (), 'blocked', 'native'),
+    'opencode': Route('opencode', None, ('acp-v1', 'opencode-local-api'), (), 'blocked', 'native'),
+}
+
+# Fixed documentation destinations, never executable commands supplied by a
+# browser, configuration file, or agent. No automatic installation or login.
+GUIDES = {
+    'codex': ('Codex', 'CX', 'https://developers.openai.com/codex/cli/',
+              'Use your existing ChatGPT sign-in. The current restricted route excludes global instructions and most extensions.'),
+    'claude': ('Claude Code', 'CC', 'https://code.claude.com/docs/en/setup',
+               'Configure Claude natively. The current restricted Apollo route requires an Anthropic API key.'),
+    'copilot': ('GitHub Copilot', 'GH', 'https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli',
+                'Configure your GitHub account or supported custom provider in Copilot CLI.'),
+    'cline': ('Cline', 'CL', 'https://github.com/cline/cline',
+              'Configure Cline in its native CLI. IDE installation alone is not CLI detection.'),
+    'opencode': ('OpenCode', 'OC', 'https://opencode.ai/docs/',
+                 'Configure providers in OpenCode. OpenChamber compatibility will use its underlying OpenCode instance.'),
+}
+
+# Candidate launch arguments are documentation-backed, not a permission to
+# launch a vendor. A qualified driver must establish the effective native
+# settings and a safe managed process boundary before enabling a session.
+ACP_CANDIDATES = {'copilot': ('--acp', '--stdio'), 'cline': ('--acp',), 'opencode': ('acp',)}
+VERSION_TOKEN = r'\d{1,5}\.\d{1,5}\.\d{1,5}(?:[-+][A-Za-z0-9.-]{1,64})?'
+VERSION = re.compile(r'(?<![\w.])v?(' + VERSION_TOKEN + r')(?![\w.])')
+COPILOT_ACP_PROFILE = 'trusted-native-acp-report-v1'
+# Copilot keeps the previous approval identity. Separate profiles prevent a
+# frozen approval for one native CLI from being reused for another.
+ACP_PROFILES = {
+    'copilot': COPILOT_ACP_PROFILE,
+    'cline': 'trusted-cline-acp-report-v1',
+    'opencode': 'trusted-opencode-v2-acp-report-v1',
+}
+COPILOT_ACP_VERSION_ENV = 'APOLLO_COPILOT_ACP_VERSION'
+
+
+def native_acp(harness):
+    return harness in ACP_PROFILES
+
+
+def native_pin(harness):
+    if not native_acp(harness):
+        return None
+    value = os.environ.get('APOLLO_' + harness.upper() + '_ACP_VERSION', '')
+    if not re.fullmatch(VERSION_TOKEN, value):
+        return None
+    # The OpenCode profile depends on V2 permission/policy vocabulary, in
+    # particular websearch.use (2.2.6+). Do not apply it to V1 or previews.
+    if harness == 'opencode':
+        if not re.fullmatch(r'2\.\d{1,5}\.\d{1,5}', value):
+            return None
+        if tuple(map(int, value.split('.'))) < (2, 2, 6):
+            return None
+    return value
+
+
+def copilot_pin():
+    return native_pin('copilot')
+
+
+def needs_native_profile(harness, job=None):
+    return native_acp(harness) or (harness == 'claude' and
+           (os.name == 'posix' or bool(job and 'native_profile' in job)))
+
+
+def native_profile(harness):
+    """Metadata-only approval binding, not a native permission attestation."""
+    if harness == 'claude':
+        from . import claude
+
+        if os.name != 'posix' or not claude_posix_opt_in():
+            return None
+        version, profile, provider = claude.VERSION, claude.PROFILE, 'anthropic'
+    else:
+        version, profile, provider = native_pin(harness), ACP_PROFILES.get(harness), 'native-defaults'
+    if not version:
+        return None
+    executable = discover(harness)['executable']
+    stamp = executable_stamp(executable) if executable else None
+    if not stamp:
+        return None
+    return dict(profile=profile, version=version, executable_revision=stamp, provider=provider)
+
+
+def copilot_profile():
+    return native_profile('copilot')
+
+
+def route_for(harness):
+    route = ROUTES.get(harness)
+    if native_pin(harness):
+        return Route(harness, 'acp-v1', tuple(p for p in route.candidate_protocols if p != 'acp-v1'),
+                     ('harness',), 'blocked', 'native')
+    return route
+
+
+def claude_posix_opt_in():
+    from . import claude
+
+    return os.environ.get("APOLLO_CLAUDE_POSIX_VERSION") == claude.VERSION
+
+
+def describe(harness):
+    route = route_for(harness)
+    return route.describe() if route else None
+
+
+def inventory(*, host=None, installations=None):
+    """Metadata only, from the same resolver used by restricted dispatch.
+
+    No process launch, model call, home-config parsing, credential retrieval or
+    shared-service discovery. A missing OpenCode CLI says nothing about an
+    independently running OpenChamber server.
+    """
+    from . import process
+
+    host = process.capabilities() if host is None else host
+    installations = {name: discover(name) for name in ROUTES} if installations is None else installations
+    result = []
+    for name in ROUTES:
+        route = route_for(name)
+        info = installations[name]
+        label, mark, guide, setup = GUIDES[name]
+        if info['status'] == 'invalid-override':
+            state, reason = 'invalid-location', 'Check the explicit executable location. No fallback was used.'
+        elif info['status'] == 'launcher-only':
+            state, reason = 'launcher-only', 'Found a shell launcher, but no qualified native executable.'
+        elif not info['executable']:
+            state, reason = 'missing', 'Install the native CLI, then refresh. Desktop and IDE installations are not inferred.'
+        elif route.active_protocol is None:
+            state, reason = 'discovery-only', ('Found the CLI. Opt-in native ACP report route is disabled; see platform support.' if native_acp(name) else 'Found the CLI. Managed execution is not implemented for this harness yet.')
+        elif not host['available']:
+            state, reason = 'host-blocked', 'Found the CLI. Managed process lifecycle is unavailable on this host.'
+        elif native_acp(name) and host['backend'] not in ('posix-process-group', 'windows-job'):
+            state, reason = 'host-blocked', 'The opt-in ACP report route needs a supported local lifecycle.'
+        elif native_acp(name):
+            state, reason = 'check-required', ('Opt-in trusted native ACP report route. Native account, provider, settings and startup extensions remain operator-owned; no edit or MCP grant. Native qualification pending.')
+        elif name == 'claude' and host['backend'] == 'posix-process-group' and not claude_posix_opt_in():
+            state, reason = 'host-blocked', 'Found the CLI. This restricted Claude Code route still needs native policy qualification on this host.'
+        elif name == 'claude' and host['backend'] == 'posix-process-group':
+            state, reason = 'check-required', 'Opt-in restricted Claude report; API credential, managed-policy review and native qualification required.'
+        else:
+            state, reason = 'check-required', 'Restricted execution route exists. Verify the version, account and job permissions in the approved plan.'
+        result.append(dict(route.describe(), label=label, mark=mark, guide=guide, setup=setup,
+                           installation=info, state=state, reason=reason, version=None,
+                           version_status='not-checked', account_status='not-checked', inference_status='not-checked',
+                           activation=('APOLLO_' + name.upper() + '_ACP_VERSION' if native_acp(name) else
+                                       'APOLLO_CLAUDE_POSIX_VERSION' if name == 'claude' and host['backend'] == 'posix-process-group' else None),
+                           version_check_available=bool(info['executable'] and host['probe_available']),
+                           extension_inventory='configured-sources' if name in ('codex', 'claude', 'copilot') else 'not-implemented',
+                           provider_settings='existing-restricted' if name in ('codex', 'claude', 'copilot') else 'native-only'))
+    return dict(host=host, harnesses=result,
+                openchamber=dict(state='not-checked', via='opencode',
+                                 reason='OpenCode CLI can be used directly through its opt-in ACP route. A separate OpenChamber UI or running server is not paired.'))
+
+
+def executable_stamp(path):
+    """Bind explicit probe consent to an observed file revision, not a command."""
+    import hashlib
+    import json
+    try:
+        target = Path(path)
+        info = target.stat()
+        if target.resolve(strict=True) != target:
+            return None
+        identity = [str(target), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=True).encode('ascii')).hexdigest()
+
+
+def expected_version(harness):
+    # The actual restricted adapter owns its version pin. Discovery must not
+    # introduce a second list that can drift or imply native qualification.
+    from . import adapters, claude
+
+    return {'codex': adapters.CODEX_VERSION, 'claude': claude.VERSION}.get(harness) or native_pin(harness)
+
+
+def overview():
+    """Public inventory with a revision-bound opt-in version-check token."""
+    result = inventory()
+    for row in result['harnesses']:
+        path = row['installation']['executable']
+        stamp = executable_stamp(path) if path and row['version_check_available'] else None
+        row['version_check_available'] = bool(stamp)
+        row['version_stamp'] = stamp
+        row['expected_version'] = expected_version(row['harness'])
+        row['version_compatibility'] = 'not-checked'
+    return result
+
+
+def diagnostic_environment(root):
+    """Disposable configuration for explicitly approved diagnostic processes.
+
+    This is deliberately not the environment for an authenticated managed run.
+    Native processes still have their OS account's filesystem/network access.
+    Keep only platform startup essentials, safe absolute search paths and
+    disposable home/config/cache locations; never copy native credentials.
+    """
+    root = Path(root).resolve(strict=True)
+    home = root / 'home'
+    home.mkdir(mode=0o700)
+    directories = {name: home / subdir for name, subdir in (
+        ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
+        ('XDG_DATA_HOME', 'data'), ('XDG_STATE_HOME', 'state'),
+        ('XDG_RUNTIME_DIR', 'runtime'), ('CODEX_HOME', 'codex'),
+        ('CLAUDE_CONFIG_DIR', 'claude'))}
+    if os.name == 'nt':
+        directories.update(APPDATA=home / 'roaming', LOCALAPPDATA=home / 'local')
+    for directory in directories.values():
+        directory.mkdir(mode=0o700)
+    keys = {'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM'}
+    if os.name == 'nt':
+        keys.update(('SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'COMSPEC', 'PATHEXT', 'PROGRAMDATA'))
+    env = {key: os.environ[key] for key in os.environ if key.upper() in keys}
+    env.update({key: str(value) for key, value in directories.items()})
+    env["COPILOT_AUTO_UPDATE"] = "false"
+    env.update(HOME=str(home), TMPDIR=str(root), TMP=str(root), TEMP=str(root),
+               PATH=os.pathsep.join(map(str, search_directories())))
+    if os.name == 'nt':
+        env.update(USERPROFILE=str(home), HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):])
+    return env
+
+
+def observed_version(harness, check):
+    """One conservative parser for observations and the restricted route pin.
+
+    Existing active routes require their exact vendor-specific version line.
+    Candidate-only harnesses have no qualified pin; their observation is not
+    identity, authorization or compatibility evidence.
+    """
+    if check is None or check.returncode != 0:
+        return None
+    stdout, stderr = check.stdout.strip(), check.stderr.strip()
+    if harness in ('codex', 'claude'):
+        if stderr:
+            return None
+        token = '(' + VERSION_TOKEN + ')'
+        pattern = (r'codex-cli ' + token if harness == 'codex' else
+                   token + r' \(Claude Code\)')
+        match = re.fullmatch(pattern, stdout)
+        return match.group(1) if match else None
+    lines = [line.strip() for line in (stdout + '\n' + stderr).splitlines() if line.strip()]
+    if len(lines) != 1 or len(lines[0]) > 200 or not re.fullmatch(r'[A-Za-z0-9 .()+_-]+', lines[0]):
+        return None
+    matches = VERSION.findall(lines[0])
+    return matches[0] if len(matches) == 1 else None
+
+
+def version_check(harness, stamp, approved):
+    """Only a selected installed CLI's fixed --version command. No raw output.
+
+    The stamp detects ordinary replacement/configuration drift, not malicious
+    same-user modification during launch. POSIX supervision is explicitly for
+    trusted probes, never managed execution or a sandbox.
+    """
+    from . import adapters, process
+
+    if not isinstance(harness, str) or harness not in ROUTES or approved is not True or not isinstance(stamp, str):
+        raise ValueError('Choose a detected harness and approve its local version check.')
+    info = discover(harness)
+    executable = info['executable']
+    if not executable or executable_stamp(executable) != stamp or not process.capabilities()['probe_available']:
+        raise ValueError('The installation or host capability changed. Refresh Integrations before checking.')
+    # No native home/config or inherited provider environment for an explicit
+    # version-only diagnostic. This does not sandbox a trusted executable.
+    try:
+        with tempfile.TemporaryDirectory(prefix='apollo-version-') as directory:
+            root = Path(directory).resolve(strict=True)
+            work = root / 'work'
+            work.mkdir(mode=0o700)
+            check = adapters._probe([executable, '--version'], work,
+                                    env=diagnostic_environment(root), trusted_posix=True)
+    except (OSError, ValueError):
+        check = None
+    if executable_stamp(executable) != stamp or discover(harness)['executable'] != executable:
+        raise ValueError('The installation changed during the check. Refresh Integrations.')
+    version = observed_version(harness, check)
+    expected = expected_version(harness)
+    compatibility = ('unknown' if not version else 'unqualified' if not expected else
+                     'matches-pin' if version == expected else 'mismatch')
+    return dict(harness=harness, version_stamp=stamp, version=version,
+                version_status='observed' if version else 'unknown', version_compatibility=compatibility,
+                note='CLI version only; authentication, model access and managed readiness remain unverified.')

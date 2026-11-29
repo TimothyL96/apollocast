@@ -1,0 +1,24 @@
+Apollo Cast reviewed patch v1
+{"base":"be7dff4fd5eaae271a6ed2a96c8397405dc17eee","candidate":"08c39bd515a47cd9b3424c9c9ad1fcfb9238bad6f54afdf25720639e532d2dee","commit":"2d562de7c9783a42e883416a42df0277514ac1ee","handoff":"2a615a3c2892bb2622eacba47f2848c004645a5ce27fbebe300e7902a58a4394","sha256":"d04358253aa2019a042d25b5eda57162765eeb6c23389aedd3a75f8e1b97fc6d","target":"a2e4f2f4b46e702667f5b10469d88573b9466b3b"}
+
+diff --git "a/publication.py" "b/publication.py"
+index 3826e1f030e65720d6d327748d3a3a4745f82e43..3e14d166b69e1696215c0b247ca108ad2b51cde4 100644
+--- "a/publication.py"
++++ "b/publication.py"
+@@ -1,2 +1,2 @@
+ def published(entries):
+-    return list(entries)
++    return [entry for entry in entries if entry.get("status") == "published"]
+diff --git "a/rendering.py" "b/rendering.py"
+index a02b4e73d1627eb59208c282321ea0a99e19987f..79442ed219b35da8c368d2622956eb5feac616fe 100644
+--- "a/rendering.py"
++++ "b/rendering.py"
+@@ -1,5 +1,7 @@
+ def render(entries):
++    ordered_entries = sorted(entries, key=lambda entry: entry['slug'])
++    ordered_entries.sort(key=lambda entry: entry['date'], reverse=True)
+     lines = ["# Release notes"]
+-    for entry in entries:
++    for entry in ordered_entries:
+         lines.append(f"- {entry['date']} {entry['slug']}: {entry['title']}")
+     return "\n".join(lines) + "\n"

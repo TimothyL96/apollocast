@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 100" width="140" height="100" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Top-heavy</title>
+  <desc>Frontier decision-maker; inexpensive teams. Purple = frontier inference; slate = free or inexpensive inference.</desc>
+<path d="M70 14 L35 46 M70 14 L105 46 M35 46 L16 84 M35 46 L54 84 M105 46 L86 84 M105 46 L124 84" stroke="#94a3b8" stroke-width="1.5" fill="none"/><circle cx="70" cy="14" r="10" fill="#8b5cf6"/><circle cx="35" cy="46" r="8" fill="#64748b"/><circle cx="105" cy="46" r="8" fill="#64748b"/><circle cx="16" cy="84" r="6" fill="#64748b"/><circle cx="54" cy="84" r="6" fill="#64748b"/><circle cx="86" cy="84" r="6" fill="#64748b"/><circle cx="124" cy="84" r="6" fill="#64748b"/>
+</svg>

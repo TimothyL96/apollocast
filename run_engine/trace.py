@@ -1,0 +1,809 @@
+"""Read a bounded, project-scoped projection of the durable run journal."""
+
+import json
+import math
+import re
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+
+from team_builder.run_evidence import display
+from team_builder.store import Missing
+from tool_catalog.checks import HASH, digest, validate
+from . import context, diagnostics, journal
+from .limits import MAX_JOBS, MAX_SLOTS
+
+
+MAX_CURSOR = (1 << 63) - 1
+PAGE_LIMIT = 100
+ROUTE_LIMIT = 100
+LOOKBACK = 4096
+DOCUMENT_LIMIT = 256 * 1024
+LOOKBACK_BYTES = 16 * 1024 * 1024
+HANDOFF_BYTES = 32 * 1024
+ID = re.compile(r"[ae]-[0-9a-f]{32}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+ZONE_NAME = re.compile(r"[A-Za-z0-9_+.-]{1,32}(?:/[A-Za-z0-9_+.-]{1,32}){0,4}")
+RUN_TERMINAL = frozenset({"completed", "satisfied", "failed", "blocked", "cancelled", "paused", "interrupted"})
+JOB_TERMINAL = frozenset({"passed", "failed", "blocked", "cancelled", "skipped", "interrupted"})
+ATTEMPT_TERMINAL = JOB_TERMINAL | {"lease-unconfirmed", "deferred"}
+CONTROL_ACTIONS = frozenset({"start", "pause", "resume", "cancel", "retry", "recover"})
+RECOMMENDATIONS = {
+    "approved": "Start the approved run.",
+    "pausing": "Wait for dispatched attempts to settle.",
+    "paused": "Resume the run when ready.",
+    "cancelling": "Wait for cancellation to settle.",
+    "interrupted": "Review ownership and reconcile the interrupted run.",
+    "failed": "Inspect the failed attempt and retry an eligible job.",
+    "blocked": "Inspect the blocker before retrying an eligible job.",
+    "lease-unconfirmed": "Reconcile process ownership before continuing.",
+}
+OUTPUT_KEYS = {"candidate": "sha256", "receipt": "id", "patch": "id"}
+COMMUNICATION_KEYS = {
+    "candidate-report": {"candidate"}, "native-mcp-report": {"candidate", "mcp", "receipt"},
+    "tool-receipt": {"receipt"}, "patch-receipt": {"patch"}, "approved-observations": {"receipt"},
+}
+
+
+def number(value, name, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{name} must be an integer from {low} to {high}")
+    return value
+
+
+def calendar_zone(name, offset):
+    if not isinstance(name, str) or not ZONE_NAME.fullmatch(name) or any(
+            part in (".", "..") for part in name.split("/")):
+        raise ValueError("Choose an IANA timezone name")
+    if offset is not None:
+        number(offset, "utc_offset_minutes", -14 * 60, 14 * 60)
+    if name == "UTC":
+        return timezone.utc, "timezone"
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(name), "timezone"
+    except (ImportError, KeyError, ValueError) as error:
+        if offset is None:
+            raise ValueError("This runtime needs a UTC offset in minutes for the selected timezone") from error
+        return timezone(timedelta(minutes=offset)), "fixed-offset"
+
+
+def at(value):
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        result = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return result if 1 < result.year < 9999 and result.utcoffset() == timedelta(0) else None
+
+
+def bounded_id(value, pattern=ID):
+    return isinstance(value, str) and len(value) <= 64 and pattern.fullmatch(value) is not None
+
+
+def object_value(value):
+    return value if isinstance(value, dict) else {}
+
+
+def unique_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate journal fields")
+    return value
+
+
+def decode(row, run, jobs):
+    try:
+        event = json.loads(row["document"], object_pairs_hook=unique_fields)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(event, dict):
+        return None
+    key, job, attempt, kind = (event.get(field) for field in ("id", "job", "attempt", "kind"))
+    details = event.get("details")
+    if (key != row["id"] or not bounded_id(key) or not key.startswith("e-") or event.get("run") != run or
+            not isinstance(kind, str) or len(kind) > 64 or at(event.get("at")) is None or
+            not isinstance(details, dict) or
+            (job is not None and (not isinstance(job, str) or job not in jobs)) or
+            (attempt is not None and (not bounded_id(attempt) or not attempt.startswith("a-"))) or
+            ((kind.startswith(("attempt-", "job-")) or kind == "dependency-handoff") and job is None) or
+            ((kind.startswith("attempt-") or kind == "dependency-handoff") and attempt is None)):
+        return None
+    return dict(cursor=row["cursor"], id=key, at=event["at"], job=job, attempt=attempt, kind=kind, details=details)
+
+
+def rows(db, run, lower, upper, limit, *, newest=False):
+    order = "DESC" if newest else "ASC"
+    # Bound the bytes pulled into Python even if a row has been changed on disk.
+    return db.execute(
+        "SELECT cursor,id,CASE WHEN length(CAST(document AS BLOB))<=? THEN document END AS document,"
+        "length(CAST(document AS BLOB)) AS bytes "
+        f"FROM events WHERE run=? AND cursor>? AND cursor<=? ORDER BY cursor {order} LIMIT ?",
+        (DOCUMENT_LIMIT, run, lower, upper, limit))
+
+
+def trace_window(db, run, through):
+    used, retained = 0, []
+    for row in rows(db, run, 0, through, LOOKBACK + 1, newest=True):
+        used += row["bytes"] if row["document"] is not None else 0
+        if len(retained) == LOOKBACK or used > LOOKBACK_BYTES:
+            return list(reversed(retained)), False
+        retained.append(row)
+    return list(reversed(retained)), True
+
+
+def actor(kind, *, run=None, seat=None, job=None, attempt=None):
+    return dict(kind=kind, run=run, seat=seat, job=job, attempt=attempt)
+
+
+def elapsed(start, end):
+    began, finished = at(start), at(end)
+    return round((finished - began).total_seconds() * 1000) if began and finished and began <= finished else None
+
+
+def relationship(run, job, attempt):
+    return actor("seat", run=run, seat=job["seat"], job=job["id"], attempt=attempt)
+
+
+def reference(run, job, attempt, kind, value):
+    return dict(id=run, job=job, attempt=attempt, kind=kind, sha256=value)
+
+
+class Projection:
+    def __init__(self, db, run, plan, complete):
+        self.db, self.run, self.plan = db, run, plan
+        self.specs = {job["id"]: job for job in plan["jobs"]}
+        self.seats = {seat["id"]: seat for seat in plan["assignment"].get("team", {}).get("nodes", [])}
+        self.jobs = {key: dict(state=None, reason=None) for key in self.specs}
+        self.attempts, self.ordinals, self.requests, self.carried = {}, {}, {}, {}
+        self.origins = {}
+        self.state = self.reason = self.started = self.ended = self.last_at = None
+        self.launch = None
+        self.launch_failed = False
+        self.superseded_by = None
+        self.recovery_blocker = None
+        self.recovery_jobs = set()
+        self.complete, self.clean = complete, True
+        self.day_events = []
+        self.route_counts = Counter()
+        self.handoff_coverage = complete
+
+    def change_job(self, key, state, reason, event):
+        self.jobs[key] = dict(state=state, reason=reason)
+        if state in JOB_TERMINAL:
+            self.day_events.append((event["at"], "job", key, state))
+
+    def open_attempt(self, event, spec):
+        key, job = event["attempt"], event["job"]
+        if key in self.attempts or event["details"].get("seat") != spec["seat"]:
+            return None
+        item = self.db.execute("SELECT job FROM attempts WHERE id=? AND run=?", (key, self.run)).fetchone()
+        if item is None or item["job"] != job:
+            return None
+        self.ordinals[job] = self.ordinals.get(job, 0) + 1
+        self.change_job(job, "running", None, event)
+        self.day_events.extend(((event["at"], "attempt", key, "started"), (event["at"], "job", job, "started")))
+        if self.ordinals[job] > 1:
+            self.day_events.append((event["at"], "attempt", key, "retried"))
+        return dict(job=job, claimed_at=event["at"], dispatched_at=None, ended_at=None,
+                    state="running", ordinal=self.ordinals[job] if self.complete and self.clean else None,
+                    dispatch_cursor=None, usage=None, tool_calls=None, generation_observed=False, references={})
+
+    def attempt_output(self, key, spec, kind, details):
+        if not any(bounded_id(details.get(field), SHA256) for field in (*OUTPUT_KEYS, "mcp")):
+            return {}
+        row = self.db.execute("SELECT state,CASE WHEN length(CAST(result AS BLOB))<=? THEN result END AS result "
+                              "FROM attempts WHERE id=? AND run=?", (DOCUMENT_LIMIT, key, self.run)).fetchone()
+        if row is None or row["state"] != kind or not row["result"]:
+            return {}
+        try:
+            output = object_value(json.loads(row["result"]))
+            refs = {}
+            allowed = {"tool": ("receipt",), "edit": ("patch",), "harness": ("candidate",)}[spec["kind"]]
+            if "mcp" in spec:
+                allowed = (*allowed, "receipt", "mcp")
+            for field in allowed:
+                data = object_value(output.get(field))
+                expected = details.get(field)
+                if not bounded_id(expected, SHA256) or not data:
+                    continue
+                if field == "mcp":
+                    valid = digest(data) == expected
+                elif field == "receipt":
+                    grant = spec.get("mcp", spec)
+                    valid = (data.get("id") == expected and digest({k: v for k, v in data.items() if k != "id"}) == expected
+                             and data.get("attempt") == key and data.get("plan_revision") == self.run
+                             and data.get("assignment") == self.plan["assignment"]["id"]
+                             and data.get("seat") == spec["seat"] and data.get("tool") == grant["tool"])
+                elif field == "patch":
+                    valid = (kind == "passed" and data.get("id") == expected and
+                             digest({k: v for k, v in data.items() if k != "id"}) == expected and
+                             (data.get("run"), data.get("job"), data.get("owner"), data.get("attempt")) ==
+                             (self.run, spec["id"], spec["seat"], key))
+                else:
+                    valid = data.get("sha256") == expected and type(data.get("bytes")) is int and data["bytes"] >= 0
+                if valid:
+                    refs[field] = expected
+            if "mcp" in spec and not {"candidate", "mcp", "receipt"} <= refs.keys():
+                refs.pop("receipt", None)
+                refs.pop("mcp", None)
+            return refs
+        except (ValueError, TypeError, RecursionError):
+            return {}
+
+    def events_for(self, refs, origin, job, attempt):
+        return [reference(origin, job, attempt, field, refs[field]) for field in OUTPUT_KEYS if field in refs]
+
+    def dependency(self, target, origin_run, source, attempt, refs):
+        if (not isinstance(source, str) or source not in context.content_dependencies(target) or
+                not bounded_id(attempt) or not isinstance(refs, dict)):
+            return None
+        spec = self.specs[source]
+        if origin_run == self.run:
+            before = self.attempts.get(attempt)
+            if (before is None or before["job"] != source or before["state"] != "passed" or
+                    any(before["references"].get(field) != value for field, value in refs.items())):
+                return None
+        else:
+            carry = self.carried.get(source)
+            if (carry is None or carry["run"] != origin_run or carry["attempt"] != attempt or
+                    any(carry["evidence"].get(field) != value for field, value in refs.items())):
+                return None
+        return relationship(origin_run, spec, attempt)
+
+    def communications(self, event, spec, recipient, dispatched):
+        details = event["details"]
+        items = details.get("communications" if dispatched else "inputs")
+        if not isinstance(items, list) or len(items) > MAX_JOBS:
+            return []
+        entries = []
+        seen = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if dispatched:
+                origin = object_value(item.get("origin"))
+                kind = item.get("kind")
+                declared = COMMUNICATION_KEYS.get(kind) if isinstance(kind, str) else None
+                refs = item.get("references")
+                if (declared is None or not isinstance(refs, dict) or refs.keys() != declared or
+                        not bounded_id(item.get("sha256"), SHA256) or type(item.get("bytes")) is not int or
+                        not 1 <= item["bytes"] <= HANDOFF_BYTES or type(item.get("truncated")) is not bool):
+                    continue
+                if kind == "candidate-report" and not item["truncated"] and item["sha256"] != refs["candidate"]:
+                    continue
+                source, attempt, origin_run = (origin.get(key) for key in ("job", "attempt", "run"))
+            else:
+                source, attempt = item.get("job"), item.get("attempt")
+                origin_run = self.carried.get(source, {}).get("run", self.run) if isinstance(source, str) else self.run
+                refs = {key: item[key] for key in (*OUTPUT_KEYS, "mcp") if key in item}
+                kind = "dependency-evidence"
+            if not refs or not all(bounded_id(value, SHA256) for value in refs.values()):
+                continue
+            sender = self.dependency(spec, origin_run, source, attempt, refs)
+            if (sender is None or source in seen or
+                    (dispatched and sender["seat"] != origin.get("seat"))):
+                continue
+            seen.add(source)
+            entry = dict(phase="dispatched" if dispatched else "prepared", kind=kind, origin=sender,
+                         recipient=recipient, references=self.events_for(refs, origin_run, source, attempt))
+            if dispatched:
+                entry.update({key: item[key] for key in ("bytes", "sha256", "truncated")})
+                if kind == "approved-observations":
+                    allowed = spec.get("acceptance", {}).get(source)
+                    if allowed is None or item.get("observation_keys") != sorted(allowed):
+                        continue
+                    entry["observation_keys"] = allowed
+            entries.append(entry)
+        return entries
+
+    def source_attempts(self, origin, before):
+        row = self.db.execute("SELECT plan FROM execution WHERE id=? AND project=?",
+                              (origin, self.plan["project"])).fetchone()
+        if row is None:
+            return {}
+        try:
+            plan = json.loads(row["plan"])
+            if digest(plan) != origin:
+                return {}
+        except (ValueError, TypeError, RecursionError):
+            return {}
+        previous = Projection(self.db, origin, plan, False)
+        identified = {carry["attempt"]: key for key, carry in self.plan["amendment"]["carried"].items()
+                      if carry["run"] == origin}
+        retained, _ = trace_window(self.db, origin, before - 1)
+        for entry in retained:
+            event = decode(entry, origin, previous.specs)
+            if (event and event["attempt"] in identified and event["job"] == identified[event["attempt"]] and
+                    event["kind"] in ("attempt-started", "attempt-passed")):
+                previous.observe(event)
+        return {key: facts["references"] for key, facts in previous.attempts.items() if facts["state"] == "passed"
+                and journal.same_execution_inputs(plan, self.plan, previous.specs[facts["job"]], self.specs[facts["job"]])}
+
+    def record_carry(self, event, spec):
+        key = event["job"]
+        carry = self.plan.get("amendment", {}).get("carried", {}).get(key)
+        if not carry or carry["attempt"] != event["attempt"] or carry != event["details"].get("origin"):
+            return None
+        origin = carry["run"]
+        if origin not in self.origins:
+            self.origins[origin] = self.source_attempts(origin, event["cursor"])
+        refs = self.origins[origin].get(carry["attempt"])
+        if refs is None or any(carry["evidence"].get(field) != value for field, value in refs.items()) or any(
+                refs.get(field) != value for field, value in carry["evidence"].items() if field in (*OUTPUT_KEYS, "mcp")):
+            return None
+        self.carried[key] = carry
+        self.change_job(key, "passed", None, event)
+        return dict(origin=relationship(carry["run"], spec, carry["attempt"]),
+                    references=self.events_for(carry["evidence"], carry["run"], key, carry["attempt"]))
+
+    def attempt_event(self, event, spec, visible):
+        kind, details, key = (event[field] for field in ("kind", "details", "attempt"))
+        seat = relationship(self.run, spec, key)
+        facts = self.attempts.get(key)
+        if kind == "attempt-started":
+            facts = self.open_attempt(event, spec)
+            if facts is None:
+                return False
+            self.attempts[key] = facts
+            visible["recipient"], visible["state"] = seat, "running"
+        elif facts is None or facts["job"] != event["job"]:
+            return False
+        elif kind == "attempt-dispatched":
+            if (facts["state"] != "running" or facts["dispatched_at"] is not None or
+                    details.get("seat") != spec["seat"] or
+                    (spec["kind"] == "tool" and details.get("tool") != spec.get("tool"))):
+                return False
+            facts["dispatched_at"], facts["dispatch_cursor"] = event["at"], event["cursor"]
+            visible["recipient"] = seat
+            harness = details.get("harness")
+            if harness in ("codex", "claude", "copilot", "cline", "opencode") and harness == self.seats.get(spec["seat"], {}).get("effective", {}).get("harness"):
+                visible["harness"] = harness
+            self.route_counts["dispatch", None, spec["seat"]] += 1
+            if "communications" in details and spec["kind"] != "tool":
+                handoffs = self.communications(event, spec, seat, True)
+                visible["handoffs"] = handoffs
+                if not isinstance(details["communications"], list) or len(handoffs) != len(details["communications"]):
+                    self.clean = False
+                for entry in handoffs:
+                    self.route_counts["handoff-item", entry["origin"]["seat"], spec["seat"]] += 1
+            elif spec["kind"] != "tool" and context.content_dependencies(spec):
+                self.handoff_coverage = False
+        elif kind == "dependency-handoff":
+            if facts["state"] != "running" or facts["dispatched_at"] is not None:
+                return False
+            visible.update(recipient=seat, handoffs=self.communications(event, spec, seat, False))
+        elif kind == "attempt-progress":
+            progress = diagnostics.safe_progress(details)
+            if progress is None or facts["dispatched_at"] is None or facts["state"] != "running":
+                return False
+            progress["advice"] = diagnostics.REASONS.get(progress.pop("reason", None))
+            visible.update(origin=seat, recipient=actor("scheduler"), progress=progress)
+            facts["usage"] = progress.get("usage", facts["usage"])
+            facts["generation_observed"] |= progress["stage"] == "turn-completed" and not progress.get("provisional", False)
+            if "tool_calls" in progress:
+                if facts["tool_calls"] is not None:
+                    return False
+                summary = progress.pop("tool_calls")
+                calls = []
+                for call in summary["calls"]:
+                    state = call["state"]
+                    if call["kind"] == "native-mcp" and "mcp" not in spec:
+                        state = "pending" if state == "pending" else "unclassified"
+                    entry = dict(kind=call["kind"], state=state)
+                    if call["kind"] == "native-mcp" and state in ("permitted", "retry-denied", "rejected"):
+                        entry["tool"] = spec["mcp"]["tool"]
+                    if state == "permitted":
+                        entry["receipt"] = call["receipt"]
+                    calls.append(entry)
+                facts["tool_calls"] = visible["tool_calls"] = dict(coverage=summary["coverage"], calls=calls)
+        elif kind[8:] in ATTEMPT_TERMINAL:
+            state = kind[8:]
+            if facts["state"] != "running" and not (facts["state"] == "lease-unconfirmed" and
+                                                     state in ("cancelled", "interrupted")):
+                return False
+            if state != "lease-unconfirmed":
+                self.day_events.append((event["at"], "attempt", key, "ended"))
+            facts.update(ended_at=event["at"] if state != "lease-unconfirmed" else None, state=state,
+                         references=self.attempt_output(key, spec, state, details))
+            self.change_job(event["job"], "pending" if state == "deferred" else state, visible["reason"], event)
+            visible.update(state=state, next_action=RECOMMENDATIONS.get(state),
+                           references=self.events_for(facts["references"], self.run, event["job"], key))
+            if visible["references"]:
+                origin = (dict(actor("tool", run=self.run, job=spec["id"], attempt=key), tool=spec["tool"])
+                          if spec["kind"] == "tool" else seat)
+                visible.update(origin=origin, recipient=actor("scheduler"))
+        elif kind != "attempt-scratch-retained":
+            return False
+        visible.update(attempt_number=facts["ordinal"],
+                       timing=dict(claimed_at=facts["claimed_at"], dispatched_at=facts["dispatched_at"],
+                                   ended_at=facts["ended_at"],
+                                   preparation_ms=elapsed(facts["claimed_at"], facts["dispatched_at"]),
+                                   execution_ms=elapsed(facts["dispatched_at"], facts["ended_at"]),
+                                   elapsed_ms=elapsed(facts["claimed_at"], facts["ended_at"])))
+        if spec["kind"] == "tool" and (facts["dispatched_at"] or "receipt" in facts["references"]):
+            visible["tool"] = spec["tool"]
+        return True
+
+    def admission(self, event, visible):
+        kind, details = event["kind"], event["details"]
+        if kind == "run-started":
+            self.started, self.ended = self.started or event["at"], None
+            self.state, self.reason = "running", None
+            self.launch_failed = False
+            self.recovery_blocker = None
+            self.recovery_jobs.clear()
+            intent = details.get("intent")
+            if bounded_id(intent) and intent in self.requests:
+                requested = self.requests[intent]
+                visible.update(action=requested[0], control_event=intent)
+                if requested[0] == "retry":
+                    for key in requested[1]:
+                        self.change_job(key, "pending", None, event)
+            self.launch = None
+        elif kind == "run-interrupted" and self.state == "cancelling":
+            # The scheduler retains admission and durable cancelling state
+            # when it cannot confirm process-tree exit.
+            self.reason = self.recovery_blocker = visible["reason"]
+            visible["next_action"] = "Reconcile the unfinished cancellation."
+        elif kind[4:] in RUN_TERMINAL:
+            self.state, self.reason, self.ended = kind[4:], visible["reason"], event["at"]
+            self.launch = None
+            self.launch_failed = False
+            self.recovery_blocker = None
+            self.recovery_jobs.clear()
+        elif kind == "run-launch-failed":
+            self.reason = visible["reason"]
+            self.launch = None
+            self.launch_failed = True
+            visible["next_action"] = "Inspect the launch failure before trying again."
+        elif kind == "run-cancel-requested":
+            self.state, self.reason = "cancelling", visible["reason"]
+        elif kind == "run-superseded" and details.get("successor") == self.approved_successor():
+            if not bounded_id(details.get("successor"), SHA256):
+                return False
+            self.superseded_by = visible["successor"] = details["successor"]
+            visible["next_action"] = "Open the approved successor run."
+            self.launch = None
+        else:
+            return False
+        visible["state"] = self.state
+        return True
+
+    def approved_successor(self):
+        successor = journal.superseded_by(self.db, self.run)
+        if bounded_id(successor, SHA256) and self.db.execute(
+                "SELECT 1 FROM execution WHERE id=? AND project=?", (successor, self.plan["project"])).fetchone():
+            return successor
+        return None
+
+    def control(self, event, visible):
+        kind, details = event["kind"], event["details"]
+        action = details.get("action")
+        if not isinstance(action, str) or action not in CONTROL_ACTIONS:
+            return False
+        visible.update(origin=actor("operator"), recipient=actor("scheduler"), action=action)
+        if event["job"] is not None:
+            visible["affected_seat"] = self.specs[event["job"]]["seat"]
+        if kind == "control-accepted":
+            requeued = details.get("requeued", [])
+            if (not isinstance(requeued, list) or len(requeued) > MAX_JOBS or
+                    any(not isinstance(job, str) or job not in self.specs for job in requeued)):
+                return False
+            self.requests[event["id"]] = action, requeued
+            if action in journal.DISPATCH_STATES:
+                self.launch = action
+            if action == "pause":
+                if self.state == "running":
+                    self.state = "pausing"
+                elif self.state == "approved":
+                    self.state, self.reason, self.ended = "paused", "Paused before dispatch", event["at"]
+                self.launch = None
+            if action == "cancel" and self.state in ("running", "pausing"):
+                self.state = "cancelling"
+                self.launch = None
+        else:
+            visible["next_action"] = "Refresh run status before issuing another control."
+            if kind == "control-blocked" and action == "recover":
+                visible["next_action"] = "Follow the scheduler’s current progress."
+            if kind == "control-unknown" and action == "recover":
+                unresolved = details.get("attempts")
+                visible["next_action"] = "Inspect the recorded ownership before trying recovery again."
+                if unresolved is not None:
+                    if (not isinstance(unresolved, list) or not 0 < len(unresolved) <= MAX_SLOTS or
+                            not all(bounded_id(key) and self.attempts.get(key, {}).get("state") in
+                                    ("running", "lease-unconfirmed") for key in unresolved)):
+                        return False
+                    visible["unresolved_attempts"] = unresolved
+                    self.recovery_jobs = {self.attempts[key]["job"] for key in unresolved}
+                    if self.state != "cancelling":
+                        self.state = "interrupted"
+                    visible["next_action"] = ("Reconcile the unfinished cancellation." if self.state == "cancelling"
+                                              else RECOMMENDATIONS["interrupted"])
+                    self.ended = None
+                self.recovery_blocker = visible["reason"]
+        visible["state"] = self.state
+        return True
+
+    def observe(self, event):
+        if event is None:
+            self.clean = False
+            return None
+        self.last_at = event["at"]
+        kind, key, details = event["kind"], event["job"], event["details"]
+        spec = self.specs.get(key)
+        visible = {field: event[field] for field in ("cursor", "id", "at", "kind", "job", "attempt")}
+        visible.update(origin=actor("scheduler"), recipient=None, reason=display(details.get("reason")),
+                       action=None, state=None)
+        if kind in ("plan-approved", "amendment-approved"):
+            self.state = "approved"
+            for job in self.jobs.values():
+                job["state"] = "pending"
+        elif kind == "job-carried":
+            carried = self.record_carry(event, spec)
+            if carried is None:
+                self.clean = False
+                return None
+            visible.update(carried, state="passed")
+        elif kind.startswith("job-") and (kind[4:] in JOB_TERMINAL or kind == "job-pending"):
+            self.change_job(key, kind[4:], visible["reason"], event)
+            visible.update(state=kind[4:], next_action=RECOMMENDATIONS.get(kind[4:]))
+        elif kind.startswith("attempt-") or kind == "dependency-handoff":
+            if not self.attempt_event(event, spec, visible):
+                self.clean = False
+                return None
+        elif kind.startswith("run-"):
+            if not self.admission(event, visible):
+                self.clean = False
+                return None
+        elif kind in ("control-accepted", "control-rejected", "control-stale", "control-blocked", "control-unknown"):
+            if not self.control(event, visible):
+                self.clean = False
+                return None
+        elif kind == "review-verdict" and details.get("verdict") in ("approved", "changes-requested"):
+            visible.update(origin=actor("operator"), recipient=actor("scheduler"), verdict=details["verdict"])
+            self.day_events.append((event["at"], "review", event["id"], details["verdict"]))
+        elif kind == "delivery-integrated":
+            return visible
+        else:
+            self.clean = False
+            return None
+        return visible
+
+    def summary(self, clock):
+        waiting = []
+        gates = [job for job in self.plan["satisfaction"] if self.jobs[job]["state"] in ("pending", "running")]
+        leases = [key for key, job in self.jobs.items() if job["state"] == "lease-unconfirmed" or key in self.recovery_jobs]
+        scope = min(("run", "project", "workspace"), key=lambda kind: self.plan[kind + "_slots"])
+        active_seats = {}
+        active = 0
+        for key, job in self.jobs.items():
+            if job["state"] == "running":
+                active += 1
+                active_seats.setdefault(self.specs[key]["seat"], []).append(key)
+        for key, job in self.jobs.items():
+            spec = self.specs[key]
+            if job["state"] not in ("pending", "blocked", "lease-unconfirmed"):
+                continue
+            needs = [item for item in spec["needs"] if self.jobs[item]["state"] != "passed"]
+            reason = job["reason"]
+            if job["state"] == "pending":
+                same_seat = active_seats.get(spec["seat"])
+                if leases and self.state in ("running", "interrupted", "cancelling"):
+                    reason, needs = "Waiting for process ownership to be reconciled", leases
+                elif self.state != "running":
+                    reason = {"approved": "Waiting for run admission", "paused": "Run paused",
+                              "pausing": "Run pausing", "cancelling": "Cancellation requested"}.get(self.state)
+                    needs = []
+                elif gates and key not in self.plan["satisfaction"]:
+                    reason, needs = "Waiting for the satisfaction checks", gates
+                elif needs:
+                    reason = "Waiting for prerequisites"
+                elif same_seat:
+                    reason, needs = "Seat is busy", same_seat
+                elif active >= self.plan[scope + "_slots"]:
+                    # This run's own attempts can prove the cap was full at the trace cursor.
+                    reason = scope.capitalize() + " capacity is in use"
+                else:
+                    reason = "Waiting for dispatch"
+            waiting.append(dict(job=key, seat=spec["seat"], reason=reason, waiting_for=needs))
+        end = self.ended or (clock if self.state in ("running", "pausing", "cancelling") else None)
+        blocker = None
+        if self.state in ("failed", "blocked", "interrupted", "running"):
+            for state in ("lease-unconfirmed", "failed", "blocked", "interrupted"):
+                item = next(((key, job) for key, job in self.jobs.items() if job["state"] == state and job["reason"]), None)
+                if item:
+                    key, job = item
+                    blocker = dict(job=key, seat=self.specs[key]["seat"], reason=job["reason"])
+                    break
+        action = "Wait for the scheduler to admit the requested launch." if self.launch else RECOMMENDATIONS.get(self.state)
+        if self.state == "running" and action is None:
+            action = "Wait for the active attempts to settle." if active else "Follow the scheduler’s next recorded update."
+        if self.recovery_blocker:
+            action = ("Reconcile the unfinished cancellation." if self.state == "cancelling"
+                      else "Inspect the recorded ownership before trying recovery again.")
+        if self.launch_failed:
+            action = "Inspect the launch failure before trying again."
+        if self.superseded_by:
+            action = "Open the approved successor run."
+        return dict(state=self.state, reason=self.reason or self.recovery_blocker or (blocker and blocker["reason"]),
+                    action=action, blocker=blocker, launch_pending=None if self.superseded_by else self.launch,
+                    superseded_by=self.superseded_by,
+                    started_at=self.started, ended_at=self.ended, elapsed_ms=elapsed(self.started, end),
+                    waiting=waiting, coverage="complete" if self.complete and self.clean else "partial")
+
+    def today(self, date, zone, name, basis):
+        events = [item for item in self.day_events if at(item[0]).astimezone(zone).date() == date]
+        job_states = {}
+        for _, group, key, state in events:
+            if group == "job" and state in JOB_TERMINAL:
+                job_states[key] = state
+        return dict(date=date.isoformat() if date else None, timezone=name, timezone_basis=basis, summary_scope="selected-run",
+                    jobs=dict(started=len({key for _, group, key, state in events if (group, state) == ("job", "started")}),
+                              **{state: sum(observed == state for observed in job_states.values())
+                                 for state in ("passed", "failed", "blocked")}, ended=len(job_states)),
+                    attempts={state: sum((group, observed) == ("attempt", state) for _, group, _, observed in events)
+                              for state in ("started", "ended", "retried")},
+                    review={key: sum((group, observed) == ("review", state) for _, group, _, observed in events)
+                            for key, state in (("approved", "approved"), ("changes_requested", "changes-requested"))},
+                    coverage="complete" if self.complete and self.clean else "partial")
+
+    def calls(self):
+        models, tools = [], []
+        for attempt in self.attempts.values():
+            if self.specs[attempt["job"]]["kind"] == "tool":
+                if attempt["dispatch_cursor"] is not None or "receipt" in attempt["references"]:
+                    tools.append(attempt)
+            elif attempt["dispatch_cursor"] is not None or attempt["state"] == "lease-unconfirmed":
+                models.append(attempt)
+        return models, tools
+
+    def unknown_tool_attempts(self):
+        return any(self.specs[attempt["job"]]["kind"] == "tool" and not attempt["dispatch_cursor"]
+                   and "receipt" not in attempt["references"] and attempt["state"] not in ("deferred", "cancelled", "blocked")
+                   for attempt in self.attempts.values())
+
+    def routes(self, models, tools):
+        counts = self.route_counts.copy()
+        for attempt in tools:
+            spec = self.specs[attempt["job"]]
+            counts["tool-call", spec["seat"], spec["tool"]] += 1
+        for attempt in models:
+            spec = self.specs[attempt["job"]]
+            if "mcp" not in spec:
+                continue
+            summary = attempt["tool_calls"]
+            count = sum(call["state"] in ("permitted", "retry-denied", "rejected") for call in summary["calls"]) if (
+                summary is not None) else int("receipt" in attempt["references"])
+            if count:
+                counts["tool-call", spec["seat"], spec["mcp"]["tool"]] += count
+        stable = self.complete and self.clean
+        coverage = dict(dispatch=stable, **{"handoff-item": stable and self.handoff_coverage,
+                         "tool-call": stable and not self.unknown_tool_attempts() and
+                         all(attempt["tool_calls"] and attempt["tool_calls"]["coverage"] == "complete"
+                             for attempt in models if "mcp" in self.specs[attempt["job"]])})
+        items = []
+        for (kind, sender, target), count in counts.most_common(ROUTE_LIMIT):
+            origin = actor("seat" if sender else "scheduler", seat=sender)
+            recipient = dict(actor("tool"), tool=target) if kind == "tool-call" else actor("seat", seat=target)
+            items.append(dict(kind=kind, origin=origin, recipient=recipient, observed=count,
+                              coverage="complete" if coverage[kind] else "partial"))
+        return dict(coverage="complete" if all(coverage.values()) and len(counts) <= ROUTE_LIMIT else "partial",
+                    items=items)
+
+    def usage(self, models, tools):
+        stable = self.complete and self.clean
+        generations = sum(a["generation_observed"] for a in models)
+        model_coverage = ("partial" if generations else "unknown") if models or not stable else "complete"
+        observed_tools = len(tools)
+        tool_complete = stable and not self.unknown_tool_attempts()
+        tokens, token_count, costs = {}, 0, []
+        for call in models:
+            summary = call["tool_calls"]
+            coverage = summary.get("coverage") if isinstance(summary, dict) else None
+            if coverage != "complete":
+                tool_complete = False
+            if isinstance(summary, dict):
+                observed_tools += len(summary.get("calls", ()))
+            elif "receipt" in call["references"]:
+                observed_tools += 1
+            usage = call["usage"] or {}
+            if usage.get("tokens"):
+                token_count += 1
+                for key, value in usage["tokens"].items():
+                    tokens[key] = tokens.get(key, 0) + value
+            if "reported_cost_usd" in usage:
+                costs.append(usage["reported_cost_usd"])
+        tool_coverage = "complete" if tool_complete else "partial" if observed_tools else "unknown"
+
+        def coverage(reported):
+            if stable and reported == len(models):
+                return "complete"
+            return "partial" if reported else "unknown"
+
+        return dict(model_requests=dict(observed=generations if model_coverage != "unknown" else None,
+                                        coverage=model_coverage, basis="observed-completed-generations"),
+                    tool_calls=dict(observed=observed_tools if tool_coverage != "unknown" else None,
+                                    coverage=tool_coverage),
+                    tokens=dict(reported=tokens, attempts_reported=token_count, attempts_unknown=len(models) - token_count,
+                                coverage=coverage(token_count)),
+                    cost=dict(reported_usd=math.fsum(costs) if costs else None, attempts_reported=len(costs),
+                              attempts_unknown=len(models) - len(costs), coverage=coverage(len(costs))))
+
+    def call_references(self, events):
+        for event in events.values():
+            calls = event.get("tool_calls")
+            if not calls:
+                continue
+            # The attempted call's digest is observed at the progress cursor.
+            # Its link is available only if this frame includes the verified finish.
+            attempt = self.attempts.get(event["attempt"])
+            verified = attempt and attempt["references"].get("receipt")
+            if verified:
+                for call in calls["calls"]:
+                    if call.get("receipt") == verified:
+                        call["reference"] = reference(self.run, event["job"], event["attempt"], "receipt", verified)
+
+
+def read(project, run, *, after=0, through=None, limit=50, timezone_name="UTC", utc_offset_minutes=None):
+    """Inspect one run, using only recorded events at or before the requested cursor."""
+    validate(HASH, run, "run ID")
+    number(after, "after", 0, MAX_CURSOR)
+    number(limit, "limit", 1, PAGE_LIMIT)
+    if through is not None:
+        number(through, "through", after, MAX_CURSOR)
+    zone, basis = calendar_zone(timezone_name, utc_offset_minutes)
+    bound = journal.binding(project)
+    if bound is None:
+        raise Missing("No approved run with that ID in this project")
+    workspace = bound[0]
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        if not journal.exists_table(db, "execution") or not db.execute(
+                "SELECT 1 FROM execution WHERE id=? AND project=?", (run, journal.project_key(project, workspace))
+        ).fetchone():
+            raise Missing("No approved run with that ID in this project")
+        row = journal.get_run(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+        historical = through is not None
+        latest = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
+        frame = min(through, latest) if historical else latest
+        page = list(rows(db, run, after, frame, limit + 1))
+        selected = {entry["cursor"] for entry in page[:limit]}
+        cursor = page[min(len(page), limit) - 1]["cursor"] if page else min(after, frame)
+        retained, complete = trace_window(db, run, frame)
+        view = Projection(db, run, plan, complete)
+        events = {}
+        for entry in retained:
+            visible = view.observe(decode(entry, run, view.specs))
+            if entry["cursor"] in selected and visible:
+                events[entry["cursor"]] = visible
+        # An older page can fall outside the summary's bounded lookback. Give it
+        # its own prefix so later state still cannot leak into individual rows.
+        if selected and retained and min(selected) < retained[0]["cursor"]:
+            older, whole = trace_window(db, run, cursor)
+            prefix = Projection(db, run, plan, whole)
+            for entry in older:
+                visible = prefix.observe(decode(entry, run, prefix.specs))
+                if entry["cursor"] in selected and visible:
+                    events[entry["cursor"]] = visible
+        now = journal.timestamp()
+        clock = view.last_at if historical else now
+        if not historical:
+            view.state = row["state"]
+            if "reason" in row.keys():
+                view.reason = display(row["reason"])
+            if view.superseded_by is None:
+                view.superseded_by = view.approved_successor()
+        date = at(clock).astimezone(zone).date() if clock else None
+        has_approval = view.state is not None
+        models, tools = view.calls()
+        view.call_references(events)
+        return dict(id=run, cursor=cursor, through=frame, next_after=cursor if len(page) > limit else None,
+                    captured_at=clock, historical=historical, events=[events[key] for key in sorted(events)],
+                    ordering=[dict(job=key, seat=job["seat"],
+                                   requires=[dict(job=source, seat=view.specs[source]["seat"]) for source in job["needs"]])
+                              for key, job in view.specs.items()] if has_approval else [],
+                    summary=view.summary(clock), today=view.today(date, zone, timezone_name, basis),
+                    usage=view.usage(models, tools), routes=view.routes(models, tools))

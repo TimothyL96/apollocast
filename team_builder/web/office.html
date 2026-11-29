@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Apollo Cast · Live Office</title>
+  <link rel="stylesheet" href="/cast.css">
+  <link rel="stylesheet" href="/office.css">
+  <link rel="stylesheet" href="/projects.css">
+  <link rel="stylesheet" href="/readiness.css">
+  <link rel="stylesheet" href="/issue-workflow.css">
+  <script src="/cast.js" defer></script>
+  <script src="/projects.js" defer></script>
+  <script src="/office-room.js" defer></script>
+  <script src="/office-trace.js" defer></script>
+  <script src="/readiness.js" defer></script>
+  <script src="/issue-workflow.js" defer></script>
+  <script src="/office.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <a href="/" class="logo"><span aria-hidden="true">◒</span> Apollo Cast</a>
+    <nav aria-label="Workspace"><a href="/">Setup</a><a href="/office" aria-current="page">Live Office</a></nav>
+    <div class="project-control office-project-control" id="project-control" hidden>
+      <span>Project</span><span id="project-name"></span>
+      <button id="project-picker" type="button" aria-haspopup="dialog" aria-controls="project-dialog" hidden>Switch <span aria-hidden="true">⇄</span></button>
+    </div>
+  </header>
+  <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+    <header><h2 id="project-dialog-title">Open a project</h2><button id="project-close" type="button">Close</button></header>
+    <ul id="project-choices"></ul>
+    <p id="project-message" role="status"></p>
+  </dialog>
+  <main>
+    <div class="page-title">
+      <div>
+        <h1>Live Office</h1>
+      </div>
+      <button type="button" id="plan-open" hidden>Plan a run</button>
+    </div>
+    <p id="notice" role="status"></p>
+    <section id="run-picker" class="run-picker" aria-label="Choose a run" hidden>
+      <label class="field compact">Run <select id="run-select"></select></label>
+      <button id="run-more" type="button" hidden>Older runs</button>
+      <button id="run-refresh" class="text-button" type="button">Refresh runs</button>
+    </section>
+    <section id="empty" class="empty" aria-labelledby="empty-title">
+      <div class="empty-room room-surface"><canvas class="floor" id="empty-floor" width="1100" height="664" aria-hidden="true"></canvas></div>
+      <div>
+        <h2 id="empty-title">Opening the office</h2>
+        <p id="empty-text">Looking for saved assignments and approved runs.</p>
+        <a id="empty-setup" class="text-button" href="/" hidden>Open Setup <span aria-hidden="true">→</span></a>
+        <button id="empty-plan" type="button" hidden>Plan the first run</button>
+        <button id="empty-refresh" class="text-button" type="button">Refresh office</button>
+      </div>
+    </section>
+    <section id="run" aria-label="Selected run" hidden>
+      <div class="run-status">
+        <div class="run-label">
+          <span id="run-state" class="state-badge"></span>
+          <span id="run-elapsed" class="elapsed"></span>
+          <strong id="stage-mode" class="journal-mode" aria-live="polite"></strong>
+          <time id="stage-time" class="journal-time"></time>
+          <span id="connection" role="status"></span>
+        </div>
+        <div id="run-controls" class="controls" role="group" aria-label="Run controls"></div>
+      </div>
+      <section class="capacity" aria-label="Run capacity">
+        <div class="capacity-primary">
+          <span>Concurrent attempts</span>
+          <strong id="capacity-effective"></strong>
+          <small id="capacity-roster"></small>
+        </div>
+        <dl id="capacity-scopes" aria-label="Slot limits by scope">
+          <div><dt>Run</dt><dd id="capacity-run"></dd></div>
+          <div><dt>Project</dt><dd id="capacity-project"></dd></div>
+          <div><dt>Workspace</dt><dd id="capacity-workspace"></dd></div>
+        </dl>
+      </section>
+      <div class="office">
+        <div class="room">
+          <div class="room-controls">
+            <div role="group" aria-label="Office view">
+              <button id="view-room" type="button" aria-pressed="true">Studio</button>
+              <button id="view-team" type="button" aria-pressed="false">Hierarchy</button>
+              <button id="view-trace" type="button" aria-pressed="false" aria-controls="run-trace">Run trace</button>
+            </div>
+            <button id="replay-toggle" type="button" class="text-button" aria-pressed="false">Replay run</button>
+          </div>
+          <form id="seat-finder" class="seat-finder" role="search" aria-label="Office roster" hidden>
+            <label class="field compact" for="seat-search">Find a seat
+              <input id="seat-search" type="search" placeholder="Name, role or seat ID" autocomplete="off"
+                aria-controls="hierarchy" aria-describedby="seat-matches">
+            </label>
+            <p id="seat-matches" role="status"></p>
+          </form>
+          <div id="room-surface" class="room-surface">
+            <canvas class="floor" id="floor" width="1100" height="664" aria-hidden="true"></canvas>
+            <div id="markers"></div>
+          </div>
+          <div id="replay" aria-label="Recorded session controls" hidden>
+            <div class="replay-controls">
+              <button id="replay-prev" type="button">Previous</button>
+              <button id="replay-play" type="button" aria-pressed="false">Play</button>
+              <button id="replay-next" type="button">Next</button>
+              <label class="field compact">Recorded event <input id="replay-frame" type="range" min="0" max="0" value="0"></label>
+            </div>
+            <p id="replay-caption" role="status"></p>
+          </div>
+          <div id="hierarchy" class="hierarchy" aria-label="Reporting hierarchy" hidden></div>
+          <section id="run-trace" aria-labelledby="trace-title" hidden>
+            <h2 id="trace-title" tabindex="-1">Run trace</h2>
+            <p id="trace-message" role="status"></p>
+            <button id="trace-retry" type="button" hidden>Retry trace</button>
+            <div id="trace-content" hidden>
+              <div class="trace-overview">
+                <section id="trace-state" aria-label="Run status and next action"></section>
+                <section id="trace-day" aria-label="Selected run day progress"></section>
+              </div>
+              <section id="trace-usage" aria-label="Observed usage"></section>
+              <details id="trace-routes" hidden><summary>Observed routes</summary><p class="trace-note"></p><ul></ul></details>
+              <section class="trace-timeline" aria-labelledby="trace-sequence">
+                <div class="trace-timeline-head">
+                  <div>
+                    <h3 id="trace-sequence" tabindex="-1">Recorded sequence</h3>
+                    <p id="trace-as-of"></p>
+                  </div>
+                  <button id="trace-more" type="button" hidden>Load later events</button>
+                </div>
+                <ol id="trace-events" role="list" reversed aria-label="Newest recorded events first"></ol>
+                <details id="trace-order" hidden><summary>Planned prerequisites</summary><ul></ul></details>
+              </section>
+            </div>
+          </section>
+          <p id="room-hint" class="room-hint"></p>
+          <div id="room-pages" class="actions" aria-label="Studio seats" hidden>
+            <button id="room-previous" type="button">Previous seats</button>
+            <button id="room-next" type="button">Next seats</button>
+            <button id="room-follow" type="button" aria-pressed="true">Follow activity</button>
+          </div>
+          <details class="run-details" id="office-details">
+            <summary>Run details</summary>
+            <div id="run-details">
+              <div id="run-facts"></div>
+              <div id="run-lineage" class="job-actions"></div>
+            </div>
+          </details>
+        </div>
+        <aside id="inspector" aria-label="Office activity"></aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="plan-dialog" aria-labelledby="plan-title">
+    <div class="dialog-content">
+      <button type="button" class="dialog-close" aria-label="Close plan">×</button>
+      <h2 id="plan-title">Plan a run</h2>
+      <div id="plan-fields">
+        <label class="field">Saved assignment <select id="assignment-select"></select></label>
+        <button type="button" id="assignment-more" hidden>Older assignments</button>
+        <p class="field-help">Use the assignment's saved plan draft from <a href="/">Crew Portrait</a>, or provide a JSON specification.</p>
+        <label class="field">Import an execution specification <input id="plan-file" type="file" accept=".json,application/json"></label>
+        <label class="field">Execution specification (optional JSON)
+          <textarea id="plan-spec" spellcheck="false" rows="7"></textarea>
+        </label>
+        <details class="spec-help">
+          <summary>Specification fields</summary>
+          <p>Use a <code>jobs</code> array. Each job has an <code>id</code>, a saved <code>seat</code> ID, a <code>kind</code>, and an <code>instruction</code>. Use the <code>local-check</code> seat for deterministic tools in a Checks only assignment.</p>
+          <p>A <code>tool</code> job pins a tool version and supplies <code>input</code> or a committed <code>input_file</code>. A <code>harness</code> job supplies committed <code>paths</code>. An <code>edit</code> job lists exact replacements under <code>write_paths</code> and exact new files under <code>new_paths</code>. Use <code>needs</code> to list prerequisite job IDs.</p>
+          <p>A source-blind reviewer supplies an <code>acceptance</code> object that maps each candidate check job ID to approved output field names. Its <code>needs</code> list names the same jobs.</p>
+        </details>
+        <details>
+          <summary>Workspace and project capacity</summary>
+          <p class="field-help">The lowest workspace, project and run limit caps concurrent attempts. The run limit comes from the saved assignment. Existing workspace and project limits apply when the fields are left blank.</p>
+          <label class="field">Workspace path <input id="plan-workspace"></label>
+          <label class="field">Workspace slots <input id="plan-workspace-slots" type="number" min="1" step="1"></label>
+          <label class="field">Project slots <input id="plan-project-slots" type="number" min="1" step="1"></label>
+        </details>
+        <button id="plan-preview" type="button" class="primary">Preview run</button>
+      </div>
+      <div id="plan-result"></div>
+      <p id="plan-status" role="status"></p>
+    </div>
+  </dialog>
+  <dialog id="inspect-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-content">
+      <button type="button" class="dialog-close" aria-label="Close inspection">×</button>
+      <h2 id="dialog-title" tabindex="-1"></h2>
+      <div id="dialog-body"></div>
+    </div>
+  </dialog>
+</body>
+</html>

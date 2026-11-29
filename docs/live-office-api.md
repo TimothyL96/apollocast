@@ -1,0 +1,66 @@
+# Live Office local API
+
+Start the loopback UI and select the project before making requests. Each browser page stays bound to its chosen project. [Project setup](user-guide.md#set-up-a-project) · [Editor workspaces](user-guide.md#switch-between-prepared-projects)
+
+Use the address and fragment token printed by `ui`. Send JSON to `POST /api/runs-<action>` with `Content-Type: application/json` and `X-Builder-Token`. The host and browser origin must match the loopback server. An authenticated `POST /api/projects` with an empty JSON object returns the project names, their opaque IDs and the current project ID. Send that project's ID in `X-Builder-Project` for subsequent requests. A server with several projects requires this header on run requests. CLI commands read and write the same project databases without a running server.
+
+| Action | JSON fields | Result |
+| --- | --- | --- |
+| `projects` | `before`, `limit` optional | Bound `project` with `name` and `path`, plus saved `assignments` with revision and title. |
+| `setup` | `selections` optional array | Local executable discovery, marker status and process lifecycle availability. An explicit selection also returns its file preview and `digest`. Harnesses remain `unverified` at this stage. |
+| `setup-apply` | `selections`, `digest` | Applies the exact previewed `prepare` selection to the bound project. Choices are `workspace`, `codex`, `claude`, and `copilot`. It creates only prepared paths and markers. |
+| `mcp-inventory` | Empty object | Lists supported configuration sources, executable detection and this project’s saved MCP observations. |
+| `mcp-inspect` | Listed `source` ID, `approved: true` | Inspects that file and scope once. Replaces its prior server and check observations. |
+| `mcp-check` | Listed `source`, `server`, exact credential-free `endpoint`, `approved: true` | Matches the current declaration and performs one bounded MCP handshake and tool listing. Returns the timestamped result in the inventory. |
+| `mcp-forget` | Listed `source` ID and its inspection `revision` | Clears the exact saved observation for the selected project. A stale revision preserves the newer observation. [MCP inventory guide](tools.md#find-mcp-servers-by-harness) |
+| `list` | `assignment`, `before`, `limit` optional | Approved `runs` for the bound project. Both collection actions return an optional `next_before` for the older page. |
+| `plan` | `assignment`, saved `revision`, optional `spec` or `draft_revision` | Previews an explicit specification or the saved plan draft. Returns the plan digest, a plan overview, and per-job `readiness`. |
+| `approve` | Planning fields and preview `digest` | Freezes the exact plan and returns run status. Approval leaves dispatch pending an explicit control. |
+| `prepare-job` | Planning fields, `job`, `plan_id`, optional `digest` and `selection` together | Previews a scoped grant or applies the selected change against its exact preview digest. [Job readiness](readiness.md) |
+| `status` | Run `id`, `after` and `limit` optional | Current journal snapshot and recorded events. |
+| `trace` | Run `id` with optional `after`, `through`, `limit`, `timezone`, `utc_offset_minutes` | A page of trace events with the selected run's progress and usage. `after` is exclusive and `through` is an inclusive journal cursor. |
+| `control` | Run `id`, `action`, observed run `revision`, `job` for retry, optional `allow_attempt_progress` for pause or cancel | Current status and `control` with outcome, reason, and journal event ID. Actions are `start`, `pause`, `resume`, `cancel`, `retry`, and `recover`. |
+| `review` | Run `id` | Revalidates the frozen handoff and returns criteria, evidence references, issues, current `handoff_id`, and any verdict. In run status, `plan.review` indicates a checkpoint and `plan.reviewer` gives the evidence seat ID when configured. |
+| `verdict` | Run `id`, exact `handoff` digest, `verdict`, `by`, `note`, optional `jobs` and `dispositions` | Records an independent human `approved` or `changes-requested` decision. `jobs` lists jobs returned for retry. `dispositions` maps finding IDs to review notes for approval. |
+| `amendment-preview` | Run `id`, exact `handoff` digest, optional `spec` | Previews a revised saved draft or explicit specification against the reviewed candidate. |
+| `amendment-apply` | Amendment fields and preview `digest` | Creates the approved successor and records what carries forward. [Amend a reviewed candidate](run-review.md#amend-a-reviewed-candidate) |
+| `export-handoff` | Run `id`, exact approved `handoff` digest | Revalidates the current approval and returns the shareable Markdown record as UTF-8 in `summary`. |
+| `export-patch` | Run `id`, exact approved `handoff` digest | Returns the exact reviewed combined patch as UTF-8 in `patch`, with base and target tree identities in its header. |
+| `evidence` | Run `id`, `kind`, `sha256`, and `attempt` or `path` | Verifies and previews the exact recorded evidence reference. |
+
+Planning and approval also accept `workspace`, `workspace_slots`, and `project_slots`. Workspace selection is limited to the selected project or a containing directory of that project, and the existing workspace registration and slot policy still apply. A changed assignment revision or plan digest conflicts with the preview. The plan overview shows approved scope, dependencies, commit, seat settings, permissions, and input references. Committed source contents and complete tool inputs are available through the existing headless workflow.
+
+Before approval, `plan.review_checkpoint` describes the review included in the plan digest. It lists author job and seat IDs, the reviewer seat when configured, criteria and their cited job IDs, and committed candidate paths, blob IDs, SHA-256 digests, and byte counts. The `observations` map resolves each cited job to its seat, kind, and tool and input digests when applicable. Requested observations and displayed paths filter recognized sensitive patterns and flag redaction. The checkpoint preview contains evidence requirements and file identities. Actual observations come from run attempts.
+
+## Provider access
+
+`POST /api/providers-status` takes an empty JSON object and returns provider metadata for the explicit `X-Builder-Project`. Every provider action requires the builder token and an explicit project. Saving and removal also require the exact loopback browser origin and the current `expected_revision` from status. A stale revision returns a conflict. Refresh before retrying.
+
+- `POST /api/providers-save` takes `provider` set to `anthropic`, `approved` set to `true`, `expected_revision` and the write-only `key`. For a first save, use a null revision.
+- `POST /api/providers-forget` takes the same approval, provider and saved revision. It removes the saved project key.
+
+Both actions return metadata. Provider settings requests make no model or MCP calls. [Provider access guide](harness-qualification.md#provider-access)
+
+## Status, replay, and controls
+
+The snapshot uses journal data as of `captured_at`. `capacity` gives active and configured slots for workspace, project, and run. A pending job's `queue` gives the observed dependency, seat, satisfaction check, capacity scope, or run condition holding dispatch. A job without a known blocker can show `dispatch`. That state gives no scheduling or start-time guarantee. The event list preserves recorded `id`, `cursor`, `kind`, `at`, job, attempt, and allowed details. Dependency handoffs refer to the exact incoming attempt and receipt or report digest.
+
+Start replay with `after: 0`, copy the returned `cursor` into the next request, and repeat while `has_more` is true. An empty page returns the requested cursor so polling can resume there. The status endpoint returns up to 100 events by default and accepts a `limit` from 1 to 500. The `jobs` and `capacity` fields describe the current snapshot even when a page contains older events. `started_at`, `ended_at`, and `elapsed_ms` come from recorded timestamps. An active clock uses `captured_at`. Run elapsed time includes the time between executions.
+
+Harness attempts can include `attempt-progress` events with a fixed `stage`, optional mapped `advice`, and typed `usage`. Current attempts expose the milestones in `progress`, with their observation times. Progress events advance the cursor without changing the control revision. A missing clock or unobserved token count is `null`. Claude Code can supply an optional `usage.reported_cost_usd` estimate. Billed cost stays `null` in `usage.cost`.
+
+Use `revision` from the latest status for a control press and inspect `control.outcome` for `accepted`, `rejected`, or `unknown`. Duplicate presses reuse their recorded control reply. `start`, `resume`, and `retry` record the intent before launching the detached local scheduler and set `launch_pending` in status. While the launch is pending, the prior run state, jobs and review handoff remain available. A competing launch, new verdict or amendment approval must wait for the pending intent to settle. At admission, the scheduler verifies the current inputs and applies queued changes. On a pre-admission failure, poll for `run-launch-failed` and the current reason. The same accepted press can recover an interrupted launch while its revision remains current. Once admitted, work remains governed by workspace concurrency, cancellation and recovery even after the UI closes. `recovery_blocker` reports a known admission integrity problem. Review verdicts bind separately to the exact handoff digest.
+
+When pausing or cancelling an active run, Live Office sends `allow_attempt_progress: true`. The confirmation stays valid while attempts in that execution start, finish, or hand off work. A change of run state or a new scheduler admission requires a fresh observation. Other controls use the exact revision.
+
+## Page through a trace
+
+Request `trace` with the run ID for its first page. To read the rest of that same frame, repeat the request with the original `through` and the returned `next_after` as `after`. Stop when `next_after` is null. An explicit `through` also fixes the summary and usage to that point. Inspect each metric's coverage before comparing totals across runs. [Reading the trace in Live Office](live-office.md#read-a-run-trace)
+
+## Evidence references
+
+Use an attempt's `evidence` link with the parent run `id`, the attempt `id` as `attempt`, and the supplied `kind` and `sha256`. The endpoint ties `receipt` and `candidate` to a recorded finish event and the exact approved attempt. Use `kind: "committed"` with a review candidate's project-relative `path` and `sha256` to preview that file from the frozen commit. Inspection is limited to the bound project and accepts no arbitrary filesystem path.
+
+For a combined delivery, use `kind: "combined"` with the candidate `id` as `sha256`. The preview returns the base and target along with the patch excerpt. The review response binds each project check and source-blind report to this same candidate.
+
+`preview` contains `text`, `redacted`, and `truncated`. Render `text` as plain text. The preview is capped at 12 KiB and filters recognized secrets, private sections, and local path patterns. Arbitrary sensitive text cannot be recognized reliably. Use the loopback inspector for local review. A preview is a display derivative of the verified evidence. The digest refers to the full original evidence, and the redacted review response is unsuitable as a portable handoff file. Use the CLI for canonical handoff verification or reviewed candidate export.

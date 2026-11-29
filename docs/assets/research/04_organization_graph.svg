@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 95" width="140" height="95" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Organization graph</title>
+  <desc>Who supervises whom.</desc>
+<path d="M70 13 L33 46 M70 13 L107 46 M33 46 L15 82 M33 46 L51 82 M107 46 L89 82 M107 46 L125 82" stroke="#94a3b8" stroke-width="1.5" fill="none"/><circle cx="70" cy="13" r="6" fill="#64748b"/><circle cx="33" cy="46" r="6" fill="#64748b"/><circle cx="107" cy="46" r="6" fill="#64748b"/><circle cx="15" cy="82" r="6" fill="#64748b"/><circle cx="51" cy="82" r="6" fill="#64748b"/><circle cx="89" cy="82" r="6" fill="#64748b"/><circle cx="125" cy="82" r="6" fill="#64748b"/>
+</svg>

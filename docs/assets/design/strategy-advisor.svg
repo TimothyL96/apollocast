@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-labelledby="title desc">
+<title id="title">Strategy advisor concept</title>
+<desc id="desc">Proposed Goal and Team &amp; work screens for Quick, Recommended and Custom configuration. The example is fictional; suggested worker roles, risk and limits require review and no automatic launch.</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#8f8596"/></marker></defs>
+<rect x="0" y="0" width="1280" height="720" rx="0" fill="#f4f0ec"/>
+<text x="28" y="40" font-family="system-ui, sans-serif" font-size="26" font-weight="650" fill="#29262e" text-anchor="start">Choose how to work</text>
+<text x="28" y="65" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Same four-step journey. Recommendations are editable drafts, never automatic grants.</text>
+<rect x="24" y="84" width="608" height="606" rx="12" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="44" y="114" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#70558f" text-anchor="start">APOLLO CAST</text>
+<text x="612" y="114" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="end">Integrations  /  Help</text>
+<path d="M44 160 L612 160" fill="none" stroke="#ded8d3" stroke-width="1" stroke-linejoin="round"/>
+<rect x="648" y="84" width="608" height="606" rx="12" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="668" y="114" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#70558f" text-anchor="start">APOLLO CAST</text>
+<text x="1236" y="114" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="end">Integrations  /  Help</text>
+<path d="M668 160 L1236 160" fill="none" stroke="#ded8d3" stroke-width="1" stroke-linejoin="round"/>
+<circle cx="56.0" cy="142" r="12" fill="#70558f"/>
+<text x="56.0" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">1</text>
+<text x="74.0" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="650" fill="#29262e" text-anchor="start">Goal</text>
+<circle cx="189.5" cy="142" r="12" fill="#eee7f4"/>
+<text x="189.5" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#70558f" text-anchor="middle">2</text>
+<text x="207.5" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Team &amp; work</text>
+<circle cx="323.0" cy="142" r="12" fill="#eee7f4"/>
+<text x="323.0" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#70558f" text-anchor="middle">3</text>
+<text x="341.0" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Review &amp; start</text>
+<circle cx="456.5" cy="142" r="12" fill="#eee7f4"/>
+<text x="456.5" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#70558f" text-anchor="middle">4</text>
+<text x="474.5" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Live Office</text>
+<circle cx="680.0" cy="142" r="12" fill="#e6f1ea"/>
+<text x="680.0" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#376e58" text-anchor="middle">1</text>
+<text x="698.0" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Goal</text>
+<circle cx="813.5" cy="142" r="12" fill="#70558f"/>
+<text x="813.5" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">2</text>
+<text x="831.5" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="650" fill="#29262e" text-anchor="start">Team &amp; work</text>
+<circle cx="947.0" cy="142" r="12" fill="#eee7f4"/>
+<text x="947.0" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#70558f" text-anchor="middle">3</text>
+<text x="965.0" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Review &amp; start</text>
+<circle cx="1080.5" cy="142" r="12" fill="#eee7f4"/>
+<text x="1080.5" y="146" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#70558f" text-anchor="middle">4</text>
+<text x="1098.5" y="147" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Live Office</text>
+<text x="44" y="197" font-family="system-ui, sans-serif" font-size="23" font-weight="650" fill="#29262e" text-anchor="start">What are we working on?</text>
+<text x="44" y="221" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Describe the goal and what success looks like.</text>
+<rect x="44" y="237" width="568" height="40" rx="6" fill="#f4f0ec" stroke="#ded8d3" stroke-width="1"/>
+<text x="58" y="262" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="start">Project: Example repository</text>
+<text x="595" y="262" font-family="system-ui, sans-serif" font-size="13" font-weight="500" fill="#70558f" text-anchor="end">Choose</text>
+<rect x="44" y="289" width="568" height="88" rx="7" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="58" y="314" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#29262e" text-anchor="start">Investigate incorrect answers despite relevant retrieval.</text>
+<text x="58" y="339" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#29262e" text-anchor="start">Expected result: reproduce the defect and propose a fix.</text>
+<text x="44" y="401" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="start">How would you like to work?</text>
+<rect x="44" y="415" width="184" height="101" rx="8" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="56" y="440" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Quick</text>
+<text x="56" y="463" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">One saved agent</text>
+<text x="56" y="488" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Minimal setup</text>
+<rect x="236" y="415" width="184" height="101" rx="8" fill="#eee7f4" stroke="#70558f" stroke-width="2"/>
+<text x="248" y="440" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#70558f" text-anchor="start">Recommended</text>
+<text x="248" y="463" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Suggested strategy</text>
+<text x="248" y="488" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#70558f" text-anchor="start">Explain and review</text>
+<rect x="428" y="415" width="184" height="101" rx="8" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<text x="440" y="440" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Custom</text>
+<text x="440" y="463" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Your own workflow</text>
+<text x="440" y="488" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Advanced control</text>
+<text x="44" y="545" font-family="system-ui, sans-serif" font-size="14" font-weight="500" fill="#70558f" text-anchor="start">+ Attach an existing specification (optional)</text>
+<text x="44" y="575" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Advanced: deadline, priority and constraints</text>
+<path d="M44 624 L612 624" fill="none" stroke="#ded8d3" stroke-width="1" stroke-linejoin="round"/>
+<rect x="449" y="639" width="163" height="38" rx="7" fill="#70558f"/>
+<text x="530.5" y="663" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">Continue  &gt;</text>
+<text x="668" y="197" font-family="system-ui, sans-serif" font-size="23" font-weight="650" fill="#29262e" text-anchor="start">Recommended workflow</text>
+<text x="668" y="221" font-family="system-ui, sans-serif" font-size="16" font-weight="650" fill="#70558f" text-anchor="start">Independent discovery + decision lead</text>
+<rect x="668" y="237" width="568" height="77" rx="8" fill="#eee7f4"/>
+<text x="682" y="261" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Why this strategy? Root cause uncertain; code may be coupled.</text>
+<text x="682" y="283" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#29262e" text-anchor="start">Read-only scouts first, then decide the smallest verified fix.</text>
+<text x="682" y="302" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Duration and provider capacity: not yet established</text>
+<text x="668" y="340" font-family="system-ui, sans-serif" font-size="15" font-weight="650" fill="#29262e" text-anchor="start">Suggested work</text>
+<rect x="668" y="350" width="568" height="39" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<circle cx="685" cy="369" r="8" fill="#e6f1ea"/>
+<text x="703" y="374" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Scout 1</text>
+<text x="1219" y="374" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="end">Retrieval and source evidence</text>
+<rect x="668" y="393" width="568" height="39" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<circle cx="685" cy="412" r="8" fill="#e6f1ea"/>
+<text x="703" y="417" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Scout 2</text>
+<text x="1219" y="417" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="end">Synthesis and data contracts</text>
+<rect x="668" y="436" width="568" height="39" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<circle cx="685" cy="455" r="8" fill="#e6f1ea"/>
+<text x="703" y="460" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Scout 3</text>
+<text x="1219" y="460" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="end">Reproduction and counterexamples</text>
+<rect x="668" y="479" width="568" height="39" rx="6" fill="#ffffff" stroke="#ded8d3" stroke-width="1"/>
+<circle cx="685" cy="498" r="8" fill="#eee7f4"/>
+<text x="703" y="503" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Decision lead</text>
+<text x="1219" y="503" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="end">Resolve evidence, plan and implement</text>
+<text x="668" y="546" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="start">Choose profiles  /  Adjust strategy</text>
+<text x="668" y="572" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Advanced: context, effort, scope, budgets and checks</text>
+<text x="668" y="595" font-family="system-ui, sans-serif" font-size="12" font-weight="400" fill="#6a646e" text-anchor="start">Discovery requires approval; changes are proposed separately.</text>
+<path d="M668 624 L1236 624" fill="none" stroke="#ded8d3" stroke-width="1" stroke-linejoin="round"/>
+<text x="668" y="663" font-family="system-ui, sans-serif" font-size="14" font-weight="500" fill="#6a646e" text-anchor="start">&lt; Back</text>
+<rect x="1052" y="639" width="184" height="38" rx="7" fill="#70558f"/>
+<text x="1144.0" y="663" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#ffffff" text-anchor="middle">Review &amp; start  &gt;</text>
+</svg>

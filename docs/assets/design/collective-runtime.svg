@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="860" viewBox="0 0 1280 860" role="img" aria-labelledby="title desc">
+<title id="title">A harness above execution harnesses</title>
+<desc id="desc">One approved work contract; different computation pathways; one evidence-bound delivery.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#88788e"/></marker></defs>
+<rect x="0" y="0" width="1280" height="860" rx="0" fill="#f6f2ed" stroke="none" stroke-width="1"/>
+<text x="36" y="32" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#70558f" font-weight="700" text-anchor="start">APOLLO CAST   /   ARCHITECTURE RESEARCH</text>
+<text x="1244" y="32" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="600" text-anchor="end">CONCEPT 11   /   PROPOSED</text>
+<text x="36" y="75" font-family="DejaVu Sans, sans-serif" font-size="32" fill="#302b39" font-weight="700" text-anchor="start">A harness above execution harnesses</text>
+<text x="36" y="103" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#625d6c" font-weight="400" text-anchor="start">One approved work contract; different computation pathways; one evidence-bound delivery.</text>
+<path d="M36 122 L1244 122" stroke="#ddd5d0" stroke-width="1" fill="none"/>
+<path d="M36 816 L1244 816" stroke="#ddd5d0" stroke-width="1" fill="none"/>
+<text x="36" y="840" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#625d6c" font-weight="400" text-anchor="start">Design concept only. Native capabilities, isolation, resource limits and approval must be qualified.</text>
+<rect x="36" y="142" width="1208" height="66" rx="12" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="52" y="169" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Goal and protected specification</text>
+<text x="52" y="191" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="400" text-anchor="start">Requirements  /  source identity  /  permitted resources  /  participation  /  acceptance</text>
+<path d="M640 208 L640 229" stroke="#88788e" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<rect x="36" y="232" width="1208" height="74" rx="12" fill="#ebe3f3" stroke="#ddd5d0" stroke-width="1"/>
+<text x="52" y="259" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#70558f" font-weight="700" text-anchor="start">Apollo policy and admission</text>
+<text x="52" y="281" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="400" text-anchor="start">Recommend strategy, select qualified roles, reserve resources, freeze or amend approved work.</text>
+<path d="M640 306 V321 H222 V337" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M640 321 H826 V337" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="340" width="372" height="166" rx="12" fill="#e2eee5" stroke="#ddd5d0" stroke-width="1"/>
+<text x="54" y="367" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#416b59" font-weight="700" text-anchor="start">01  FAST PATH</text>
+<text x="54" y="396" font-family="DejaVu Sans, sans-serif" font-size="24" fill="#416b59" font-weight="700" text-anchor="start">Focused work</text>
+<text x="54" y="419" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#625d6c" font-weight="400" text-anchor="start">Deterministic tool or one agent</text>
+<text x="54" y="442" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#625d6c" font-weight="400" text-anchor="start">Simple execution, proportionate checks</text>
+<rect x="54" y="465" width="315" height="29" rx="14" fill="#f8fcf8" stroke="none" stroke-width="1"/>
+<text x="211.5" y="484" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#416b59" font-weight="600" text-anchor="middle">Skip deliberation, not authorization</text>
+<rect x="432" y="340" width="812" height="166" rx="12" fill="#ebe3f3" stroke="#ddd5d0" stroke-width="1"/>
+<text x="450" y="367" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#70558f" font-weight="700" text-anchor="start">02  DELIBERATIVE PATH</text>
+<text x="450" y="396" font-family="DejaVu Sans, sans-serif" font-size="24" fill="#70558f" font-weight="700" text-anchor="start">Adaptive collective computation</text>
+<rect x="450" y="415" width="186" height="70" rx="8" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="461" y="438" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Discover</text>
+<text x="461" y="459" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#625d6c" font-weight="400" text-anchor="start">Independent scouts</text>
+<rect x="646" y="415" width="186" height="70" rx="8" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="657" y="438" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Decide</text>
+<text x="657" y="459" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#625d6c" font-weight="400" text-anchor="start">Strategic lead</text>
+<rect x="842" y="415" width="186" height="70" rx="8" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="853" y="438" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Execute</text>
+<text x="853" y="459" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#625d6c" font-weight="400" text-anchor="start">Scoped candidates</text>
+<rect x="1038" y="415" width="186" height="70" rx="8" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="1049" y="438" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Challenge</text>
+<text x="1049" y="459" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#625d6c" font-weight="400" text-anchor="start">Independent review</text>
+<path d="M636 451 L645 451" stroke="#88788e" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<path d="M832 451 L841 451" stroke="#88788e" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<path d="M1028 451 L1037 451" stroke="#88788e" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<path d="M222 506 V524 H344 V541" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M838 506 V524 H936 V541" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="544" width="604" height="104" rx="12" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="52" y="571" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Continuity and evidence</text>
+<text x="52" y="593" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="400" text-anchor="start">Scoped context, lineage, candidate checkpoints</text>
+<text x="52" y="612" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="400" text-anchor="start">Actual outcomes and remaining approved budgets</text>
+<rect x="660" y="544" width="584" height="104" rx="12" fill="white" stroke="#ddd5d0" stroke-width="1"/>
+<text x="676" y="571" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Independent decision and review</text>
+<text x="676" y="593" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="400" text-anchor="start">Test, compare, accept, request retry or propose escalation</text>
+<text x="676" y="612" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#625d6c" font-weight="400" text-anchor="start">Protected checks and human approval remain binding</text>
+<path d="M640 595 L659 595" stroke="#88788e" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<path d="M1244 596 H1257 V269 H1244" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)" stroke-dasharray="5 5"/>
+<text x="1234" y="531" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#70558f" font-weight="600" text-anchor="end">bounded feedback</text>
+<rect x="36" y="677" width="1208" height="126" rx="12" fill="#e4e9ee" stroke="#cad5df" stroke-width="1"/>
+<text x="54" y="704" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#486984" font-weight="700" text-anchor="start">NATIVE EXECUTION BOUNDARY</text>
+<text x="54" y="730" font-family="DejaVu Sans, sans-serif" font-size="19" fill="#302b39" font-weight="700" text-anchor="start">Qualified runtimes execute individual agent sessions</text>
+<rect x="54" y="746" width="378" height="40" rx="8" fill="white" stroke="#cbd5dd" stroke-width="1"/>
+<text x="243.0" y="771" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#486984" font-weight="600" text-anchor="middle">ACP / native APIs / CLI</text>
+<rect x="446" y="746" width="378" height="40" rx="8" fill="white" stroke="#cbd5dd" stroke-width="1"/>
+<text x="635.0" y="771" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#486984" font-weight="600" text-anchor="middle">Authorized source and tools</text>
+<rect x="838" y="746" width="388" height="40" rx="8" fill="white" stroke="#cbd5dd" stroke-width="1"/>
+<text x="1032.0" y="771" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#486984" font-weight="600" text-anchor="middle">Selected model connections</text>
+<text x="350" y="666" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#625d6c">scoped dispatch</text>
+<path d="M338 648 V676" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="960" y="666" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#625d6c">observed results</text>
+<path d="M948 676 V649" stroke="#88788e" stroke-width="1.7" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+</svg>

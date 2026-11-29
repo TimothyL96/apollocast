@@ -1,0 +1,35 @@
+# Apollo Cast documentation
+
+New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbench. [Run your first check](../examples/README.md#run-your-first-check) to see how an assignment becomes a plan, a run, and a verified receipt.
+
+## 🧭 Work through an assignment
+
+| I want to… | Guide |
+| --- | --- |
+| Prepare a project, create an assignment, set up its crew, or reuse a team | [Project and Team Builder guide](user-guide.md) |
+| Start an assignment from a tracker issue | [Import an issue](issue-intake.md#preview-and-import-one-issue) |
+| Try the optional example crew voices | [Example crew voices](personas.md) |
+| Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
+| Understand why a job is held or grant an exact tool input | [Job readiness and scoped grants](readiness.md) |
+| Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
+| Find installed AI agents, check versions and open native setup guides | [Integrations and platform support](platform-support.md#detect-your-installed-tools) |
+| Find configured MCP servers and their last observed tools | [MCP inventory by harness](tools.md#find-mcp-servers-by-harness) |
+| Save or replace an Anthropic Console API key for one project | [Provider access](harness-qualification.md#provider-access) |
+| Watch the office, inspect a run's trace, or replay a handoff | [Live Office](live-office.md) · [Run trace](live-office.md#read-a-run-trace) |
+| Review the exact candidate, return jobs, or amend approved inputs | [Review a run](run-review.md) |
+| Download a reviewed summary or patch and verify it in a second checkout | [Export an approved handoff](issue-intake.md#export-an-approved-handoff) |
+
+## 🔍 Implementation and evidence
+
+- [Optional environment settings](../.env.example) lists the settings read from the process environment.
+- [Architecture](architecture.md) describes the local state and execution boundaries.
+- [Live Office local API](live-office-api.md) documents the loopback requests and evidence references.
+- [Platform and integration foundation](platform-support.md) explains current platform boundaries, local detection and the structured protocol candidate.
+- [Harness support and qualification](harness-qualification.md) records supported routes and evidence from live and synthetic trials.
+- [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
+- [Open work](../TODO.md) tracks remaining engineering and qualification, including the dependency-ordered packets and full end-goal gate.
+- [Research and design index](research-index.md) is the focused reading map for the four new research/design references.
+- [Design research](design-research.md) records the planned product direction, integration research and design decisions, including [proposed screen concepts](design-research.md#proposed-screen-concepts), [team and dependency views](design-research.md#reporting-hierarchy-and-work-dependencies-are-separate-views), [capability presets and inheritance](design-research.md#everyday-capabilities-consequential-actions-and-instruction-inheritance), [ACP/native capability selection](design-research.md#capability-first-integration-and-fallback), [native instruction controls](design-research.md#native-instruction-controls-are-route-specific), [shared provider identity](design-research.md#one-provider-multiple-harness-connections), [office building and capacity](design-research.md#building-and-room-views-for-concurrent-work-sessions), [managed versus native delegation](design-research.md#managed-team-versus-native-subagent-spawning), and [feature-map/verification guidance](design-research.md#maintain-a-feature-map-and-verification-skill). These are design references, not a statement of current support.
+- [Collective inference and adaptive harness architecture](collective-inference.md) consolidates the research rationale, proposed context/decision/runtime architecture, strategy modes, non-LLM decision mechanisms, scientific evaluation, local observability, competitor references and Research Lab. It is a design and research record, not current support or a parallel backlog. The [HQ/Research Lab interaction design](design-research.md#apollo-hq-graph-inspection-and-research-lab) describes planned experiences; [TODO](../TODO.md) owns open implementation work.
+- [Scientific foundations and research atlas](scientific-research.md) preserves the detailed scientific synthesis, original 25-vector-diagram package, study-specific results and limitations, algorithm catalogue, reproducible experimental design and links to the runtime/roadmap. New contributors should read the atlas for rationale, the design research for product behavior, collective inference for architecture and TODO for implementation authority. The [original diagram manifest](assets/research/README.md) indexes the supplied SVGs; all are concepts, not shipped screens or benchmark results.
+- [Advanced collective-intelligence research](advanced-collective-research.md) preserves the final 30-section focused research pass and 10 additional original SVGs: information loss and acquisition, algorithm portfolios, metareasoning, resource scheduling, raw/procedural memory, calibrated judgment, mechanism reliability, causal experiments and efficient benchmarking. Read after the earlier atlas; its [roadmap crosswalk](advanced-collective-research.md#appendix-a-design-to-roadmap-crosswalk) explains existing task ownership and [source audit](advanced-collective-research.md#appendix-b-source-status-and-corrections) distinguishes checked, reported and withdrawn evidence. No parallel backlog or new mandatory service.

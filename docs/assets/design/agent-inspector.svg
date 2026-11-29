@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 650" width="940" height="650" role="img" aria-labelledby="title desc">
+<title id="title">Agent instructions and skills concept</title>
+<desc id="desc">Proposed agent inspector showing separate native, shared and Apollo role instructions, custom text, chosen skills, author/import and effective instruction preview. Native instruction status and precedence are route-specific; unknown sources remain unknown and permissions are separate.</desc>
+<rect x="0" y="0" width="940" height="650" rx="0" fill="#f4f0ec"/>
+<text x="28" y="38" font-family="system-ui, sans-serif" font-size="26" font-weight="600" fill="#29262e" text-anchor="start">Agent inspector</text>
+<text x="28" y="62" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#6a646e" text-anchor="start">PROPOSED CONCEPT  /  Instructions guide behavior; they do not grant access.</text>
+<rect x="28" y="82" width="884" height="540" rx="12" fill="#fff" stroke="#ded8d3"/>
+<rect x="48" y="102" width="42" height="42" rx="9" fill="#70558f"/>
+<circle cx="69" cy="116" r="8" fill="#efd4bc"/>
+<rect x="58" y="125" width="22" height="16" rx="7" fill="#f5f0ee"/>
+<text x="104" y="118" font-family="system-ui, sans-serif" font-size="20" font-weight="600" fill="#29262e" text-anchor="start">Vega</text>
+<text x="104" y="138" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Reviewer / Claude Code</text>
+<path d="M48 158 L892 158" fill="none" stroke="#ded8d3"/>
+<text x="48" y="185" font-family="system-ui, sans-serif" font-size="18" font-weight="600" fill="#29262e" text-anchor="start">Instruction sources</text>
+<text x="48" y="211" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Native harness</text>
+<text x="300" y="211" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Native sources: status varies by route</text>
+<text x="48" y="235" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Shared personal setup</text>
+<text x="300" y="235" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">~/.ai / selected resources</text>
+<text x="48" y="259" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#29262e" text-anchor="start">Apollo role or saved profile</text>
+<text x="300" y="259" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="start">Add to default</text>
+<text x="690" y="259" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#70558f" text-anchor="start">Change mode</text>
+<rect x="48" y="274" width="844" height="76" rx="7" fill="#f4f0ec" stroke="#ded8d3"/>
+<text x="62" y="297" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#6a646e" text-anchor="start">Custom agent instructions</text>
+<text x="62" y="322" font-family="system-ui, sans-serif" font-size="15" font-weight="400" fill="#29262e" text-anchor="start">Challenge assumptions. Verify the change independently and prioritize findings.</text>
+<text x="48" y="371" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Replace default changes Apollo role/profile text, not native or managed policy.</text>
+<path d="M48 385 L892 385" fill="none" stroke="#ded8d3"/>
+<text x="48" y="411" font-family="system-ui, sans-serif" font-size="18" font-weight="600" fill="#29262e" text-anchor="start">Skills</text>
+<rect x="48" y="424" width="17" height="17" rx="3" fill="#70558f"/>
+<path d="M52 432 l3 3 6 -7" fill="none" stroke="white" stroke-width="1.7"/>
+<text x="77" y="437" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="start">Code review</text>
+<text x="694" y="437" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Shared</text>
+<rect x="48" y="455" width="17" height="17" rx="3" fill="#70558f"/>
+<path d="M52 463 l3 3 6 -7" fill="none" stroke="white" stroke-width="1.7"/>
+<text x="77" y="468" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="start">Runtime verification</text>
+<text x="694" y="468" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Apollo profile</text>
+<rect x="48" y="486" width="17" height="17" rx="3" fill="#70558f"/>
+<path d="M52 494 l3 3 6 -7" fill="none" stroke="white" stroke-width="1.7"/>
+<text x="77" y="499" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#29262e" text-anchor="start">Architecture analysis</text>
+<text x="694" y="499" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="#6a646e" text-anchor="start">Native</text>
+<text x="48" y="540" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#70558f" text-anchor="start">+ Author or import a custom skill</text>
+<path d="M48 554 L892 554" fill="none" stroke="#ded8d3"/>
+<text x="48" y="583" font-family="system-ui, sans-serif" font-size="14" font-weight="400" fill="#6a646e" text-anchor="start">Preview known sources, conflicts and unknowns.</text>
+<rect x="670" y="570" width="222" height="32" rx="7" fill="#70558f"/>
+<text x="781.0" y="591.0" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#fff" text-anchor="middle">Preview effective setup</text>
+</svg>

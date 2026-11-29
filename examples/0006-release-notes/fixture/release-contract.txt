@@ -1,0 +1,1 @@
+Render published release entries by date descending. Entries with the same date are ordered by slug ascending using ordinary case-sensitive string order. Distinct slugs make output independent of input order. Keep the Markdown header and line format.

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 211" color="#334155" role="img">
+  <title>02 inference scaling curves</title>
+  <desc>Hypothetical scaling curves: green easy task / early saturation; purple harder task / deeper exploration; slate capability-limited task. Not measured data.</desc>
+  <g font-family="Arial, Helvetica, sans-serif">
+<line x1="35" x2="320" y1="40" y2="40" stroke="currentColor" stroke-opacity=".1"/><line x1="35" x2="320" y1="80" y2="80" stroke="currentColor" stroke-opacity=".1"/><line x1="35" x2="320" y1="120" y2="120" stroke="currentColor" stroke-opacity=".1"/><line x1="35" x2="320" y1="160" y2="160" stroke="currentColor" stroke-opacity=".1"/><path d="M35 18 V180 H320" stroke="currentColor" stroke-opacity=".45" fill="none"/>
+<path d="M35 167 C65 66 125 43 320 38" stroke="#16a34a" stroke-width="2.5" fill="none"/>
+<path d="M35 174 C96 158 170 70 320 43" stroke="#8b5cf6" stroke-width="2.5" fill="none"/>
+<path d="M35 172 Q150 130 320 114" stroke="#64748b" stroke-width="2.5" fill="none"/>
+<text x="35" y="11" font-size="10" fill="currentColor">Probability of verified success</text>
+<text x="320" y="200" font-size="10" fill="currentColor" text-anchor="end">Computation allocated →</text>
+  </g>
+</svg>

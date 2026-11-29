@@ -1,0 +1,46 @@
+# Apollo Cast architecture
+
+The Python CLI and loopback UI share local assignment, planning, and review code. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
+
+## From assignment to handoff
+
+| Stage | What Apollo Cast records or verifies |
+| --- | --- |
+| Prepare | Creates selected project paths. Team Builder stores saved assignments, profiles, drafts, and catalog data in the project database. |
+| Plan | Resolves the saved assignment revision, Git commit, job owners, prerequisites, effective runtime, exact paths, tool pins and inputs, and the review checkpoint. Approval binds those values to one digest. |
+| Execute | The scheduler atomically acquires capacity, checks readiness, and records each attempt. It validates dependency evidence before handing it to another job. |
+| Deliver | Scoped edit proposals become local patches. The scheduler seals compatible edits in a disposable Git index. Candidate checks and source-blind acceptance bind to the resulting tree. |
+| Review | Apollo Cast joins evidence to the frozen plan and presents it to an independent reviewer. The human verdict binds to the exact handoff. An eligible approval can be exported. |
+
+[Plan structure](run-engine.md) · [Review checkpoints and amendments](run-review.md) · [Handoff export](issue-intake.md#export-an-approved-handoff)
+
+## Local state
+
+| Location | Contents |
+| --- | --- |
+| Project `.orchestrate/builder.sqlite3` | Assignments and revisions, team profiles, plan drafts, issue snapshots, catalog definitions, grants, and tool receipts. |
+| Execution workspace `.orchestrate/runs/execution.sqlite3` | Frozen plans, approvals, scheduler state, attempt and event history, and review decisions. |
+| Project `.orchestrate/runs/artifacts/` | Scoped input snapshots and local report or patch artifacts, organized by run and attempt. Each nested project keeps its own artifacts when projects share a journal. |
+| Per-account Apollo Cast state | Named editor workspaces, registered execution workspace roots, and durable admission leases. |
+
+The execution workspace is the project by default. For multiple projects it can be a shared prepared parent. Each admission binds to the workspace journal's generation, physical file, and attempt checkpoint. A missing, replaced, or rolled-back journal blocks starts while leases are outstanding. Settle active workers and admissions before copying or restoring databases. Reconciliation needs the same account registry, workspace, and journal. [Parallel work and recovery](run-engine.md#parallel-work)
+
+## Execution boundaries
+
+- A tool run uses a pinned check and validated arguments. For a harness job, the plan records which parts of the assignment, seat guidance, committed files and prerequisite results the seat can receive. The scheduler applies that selection before dispatch. Material supplied to the harness goes to its configured inference provider. [Seat context](user-guide.md#choose-what-each-seat-receives) · [Tool catalog](tools.md) · [Harness support](harness-qualification.md)
+- An edit attempt proposes complete text for approved destinations. Apollo Cast validates the paths and content, and materializes the local candidate apart from the project's index and working files. An approved source-blind acceptance job sees only its approved instructions and selected numeric or boolean observations from checks of the exact tree. [Scoped edits](run-engine.md#scoped-source-edits) · [Source-blind acceptance](run-review.md#review-a-combined-source-change)
+- Live Office reconstructs recorded state from events. Studio uses Canvas 2D with procedural characters and a fixed isometric view. Hierarchy has the same evidence and controls and works when Canvas 2D is unavailable. [Live Office](live-office.md) · [Loopback API](live-office-api.md)
+- Review previews bound and filter the displayed text. Approval and export revalidate the recorded evidence against its full content digest. [Evidence API](live-office-api.md#evidence-references)
+
+The [run trace](live-office.md#read-a-run-trace) is a local journal projection. Attempts sit inside jobs, while a handoff links two attempts that may belong to different seats or runs. This uses the distinction between a parent operation and a causal link in [OpenTelemetry traces](https://opentelemetry.io/docs/concepts/signals/traces/). The Office groups repeated activity and keeps individual events inspectable, a pattern also used in [Langfuse agent graphs](https://langfuse.com/docs/observability/features/agent-graphs).
+
+## Read the implementation
+
+| Source | Responsibility |
+| --- | --- |
+| [`orchestrate.py`](../orchestrate.py) | Clone-local entry point, setup and dispatch to the CLI commands. |
+| [`team_builder/`](../team_builder/) | Assignment and profile model, local API, browser views. |
+| [`run_engine/`](../run_engine/) | Planning, scheduler and recovery, harness adapters, delivery and review. |
+| [`tool_catalog/`](../tool_catalog/) | Pinned tools, fixture checks, scoped sessions and receipts. |
+| [`issue_intake/`](../issue_intake/) | Issue normalization, preview and local import. |
+| [`tests/`](../tests/) | Python integration and unit coverage and Chromium browser scenarios. |

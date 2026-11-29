@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" role="img" aria-labelledby="title desc"><title id="title">Verified convergence, not endless review</title><desc id="desc">Illustrative checkpoint scores: retain eligible best state, investigate counterexamples, stop within bounds.. Illustrative concept, not a live product screenshot or experimental result.</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#82758d"/></marker></defs>
+<rect x="0" y="0" width="1280" height="800" rx="0" fill="#f6f2ed" stroke="none" stroke-width="1"/>
+<text x="36" y="32" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#70558f" font-weight="700" text-anchor="start">APOLLO CAST   /   SCIENTIFIC HARNESS</text>
+<text x="1244" y="32" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#675f70" font-weight="600" text-anchor="end">CONCEPT 16   /   PROPOSED</text>
+<text x="36" y="73" font-family="DejaVu Sans, sans-serif" font-size="30" fill="#302b39" font-weight="700" text-anchor="start">Verified convergence, not endless review</text>
+<text x="36" y="101" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#675f70" font-weight="400" text-anchor="start">Illustrative checkpoint scores: retain eligible best state, investigate counterexamples, stop within bounds.</text>
+<path d="M36 119 L1244 119" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M36 760 L1244 760" stroke="#d9d1cd" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="36" y="784" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="400" text-anchor="start">Illustrative design only. All actions, access and native observations remain capability- and approval-bound.</text>
+<rect x="36" y="142" width="750" height="500" rx="10" fill="#fffdf9" stroke="#d9d1cd" stroke-width="1"/>
+<text x="54" y="172" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Candidate trajectory</text>
+<text x="54" y="195" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#675f70" font-weight="400" text-anchor="start">Synthetic quality score (not measured Apollo data)</text>
+<path d="M102 554.0 L735 554.0" stroke="#d9d1cd" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90" y="558.0" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="end">0</text>
+<path d="M102 473.5 L735 473.5" stroke="#d9d1cd" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90" y="477.5" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="end">25</text>
+<path d="M102 393.0 L735 393.0" stroke="#d9d1cd" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90" y="397.0" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="end">50</text>
+<path d="M102 312.5 L735 312.5" stroke="#d9d1cd" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90" y="316.5" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="end">75</text>
+<path d="M102 232.0 L735 232.0" stroke="#d9d1cd" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="90" y="236.0" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#675f70" font-weight="400" text-anchor="end">100</text>
+<path d="M102.0 425.2 L207.5 357.58 L313.0 309.28 L418.5 386.56 L524.0 309.28 L629.5 283.52 L735.0 296.4" stroke="#70558f" stroke-width="2.8" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M102.0 425.2 L207.5 357.58 L313.0 309.28 L418.5 309.28 L524.0 309.28 L629.5 283.52 L735.0 283.52" stroke="#658773" stroke-width="2" fill="none" stroke-dasharray="5 5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="102.0" cy="425.2" r="5.5" fill="#e8dfef" stroke="#70558f" stroke-width="1.5"/>
+<text x="102.0" y="413.2" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">40</text>
+<text x="102.0" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V1</text>
+<circle cx="207.5" cy="357.58" r="5.5" fill="#e8dfef" stroke="#70558f" stroke-width="1.5"/>
+<text x="207.5" y="345.58" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">61</text>
+<text x="207.5" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V2</text>
+<circle cx="313.0" cy="309.28" r="5.5" fill="#e8dfef" stroke="#70558f" stroke-width="1.5"/>
+<text x="313.0" y="297.28" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">76</text>
+<text x="313.0" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V3</text>
+<circle cx="418.5" cy="386.56" r="5.5" fill="#f2ded9" stroke="#70558f" stroke-width="1.5"/>
+<text x="418.5" y="374.56" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">52</text>
+<text x="418.5" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V4</text>
+<circle cx="524.0" cy="309.28" r="5.5" fill="#e8dfef" stroke="#70558f" stroke-width="1.5"/>
+<text x="524.0" y="297.28" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">76</text>
+<text x="524.0" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V3</text>
+<circle cx="629.5" cy="283.52" r="5.5" fill="#e8dfef" stroke="#70558f" stroke-width="1.5"/>
+<text x="629.5" y="271.52" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">84</text>
+<text x="629.5" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V5</text>
+<circle cx="735.0" cy="296.4" r="5.5" fill="#f2ded9" stroke="#70558f" stroke-width="1.5"/>
+<text x="735.0" y="284.4" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#302b39" font-weight="600" text-anchor="middle">80</text>
+<text x="735.0" y="576" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="500" text-anchor="middle">V6</text>
+<text x="418.5" y="408.56" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#a45e5b" font-weight="600" text-anchor="middle">regression</text>
+<text x="524.0" y="334.28" font-family="DejaVu Sans, sans-serif" font-size="11" fill="#658773" font-weight="600" text-anchor="middle">restore</text>
+<path d="M54 610 L90 610" stroke="#70558f" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="99" y="614" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="400" text-anchor="start">Candidate score</text>
+<path d="M269 610 L305 610" stroke="#658773" stroke-width="2" fill="none" stroke-dasharray="5 5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="314" y="614" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#675f70" font-weight="400" text-anchor="start">Best eligible checkpoint</text>
+<rect x="806" y="142" width="438" height="500" rx="10" fill="#fffdf9" stroke="#d9d1cd" stroke-width="1"/>
+<text x="824" y="172" font-family="DejaVu Sans, sans-serif" font-size="18" fill="#302b39" font-weight="700" text-anchor="start">Control policy</text>
+<rect x="826" y="196" width="398" height="66" rx="8" fill="#dce6f1" stroke="none" stroke-width="1"/>
+<circle cx="849" cy="216" r="12" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="849" y="220" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#70558f" font-weight="700" text-anchor="middle">1</text>
+<text x="870" y="219" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Observe</text>
+<text x="846" y="242" font-family="DejaVu Sans, sans-serif" font-size="11.8" fill="#675f70" font-weight="400" text-anchor="start">New evidence, check, or meaningful event</text>
+<path d="M1025 262 L1025 278" stroke="#82758d" stroke-width="1.5" fill="none" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="826" y="279" width="398" height="66" rx="8" fill="#f0e4d2" stroke="none" stroke-width="1"/>
+<circle cx="849" cy="299" r="12" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="849" y="303" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#70558f" font-weight="700" text-anchor="middle">2</text>
+<text x="870" y="302" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Validate</text>
+<text x="846" y="325" font-family="DejaVu Sans, sans-serif" font-size="11.8" fill="#675f70" font-weight="400" text-anchor="start">Authority, budget, required checks</text>
+<path d="M1025 345 L1025 361" stroke="#82758d" stroke-width="1.5" fill="none" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="826" y="362" width="398" height="66" rx="8" fill="#e8dfef" stroke="none" stroke-width="1"/>
+<circle cx="849" cy="382" r="12" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="849" y="386" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#70558f" font-weight="700" text-anchor="middle">3</text>
+<text x="870" y="385" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Choose</text>
+<text x="846" y="408" font-family="DejaVu Sans, sans-serif" font-size="11.8" fill="#675f70" font-weight="400" text-anchor="start">Continue / restart / fork / hold</text>
+<path d="M1025 428 L1025 444" stroke="#82758d" stroke-width="1.5" fill="none" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="826" y="445" width="398" height="66" rx="8" fill="#dce9df" stroke="none" stroke-width="1"/>
+<circle cx="849" cy="465" r="12" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="849" y="469" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#70558f" font-weight="700" text-anchor="middle">4</text>
+<text x="870" y="468" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Evaluate</text>
+<text x="846" y="491" font-family="DejaVu Sans, sans-serif" font-size="11.8" fill="#675f70" font-weight="400" text-anchor="start">Compare actual receipts and regressions</text>
+<path d="M1025 511 L1025 527" stroke="#82758d" stroke-width="1.5" fill="none" marker-end="url(#arrow)" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="826" y="528" width="398" height="66" rx="8" fill="#dce9df" stroke="none" stroke-width="1"/>
+<circle cx="849" cy="548" r="12" fill="#fffdf9" stroke="none" stroke-width="1"/>
+<text x="849" y="552" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#70558f" font-weight="700" text-anchor="middle">5</text>
+<text x="870" y="551" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Commit state</text>
+<text x="846" y="574" font-family="DejaVu Sans, sans-serif" font-size="11.8" fill="#675f70" font-weight="400" text-anchor="start">Promote eligible checkpoint or retain prior</text>
+<rect x="36" y="663" width="1208" height="65" rx="9" fill="#f0e4d2" stroke="none" stroke-width="1"/>
+<text x="54" y="688" font-family="DejaVu Sans, sans-serif" font-size="15" fill="#302b39" font-weight="700" text-anchor="start">Stop conditions</text>
+<text x="54" y="710" font-family="DejaVu Sans, sans-serif" font-size="13" fill="#675f70" font-weight="400" text-anchor="start">Protected failure with no authorized repair · budget exhausted · required participation and verified acceptance · no justified progress</text>
+</svg>

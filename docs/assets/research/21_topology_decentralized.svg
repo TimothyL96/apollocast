@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 104" width="110" height="104" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Decentralized coordination</title>
+  <desc>Conceptual peer network.</desc>
+<path d="M55 10 L94 35 L94 76 L55 95 L16 76 L16 35 Z M55 10 L94 76 M16 35 L94 35 M16 76 L94 76 M16 35 L55 95" stroke="#94a3b8" stroke-width="1.5" fill="none"/><circle cx="55" cy="10" r="8" fill="#64748b"/><circle cx="94" cy="35" r="8" fill="#64748b"/><circle cx="94" cy="76" r="8" fill="#64748b"/><circle cx="55" cy="95" r="8" fill="#64748b"/><circle cx="16" cy="76" r="8" fill="#64748b"/><circle cx="16" cy="35" r="8" fill="#64748b"/>
+</svg>

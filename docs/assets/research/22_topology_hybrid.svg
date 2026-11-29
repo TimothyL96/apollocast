@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 104" width="110" height="104" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Hybrid coordination</title>
+  <desc>Conceptual hierarchy with peer coordination.</desc>
+<path d="M55 12 L27 43 M55 12 L83 43 M27 43 L10 80 M27 43 L43 80 M83 43 L67 80 M83 43 L100 80 M27 43 L83 43 M43 80 L67 80" stroke="#94a3b8" stroke-width="1.5" fill="none"/><circle cx="55" cy="12" r="8" fill="#8b5cf6"/><circle cx="27" cy="43" r="8" fill="#8b5cf6"/><circle cx="83" cy="43" r="8" fill="#8b5cf6"/><circle cx="10" cy="80" r="6" fill="#64748b"/><circle cx="43" cy="80" r="6" fill="#64748b"/><circle cx="67" cy="80" r="6" fill="#64748b"/><circle cx="100" cy="80" r="6" fill="#64748b"/>
+</svg>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 100" width="140" height="100" color="#1f2937" font-family="Arial, Helvetica, sans-serif" role="img">
+  <title>Breadth-first search</title>
+  <desc>Investigate several alternatives at each depth. Conceptual illustration, not an algorithm trace.</desc>
+<path d="M70 12 L35 43 M70 12 L105 43 M35 43 L16 76 M35 43 L54 76 M105 43 L86 76 M105 43 L124 76" stroke="#94a3b8" stroke-width="1.5" fill="none"/><circle cx="70" cy="12" r="6" fill="#16a34a"/><circle cx="35" cy="43" r="6" fill="#16a34a"/><circle cx="105" cy="43" r="6" fill="#16a34a"/><circle cx="16" cy="76" r="6" fill="#cbd5e1"/><circle cx="54" cy="76" r="6" fill="#cbd5e1"/><circle cx="86" cy="76" r="6" fill="#cbd5e1"/><circle cx="124" cy="76" r="6" fill="#cbd5e1"/>
+</svg>
