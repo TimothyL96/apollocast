@@ -19,7 +19,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Review the exact candidate, return jobs, or amend approved inputs | [Review a run](run-review.md) |
 | Download a reviewed summary or patch and verify it in a second checkout | [Export an approved handoff](issue-intake.md#export-an-approved-handoff) |
 
-## 🔍 Implementation and evidence
+## 🧱 Current implementation and evidence
 
 - [Optional environment settings](../.env.example) lists the settings read from the process environment.
 - [Architecture](architecture.md) describes the local state and execution boundaries.
@@ -28,7 +28,20 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 - [Harness support and qualification](harness-qualification.md) records supported routes and evidence from live and synthetic trials.
 - [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
 - [Open work](../TODO.md) tracks remaining engineering and qualification, including the dependency-ordered packets and full end-goal gate.
-- [Research and design index](research-index.md) is the focused reading map for the four new research/design references.
+
+## 🧠 End-goal design and scientific research
+
+New contributor or curious about the complete product? Start with the [product overview](../README.md#meet-apollo), then use the focused [research and design index](research-index.md). It links only the four core design/research documents and maps specific topics to their sections. For the work sequence, use the [authoritative roadmap](../TODO.md).
+
+| Reference | Why read it? |
+| --- | --- |
+| [Design research](design-research.md) | Product experience, native integration, configuration and UI concepts. |
+| [Collective inference](collective-inference.md) | Runtime architecture, context, teams, decisions and verification. |
+| [Scientific research](scientific-research.md) | Broad scientific foundations and the original diagram atlas. |
+| [Advanced collective research](advanced-collective-research.md) | Mathematical optimization, information acquisition, reliability and controlled evaluation. |
+
+### Topic shortcuts and research provenance
+
 - [Design research](design-research.md) records the planned product direction, integration research and design decisions, including [proposed screen concepts](design-research.md#proposed-screen-concepts), [team and dependency views](design-research.md#reporting-hierarchy-and-work-dependencies-are-separate-views), [capability presets and inheritance](design-research.md#everyday-capabilities-consequential-actions-and-instruction-inheritance), [ACP/native capability selection](design-research.md#capability-first-integration-and-fallback), [native instruction controls](design-research.md#native-instruction-controls-are-route-specific), [shared provider identity](design-research.md#one-provider-multiple-harness-connections), [office building and capacity](design-research.md#building-and-room-views-for-concurrent-work-sessions), [managed versus native delegation](design-research.md#managed-team-versus-native-subagent-spawning), and [feature-map/verification guidance](design-research.md#maintain-a-feature-map-and-verification-skill). These are design references, not a statement of current support.
 - [Collective inference and adaptive harness architecture](collective-inference.md) consolidates the research rationale, proposed context/decision/runtime architecture, strategy modes, non-LLM decision mechanisms, scientific evaluation, local observability, competitor references and Research Lab. It is a design and research record, not current support or a parallel backlog. The [HQ/Research Lab interaction design](design-research.md#apollo-hq-graph-inspection-and-research-lab) describes planned experiences; [TODO](../TODO.md) owns open implementation work.
 - [Scientific foundations and research atlas](scientific-research.md) preserves the detailed scientific synthesis, original 25-vector-diagram package, study-specific results and limitations, algorithm catalogue, reproducible experimental design and links to the runtime/roadmap. New contributors should read the atlas for rationale, the design research for product behavior, collective inference for architecture and TODO for implementation authority. The [original diagram manifest](assets/research/README.md) indexes the supplied SVGs; all are concepts, not shipped screens or benchmark results.
