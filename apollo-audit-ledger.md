@@ -321,3 +321,8 @@ Reworded only the third paragraph of the README science section. The first two p
 ## 2026-11-29 | README layout and chart readability
 
 Updated README spacing and copy, and improved chart label contrast. The chart retains the same plotted data, and the quick start, science paragraphs, and runtime are unchanged.
+
+
+## 2026-11-29 | Aligned capability presentation
+
+Converted six README bullets to a table. No other README copy, assets, runtime, or roadmap changed.

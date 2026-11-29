@@ -32,12 +32,14 @@ A local-first AI harness for software engineering, from a single agent to entire
 
 We're building Apollo as a **fully customizable and adaptive system** to get more out of the AI you already have.
 
-- 🧠 **Context Engine.** Recover context and reuse knowledge and evidence across sessions.
-- 🕸️ **Intelligence Graph.** Shape teams, branches, observers and knowledge flow.
-- ⚡ **Adaptive Engine.** Opt into live adaptation: activate specialists, redirect work and reallocate compute.
-- 🛰️ **Apollo HQ.** Follow agents, decisions, evidence and costs in a live visual workspace.
-- 🔬 **Research Lab.** Run experiments, measure outcomes and discover better strategies.
-- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions in reusable profiles.
+| Capability | What it unlocks |
+| --- | --- |
+| 🧠 **Context Engine** | Recover context and reuse knowledge and evidence across sessions. |
+| 🕸️ **Intelligence Graph** | Shape teams, branches, observers and knowledge flow. |
+| ⚡ **Adaptive Engine** | Opt into live adaptation: activate specialists, redirect work and reallocate compute. |
+| 🛰️ **Apollo HQ** | Follow agents, decisions, evidence and costs in a live visual workspace. |
+| 🔬 **Research Lab** | Run experiments, measure outcomes and discover better strategies. |
+| 🎛️ **Make it yours** | Mix models, harnesses, tools, roles and instructions in reusable profiles. |
 
 ## Meet Apollo
 

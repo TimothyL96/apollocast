@@ -298,3 +298,8 @@ Organize the README science section around biological inspiration, computational
 ## 2026-11-29 | README layout and chart readability
 
 Give the README header and closing lines a clearer hierarchy. Keep the six benefits in a vertical list with parallel wording. Use an opaque background and larger labels so the illustrative research chart reads in both themes.
+
+
+## 2026-11-29 | Aligned capability presentation
+
+Use a two-column table to align the six capabilities with their benefits. Preserve their descriptions and order.
