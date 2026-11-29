@@ -293,7 +293,17 @@ class ReportSession:
             if not _identifier(session):
                 self._fail('ACP session identity is missing or invalid')
             self.session = session
-            self.capabilities['config_options_advertised'] = isinstance(result.get('configOptions'), list)
+            options = result.get('configOptions')
+            # Record only fixed capability flags, never arbitrary native IDs,
+            # labels, values, session IDs or config option contents. The
+            # catalog and effective model/effort remain unknown.
+            self.capabilities['config_options_advertised'] = isinstance(options, list)
+            categories = {item.get('category') for item in options
+                          if isinstance(item, dict) and isinstance(item.get('category'), str)} if isinstance(options, list) else set()
+            for category in ('model', 'mode', 'thought_level'):
+                self.capabilities[category + '_option_advertised'] = category in categories if isinstance(options, list) else None
+            self.capabilities['legacy_models_advertised'] = isinstance(result.get('models'), dict)
+            self.capabilities['legacy_modes_advertised'] = isinstance(result.get('modes'), dict)
             self.phase = 'ready'
             self._event('session-opened')
         elif self.phase in ('prompting', 'cancelling'):

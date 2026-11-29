@@ -568,7 +568,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             if structured:
                 state, reason = acp_stdio.managed_report(invocation, output=output, cancel=cancel,
                                                         timeout=job["timeout_seconds"], started=started,
-                                                        attempt=attempt, publish=publish_progress)
+                                                        attempt=attempt, publish=publish_progress,
+                                                        observe_capabilities=lambda record: details.update(native_capabilities=record))
             else:
                 state, reason = process.execute(invocation, output=output, stdout=stream.feed, cancel=cancel,
                                                 timeout=job["timeout_seconds"], started=started, attempt=attempt)

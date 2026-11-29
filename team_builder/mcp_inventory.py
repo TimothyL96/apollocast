@@ -8,14 +8,14 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
 from orchestrate import HARNESSES
-from run_engine import registration
+from run_engine import capabilities, registration
 from tool_catalog.checks import digest
 from .projects import identity
 from .store import Conflict
 
 
 REQUESTS = {"mcp-inventory": (), "mcp-inspect": ("source", "approved"),
-            "mcp-check": ("source", "server", "endpoint", "approved"), "mcp-forget": ("source", "revision")}
+            "mcp-check": ("source", "server", "endpoint", "revision", "approved"), "mcp-forget": ("source", "revision")}
 HARNESS_LABELS = {"codex": "Codex", "claude": "Claude Code", "copilot": "GitHub Copilot CLI"}
 
 
@@ -71,16 +71,31 @@ def snapshots(db, key):
     return records
 
 
+def freshness(project, source, inspection):
+    from . import mcp_sources
+
+    if inspection is None:
+        return "uninspected"
+    if not inspection.get("source_revision") or not inspection.get("source_locator"):
+        return "unknown"  # Legacy, missing or failed observations are historical only.
+    return ("current" if mcp_sources.source_revision(project, source, inspection["source_locator"]) == inspection["source_revision"]
+            else "stale")
+
+
 def inventory(project, key):
     from . import mcp_sources
     from harness_discovery import discover
 
     with cache() as db:
         stored = snapshots(db, key)
+    sources = []
+    for source in mcp_sources.sources(project):
+        inspection = stored[source["id"]][1] if source["id"] in stored else None
+        sources.append(dict(source, inspection=inspection,
+                            freshness=freshness(project, source["id"], inspection)))
     return dict(harnesses=[dict(id=name, label=HARNESS_LABELS[name], detected=discover(name)["detected"])
-                           for name in HARNESSES],
-                sources=[dict(source, inspection=stored[source["id"]][1] if source["id"] in stored else None)
-                         for source in mcp_sources.sources(project)])
+                           for name in HARNESSES], sources=sources,
+                capability_manifest=capabilities.mcp_manifest(sources))
 
 
 def perform(project, action, args, *, expected_identity=None):
@@ -116,14 +131,23 @@ def perform(project, action, args, *, expected_identity=None):
         if (server is None or server["transport"] != "http" or server["enabled"] is False
                 or server.get("checkable") is False):
             raise ValueError("Inspect the source and select an eligible HTTP server first")
+        if original[1]["revision"] != args["revision"]:
+            raise Conflict("The saved inspection changed. Refresh before checking.")
         mcp_check.validate_endpoint(endpoint)
+        if freshness(project, source, original[1]) != "current":
+            raise Conflict("The configuration changed or its revision is unknown. Inspect the source again.")
         check_project(project, expected_identity)
         if not mcp_sources.endpoint_matches(project, source, server_name, endpoint):
             raise Conflict("The address could not be matched to that server in this source. Inspect the source again.")
         check_project(project, expected_identity)
+        if freshness(project, source, original[1]) != "current":
+            raise Conflict("The configuration changed. Inspect the source again.")
         result = dict(mcp_check.check_endpoint(endpoint), checked_at=observed_at())
+        if freshness(project, source, original[1]) != "current":
+            raise Conflict("The configuration changed during the endpoint check. Inspect the source again.")
 
-    # Never hold a scheduling or database lock across config reads or network checks.
+    # Never hold a scheduling or database lock across content reads or network checks.
+    # The final short metadata identity check closes ordinary drift before saving.
     with cache(write=True) as db:
         check_project(project, expected_identity)
         current = snapshots(db, key).get(source)
@@ -139,6 +163,8 @@ def perform(project, action, args, *, expected_identity=None):
             db.execute("INSERT OR REPLACE INTO mcp_inspections VALUES (?,?,?,?)",
                        (key, source, uuid.uuid4().hex, json.dumps(observation)))
         else:
+            if freshness(project, source, current[1]) != "current":
+                raise Conflict("The configuration changed. Inspect the source again.")
             document = current[1]
             row = next(row for row in document["servers"] if row["name"] == server_name)
             if row["check"] != server["check"]:

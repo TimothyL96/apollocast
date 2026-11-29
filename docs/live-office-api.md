@@ -9,9 +9,12 @@ Use the address and fragment token printed by `ui`. Send JSON to `POST /api/runs
 | `projects` | `before`, `limit` optional | Bound `project` with `name` and `path`, plus saved `assignments` with revision and title. |
 | `setup` | `selections` optional array | Local executable discovery, marker status and process lifecycle availability. An explicit selection also returns its file preview and `digest`. Harnesses remain `unverified` at this stage. |
 | `setup-apply` | `selections`, `digest` | Applies the exact previewed `prepare` selection to the bound project. Choices are `workspace`, `codex`, `claude`, and `copilot`. It creates only prepared paths and markers. |
-| `mcp-inventory` | Empty object | Lists supported configuration sources, executable detection and this project’s saved MCP observations. |
+| `integrations` | Empty object | Local native route discovery and schema-v1 `capability_manifest` per route; no process launch. |
+| `integration-version` | `harness`, `stamp`, `approved: true` | Exact executable revision-bound version diagnostic; no readiness claim. |
+| `integration-capabilities` | `harness`, `stamp`, `approved: true` | Trusted ACP initialize-only diagnostic, sanitized fixed advertisements and timestamp; no model prompt or grant. |
+| `mcp-inventory` | Empty object | Lists supported configuration sources, executable detection, saved MCP observations, freshness and schema-v1 `capability_manifest`. |
 | `mcp-inspect` | Listed `source` ID, `approved: true` | Inspects that file and scope once. Replaces its prior server and check observations. |
-| `mcp-check` | Listed `source`, `server`, exact credential-free `endpoint`, `approved: true` | Matches the current declaration and performs one bounded MCP handshake and tool listing. Returns the timestamped result in the inventory. |
+| `mcp-check` | Listed `source`, `server`, exact credential-free `endpoint`, saved inspection `revision`, `approved: true` | Matches the current declaration and inspection revision; rejects historical/stale observations. Performs one bounded MCP handshake and tool listing. Returns the timestamped result in the inventory. |
 | `mcp-forget` | Listed `source` ID and its inspection `revision` | Clears the exact saved observation for the selected project. A stale revision preserves the newer observation. [MCP inventory guide](tools.md#find-mcp-servers-by-harness) |
 | `list` | `assignment`, `before`, `limit` optional | Approved `runs` for the bound project. Both collection actions return an optional `next_before` for the older page. |
 | `plan` | `assignment`, saved `revision`, optional `spec` or `draft_revision` | Previews an explicit specification or the saved plan draft. Returns the plan digest, a plan overview, and per-job `readiness`. |
@@ -27,6 +30,8 @@ Use the address and fragment token printed by `ui`. Send JSON to `POST /api/runs
 | `export-handoff` | Run `id`, exact approved `handoff` digest | Revalidates the current approval and returns the shareable Markdown record as UTF-8 in `summary`. |
 | `export-patch` | Run `id`, exact approved `handoff` digest | Returns the exact reviewed combined patch as UTF-8 in `patch`, with base and target tree identities in its header. |
 | `evidence` | Run `id`, `kind`, `sha256`, and `attempt` or `path` | Verifies and previews the exact recorded evidence reference. |
+
+Capability manifests are descriptive evidence only; they do not admit work or grant permissions. ACP attempt details may contain `native_capabilities` (selected sanitized advertisements, executable revision and timestamp). Legacy MCP inspections without a file locator/revision must be re-inspected before endpoint checks.
 
 Planning and approval also accept `workspace`, `workspace_slots`, and `project_slots`. Workspace selection is limited to the selected project or a containing directory of that project, and the existing workspace registration and slot policy still apply. A changed assignment revision or plan digest conflicts with the preview. The plan overview shows approved scope, dependencies, commit, seat settings, permissions, and input references. Committed source contents and complete tool inputs are available through the existing headless workflow.
 

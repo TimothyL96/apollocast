@@ -130,11 +130,17 @@ class StdioTests(unittest.TestCase):
                     False, 'approved fixture', {'harness': 'copilot'}, {}, '1.2.3',
                     integration.COPILOT_ACP_PROFILE, protocol='acp-v1',
                     executable_revision=integration.executable_stamp(str(exe)))
-                evidence, events = [], []
+                evidence, events, observations = [], [], []
                 state, reason = acp_stdio.managed_report(inv, output=output, timeout=.5 if mode == 'silent' else 5,
                     cancel=lambda: False, started=lambda key: evidence.append(key) or True,
-                    attempt='fixture-' + mode, publish=events.append)
+                    attempt='fixture-' + mode, publish=events.append, observe_capabilities=observations.append)
                 self.assertEqual(state, expected, reason)
+                self.assertEqual(len(observations), int(expected == 'passed'))
+                if observations:
+                    record = observations[0]
+                    self.assertEqual(record['effective_model'], 'unknown')
+                    self.assertEqual(record['executable_revision'], inv.executable_revision)
+                    self.assertNotIn('private', repr(record))
                 self.assertEqual(len(evidence), 1)
                 self.assertTrue(process.attempt_stopped('fixture-' + mode, evidence[0]))
                 self.assertEqual(output.exists(), expected == 'passed')

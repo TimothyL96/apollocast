@@ -977,28 +977,73 @@ def _local_execution(values, harness):
     return harness != "codex" or values.get("environment_id", True) is True
 
 
-def _read(project, source, target=None, endpoint=None):
+def _source_path(project, source):
     label = source.label
     project = Path(project) if project is not None else None
     if source.id == "codex-home":
-        path = Path(os.environ.get("CODEX_HOME", "")) / "config.toml"
-    else:
-        path = Path.home() / label[2:] if label.startswith("~/") else project / label
+        return Path(os.environ.get("CODEX_HOME", "")) / "config.toml"
+    return Path.home() / label[2:] if label.startswith("~/") else project / label
+
+
+def _revision(path, info):
+    # Hash only filesystem identity/metadata, never configuration bytes or secrets.
+    fields = [str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def _file_revision(path, info):
+    _check_kind(info, stat.S_ISREG)
+    if info.st_size > MAX_BYTES or info.st_nlink != 1:
+        raise Unavailable()
+    return _revision(path, info)
+
+
+def _locator(path):
+    return hashlib.sha256(os.fsencode(str(path))).hexdigest()
+
+
+def source_revision(project, source_id, locator):
+    """Metadata-only check for a previously consented source; no content read.
+
+    Like executable stamps this detects ordinary drift, not hostile same-user
+    modification. The same safe local-file opener rejects redirected paths.
+    """
+    try:
+        path = _source_path(project, _source(project, source_id))
+        if _locator(path) != locator:
+            return None
+        fd = _open_local(path)
+        try:
+            return _file_revision(path, os.fstat(fd))
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _read(project, source, target=None, endpoint=None, *, with_revision=False):
+    path = _source_path(project, source)
     with os.fdopen(_open_local(path), "rb", buffering=0) as stream:
-        info = os.fstat(stream.fileno())
-        _check_kind(info, stat.S_ISREG)
-        if info.st_size > MAX_BYTES or info.st_nlink != 1:
-            raise Unavailable()
+        revision = _file_revision(path, os.fstat(stream.fileno()))
         if source.format == "toml":
-            return TomlScanner(stream, target, endpoint).parse(), []
-        return _read_json(stream, source, project, target, endpoint)
+            definitions, disabled = TomlScanner(stream, target, endpoint).parse(), []
+        else:
+            definitions, disabled = _read_json(stream, source, project, target, endpoint)
+        if revision != _file_revision(path, os.fstat(stream.fileno())):
+            raise Unavailable()
+    if with_revision:
+        locator = _locator(path)
+        if source_revision(project, source.id, locator) != revision:
+            raise Unavailable()
+        return definitions, disabled, revision, locator
+    return definitions, disabled
 
 
 def inspect_source(project, source_id):
     """Inspect one portable file and scope after the caller obtains consent."""
     source = _source(project, source_id)
     try:
-        definitions, disabled = _read(project, source)
+        definitions, disabled, revision, locator = _read(project, source, with_revision=True)
     except FileNotFoundError:
         return dict(state="missing", servers=[])
     except (OSError, ValueError, RuntimeError):
@@ -1015,7 +1060,7 @@ def inspect_source(project, source_id):
         if not _local_execution(values, source.harness):
             entry["checkable"] = False
         result.append(entry)
-    return dict(state="inspected", servers=result, note=NOTICE)
+    return dict(state="inspected", servers=result, note=NOTICE, source_revision=revision, source_locator=locator)
 
 
 def _candidate(endpoint):

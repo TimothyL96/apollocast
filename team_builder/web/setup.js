@@ -94,7 +94,7 @@
     }
     if (page === "integrations") refreshIntegrations();
     if (page === "project" && !loaded) refresh();
-    if (page === "inventory" && !inventory) refreshInventory();
+    if (page === "inventory") refreshInventory();
     if (page === "provider") refreshProviders();
   }
 
@@ -135,6 +135,56 @@
     const line = element("div");
     line.append(element("dt", title), element("dd", value));
     parent.append(line);
+  }
+  const capabilityLabels = {report:"Report", scoped_edit:"Scoped edit", native_csv_grant:"Exact CSV grant",
+    cold_session:"New session", cancel:"Cancel", resume:"Resume", fork:"Fork", compact:"Compact",
+    steer:"Steer", external_mcp_grant:"External MCP grant", native_skill_grant:"Native skill grant",
+    arbitrary_command:"Arbitrary command", native_child_control:"Native child control",
+    plugins:"Plugins", skills:"Skills", connectors:"Connectors", models:"Models", instructions:"Instructions",
+    native_tools:"Native tools", mcp_servers:"MCP servers", provider_connections:"Provider connections",
+    session_metadata:"Session metadata", usage:"Usage", context:"Context", cache:"Cache", child_sessions:"Child sessions",
+    load_session:"Load session", mcp_http:"MCP HTTP", mcp_sse:"MCP SSE", auth_methods_advertised:"Auth methods",
+    configured:"Configured", enabled:"Enabled", connected:"Connected", model_visible:"Model-visible",
+    authorized:"Authorized", observed:"Observed"};
+  const capabilityStates = {eligible:"Eligible route · checks required", blocked:"Blocked on current route",
+    unsupported:"Not supported by Apollo route", unknown:"Unknown", uninspected:"Uninspected",
+    "not-granted":"Not granted", yes:"Yes · source only", disabled:"Disabled in source",
+    advertised:"Advertised", "not-advertised":"Not advertised"};
+  function capabilityFacts(parent, values) {
+    const facts = element("dl", undefined, "integration-facts");
+    for (const [key, item] of Object.entries(values)) {
+      integrationFact(facts, capabilityLabels[key] || key, capabilityStates[item.state] || "Unknown");
+    }
+    parent.append(facts);
+  }
+  function capabilityDetails(row) {
+    const manifest = row.capability_manifest;
+    const details = element("details", undefined, "integration-details capability-details");
+    details.append(element("summary", "Capability inventory & effective availability"));
+    details.append(element("p", "Route contracts describe Apollo controls, not the native application's full capabilities. No inventory grants authority."));
+    details.append(element("h3", "Apollo route controls"));
+    const effectiveControls = Object.fromEntries(Object.entries(manifest.controls).map(([key, item]) =>
+      [key, row.version_compatibility === "mismatch" && item.state === "eligible" ? {...item, state:"blocked"} : item]));
+    capabilityFacts(details, effectiveControls);
+    details.append(element("h3", "Native resources and observations"));
+    capabilityFacts(details, manifest.resources);
+    details.append(element("h3", "Effective availability"));
+    capabilityFacts(details, {...manifest.availability, enabled:row.version_compatibility === "mismatch" ?
+      {state:"blocked"} : manifest.availability.enabled});
+    details.append(element("p", "Provider connection is separate. Shared deployment, account, entitlement and actual billing are unknown."));
+    if (manifest.provider.requested_billing_route) details.append(element("p", "Apollo route request: " + manifest.provider.requested_billing_route + ". Actual billing is not verified."));
+    if (row.capability_check_available) {
+      const check = button("Check ACP advertisement", () => checkIntegrationCapabilities(row));
+      check.dataset.capabilityCheck = row.harness;
+      details.append(check);
+    }
+    if (row.capability_observation) {
+      const result = row.capability_observation;
+      details.append(element("h3", "Disposable ACP startup · " + (result.state === "observed" ? "Observed" : "Unknown")),
+        observation("Checked", result.checked_at), element("p", result.note));
+      capabilityFacts(details, result.advertisements);
+    }
+    return details;
   }
   function nativeGuide(row) {
     const link = element("a", row.state === "missing" ? "Installation guide" : "Native setup guide", "integration-link");
@@ -189,7 +239,7 @@
       integrationFact(paths, "Candidate protocols", row.candidate_protocols.join(" · ") || "None");
       integrationFact(paths, "Inference", "Not verified");
       details.append(paths);
-      card.append(details); cards.append(card);
+      card.append(details, capabilityDetails(row)); cards.append(card);
     }
     $("integration-openchamber").textContent = "OpenChamber · " + data.openchamber.reason;
     integrationsContent.hidden = false;
@@ -205,10 +255,14 @@
       // Retain observations only while the exact executable revision remains.
       for (const row of data.harnesses) {
         const prior = integrationSnapshot?.harnesses.find(item => item.harness === row.harness);
-        if (prior && row.version_stamp && prior.version_stamp === row.version_stamp) {
+        if (prior && row.version_stamp && prior.version_stamp === row.version_stamp &&
+            prior.expected_version === row.expected_version && prior.protocol === row.protocol &&
+            integrationSnapshot.host.backend === data.host.backend) {
           row.version = prior.version;
           row.version_status = prior.version_status;
           row.version_compatibility = prior.version_compatibility;
+          row.capability_manifest.identity.observed_version = prior.version;
+          row.capability_observation = prior.capability_observation;
         }
       }
       integrationSnapshot = data;
@@ -239,6 +293,7 @@
       row.version = observed.version;
       row.version_status = observed.version_status;
       row.version_compatibility = observed.version_compatibility;
+      row.capability_manifest.identity.observed_version = observed.version;
       updateIntegrationHints(integrationSnapshot);
       renderIntegrations(integrationSnapshot);
       integrationsMessage.textContent = observed.note;
@@ -253,6 +308,35 @@
       integrationsContent.inert = false;
       if (!$("integrations-page").hidden) {
         (document.querySelector('[data-version-check="' + row.harness + '"]') || integrationsRefresh).focus();
+      }
+    }
+  }
+  async function checkIntegrationCapabilities(row) {
+    if (integrationBusy || !integrationSnapshot || !row.version_stamp || !row.capability_check_available) return;
+    if (!window.confirm("Start the trusted " + row.label + " CLI for an ACP initialize-only diagnostic? It uses a disposable home and no model prompt, session creation or login. This is not a network or filesystem sandbox; native startup may have side effects.\n\n" + row.installation.executable)) return;
+    integrationBusy = true;
+    integrationsRefresh.disabled = true;
+    integrationsContent.inert = true;
+    integrationsMessage.textContent = "Checking ACP startup advertisement…";
+    try {
+      const observed = await api("runs-integration-capabilities", {harness:row.harness, stamp:row.version_stamp, approved:true});
+      if (observed.version_stamp !== row.version_stamp || observed.harness !== row.harness) throw Error("Observation changed");
+      row.capability_observation = observed;
+      renderIntegrations(integrationSnapshot);
+      integrationsMessage.textContent = observed.note;
+    } catch {
+      integrationSnapshot = null;
+      updateIntegrationHints(null);
+      integrationsContent.hidden = true;
+      integrationsMessage.textContent = "ACP startup check failed or the installation changed. Refresh before trying again.";
+    } finally {
+      integrationBusy = false;
+      integrationsRefresh.disabled = false;
+      integrationsContent.inert = false;
+      if (!$("integrations-page").hidden) {
+        const check = document.querySelector('[data-capability-check="' + row.harness + '"]');
+        if (check) { check.closest("details").open = true; check.focus(); }
+        else integrationsRefresh.focus();
       }
     }
   }
@@ -335,19 +419,30 @@
 
   function serverCard(source, server) {
     const {check, checkable, enabled, name, transport} = server;
-    const canCheck = transport === "http" && enabled !== false && checkable !== false;
+    const current = source.freshness === "current";
+    const canCheck = current && transport === "http" && enabled !== false && checkable !== false;
     const card = element("article", undefined, "inventory-server");
     const header = element("header", undefined, "inventory-server-head");
     header.append(element("h3", name), badge(transportLabels[transport] ?? transportLabels.unknown, "neutral"),
-      badge(enabled === true ? "Enabled in this file" : enabled === false ? "Disabled in this file" : "Enabled state unknown",
-        enabled === true ? "positive" : "neutral"));
+      badge(!current ? "Historical enabled state" : enabled === true ? "Enabled in this file" : enabled === false ? "Disabled in this file" : "Enabled state unknown",
+        current && enabled === true ? "positive" : "neutral"));
     card.append(header);
+    const manifest = inventory.capability_manifest.registrations.find(record => record.identity.source === source.id && record.identity.name === name);
+    if (manifest) {
+      const details = element("details", undefined, "integration-details mcp-effective");
+      details.append(element("summary", "Effective availability & provenance"),
+        element("p", "Configured and enabled describe this source only. Endpoint checks do not verify native connectivity, model visibility or managed calls."));
+      capabilityFacts(details, manifest.availability);
+      if (manifest.possible_conflicts.length) details.append(element("p", "Possible name conflict with " + manifest.possible_conflicts.join(", ") + ". Native precedence is unknown; registrations remain separate."));
+      card.append(details);
+    }
+    if (!current) card.append(element("p", "Historical observation only. Inspect again before relying on these details or checking the endpoint.", "inventory-meta"));
 
     const columns = element("div", undefined, "inventory-server-body");
     const observedTools = element("section", undefined, "inventory-observation");
     const status = element("div", undefined, "inventory-observation-head");
     status.append(element("h4", "Last endpoint check"),
-      badge(check ? checkLabels[check.status] ?? "Unknown" : "Unknown", check?.status));
+      badge(!current ? "Historical / unknown" : check ? checkLabels[check.status] ?? "Unknown" : "Unknown", current ? check?.status : "neutral"));
     observedTools.append(status);
     if (check) {
       observedTools.append(observation("Checked", check.checked_at));
@@ -355,6 +450,8 @@
         Array.isArray(check.tools) && check.complete ? "The server advertised no tools." : "Unknown",
         Array.isArray(check.tools) && !check.complete ? "The tool list is incomplete." : ""));
       if (check.note) observedTools.append(element("p", check.note, "inventory-meta"));
+    } else if (!current) {
+      observedTools.append(element("p", "Inspect the source again to establish its current revision."));
     } else if (canCheck) {
       observedTools.append(element("p", "This endpoint has no saved check."));
     } else if (enabled === false) {
@@ -399,10 +496,11 @@
     }
 
     const summary = element("div", undefined, "inventory-source-summary");
-    summary.append(badge(inspectionLabels[inspection.state] ?? "Unknown", inspection.state),
+    summary.append(badge(inspectionLabels[inspection.state] ?? "Unknown", source.freshness === "current" ? inspection.state : "neutral"),
       observation("Inspected", inspection.inspected_at));
     inventorySource.append(summary);
     if (inspection.note) inventorySource.append(element("p", inspection.note));
+    if (source.freshness !== "current") inventorySource.append(element("p", "Source revision is stale or unknown. Saved details are historical; inspect again to refresh.", "inventory-meta"));
     if (inspection.servers.length) {
       inventorySource.append(element("p", "Results reflect the recorded times. A run receipt records tool execution separately.",
         "inventory-explainer"));
@@ -423,7 +521,7 @@
     });
     openSource.dataset.source = source.id;
     const title = element("span", undefined, "inventory-overview-server");
-    title.append(element("strong", name), badge(check ? checkLabels[check.status] ?? "Unknown" : "Unchecked", check?.status));
+    title.append(element("strong", name), badge(source.freshness !== "current" ? "Historical" : check ? checkLabels[check.status] ?? "Unknown" : "Unchecked", source.freshness === "current" ? check?.status : "neutral"));
     openSource.append(title, element("small", [scopeNames[source.scope] ?? source.scope, source.label].join(" · ")));
     if (check) openSource.append(observation("Checked", check.checked_at, "span"));
     const count = Array.isArray(check?.tools) ? counted(check.tools.length, "advertised tool") +
@@ -465,8 +563,8 @@
       selectSource.setAttribute("aria-pressed", String(chosen));
       selectSource.append(element("strong", source.label),
         element("small", sourceDetails(source)),
-        badge(source.inspection ? inspectionLabels[source.inspection.state] ?? "Unknown" : "Uninspected",
-          source.inspection?.state));
+        badge(source.freshness === "stale" ? "Stale · inspect again" : source.inspection ? inspectionLabels[source.inspection.state] ?? "Unknown" : "Uninspected",
+          source.freshness === "current" ? source.inspection?.state : "neutral"));
       row.append(selectSource);
       inventorySources.append(row);
       if (restoreSourceFocus && chosen) selectSource.focus();
@@ -525,7 +623,7 @@
     showApproval(source, {
       title:"Allow one source inspection?",
       description:"Apollo Cast will read this configuration file and save its server metadata. " +
-        "Inspecting it again replaces that source’s earlier endpoint observations.",
+        "Refreshing may check its file identity (not its contents). Inspecting it again replaces that source’s earlier endpoint observations.",
       submit:"Approve and inspect",
     }, () => updateInventory("inspect", {source:source.id, approved:true}, "Inspecting selected source…", "Source inspection recorded."));
   }
@@ -536,7 +634,7 @@
       description:"Apollo Cast will reread this file to match the exact address to the configured server, then perform an unauthenticated MCP handshake and list advertised tools.",
       submit:"Approve and check",
       check:true,
-    }, address => updateInventory("check", {source:source.id, server:server.name, endpoint:address, approved:true},
+    }, address => updateInventory("check", {source:source.id, server:server.name, endpoint:address, revision:source.inspection.revision, approved:true},
       "Checking endpoint and listing tools…", "Endpoint check recorded."));
   }
 

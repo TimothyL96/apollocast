@@ -154,7 +154,7 @@ class RunApiTests(unittest.TestCase):
             record = selected(self.post("mcp-inspect", approved))
             self.assertEqual(record["servers"][0]["name"], "export-docs")
             self.assertIsNone(record["servers"][0]["check"])
-            check = dict(approved, server="export-docs", endpoint="https://docs.example.org/mcp")
+            check = dict(approved, server="export-docs", endpoint="https://docs.example.org/mcp", revision=record["revision"])
             self.post("mcp-check", dict(check, endpoint="https://other.example.org/mcp"), 409)
             self.post("mcp-check", check, 403, origin="https://another.example.invalid")
             probe.assert_not_called()

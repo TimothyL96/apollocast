@@ -278,7 +278,7 @@ function customizationLabel(setting) {
   const labels = {add:"Add to default", replace:"Replace default"};
   return labels[setting?.mode] || "Use default";
 }
-function profileComparison(before, after) {
+function profileComparison(before, after, label = "Compare with draft") {
   const section = element("details", undefined, "profile-comparison");
   const oldSeats = new Map(before.nodes.map(n => [n.id,n]));
   const newSeats = new Map(after.nodes.map(n => [n.id,n]));
@@ -360,7 +360,7 @@ function profileComparison(before, after) {
     group(label, rows);
   }
   const count = changes.querySelectorAll("dt").length;
-  section.append(element("summary", "Compare with draft · " + counted(count, "change")));
+  section.append(element("summary", label + " · " + counted(count, "change")));
   section.append(count ? changes : element("p", "The team settings match.", "hint"));
   return section;
 }
@@ -390,6 +390,54 @@ function renderProfile(name, team) {
     area.append(element("p", "Checks only. This profile has no agent seats.", "profile-no-seats"));
   }
   if (draft) area.append(profileComparison(draft.team, team));
+  const effective = element("details", undefined, "profile-comparison");
+  effective.append(element("summary", "Effective capability preview"),
+    element("p", "Requested profile settings are not native observations or job grants.", "hint"));
+  for (const node of team.nodes) {
+    const settings = runtimeFor(team, node);
+    const route = catalog.integrations?.harnesses.find(item => item.harness === settings.harness);
+    const info = element("div", undefined, "profile-change");
+    info.append(element("h4", display(node)), element("p", ["Harness: " + (settings.harness || "Not selected"),
+      "Provider: " + (settings.provider || "Native/default unresolved"), "Model: " + (settings.model || "Native/default unresolved"),
+      "Effort: " + (settings.reasoning || "Native/default unresolved")].join(" · ")),
+      element("p", route?.reason || "No current route observation."),
+      element("p", "Apollo guidance: " + defaultSourceLabel(node, "instructions") + " · " + customizationLabel(node.instructions_override)),
+      element("p", "Native instruction precedence, tool visibility and actual account/model remain unknown."),
+      element("p", "Tool pins: " + (node.tools?.join(", ") || "None") + " · Job authorization not granted"));
+    effective.append(info);
+  }
+  area.append(effective);
+  const alternatives = catalog.profiles.filter(other => other !== name);
+  if (alternatives.length) {
+    const comparison = element("details", undefined, "profile-comparison");
+    comparison.append(element("summary", "Compare with another saved or built-in profile"));
+    const field = element("label", "Comparison profile", "field");
+    const choice = element("select");
+    choice.setAttribute("aria-label", "Comparison profile");
+    choice.append(new Option("Choose a profile…", ""), ...alternatives.map(other => new Option(other, other)));
+    const output = element("div");
+    let comparisonRequest = 0;
+    choice.onchange = async () => {
+      const request = ++comparisonRequest;
+      const other = choice.value;
+      output.replaceChildren();
+      if (!other) return;
+      output.textContent = "Loading comparison…";
+      try {
+        const {team:otherTeam} = await api("export", {name:other});
+        const {team:baseline} = await api("preview", {
+          id:draft?.id || "profile", title:draft?.title.trim() || "Profile preview", criteria:"", team:otherTeam
+        });
+        if (request !== comparisonRequest || !comparison.isConnected || !profileDialog.open) return;
+        const result = profileComparison(baseline, team, "Compare with " + other);
+        result.open = true;
+        output.replaceChildren(result);
+      } catch (error) {
+        if (request === comparisonRequest && comparison.isConnected) output.textContent = error.message;
+      }
+    };
+    field.append(choice); comparison.append(field, output); area.append(comparison);
+  }
 }
 async function showProfile(name) {
   const request = ++profileRequest;

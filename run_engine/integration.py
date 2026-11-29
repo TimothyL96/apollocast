@@ -219,6 +219,8 @@ def expected_version(harness):
 
 def overview():
     """Public inventory with a revision-bound opt-in version-check token."""
+    from .capabilities import route_manifest
+
     result = inventory()
     for row in result['harnesses']:
         path = row['installation']['executable']
@@ -227,6 +229,8 @@ def overview():
         row['version_stamp'] = stamp
         row['expected_version'] = expected_version(row['harness'])
         row['version_compatibility'] = 'not-checked'
+        row['capability_check_available'] = bool(stamp and row['harness'] in ACP_CANDIDATES)
+        row['capability_manifest'] = route_manifest(row)
     return result
 
 
@@ -323,3 +327,26 @@ def version_check(harness, stamp, approved):
     return dict(harness=harness, version_stamp=stamp, version=version,
                 version_status='observed' if version else 'unknown', version_compatibility=compatibility,
                 note='CLI version only; authentication, model access and managed readiness remain unverified.')
+
+
+def capability_check(harness, stamp, approved):
+    """Explicit, revision-bound ACP startup diagnostic, not account inspection."""
+    from . import acp_stdio, capabilities, process
+
+    if (not isinstance(harness, str) or harness not in ACP_CANDIDATES or approved is not True
+            or not isinstance(stamp, str)):
+        raise ValueError('Choose an ACP candidate and approve its local startup check.')
+    executable = discover(harness)['executable']
+    if (not executable or executable_stamp(executable) != stamp
+            or not process.capabilities()['probe_available']):
+        raise ValueError('The installation or host capability changed. Refresh Integrations before checking.')
+    observation = acp_stdio.native_handshake(harness, approved=True, expected_stamp=stamp)
+    if discover(harness)['executable'] != executable or executable_stamp(executable) != stamp:
+        raise ValueError('The installation changed during the check. Refresh Integrations.')
+    values = observation.capabilities if observation.state == 'initialized' else None
+    return dict(schema_version=capabilities.SCHEMA_VERSION, harness=harness, version_stamp=stamp,
+                protocol='acp-v1', observed_version=None, checked_at=capabilities.timestamp(),
+                state='observed' if isinstance(values, dict) else 'unknown',
+                advertisements=capabilities.acp_advertisement(values if isinstance(values, dict) else {}),
+                completeness='initialize-only',
+                note='Disposable startup check only. Native account, model, extensions and managed readiness remain unverified.')

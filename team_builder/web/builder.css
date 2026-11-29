@@ -967,3 +967,9 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 .integration-support-grid p { margin: 0; color: var(--muted); font-size: 13px; }
 .integration-support-grid button, .integration-support-grid .integration-status { margin-top: auto; }
 .runtime-hint { margin: 5px 0; font-size: 12px; color: var(--muted); }
+
+/* G03-A: evidence stays expandable, without increasing default card density. */
+.capability-details h3, .mcp-effective h3 { font-size: 14px; margin: 12px 0 6px; }
+.capability-details button { margin-top: 12px; }
+.mcp-effective { margin: 0; padding: 10px 12px; }
+.inventory-server > .inventory-meta { padding: 0 12px; }

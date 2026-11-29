@@ -19,7 +19,7 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"integrations", "integration-version", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
+ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
            "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
@@ -647,6 +647,7 @@ def perform(project, action, args, *, expected_identity=None):
         return mcp_inventory.perform(project, action, args, expected_identity=expected_identity)
     shapes = {
         "integrations": ((), ()), "integration-version": (("harness", "stamp", "approved"), ()),
+        "integration-capabilities": (("harness", "stamp", "approved"), ()),
         "projects": ((), ("before", "limit")), "list": ((), ("assignment", "before", "limit")),
         "setup": ((), ("selections",)), "setup-apply": (("selections", "digest"), ()),
         "plan": (("assignment", "revision"), PLAN_OPTIONS),
@@ -666,6 +667,8 @@ def perform(project, action, args, *, expected_identity=None):
         return integration.overview()
     if action == "integration-version":
         return integration.version_check(args["harness"], args["stamp"], args["approved"])
+    if action == "integration-capabilities":
+        return integration.capability_check(args["harness"], args["stamp"], args["approved"])
     if action == "projects":
         return project_assignments(project, args)
     if action in ("setup", "setup-apply"):

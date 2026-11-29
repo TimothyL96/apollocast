@@ -2,6 +2,18 @@
 
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
+
+## Current G03-A delivery and verification
+
+**2026-11-30 (MYT). Base:** `1ee8186`, uploaded clean checkout. G03-A was explicitly authorized; this implementation checkpoint supersedes the historical delivery headers and archive instructions below. Both trackers are now tracked in Git. TODO is authoritative; all 124 checklist entries and their check states are preserved. Workflow: one approved packet, review, update TODO and both trackers, local commit, incremental patch against delivered base; full ZIP at major milestones. No G03-B implementation or remote push.
+
+- Implemented schema-v1 capability manifests for the existing Integrations and MCP surfaces, with separate availability dimensions, provenance, unknown/unsupported/blocked states, distinct native registrations and possible same-harness name conflicts. No inferred account, billing, model visibility or grant.
+- MCP file fallback observations carry a consented locator and file metadata revision. Changed, missing and legacy snapshots cannot serve as current evidence. Endpoint checks require the exact saved inspection revision plus existing approval, address and project safeguards. Metadata drift detection is not a hostile same-user sandbox.
+- Added opt-in executable-revision-bound ACP initialize diagnostic and limited sanitized session capability flags on admitted completed native reports. Protocol flags do not qualify execution; no raw native catalog, option values, credential data or new authority. Existing runtime/scheduler remains the only execution engine.
+- Profile preview exposes requested settings, Apollo instruction provenance, unresolved native controls and read-only comparison of profiles. Documentation/API updated; endpoint checks now require `revision`.
+- **Verification:** Final focused fixture regression: 86 passed (including ACP contract/transport and managed scheduler report fixtures, capability manifests, integrations, MCP sources/inventory/checks and run API). Python 3.8 grammar: 92 files; Node syntax checks and git diff --check passed. Full isolated discovery stopped at its 160-second limit (88 completed passes, 4 skips, no reported failure before cutoff); not a full regression pass. Browser scenario blocked before app startup by the managed browser loopback site restriction; no browser acceptance claimed. No live vendor inference, native account/catalog qualification or remote push.
+- **Open:** P03.1/P03.2 are deliberately unchecked. Native bounded catalog adapters (plugins, skills, connectors, models, provider connections and policy/precedence), confirmed gateway grouping, richer qualified lifecycle and native usage/visibility evidence remain implementation/qualification work. Browser and native platform qualification remain outstanding. G01/G02 and P07.3 gates unchanged. No scope waived. Recommend an approved G03-A follow-up before declaring the inventory requirements complete.
+
 ## Working contract
 - Original upload: `archive/cursor-orchestration.zip`; SHA256 `4d6fadfb7fa7192773db6e534702943e62173324a5284c67037534563379ce2f`.
 - Extracted analysis copy `archive/apollo_audit_baseline/cursor-orchestration`; Git HEAD `7016c2c`. Seven pre-existing working-tree differences (.gitignore, docs/tools.md, docs/user-guide.md, examples/0006-release-notes/README.md, run_engine/preparation.py, team_builder/web/cast.js, team_builder/web/office-room.js); line-ending differences only, preserve original bytes for final baseline.

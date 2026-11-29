@@ -112,7 +112,7 @@ def trusted_trial(argv, *, cwd, env, timeout=10, prompt=None, cancel=lambda: Fal
         return Observation('failed', reason='ACP subprocess or cleanup failed.')
 
 
-def native_handshake(harness, *, approved=False):
+def native_handshake(harness, *, approved=False, expected_stamp=None):
     """Explicit initialize-only candidate trial, never a configured user session.
 
     No model prompt or session creation. Use an empty disposable home and a
@@ -133,7 +133,7 @@ def native_handshake(harness, *, approved=False):
     if not executable:
         return Observation('blocked', reason='No supported native executable was detected.')
     stamp = integration.executable_stamp(executable)
-    if not stamp:
+    if not stamp or (expected_stamp is not None and stamp != expected_stamp):
         return Observation('blocked', reason='The selected executable identity could not be established.')
     with tempfile.TemporaryDirectory(prefix='apollo-acp-trial-') as location:
         root = Path(location).resolve(strict=True)
@@ -146,14 +146,15 @@ def native_handshake(harness, *, approved=False):
     return result
 
 
-def managed_report(invocation, *, output, timeout, cancel, started, attempt, publish):
+def managed_report(invocation, *, output, timeout, cancel, started, attempt, publish,
+                   observe_capabilities=lambda _: None):
     """Scheduler-owned native report turn. Never use the diagnostic trial.
 
     The operator opted into a trusted native configuration; the fixed tool
     filter is specific to the selected native harness, not an OS sandbox. A report is accepted
     only after the managed lifecycle, exact protocol and candidate checks.
     """
-    from . import adapters, integration
+    from . import adapters, capabilities, integration
 
     if (not integration.native_acp(invocation.kind) or invocation.protocol != 'acp-v1' or
             invocation.permission_profile != integration.ACP_PROFILES.get(invocation.kind) or
@@ -201,6 +202,7 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
             return 'cancelled', 'Cancelled before accepting protocol output'
         with output.open('xb') as candidate:
             candidate.write(result.report)
+        observe_capabilities(capabilities.acp_session_observation(invocation, result.capabilities))
         return 'passed', None
     except acp.ProtocolError:
         return 'failed', 'Native ACP did not satisfy the restricted report protocol'

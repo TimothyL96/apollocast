@@ -22,6 +22,7 @@ class InventoryTests(unittest.TestCase):
         self.stub(registration, "account_state_dir", return_value=self.root / "account")
         from team_builder import mcp_check, mcp_sources
         self.inspect = self.stub(mcp_sources, "inspect_source", side_effect=self.fixture)
+        self.revision = self.stub(mcp_sources, "source_revision", return_value="fixture-revision")
         self.matches = self.stub(mcp_sources, "endpoint_matches", return_value=True)
         self.probe = self.stub(mcp_check, "check_endpoint", return_value=dict(
             status="reachable", tools=["read_docs"], complete=True, note="Tool list received."))
@@ -34,7 +35,7 @@ class InventoryTests(unittest.TestCase):
 
     @staticmethod
     def fixture(project, source):
-        return dict(state="inspected", servers=[
+        return dict(state="inspected", source_revision="fixture-revision", source_locator="fixture-locator", servers=[
             dict(name="docs", transport="http", enabled=None, declared_tools=None),
             dict(name="disabled", transport="http", enabled=False, declared_tools=["browse"]),
             dict(name="remote-executor", transport="http", enabled=True, checkable=False, declared_tools=None),
@@ -51,7 +52,9 @@ class InventoryTests(unittest.TestCase):
         return self.execute("inspect", source="claude-project", approved=True)
 
     def check(self, **overrides):
-        args = dict(source="claude-project", server="docs", approved=True, endpoint=self.endpoint)
+        inspection = self.source(self.execute("inventory"))
+        args = dict(source="claude-project", server="docs", approved=True, endpoint=self.endpoint,
+                    revision=inspection["revision"] if inspection else "uninspected")
         return self.execute("check", **dict(args, **overrides))
 
     def test_listing_and_permission_do_not_open_files_start_processes_or_contact_servers(self):
@@ -159,6 +162,33 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.check()
         self.assertIsNone(self.source(self.execute("inventory"))["servers"][0]["check"])
+
+    def test_stale_revision_and_source_change_refuse_probe(self):
+        first = self.source(self.approve_inspection())["revision"]
+        self.approve_inspection()
+        with self.assertRaisesRegex(Conflict, "saved inspection changed"):
+            self.check(revision=first)
+        self.probe.assert_not_called()
+        self.revision.return_value = "replaced"
+        data = self.execute("inventory")
+        row = next(item for item in data["sources"] if item["id"] == "claude-project")
+        self.assertEqual(row["freshness"], "stale")
+        self.assertEqual(data["capability_manifest"]["registrations"][0]["availability"]["configured"]["state"], "unknown")
+        with self.assertRaises(Conflict):
+            self.check()
+        self.probe.assert_not_called()
+
+    def test_drift_during_probe_discards_endpoint_evidence(self):
+        self.approve_inspection()
+        def drift(_endpoint):
+            self.revision.return_value = "replaced"
+            return dict(status="reachable", tools=["old"], complete=True)
+        self.probe.side_effect = drift
+        with self.assertRaisesRegex(Conflict, "during the endpoint check"):
+            self.check()
+        data = self.execute("inventory")
+        self.assertIsNone(self.source(data)["servers"][0]["check"])
+        self.assertIsNone(data["capability_manifest"]["registrations"][0]["endpoint_observation"])
 
     def test_listing_mcp_does_not_open_provider_storage(self):
         with patch("run_engine.provider_keys.status", side_effect=AssertionError("unexpected provider access")):

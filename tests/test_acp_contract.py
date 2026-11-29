@@ -36,7 +36,13 @@ class AcpContractTests(unittest.TestCase):
         self.assertNotIn('private', repr(self.client.capabilities))
         session = self.client.new_session(Path.cwd())
         self.assertEqual(json.loads(session)['params']['mcpServers'], [])
-        self.client.feed(response(session, sessionId='fixture', configOptions=[]))
+        self.client.feed(response(session, sessionId='fixture', configOptions=[
+            {'category': 'model', 'id': 'private model', 'currentValue': 'private value'},
+            {'category': 'thought_level', 'id': 'private effort'}]))
+        self.assertTrue(self.client.capabilities['model_option_advertised'])
+        self.assertTrue(self.client.capabilities['thought_level_option_advertised'])
+        self.assertFalse(self.client.capabilities['mode_option_advertised'])
+        self.assertNotIn('private', repr(self.client.capabilities))
         return self.client.prompt('approved fixture')
 
     def test_fragmented_report_and_correlated_result(self):
