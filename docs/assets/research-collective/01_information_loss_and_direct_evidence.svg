@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 220" color="#334155" role="img">
   <title>01 information loss and direct evidence</title>
   <desc>Lossy hierarchical communication with direct evidence retrieval around the summary bottleneck.</desc>
+  <rect x="0.5" y="0.5" width="339" height="219" rx="9" fill="#f8fafc" stroke="#dbe2eb"/>
   <g font-family="Arial, Helvetica, sans-serif">
 <g stroke="#94a3b8" stroke-width="1.5" fill="none">
 <path d="M65 45 L65 90 L170 90 L170 116 M170 45 L170 116 M275 45 L275 90 L170 90"/>
@@ -11,7 +12,7 @@
 <text x="170" y="134" text-anchor="middle" font-size="10" fill="white">Team summary</text>
 <rect x="106" y="184" width="128" height="29" rx="6" fill="#8b5cf6"/>
 <text x="170" y="202" text-anchor="middle" font-size="10" fill="white">Decision-maker</text>
-<text x="28" y="167" font-size="9" fill="#0d9488">Direct</text>
-<text x="28" y="179" font-size="9" fill="#0d9488">retrieval</text>
+<text x="28" y="167" font-size="9" fill="#0f766e">Direct</text>
+<text x="28" y="179" font-size="9" fill="#0f766e">retrieval</text>
   </g>
 </svg>

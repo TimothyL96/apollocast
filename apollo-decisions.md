@@ -308,3 +308,8 @@ Use a two-column table to align the six capabilities with their benefits. Preser
 ## 2026-11-29 | README hierarchy and CI fixture corrections
 
 Keep the README slogan prominent and the origin note smaller, with a single closing line. Verify integration status by its labeled fields, and match the Windows test mock to the probe interface.
+
+
+## 2026-11-29 | Research diagram contrast
+
+Use neutral backgrounds where exposed text needs contrast and a theme-independent stroke for target rings. Keep diagram content and geometry unchanged.

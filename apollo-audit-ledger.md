@@ -331,3 +331,8 @@ Converted six README bullets to a table. No other README copy, assets, runtime, 
 ## 2026-11-29 | README hierarchy and CI fixture corrections
 
 Refined README hierarchy and corrected two CI test fixtures. Production behavior, assets, and roadmap were unchanged. Full Windows and browser CI verification remains pending.
+
+
+## 2026-11-29 | Research diagram contrast
+
+Adjusted contrast in ten research SVGs. Verified SVG structure, labels, and geometry were preserved. No runtime, Markdown, or roadmap changes.

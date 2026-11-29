@@ -2,6 +2,6 @@
   <title>06 judge consistently correct</title>
   <desc>Consistently correct: agreement validated against ground truth.</desc>
   <g font-family="Arial, Helvetica, sans-serif">
-<circle cx="65" cy="65" r="54" fill="none" stroke="currentColor" stroke-opacity=".2"/><circle cx="65" cy="65" r="37" fill="none" stroke="currentColor" stroke-opacity=".2"/><circle cx="65" cy="65" r="20" fill="none" stroke="currentColor" stroke-opacity=".2"/><path d="M60 65 H70 M65 60 V70" stroke="#16a34a" stroke-width="2"/><circle cx="61" cy="58" r="3.5" fill="#16a34a"/><circle cx="68" cy="66" r="3.5" fill="#16a34a"/><circle cx="72" cy="62" r="3.5" fill="#16a34a"/><circle cx="59" cy="69" r="3.5" fill="#16a34a"/><circle cx="66" cy="73" r="3.5" fill="#16a34a"/><circle cx="64" cy="61" r="3.5" fill="#16a34a"/>
+<circle cx="65" cy="65" r="54" fill="none" stroke="#64748b" stroke-opacity=".9"/><circle cx="65" cy="65" r="37" fill="none" stroke="#64748b" stroke-opacity=".9"/><circle cx="65" cy="65" r="20" fill="none" stroke="#64748b" stroke-opacity=".9"/><path d="M60 65 H70 M65 60 V70" stroke="#16a34a" stroke-width="2"/><circle cx="61" cy="58" r="3.5" fill="#16a34a"/><circle cx="68" cy="66" r="3.5" fill="#16a34a"/><circle cx="72" cy="62" r="3.5" fill="#16a34a"/><circle cx="59" cy="69" r="3.5" fill="#16a34a"/><circle cx="66" cy="73" r="3.5" fill="#16a34a"/><circle cx="64" cy="61" r="3.5" fill="#16a34a"/>
   </g>
 </svg>
