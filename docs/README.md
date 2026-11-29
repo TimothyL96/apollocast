@@ -29,7 +29,9 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 - [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
 - [Open work](../TODO.md) tracks remaining engineering and qualification, including the dependency-ordered packets and full end-goal gate.
 
-## Project history
+<a name="project-history"></a>
+
+## 📜 Project history
 
 - [Decision log](project-history/apollo-decisions.md) explains why key decisions were made.
 - [Audit ledger](project-history/apollo-audit-ledger.md) records what changed and how it was verified.
