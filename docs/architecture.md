@@ -2,6 +2,8 @@
 
 The Python CLI and loopback UI share local assignment, planning, and review code. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
 
+**Scope of this page:** the current implementation. The target [custom architecture and channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [graph builder design](design-research.md#custom-architecture-builder) generalize the current reporting tree during G08; they are not available runtime capabilities yet. G05 will use explicit requester/target/result routing over the same admission engine. See [TODO](../TODO.md) for acceptance and sequence.
+
 ## From assignment to handoff
 
 | Stage | What Apollo Cast records or verifies |
