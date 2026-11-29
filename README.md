@@ -22,26 +22,20 @@ A local-first AI harness for software engineering, from a single agent to entire
 
 ## Why Apollo?
 
-**Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers. We're building Apollo as a fully customizable system to get more out of the AI you already have.
+**Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers. We're building Apollo as a fully customizable and adaptive system to get more out of the AI you already have.
 
-- 🧠 **Context Engine.** Recover context and carry knowledge and evidence across sessions.
-- 🕸️ **Intelligence Graph.** Explore independently with teams, branches, observers and selective sharing.
-- ⚡ **Intelligence Engine.** Make compute count: investigate, adapt, delegate or stop.
-- 🛰️ **Apollo HQ.** Trace live work, decisions, costs and independent verification.
-- 🔬 **Research Lab.** Turn controlled experiments into better strategies.
-- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions. Save your profiles.
+- 🧠 **Context Engine.** Recover context and build on knowledge and evidence across sessions.
+- 🕸️ **Intelligence Graph.** Shape teams, branches, observers and the flow of knowledge.
+- ⚡ **Adaptive Engine.** Opt into live adaptation: activate specialists, redirect work and reallocate resources.
+- 🛰️ **Apollo HQ.** A live visual workspace to follow agents, trace decisions, evidence and costs.
+- 🔬 **Research Lab.** Experiment, measure and discover better ways for intelligence to work.
+- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions. Build a library of reusable profiles.
 
 ## Meet Apollo
 
-**One engine. Four ways to work.**
+**Imagine a stubborn bug.** One team reproduces it. Another explores a competing hypothesis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist or redirects the investigation. An independent reviewer checks the fix.
 
-| Core | Orchestration | HQ | Research Lab |
-| :---: | :---: | :---: | :---: |
-| Solo agent, CLI or UI | Team and workflow builder | Live Office and inspector | Experimental workbench |
-
-Start **Quick**, choose **Recommended**, or go **Custom**. Tune personalities, reasoning effort, permissions and budgets.
-
-**Imagine a stubborn bug.** One team reproduces it. Another tests a rival explanation. An observer flags missing evidence. An independent reviewer checks the fix.
+Start with a ready-made or saved profile, let Apollo recommend a strategy for your task, or build your own architecture. Keep it fixed or let it evolve within the limits you set. Run from your terminal or follow and steer the work in Apollo HQ.
 
 <p align="center">
   <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
@@ -61,11 +55,17 @@ Test single agents, fresh-session refinement and entire teams on the same tasks.
 
 <p align="center"><i>Illustrative tradeoffs, not measured Apollo results.</i></p>
 
-**Inspired by nature. Engineered with science.**
+**🧬 Inspired by nature. Engineered with science.**
 
-Neuroscience, biology and evolution inspire how Apollo explores, remembers and adapts. Computer science, classical AI, information theory, decision theory and mathematical optimization turn those ideas into testable mechanisms. The ambition: improve intelligence around the model, without training another one.
+Neuroscience, biology and evolution inspire how Apollo explores, remembers and adapts.
 
-## Quick start
+Computer science, classical AI, information theory, decision theory and mathematical optimization turn those ideas into testable mechanisms.
+
+The ambition: amplify intelligence through architecture, without training another model.
+
+<a name="quick-start"></a>
+
+## 🚀 Quick start
 
 **Try the current checkout.** Requires Git and Python 3.8+ (`py -3` or `python3` if needed).
 
@@ -82,7 +82,9 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
 
-## Explore further
+<a name="explore-further"></a>
+
+## 📚 Explore further
 
 [Documentation index](docs/README.md) · [Research index](docs/research-index.md)
 

@@ -306,3 +306,8 @@ Verified the README and research handoff against its source blobs and checksum, 
 ## 2026-11-29 | README and Live Office artwork
 
 Verified the main-compatible handoff, including both output blobs, the unchanged quick-start commands, and local file links. Opened the WebP and checked it has no embedded EXIF, XMP, or other metadata chunks. The README and its new image are the only product files changed. Runtime, research and roadmap are unchanged; no runtime tests were run.
+
+
+## 2026-11-29 | Optional adaptation and README narrative
+
+Updated the README narrative, optional adaptation wording, and science section. Preserved the quick-start commands and existing section links. No runtime or roadmap changes.

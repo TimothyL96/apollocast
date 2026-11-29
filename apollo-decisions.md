@@ -283,3 +283,8 @@ Keep the Apollo namesake and self-organization question in the README. Use five 
 ## 2026-11-29 | README and Live Office artwork
 
 Keep the README hero to one sentence, lead with useful outcomes, and consolidate the documentation and research links. Keep the five-pattern diagram and use the new Live Office artwork as an explicitly aspirational concept, not a screenshot or a fixed interface design.
+
+
+## 2026-11-29 | Optional adaptation and README narrative
+
+Distinguish reusable profiles from optional, budget- and permission-bounded adaptation during a run. Describe Apollo HQ as a visual workspace for following and inspecting work. Use a concrete investigation example instead of a four-way table.
