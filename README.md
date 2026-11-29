@@ -2,7 +2,7 @@
 
 # 🚀 Apollo Cast
 
-<p><sub><i>Evolved from <a href="https://github.com/TimothyL96/cursor-orchestration">cursor-orchestration</a>.</i> 🌱</sub></p>
+<p><sup><i>Evolved from <a href="https://github.com/TimothyL96/cursor-orchestration">cursor-orchestration</a>.</i> 🌱</sup></p>
 
 <p>
   <strong>Your AI. Your architecture.</strong>
