@@ -29,6 +29,11 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 - [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
 - [Open work](../TODO.md) tracks remaining engineering and qualification, including the dependency-ordered packets and full end-goal gate.
 
+## Project history
+
+- [Decision log](project-history/apollo-decisions.md) explains why key decisions were made.
+- [Audit ledger](project-history/apollo-audit-ledger.md) records what changed and how it was verified.
+
 ## 🧠 End-goal design and scientific research
 
 New contributor or curious about the complete product? Start with the [product overview](../README.md#meet-apollo), then use the focused [research and design index](research-index.md). It links only the four core design/research documents and maps specific topics to their sections. For the work sequence, use the [authoritative roadmap](../TODO.md).

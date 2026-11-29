@@ -1,6 +1,6 @@
 # Apollo Cast | G02-C handoff, ACP/native profile refinement
 
-> Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](TODO.md) is authoritative.
+> Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 **Date:** 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Current review archive HEAD:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 remains next; no G03-G06 implementation or new native qualification is claimed. TODO.md remains authoritative. This historical tracker is not a second backlog.
 

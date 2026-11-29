@@ -1,6 +1,6 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
-> Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](TODO.md) is authoritative.
+> Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 ## Working contract
 - Original upload: `archive/cursor-orchestration.zip`; SHA256 `4d6fadfb7fa7192773db6e534702943e62173324a5284c67037534563379ce2f`.
