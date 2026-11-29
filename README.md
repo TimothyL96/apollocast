@@ -2,27 +2,38 @@
 
 # 🚀 Apollo Cast
 
-*Born from [cursor-orchestration](https://github.com/TimothyL96/cursor-orchestration), evolved into something greater. 🌱*
+*Evolved from [cursor-orchestration](https://github.com/TimothyL96/cursor-orchestration). 🌱*
 
-**One agent. A whole AI team. Your call.**
+**Your AI. Your architecture.**
 
-A local-first AI harness to design, run and improve your own AI engineering team. Bring the models and coding tools you already use.
+A fully customizable, local-first AI harness for software engineering. Run one agent or an entire network across the models and coding harnesses you choose.
+
+Design how they work. Discover what works better.
+
+*Inspired by Apollo, the Greek god of music and prophecy: many voices, one purpose.*
 
 [Get started](#quick-start) · [Explore Apollo](#meet-apollo) · [Documentation](docs/README.md) · [Research & design](docs/research-index.md)
 
 </div>
 
-> **Product vision in development.** The experience below describes Apollo's end goal. [Current support](docs/harness-qualification.md) · [Roadmap](TODO.md). Images are design concepts; experiment data is illustrative.
+> **Building toward this vision.** Explore the intended product below. [Available today](docs/harness-qualification.md) · [Roadmap](TODO.md). All visuals are illustrative.
 
-![Apollo HQ concept: independent teams, live work and evidence inspection](docs/assets/design/hq-observatory.svg)
+| Hierarchy | Peer network | Hybrid |
+| :---: | :---: | :---: |
+| ![Tree of agents](docs/assets/research/04_organization_graph.svg) | ![Decentralized agent network](docs/assets/research/21_topology_decentralized.svg) | ![Hybrid agent network](docs/assets/research/22_topology_hybrid.svg) |
+
+<p align="center"><i>Shape the connections, not just the crew.</i></p>
 
 ## Why Apollo?
 
-- 🎛️ **Your AI, your rules.** Mix models, coding agents, tools and custom roles. Save the setups you love.
-- 🧠 **Keep the knowledge.** Carry useful context and evidence across sessions, instead of starting over.
-- 🧩 **Explore competing ideas.** Let specialists and separate teams explore different answers, then bring the right evidence together.
-- 🔍 **See the proof.** Follow the work live, inspect decisions and independently verify results.
-- 📈 **Better, not just bigger.** Compare strategies and learn when more agents, deeper reasoning or a simple test actually helps.
+**Intelligence is more than the model.** Shape how agents reason, remember and work together.
+
+- 🎛️ **Make it yours.** Mix harnesses, models and tools. Customize roles and instructions. Save your favorite setups as reusable profiles.
+- 🧠 **Context Engine.** Preserve memory and evidence across sessions. Recover context without starting from scratch.
+- 🕸️ **Intelligence Graph.** Design hierarchies, peer networks and competing teams. Branch ideas, place observers and control what agents share.
+- 🛰️ **Apollo HQ.** See who's working, what's changing, what it costs and what's verified.
+- ⚡ **Intelligence Engine.** Combine algorithms, rules and AI. Adapt strategies and learn when to investigate, delegate or stop.
+- 🔬 **Research Lab.** Compare strategies on the same tasks. Discover what actually works.
 
 ## Meet Apollo
 
@@ -30,26 +41,38 @@ A local-first AI harness to design, run and improve your own AI engineering team
 
 | | Experience | The idea |
 | --- | --- | --- |
-| ⚡ | **Core** | Give an agent a goal. Run it from your terminal or the UI. |
-| 🧩 | **Orchestration** | Build your own AI team, from a few specialists to competing crews. |
-| 🛰️ | **HQ** | Watch the work unfold. See who's doing what, why, and at what cost. |
-| 🔬 | **Research Lab** | Run experiments, compare approaches and discover better workflows. |
+| ⚡ | **Core** | One agent, from the terminal or UI. |
+| 🧩 | **Orchestration** | Your team builder and workflow designer. |
+| 🛰️ | **HQ** | Live Office, execution history and evidence inspection. |
+| 🔬 | **Research Lab** | Your experimental workbench. |
 
-Start with **Quick**, get an explainable suggestion with **Recommended**, or design everything with **Custom**. Your roles, personalities, memory, communication, permissions and budgets are yours to configure.
+Start with **Quick**, get a suggested setup with **Recommended**, or design your own with **Custom**. Choose personalities, reasoning effort, context, permissions and budgets. Use only the capabilities you need.
 
-**Imagine a stubborn bug.** One team reproduces it. Another challenges the diagnosis. An independent reviewer checks the fix. You follow their findings in one place, and keep the evidence for next time.
+**Imagine a stubborn bug.** One team reproduces it. Another tests a different hypothesis. An observer spots missing evidence. An independent reviewer checks the fix. Watch the investigation unfold and keep the evidence for next time.
+
+<p align="center">
+  <img src="docs/assets/research/24_apollo_hq_floor_plan.svg" width="420" alt="Illustrative Apollo HQ floor plan with independent discovery rooms, integration lab and observatory">
+</p>
+
+<p align="center"><i>Illustrative HQ layout, not a screenshot. The Live Office targets stylized 2D/2.5D scenes.</i></p>
 
 [See the product design](docs/design-research.md) · [Explore the architecture](docs/collective-inference.md)
 
 ## 🔬 Beyond orchestration
 
-**What if we could discover better ways for AI to work, rather than guess?**
+**What if the system around the model could get better, too?**
 
-Compare different teams and strategies on the same tasks. Measure quality, reliability, cost and time. Save useful configurations and let Apollo learn from validated experiments.
+Compare single agents, fresh sessions and entire teams. Measure quality, reliability, cost and time. Save what works and improve recommendations through validated experiments.
 
-![Research Lab concept: comparing different configurations with synthetic results](docs/assets/design/research-lab.svg)
+<p align="center">
+  <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
+</p>
 
-Inspired by neuroscience, classical AI and optimization, Apollo is designed to improve the system around the model, without training another one.
+<p align="center"><i>Illustrative tradeoffs, not measured Apollo results.</i></p>
+
+**Inspired by nature. Engineered with science.**
+
+From the brain's networks to nature's adaptations, Apollo draws on neuroscience, biology, evolution, computer science, classical AI, information and decision theory, and mathematical optimization. The ambition: improve the system around the model, without training another one.
 
 [Discover the science](docs/scientific-research.md) · [Explore advanced research](docs/advanced-collective-research.md)
 
@@ -70,20 +93,10 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
 
-## 📚 Go deeper
-
-| Start here | Explore |
-| --- | --- |
-| [Documentation](docs/README.md) | Guides, setup, commands and integrations. |
-| [Research & design index](docs/research-index.md) | The four core documents, from product vision to the science behind it. |
-| [Roadmap](TODO.md) | Every step toward the complete product. |
-
 ---
 
 <div align="center">
 
 **The model is only the beginning. Engineer what comes next.**
-
-[Get started](#quick-start) · [Explore the vision](docs/research-index.md)
 
 </div>

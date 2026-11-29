@@ -292,7 +292,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait("!document.querySelector('#integrations-content').hidden");
   assert.deepEqual(await js("[...document.querySelectorAll('.integration-card')].map(card => card.dataset.harness)"),
     ["codex", "claude", "copilot", "cline", "opencode"]);
-  assert.match(await js("document.querySelector('#integration-openchamber').textContent"), /not been paired/);
+  assert.match(await js("document.querySelector('#integration-openchamber').textContent"), /\bnot (?:been )?paired\b/);
   assert.ok(await js("[...document.querySelectorAll('.integration-card .integration-facts')].every(list => list.textContent.includes('Not checked'))"));
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
   assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
