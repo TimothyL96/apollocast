@@ -1,0 +1,390 @@
+"""G05: operator-issued, project-local delegation proposals over existing plans.
+
+A capability allows requests for one exact saved review draft, not execution.
+Only the operator-facing CLI can preview/approve a proposal. The existing
+journal owns every admitted run, attempt, result and resource reservation.
+"""
+
+import hashlib
+import json
+import secrets
+import time
+from pathlib import Path
+
+from team_builder import plan_drafts
+from team_builder.projects import identity
+from team_builder.store import database, Conflict
+from tool_catalog.checks import HASH, KEY, CSV_ROWS, SCOPE, digest, validate
+from . import contracts, journal, planner, review, source
+
+VERSION = 1
+MAX_GRANTS = 32
+MAX_TTL = 86400
+MAX_PROPOSALS = 1
+
+
+def initialize(db):
+    db.execute("CREATE TABLE IF NOT EXISTS delegation_grants ("
+               "id TEXT PRIMARY KEY, document TEXT NOT NULL, expires INTEGER NOT NULL, "
+               "revoked INTEGER NOT NULL DEFAULT 0)")
+    db.execute("CREATE INDEX IF NOT EXISTS delegation_active ON delegation_grants(revoked,expires)")
+    db.execute("CREATE TABLE IF NOT EXISTS delegation_credentials ("
+               "hash TEXT PRIMARY KEY, grant_id TEXT NOT NULL, actor TEXT NOT NULL, lease TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS delegation_proposals ("
+               "grant_id TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, document TEXT NOT NULL)")
+
+
+def root_identity(project):
+    if project.resolve(strict=True) != project:
+        raise ValueError("Project identity changed")
+    return dict(path=str(project), identity=list(identity(project)))
+
+
+def load_grant(db, grant_id):
+    if not journal.exists_table(db, "delegation_grants"):
+        raise ValueError("Unknown delegation grant")
+    row = db.execute("SELECT document,revoked,expires FROM delegation_grants WHERE id=?", (grant_id,)).fetchone()
+    if row is None:
+        raise ValueError("Unknown delegation grant")
+    grant = json.loads(row[0])
+    if grant["id"] != grant_id or grant["version"] != VERSION or grant["expires"] != row[2]:
+        raise ValueError("Delegation grant changed")
+    return grant, bool(row[1])
+
+
+def require_live(grant, revoked, project=None):
+    if revoked or grant["expires"] <= time.time():
+        raise ValueError("Delegation grant expired or revoked")
+    if project is not None and grant["root"] != root_identity(project):
+        raise ValueError("Delegation project identity changed")
+
+
+def require_draft(db, grant):
+    draft = plan_drafts.stored_draft(db, grant["assignment"])
+    if (draft is None or draft["revision"] != grant["draft_revision"] or
+            draft["assignment_revision"] != grant["assignment_revision"] or
+            plan_drafts.assignment_revision(db, grant["assignment"]) != grant["assignment_revision"] or
+            digest(draft["spec"]) != grant["draft_sha256"]):
+        raise Conflict("Delegation draft changed; issue a new grant")
+
+
+def current(project, db, grant, revoked):
+    require_live(grant, revoked, project)
+    require_draft(db, grant)
+    if source.head(project, timeout=3) != grant["commit"]:
+        raise Conflict("Delegation source changed; issue a new grant")
+
+
+def bounded_plan(project, assignment, draft):
+    plan = planner.make_plan(project, assignment, draft["spec"], allow_unready=True)
+    # First route: a single ordinary read-only report or deterministic built-in
+    # check, with a real human review checkpoint and no nested delegation.
+    if (len(plan["jobs"]) != 1 or "review" not in plan or plan["satisfaction"] or
+            plan["assignment"]["revision"] != draft["assignment_revision"]):
+        raise ValueError("Delegation requires one saved report/check job and a review checkpoint")
+    job = plan["jobs"][0]
+    if (job["needs"] or job.get("unresolved_dependencies") or job.get("candidate") or
+            job["kind"] not in ("harness", "tool") or "mcp" in job or "acceptance" in job or
+            job.get("restart_context") or (job["kind"] == "tool" and job["tool"] not in (CSV_ROWS, SCOPE))):
+        raise ValueError("Delegation supports independent ordinary reports or built-in read-only checks only")
+    # No discretionary activations, retries, or descendant allowances in this
+    # first route. Do not silently relax an explicitly supplied contract.
+    if "work_contract" in plan:
+        contract = plan["work_contract"]
+        if (contract["participation"] != "exact" or contract["max_activations"] != 1 or
+                contract["max_attempts_per_job"] != 1):
+            raise ValueError("Delegation needs an exact single-activation work contract")
+    else:
+        plan["work_contract"] = contracts.freeze(plan, dict(max_activations=1, max_attempts_per_job=1, max_depth=1))
+    return plan
+
+
+def token_hash(token):
+    if not isinstance(token, str) or len(token) != 43 or not all(c.isascii() and (c.isalnum() or c in "_-") for c in token):
+        raise ValueError("Missing or invalid delegation credential")
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def grant_view(grant):
+    return {k: v for k, v in grant.items() if k not in ("root", "workspace", "draft_sha256")}
+
+
+def issue(project, assignment, *, requester, target, recipient, ttl, approval=None):
+    for label, key in (("requester", requester), ("target", target), ("recipient", recipient)):
+        validate(KEY, key, label)
+    if requester == target or type(ttl) is not int or not 60 <= ttl <= MAX_TTL:
+        raise ValueError("Choose a different requester and target and a TTL of 60 to 86400 seconds")
+    draft = plan_drafts.spec_for_plan(project, assignment)
+    plan = bounded_plan(project, assignment, draft)
+    job = plan["jobs"][0]
+    if target != job["seat"]:
+        raise ValueError("Target must own the saved draft job")
+    # Exact preview excludes the generated credential and clock. Issuance is a
+    # human action and does not approve the proposed execution plan.
+    scope = dict(version=VERSION, root=root_identity(project), workspace=plan["workspace"],
+                 project=plan["project"], assignment=assignment, assignment_revision=draft["assignment_revision"],
+                 draft_revision=draft["revision"], draft_sha256=digest(draft["spec"]),
+                 commit=plan["commit"], plan_sha256=digest(plan), requester=requester, target=target,
+                 recipient=recipient, job=job["id"], kind=job["kind"], ttl_seconds=ttl,
+                 max_proposals=MAX_PROPOSALS, max_depth=1, max_activations=1, max_attempts_per_job=1,
+                 authority="external-operator-issued", result_policy="reviewed-evidence-references-only")
+    pin = digest(scope)
+    if approval is None:
+        return dict(digest=pin, scope=grant_view(scope), plan=plan, readiness=planner.readiness(plan, project),
+                    issued=False)
+    validate(HASH, approval, "grant preview digest")
+    if pin != approval:
+        raise Conflict("Delegation grant preview changed")
+    grant_id = journal.unique_id("grant")
+    now = int(time.time())
+    document = dict(scope, id=grant_id, issued=now, expires=now + ttl)
+    credentials = {actor: secrets.token_urlsafe(32) for actor in {requester, recipient}}
+    with database(project) as db:
+        db.execute("BEGIN IMMEDIATE")
+        initialize(db)
+        current(project, db, document, False)
+        active = [json.loads(row[0]) for row in db.execute(
+            "SELECT document FROM delegation_grants WHERE revoked=0 AND expires>? LIMIT ?", (now, MAX_GRANTS))]
+        if len(active) >= MAX_GRANTS:
+            raise ValueError("Active delegation grant limit reached")
+        if any(g["plan_sha256"] == document["plan_sha256"] for g in active):
+            raise ValueError("An active grant already covers this exact draft; revoke it first")
+        db.execute("INSERT INTO delegation_grants(id,document,expires) VALUES (?,?,?)",
+                   (grant_id, journal.encoded(document), document["expires"]))
+        db.executemany("INSERT INTO delegation_credentials(hash,grant_id,actor) VALUES (?,?,?)",
+                       ((token_hash(token), grant_id, actor) for actor, token in credentials.items()))
+    return dict(issued=True, grant=grant_view(document), credentials=credentials,
+                credential_notice="One-time display. Supply only to the selected external session; never commit or log.")
+
+
+def revoke(project, grant_id):
+    validate(KEY, grant_id, "grant ID")
+    with database(project) as db:
+        db.execute("BEGIN IMMEDIATE")
+        grant, _ = load_grant(db, grant_id)
+        if grant["root"] != root_identity(project):
+            raise ValueError("Delegation project identity changed")
+        db.execute("UPDATE delegation_grants SET revoked=1 WHERE id=?", (grant_id,))
+    return dict(id=grant_id, revoked=True, existing_approved_runs="unchanged")
+
+
+def proposal_for(db, grant_id):
+    row = db.execute("SELECT id,document FROM delegation_proposals WHERE grant_id=?", (grant_id,)).fetchone()
+    if row is None:
+        return None
+    data = json.loads(row[1])
+    if digest(data) != row[0]:
+        raise ValueError("Delegation proposal changed")
+    return dict(id=row[0], **data)
+
+
+def proposal_metadata(grant, correlation, kind):
+    return dict(version=VERSION, grant=grant["id"], correlation=correlation, kind=kind,
+                requester=grant["requester"], target=grant["target"], recipient=grant["recipient"],
+                assignment=grant["assignment"], assignment_revision=grant["assignment_revision"],
+                draft_revision=grant["draft_revision"], base_plan=grant["plan_sha256"],
+                job=grant["job"], depth=1, authority="fresh-human-approval", result_policy=grant["result_policy"])
+
+
+def approved_run(project, grant, proposal):
+    # This mapping is written atomically alongside ordinary plan approval.
+    workspace = Path(grant["workspace"])
+    with journal.connection(workspace) as db:
+        if not journal.exists_table(db, "delegation_admissions"):
+            return None
+        row = db.execute("SELECT run FROM delegation_admissions WHERE proposal=?", (proposal["id"],)).fetchone()
+        if row is None:
+            return None
+        run = journal.get_run(db, project, workspace, row[0])
+        if json.loads(run["plan"]).get("delegation") != proposal:
+            raise ValueError("Delegation admission changed")
+        return dict(id=run["id"], state=run["state"], superseded=bool(journal.superseded_by(db, run["id"])))
+
+
+def list_proposals(project):
+    with database(project, read_only=True) as db:
+        if not journal.exists_table(db, "delegation_grants"):
+            return []
+        return [dict(grant=grant_view(grant), revoked=bool(revoked), proposal=proposal_for(db, grant["id"]))
+                for raw, revoked in db.execute("SELECT document,revoked FROM delegation_grants ORDER BY rowid DESC LIMIT 100")
+                for grant in (json.loads(raw),) if grant["root"] == root_identity(project)]
+
+
+def load_proposal(db, proposal_id):
+    validate(HASH, proposal_id, "proposal ID")
+    if not journal.exists_table(db, "delegation_proposals"):
+        raise ValueError("Unknown delegation proposal")
+    row = db.execute("SELECT grant_id FROM delegation_proposals WHERE id=?", (proposal_id,)).fetchone()
+    if row is None:
+        raise ValueError("Unknown delegation proposal")
+    grant, revoked = load_grant(db, row[0])
+    proposal = proposal_for(db, row[0])
+    validate(HASH, proposal["correlation"], "correlation digest")
+    if proposal["kind"] not in ("task", "review") or proposal != dict(
+            id=proposal_id, **proposal_metadata(grant, proposal["correlation"], proposal["kind"])):
+        raise ValueError("Delegation proposal changed")
+    return grant, revoked, proposal
+
+
+def preview(project, proposal_id, *, approval=None):
+    with database(project, read_only=True) as db:
+        db.execute("BEGIN")
+        grant, revoked, proposal = load_proposal(db, proposal_id)
+        current(project, db, grant, revoked)
+    draft = plan_drafts.spec_for_plan(project, grant["assignment"], grant["draft_revision"])
+    base = bounded_plan(project, grant["assignment"], draft)
+    if digest(base) != grant["plan_sha256"]:
+        raise Conflict("Delegation plan changed; issue a new grant")
+    plan = dict(base, delegation=proposal)
+    run = digest(plan)
+    if approval is not None:
+        validate(HASH, approval, "delegated plan digest")
+        if approval != run:
+            raise Conflict("Delegated plan preview changed")
+        journal.save_approval(project, plan, run, draft_revision=grant["draft_revision"])
+    return dict(id=run, approved=approval is not None, plan=plan, readiness=planner.readiness(plan, project),
+                proposal=proposal, start_required=True)
+
+
+def require_approval(db, plan, *, project):
+    """Called inside both existing approval checks; no lock-order inversion."""
+    proposal = plan.get("delegation")
+    if proposal is None:
+        return
+    grant, revoked, actual = load_proposal(db, proposal["id"])
+    require_live(grant, revoked, project)
+    require_draft(db, grant)
+    if (proposal != actual or digest({k: v for k, v in plan.items() if k != "delegation"}) != grant["plan_sha256"]):
+        raise ValueError("Delegated plan is outside the issued scope")
+
+
+def record_admission(db, plan, run):
+    if "delegation" not in plan:
+        return
+    db.execute("CREATE TABLE IF NOT EXISTS delegation_admissions ("
+               "proposal TEXT PRIMARY KEY, run TEXT UNIQUE NOT NULL REFERENCES execution(id))")
+    proposal = plan["delegation"]["id"]
+    db.execute("INSERT OR IGNORE INTO delegation_admissions VALUES (?,?)", (proposal, run))
+    row = db.execute("SELECT run FROM delegation_admissions WHERE proposal=?", (proposal,)).fetchone()
+    if row is None or row[0] != run:
+        raise ValueError("Delegation proposal already admitted to another run")
+
+
+class Connection:
+    """One bearer capability, one active stdio lease; native identity not attested."""
+
+    def __init__(self, project, token):
+        self.project = project
+        self.root = root_identity(project)
+        self.key = token_hash(token)
+        self.lease = journal.unique_id("session")
+        # A rejected credential must not create a database in another project.
+        with database(project, read_only=True) as db:
+            if not journal.exists_table(db, "delegation_credentials") or not db.execute(
+                    "SELECT 1 FROM delegation_credentials WHERE hash=?", (self.key,)).fetchone():
+                raise ValueError("Unknown delegation credential")
+        if root_identity(project) != self.root:
+            raise ValueError("Delegation project identity changed")
+        with database(project) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not journal.exists_table(db, "delegation_credentials"):
+                raise ValueError("Unknown delegation credential")
+            row = db.execute("SELECT grant_id,actor,lease FROM delegation_credentials WHERE hash=?", (self.key,)).fetchone()
+            if row is None or row[2] is not None:
+                raise ValueError("Unknown or already connected delegation credential")
+            self.grant_id, self.actor = row[:2]
+            grant, revoked = load_grant(db, self.grant_id)
+            current(project, db, grant, revoked)
+            db.execute("UPDATE delegation_credentials SET lease=? WHERE hash=?", (self.lease, self.key))
+
+    def close(self):
+        if root_identity(self.project) != self.root:
+            raise ValueError("Delegation project identity changed")
+        with database(self.project) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE delegation_credentials SET lease=NULL WHERE hash=? AND lease=?", (self.key, self.lease))
+
+    def authorized(self, db):
+        if root_identity(self.project) != self.root:
+            raise ValueError("Delegation project identity changed")
+        row = db.execute("SELECT grant_id,actor,lease FROM delegation_credentials WHERE hash=?", (self.key,)).fetchone()
+        if row != (self.grant_id, self.actor, self.lease):
+            raise ValueError("Delegation session no longer authorized")
+        grant, revoked = load_grant(db, self.grant_id)
+        current(self.project, db, grant, revoked)
+        return grant
+
+    def inspect(self):
+        if root_identity(self.project) != self.root:
+            raise ValueError("Delegation project identity changed")
+        with database(self.project, read_only=True) as db:
+            db.execute("BEGIN")
+            return self.authorized(db)
+
+    def propose(self, correlation, kind):
+        validate(KEY, correlation, "correlation ID")
+        if kind not in ("task", "review"):
+            raise ValueError("Unknown proposal type")
+        if root_identity(self.project) != self.root:
+            raise ValueError("Delegation project identity changed")
+        with database(self.project) as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant = self.authorized(db)
+            if self.actor != grant["requester"]:
+                raise ValueError("Recipient is reply-only; proposal denied")
+            document = proposal_metadata(grant, digest(correlation), kind)
+            proposed = dict(id=digest(document), **document)
+            existing = proposal_for(db, self.grant_id)
+            if existing is not None:
+                if existing != proposed:
+                    raise ValueError("Delegation proposal quota reached")
+                return existing
+            db.execute("INSERT INTO delegation_proposals VALUES (?,?,?)",
+                       (self.grant_id, proposed["id"], journal.encoded(document)))
+            return proposed
+
+    def lookup(self, proposal_id):
+        validate(HASH, proposal_id, "proposal ID")
+        with database(self.project, read_only=True) as db:
+            db.execute("BEGIN")
+            grant = self.authorized(db)
+            proposal = proposal_for(db, self.grant_id)
+            if proposal is None or proposal["id"] != proposal_id:
+                raise ValueError("Unknown or unauthorized proposal")
+            actual_grant, _, verified = load_proposal(db, proposal_id)
+            if actual_grant != grant or verified != proposal:
+                raise ValueError("Delegation proposal changed")
+            return grant, verified
+
+    def status(self, proposal_id):
+        grant, proposal = self.lookup(proposal_id)
+        admitted = approved_run(self.project, grant, proposal)
+        self.lookup(proposal_id)  # check revocation again after the journal read
+        return dict(proposal=proposal, state=admitted["state"] if admitted else "awaiting-human-approval",
+                    run=admitted["id"] if admitted else None, superseded=admitted["superseded"] if admitted else False)
+
+    def result(self, proposal_id):
+        grant, proposal = self.lookup(proposal_id)
+        if self.actor != grant["recipient"]:
+            raise ValueError("Result recipient not authorized")
+        admitted = approved_run(self.project, grant, proposal)
+        if not admitted or admitted["superseded"] or admitted["state"] not in review.REVIEW_STATES:
+            return dict(proposal=proposal_id, state="not-reviewed")
+        report = review.inspect(self.project, admitted["id"])
+        handoff, verdict = report["handoff"], report["verdict"]
+        self.lookup(proposal_id)
+        if (report.get("superseded_by") or handoff["issues"] or not verdict or verdict["verdict"] != "approved" or
+                verdict["handoff"] != report["handoff_id"]):
+            return dict(proposal=proposal_id, state="not-reviewed")
+        observation = handoff["jobs"][grant["job"]]
+        evidence = observation["observation"] or {}
+        refs = {"attempt": observation["attempt"]}
+        for field, key in (("receipt", "id"), ("report", "sha256")):
+            if field in evidence:
+                refs[field] = evidence[field][key]
+        # No report text, candidate paths, input values, verdict notes, native
+        # configuration, prompts or arbitrary evidence lookup are returned.
+        return dict(proposal=proposal_id, correlation=proposal["correlation"], state="reviewed",
+                    run=admitted["id"], handoff=report["handoff_id"],
+                    evidence_revision=handoff["evidence_revision"], job=grant["job"],
+                    criteria=[dict(id=c["id"], state=c["state"]) for c in handoff["criteria"]], evidence=refs)

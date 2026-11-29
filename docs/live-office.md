@@ -19,6 +19,8 @@ Open **Inspect attempts** to see available milestones, elapsed time, and provide
 
 Use **Pause** to settle active attempts and stop dispatch, **Resume** to continue, or **Cancel run** to request cancellation. **Reconcile** checks ownership after an interruption. **Retry launch** resends a recorded launch request while admission is pending. If your control was based on a stale run revision, inspect the refreshed state before issuing a new request. [Control and recovery details](run-engine.md#pause-retry-and-recover)
 
+For an admitted [external delegation request](local-delegation.md), open run details to see the requester, target, result recipient, correlation and proposal. Ordinary approval, start, scheduler and review remain separate. Pending proposals are currently managed through the operator CLI, not this view.
+
 ## Replay from the journal
 
 Choose **Replay run** to step, scrub, or play the recorded event sequence. The office reconstructs the run and attempts at the selected event. Evidence links point to the original attempts, including the progress and usage recorded by that point. Replay and evidence inspection are read-only. Select **Return to current run** to use the live controls again.

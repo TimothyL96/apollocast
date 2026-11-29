@@ -49,6 +49,8 @@ Choose **Start guided goal** (empty project) or **Guided goal**. Select the proj
 
 In **Profile library**, saved profiles appear before built-ins. Open **Reusable components & versions** to pin a named team, author immutable roles, agents, teams and workflow components, compose a profile from team/workflow versions, inspect exact definitions, restore a new named copy or retire unused versions. Set/clear the project default; it supplies the team to creation without an explicit named profile (for example, CLI creation). The guided goal chooses a named profile explicitly. Workflow defaults and the pinned version ID are explicit plan settings, not silently applied; the existing plan editor validates the pinned profile against the effective team. Historical approved snapshots remain immutable. Configuration versions do not confer project scope, local guidance references, credentials or tool grants. Retired references cannot be selected for new work. See [cognitive foundation](cognitive-foundation.md).
 
+To let a selected external local session request one saved independent review task, see [local MCP delegation](local-delegation.md). This is an explicit per-actor capability and fresh human approval flow, not automatic native subagent spawning.
+
 ## Create an assignment
 
 An **assignment** is the specification for one piece of work. Give it a short title and **acceptance criteria** someone can verify, such as “show the first 25 matching rows and export all 33.” The saved assignment holds those criteria and the team for this work. Use **Setup → Team builder → New assignment**, or start with a saved [issue snapshot](issue-intake.md#preview-and-import-one-issue).

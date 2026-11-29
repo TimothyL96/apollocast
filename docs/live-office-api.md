@@ -4,6 +4,8 @@ Start the loopback UI and select the project before making requests. Each browse
 
 Use the address and fragment token printed by `ui`. Send JSON to `POST /api/runs-<action>` with `Content-Type: application/json` and `X-Builder-Token`. The host and browser origin must match the loopback server. An authenticated `POST /api/projects` with an empty JSON object returns the project names, their opaque IDs and the current project ID. Send that project's ID in `X-Builder-Project` for subsequent requests. A server with several projects requires this header on run requests. CLI commands read and write the same project databases without a running server.
 
+For an admitted delegated run, the existing plan projection optionally includes `delegation` with proposal ID, hashed correlation, requester, target, recipient, assignment/draft identity and authority metadata. This is operator-visible run metadata, not a new permission or evidence grant. External MCP clients use the separate [stdio capability interface](local-delegation.md), never this browser token. Pending proposals remain CLI-only.
+
 | Action | JSON fields | Result |
 | --- | --- | --- |
 | `projects` | `before`, `limit` optional | Bound `project` with `name` and `path`, plus saved `assignments` with revision and title. |

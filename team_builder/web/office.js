@@ -693,6 +693,9 @@ function runDetails(run) {
     ["Recorded slots", capacity], ["Started", clock(run.started_at, false)],
     ["Ended", clock(run.ended_at, false)], ["Observed", clock(run.captured_at, false)],
     ["Run reason", run.reason],
+    ["Delegation requester", plan.delegation?.requester], ["Delegation target", plan.delegation?.target],
+    ["Result recipient", plan.delegation?.recipient], ["Request correlation", plan.delegation?.correlation],
+    ["Delegation proposal", plan.delegation?.id],
     ["Admission", run.recovery_blocker], ["Predecessor run", run.parent], ["Successor run", run.superseded_by],
   ]);
   replaceView($("run-facts"), details.textContent, () => details);

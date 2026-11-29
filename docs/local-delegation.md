@@ -1,0 +1,81 @@
+# Local MCP delegation
+
+G05's first implementation checkpoint lets a separately authorized external session request an exact saved Apollo review draft. Apollo, not the calling harness, owns the resulting approved run and its execution and review. The requester, target seat and result recipient are independent; no reporting-parent or native spawning relationship is inferred. This is a narrow external stdio bridge, not the later general managed-agent/peer graph, native observation service or an unrestricted MCP proxy. See [remaining acceptance](../TODO.md#p08--apollo-as-a-local-mcp-server-o11).
+
+## Prepare a bounded request
+
+Use the normal [assignment and plan editor](user-guide.md) to save a draft with a review checkpoint and exactly one independent ordinary report job or built-in CSV/scope check. The target must own that job. No edit, combined candidate, source-blind acceptance, native MCP tool grant, structured restart, prerequisite or satisfaction job is eligible. Use a local check for a no-paid exercise; a report may use the normal eligible native route only after separate operator approval and start. Job inputs, guidance, permissions, readiness and workspace/project slot limits remain the ordinary plan contract. The grant pins the saved assignment and draft revisions, Git HEAD, physical project identity, exact base plan and workspace. The route adds an exact single-activation, single-attempt, depth-one contract if none exists; it refuses an incompatible supplied contract.
+
+Run the following from the Apollo checkout, substituting actual project path and IDs. `EXTERNAL_ACTOR` and `RESULT_ACTOR` are operator-selected logical identities, not automatic native-session identities. They can be the same; the target must differ from the requester. Do not put private data in identifiers.
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT grant ASSIGNMENT_ID --requester EXTERNAL_ACTOR --target TARGET_SEAT --recipient RESULT_ACTOR --ttl 3600
+python -I -B orchestrate.py mcp --project PROJECT grant ASSIGNMENT_ID --requester EXTERNAL_ACTOR --target TARGET_SEAT --recipient RESULT_ACTOR --ttl 3600 --approve GRANT_PREVIEW_DIGEST
+```
+
+Inspect the exact preview, scope and readiness before issuing the grant. Issuance returns a separate one-time credential for each distinct actor. It does **not** approve execution. The project stores only credential hashes and lease identifiers. Protect the one-time output; don't put credentials in prompts, logs, command arguments, repository files, global registration, shared environment settings or versioned profiles. There is no credential recovery/listing operation. Revoke and reissue when necessary.
+
+## Connect a selected local client
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT registration --harness other
+```
+
+The operator preview returns the absolute command, arguments and required environment variable name (`APOLLO_MCP_TOKEN`). Supply that actor's credential privately to the **selected stdio subprocess only** using a supported secure environment-injection mechanism. The server removes it from its environment before doing subprocess work. Never pass the browser token. No HTTP listener, auto-discovery, install or native config write occurs. If the selected client cannot securely scope credentials to this process/session, leave it unregistered. Do not grant shell or broad native tool permissions to make this route work.
+
+The harness selector accepts `codex`, `claude`, `copilot`, `cline`, `opencode` or `other`. Each preview is deliberately marked `manual-unqualified`; its subprocess mapping is identical. These are documentation entry points for inspecting the native registration surface, not tested configuration recipes:
+
+| Selected harness | Native documentation / candidate route |
+| --- | --- |
+| Codex | [MCP settings](https://developers.openai.com/codex/mcp/) |
+| Claude Code | [MCP registration and scope](https://code.claude.com/docs/en/mcp) |
+| Copilot CLI | [MCP servers](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) |
+| Cline | [CLI documentation](https://github.com/cline/cline/tree/main/docs/cli) |
+| OpenCode | [MCP servers](https://opencode.ai/docs/mcp-servers) |
+
+Select only local stdio, an explicit project/session scope and the exact previewed command/arguments. Verify supported credential injection, effective tool availability, process exit and removal in the installed version before using a native client. A product name or a valid server handshake does not establish native isolation. Use [native integration qualification](harness-qualification.md) for the launched job. Actual native registration and cross-harness inference remain open.
+
+## Request, approve, start, review
+
+The bounded newline-delimited JSON-RPC stdio server negotiates the existing supported MCP protocol version. After initialize/initialized, the actor sees only its authorized tool catalogue. Tool inputs are exact objects, not arbitrary instructions or shell commands.
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `apollo_list_team` | `{}` | Only the scoped target/job, assignment revision, grant limit and recipient. No other team context. |
+| `apollo_propose_task` | `{"correlation":"request-1"}` | Request the fixed saved task; requester only. |
+| `apollo_request_review` | `{"correlation":"review-1"}` | Request the same bounded draft for review; requester only. |
+| `apollo_get_status` | `{"proposal":"PROPOSAL_ID"}` | Scoped proposal/admitted run state; requester or recipient. |
+| `apollo_get_result` | `{"proposal":"PROPOSAL_ID"}` | Current human-reviewed evidence references and criterion states; designated recipient only. |
+
+The correlation is retained as a digest, not the caller's raw key. One proposal per grant, with exact replay idempotent; a different kind or correlation cannot create another request. No tool approves, launches, retries, spawns, edits, retrieves arbitrary evidence or changes permissions. The recipient-only actor cannot propose work. No unsolicited result is sent to another agent.
+
+The local operator sees the request and its ownership through `list`, previews the reconstructed exact plan, approves its digest separately, then starts the approved run:
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT list
+python -I -B orchestrate.py mcp --project PROJECT proposal PROPOSAL_ID
+python -I -B orchestrate.py mcp --project PROJECT proposal PROPOSAL_ID --approve PLAN_DIGEST
+python -I -B orchestrate.py run PLAN_DIGEST --project PROJECT
+python -I -B orchestrate.py review PLAN_DIGEST --project PROJECT
+python -I -B orchestrate.py review PLAN_DIGEST --project PROJECT --verdict approved --handoff HANDOFF_ID --by REVIEWER_NAME --note "Verified the evidence."
+```
+
+The proposal-to-run mapping is unique and recorded with the ordinary approval transaction. The approved run is inspectable in Live Office (run details include requester, target, result recipient, correlation and proposal). The normal scheduler owns admissions, resource reservations, execution, failures and receipts. A successful job is not an approved handoff. Result lookup revalidates the current grant, proposal, run ownership and exact approved handoff; it returns attempt/receipt/report references, criterion IDs/states and handoff identity, not source paths, report text, prompts, verdict notes or arbitrary evidence exports. Pending proposals are currently operator CLI-only; there is no separate pending-proposal browser queue or general conversation mailbox.
+
+## Lifecycle and trust boundary
+
+Grants expire (TTL 60 to 86,400 seconds); at most 32 are active per project, one proposal per grant, one live stdio lease per credential, one admitted activation and attempt per proposal. Each tool invocation revalidates the grant, physical project identity, saved draft/assignment revision and source HEAD; reconstructing a plan for approval also verifies its exact base digest. The stdio bridge bounds messages (32 KiB), request rate (10/sec, burst 20) and session lifetime in messages (2,048); rejected calls expose no internal exception details. Normal EOF releases the lease. A crash may leave a credential leased: revoke and reissue, do not manually clear the lease. The external session's exit does not cancel an already approved or started run.
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT revoke GRANT_ID
+```
+
+Revocation/expiry/staleness deny further MCP access and new approval. Once a human approval has passed its final grant check inside the existing approval transaction, revocation is not a cancellation or rollback of that approval; use normal run controls. Human-approved work is still governed by ordinary plan/readiness/authority checks. No automatic execution occurs at grant issuance or proposal creation. The capability is a bearer secret; logical actor identity is explicitly assigned by the operator, not cryptographically attested to a native process. Like the existing local service, this is not an OS sandbox against a same-account process with unrestricted shell/database access. The credential must be injected into a trusted, appropriately constrained local client. An unqualified native tool route cannot inherit this credential or another agent's permissions.
+
+## Reproduce the local evidence
+
+```sh
+python -I -B -m unittest discover -s tests -p test_delegation_mcp.py -v
+```
+
+Disposable fixture tests cover real stdio submission/reconnect/result retrieval, local-check scheduling and independent human approval, distinct requester/recipient, duplicate and invalid requests, absent pre-approval run, stale source/draft, revoked/expired and cross-project credentials, lease handling, credential storage and read-only registration previews. They use no external inference or native configuration mutation. Native identity/registration, actual cross-harness review, managed attempt-issued credentials, descendant/adaptive requests, richer proposal UX, scoped result-content transfer, real crash/platform qualification and retention of grant history are still open. General typed graph communication belongs to G08. These tests do not establish P08.3 or full P08 acceptance.

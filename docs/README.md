@@ -12,6 +12,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
 | Understand why a job is held or grant an exact tool input | [Job readiness and scoped grants](readiness.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
+| Request a bounded Apollo review from a local external session | [Local MCP delegation](local-delegation.md) |
 | Find installed AI agents, check versions and open native setup guides | [Integrations and platform support](platform-support.md#detect-your-installed-tools) |
 | Find configured MCP servers and their last observed tools | [MCP inventory by harness](tools.md#find-mcp-servers-by-harness) |
 | Save or replace an Anthropic Console API key for one project | [Provider access](harness-qualification.md#provider-access) |

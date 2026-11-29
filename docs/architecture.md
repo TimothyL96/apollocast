@@ -2,13 +2,13 @@
 
 The Python CLI and loopback UI share local assignment, planning, and review code. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
 
-**Scope of this page:** the current implementation. The target [custom architecture and channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [graph builder design](design-research.md#custom-architecture-builder) generalize the current reporting tree during G08; they are not available runtime capabilities yet. G05 will use explicit requester/target/result routing over the same admission engine. See [TODO](../TODO.md) for acceptance and sequence.
+**Scope of this page:** the current implementation. The target [custom architecture and channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [graph builder design](design-research.md#custom-architecture-builder) generalize the current reporting tree during G08; they are not available runtime capabilities yet. The [G05 local delegation checkpoint](local-delegation.md) uses explicit requester/target/result routing over the same admission engine for one exact saved draft; general graph communication and native qualification remain open. See [TODO](../TODO.md) for acceptance and sequence.
 
 ## From assignment to handoff
 
 | Stage | What Apollo Cast records or verifies |
 | --- | --- |
-| Prepare | Creates selected project paths. Team Builder stores saved assignments, profiles, drafts, and catalog data in the project database. |
+| Prepare | Creates selected project paths. Team Builder stores saved assignments, profiles, drafts, and catalog data in the project database. External delegation grants and proposals are separately issued and pinned to saved drafts. |
 | Plan | Resolves the saved assignment revision, Git commit, job owners, prerequisites, effective runtime, exact paths, tool pins and inputs, and the review checkpoint. Approval binds those values to one digest. |
 | Execute | The scheduler atomically acquires capacity, checks readiness, and records each attempt. It validates dependency evidence before handing it to another job. |
 | Deliver | Scoped edit proposals become local patches. The scheduler seals compatible edits in a disposable Git index. Candidate checks and source-blind acceptance bind to the resulting tree. |
@@ -20,14 +20,16 @@ The Python CLI and loopback UI share local assignment, planning, and review code
 
 | Location | Contents |
 | --- | --- |
-| Project `.orchestrate/builder.sqlite3` | Assignments and revisions, team profiles, plan drafts, issue snapshots, catalog definitions, grants, and tool receipts. |
-| Execution workspace `.orchestrate/runs/execution.sqlite3` | Frozen plans, approvals, scheduler state, attempt and event history, and review decisions. |
+| Project `.orchestrate/builder.sqlite3` | Assignments and revisions, team profiles, plan drafts, issue snapshots, catalog definitions, grants, tool receipts, and scoped external delegation grants, hashed credentials/leases and proposals. |
+| Execution workspace `.orchestrate/runs/execution.sqlite3` | Frozen plans, approvals, scheduler state, attempt and event history, review decisions and unique delegated proposal-to-run mappings. |
 | Project `.orchestrate/runs/artifacts/` | Scoped input snapshots and local report or patch artifacts, organized by run and attempt. Each nested project keeps its own artifacts when projects share a journal. |
 | Per-account Apollo Cast state | Named editor workspaces, registered execution workspace roots, and durable admission leases. |
 
 The execution workspace is the project by default. For multiple projects it can be a shared prepared parent. Each admission binds to the workspace journal's generation, physical file, and attempt checkpoint. A missing, replaced, or rolled-back journal blocks starts while leases are outstanding. Settle active workers and admissions before copying or restoring databases. Reconciliation needs the same account registry, workspace, and journal. [Parallel work and recovery](run-engine.md#parallel-work)
 
 ## Execution boundaries
+
+- The external stdio MCP bridge creates only bounded proposals. Operator CLI preview and approval go through the existing journal, followed by a separate start and exact reviewed handoff. No browser-token reuse, independent execution engine, general peer messaging or native process identity attestation. [Local delegation](local-delegation.md)
 
 - A tool run uses a pinned check and validated arguments. For a harness job, the plan records which parts of the assignment, seat guidance, committed files and prerequisite results the seat can receive. The scheduler applies that selection before dispatch. Material supplied to the harness goes to its configured inference provider. [Seat context](user-guide.md#choose-what-each-seat-receives) · [Tool catalog](tools.md) · [Harness support](harness-qualification.md)
 - An edit attempt proposes complete text for approved destinations. Apollo Cast validates the paths and content, and materializes the local candidate apart from the project's index and working files. An approved source-blind acceptance job sees only its approved instructions and selected numeric or boolean observations from checks of the exact tree. [Scoped edits](run-engine.md#scoped-source-edits) · [Source-blind acceptance](run-review.md#review-a-combined-source-change)

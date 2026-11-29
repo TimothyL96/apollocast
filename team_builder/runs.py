@@ -263,7 +263,8 @@ def plan_view(plan, *, full_text=False):
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
-                **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}))
+                **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
+                **({"delegation": plan["delegation"]} if "delegation" in plan else {}))
 
 
 def controls(state):

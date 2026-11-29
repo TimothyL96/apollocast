@@ -2,6 +2,8 @@
 
 Open **Tool catalog** in Team Builder to inspect a registered check and verify its fixtures. A **pin** identifies an exact tool version, such as `csv-rows@1.0.0`. Select a seat, open **Seat options → Permitted tools**, choose its pins, and save the assignment. For a grant that applies to one planned job, use [job readiness](readiness.md).
 
+The inventory and managed native tool calls below are distinct from [Apollo as an outbound local MCP server](local-delegation.md), which accepts scoped external proposals and returns reviewed evidence references. No inventory entry grants access to that server.
+
 ## Find MCP servers by harness
 
 Open **Setup → MCP inventory** for the selected project. **Inspected servers by harness** groups saved observations under Codex, Claude Code and GitHub Copilot CLI. Select a server to see its source and tools. To add observations, choose a configuration source and **Inspect source…**. Each inspection needs your approval for that file and scope. Opening or refreshing the inventory displays saved observations. You can inspect a project configuration even if its harness executable is missing from `PATH`.

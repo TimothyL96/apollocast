@@ -1,0 +1,197 @@
+"""Operator CLI and bounded stdio MCP for G05 (no browser-token reuse)."""
+
+import json
+import os
+import sqlite3
+import sys
+import time
+from contextlib import suppress
+from pathlib import Path
+
+from tool_catalog.checks import HASH, KEY, obj, validate
+from tool_catalog.mcp import VERSION, error, tool_result
+from . import delegation
+
+TOKEN_ENV = "APOLLO_MCP_TOKEN"
+MAX_MESSAGE = 32 * 1024
+MAX_MESSAGES = 2048
+CALL_RATE = 10
+BURST = 20
+TOOLS = {
+    "apollo_list_team": ("Read the explicitly scoped target and draft identity, not private team context.", obj()),
+    "apollo_propose_task": ("Request the fixed saved task. Requires human approval and separate start.", obj(correlation=KEY)),
+    "apollo_request_review": ("Request human-approved review of the fixed saved task.", obj(correlation=KEY)),
+    "apollo_get_status": ("Inspect the correlated proposal or admitted run state.", obj(proposal=HASH)),
+    "apollo_get_result": ("Obtain current human-reviewed evidence references only, if the recipient is authorized.", obj(proposal=HASH)),
+}
+PROPOSAL_TOOLS = {"apollo_propose_task", "apollo_request_review"}
+
+
+class Session:
+    def __init__(self, connection):
+        self.connection = connection
+        self.phase = "new"
+        self.remaining = float(BURST)
+        self.last = time.monotonic()
+
+    def tools(self, grant):
+        actor = self.connection.actor
+        return {name: entry for name, entry in TOOLS.items()
+                if (name not in PROPOSAL_TOOLS or actor == grant["requester"])
+                and (name != "apollo_get_result" or actor == grant["recipient"])}
+
+    def call(self, name, args, grant):
+        if not isinstance(name, str) or name not in self.tools(grant):
+            raise ValueError("Unknown or unauthorized delegation tool")
+        validate(TOOLS[name][1], args, "tool arguments")
+        if name == "apollo_list_team":
+            return dict(actor=self.connection.actor, grant=grant["id"], assignment=grant["assignment"],
+                        assignment_revision=grant["assignment_revision"], draft_revision=grant["draft_revision"],
+                        commit=grant["commit"], targets=[dict(id=grant["target"], job=grant["job"], kind=grant["kind"])],
+                        recipient=grant["recipient"], expires=grant["expires"], max_proposals=grant["max_proposals"],
+                        authority="proposal-only", native_identity="not-attested")
+        if name in PROPOSAL_TOOLS:
+            proposal = self.connection.propose(args["correlation"], "task" if name == "apollo_propose_task" else "review")
+            return dict(proposal=proposal, requires_human_approval=True, execution_started=False)
+        if name == "apollo_get_status":
+            return self.connection.status(args["proposal"])
+        return self.connection.result(args["proposal"])
+
+    def reply(self, message):
+        if (not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or
+                not isinstance(message.get("method"), str)):
+            return error(None, -32600, "Invalid JSON-RPC message")
+        method = message["method"]
+        if "id" not in message:
+            if method == "notifications/initialized" and self.phase == "negotiated":
+                self.phase = "ready"
+            return None  # Notifications never perform work.
+        key = message["id"]
+        if type(key) not in (str, int) or len(str(key)) > 128:
+            return error(None, -32600, "Invalid request ID")
+        params = message.get("params", {})
+        if not isinstance(params, dict):
+            return error(key, -32602, "Expected object parameters")
+        now = time.monotonic()
+        self.remaining = min(BURST, self.remaining + (now - self.last) * CALL_RATE)
+        self.last = now
+        if self.remaining < 1:
+            return error(key, -32000, "Delegation request rate limit")
+        self.remaining -= 1
+        try:
+            grant = self.connection.inspect()
+        except (OSError, ValueError, sqlite3.Error):
+            return error(key, -32001, "Delegation session unavailable, stale, expired or revoked")
+        if method == "initialize" and self.phase == "new":
+            if (not isinstance(params.get("protocolVersion"), str) or
+                    not isinstance(params.get("capabilities"), dict) or not isinstance(params.get("clientInfo"), dict)):
+                return error(key, -32602, "Missing initialization parameters")
+            self.phase = "negotiated"
+            result = dict(protocolVersion=VERSION, capabilities={"tools": {}},
+                          serverInfo=dict(name="apollo-cast-delegation", version="1.0.0"))
+        elif self.phase != "ready":
+            return error(key, -32600, "Complete MCP initialization first")
+        elif method == "ping":
+            result = {}
+        elif method == "tools/list":
+            if set(params) - {"_meta"}:
+                return error(key, -32602, "Tool catalogue has no pagination")
+            result = dict(tools=[dict(name=name, description=description, inputSchema=schema,
+                                      annotations=dict(readOnlyHint=name not in PROPOSAL_TOOLS,
+                                                       destructiveHint=False, idempotentHint=True, openWorldHint=False))
+                                 for name, (description, schema) in self.tools(grant).items()])
+        elif method == "tools/call":
+            if set(params) - {"name", "arguments", "_meta"} or "name" not in params:
+                return error(key, -32602, "Invalid tool call parameters")
+            try:
+                result = tool_result(self.call(params["name"], params.get("arguments", {}), grant))
+            except (OSError, ValueError, sqlite3.Error, KeyError, TypeError, RecursionError):
+                # Never echo internal paths, input values, credentials or DB errors to a native client.
+                result = tool_result(dict(denied="Request not authorized, unavailable or outside the frozen scope"), failed=True)
+        else:
+            return error(key, -32601, "Method not found")
+        return dict(jsonrpc="2.0", id=key, result=result)
+
+
+def serve(project):
+    # Remove the credential from our environment before any subprocess (Git).
+    token = os.environ.pop(TOKEN_ENV, None)
+    try:
+        connection = delegation.Connection(project, token)
+    except (ValueError, OSError, sqlite3.Error):
+        print("Delegation connection denied; inspect the local grant and project.", file=sys.stderr)
+        return 1
+    token = None
+    try:
+        session = Session(connection)
+        for _ in range(MAX_MESSAGES):
+            line = sys.stdin.buffer.readline(MAX_MESSAGE + 1)
+            if not line:
+                return 0
+            if len(line) > MAX_MESSAGE or not line.endswith(b"\n"):
+                print("Delegation message exceeds framing limit.", file=sys.stderr)
+                return 1
+            try:
+                reply = session.reply(json.loads(line.decode("utf-8")))
+            except (UnicodeError, ValueError, RecursionError):
+                reply = error(None, -32700, "Invalid JSON")
+            if reply is not None:
+                wire = json.dumps(reply, ensure_ascii=True)
+                if len(wire) > MAX_MESSAGE:
+                    wire = json.dumps(error(reply.get("id"), -32000, "Delegation output limit"))
+                print(wire, flush=True)
+        print("Delegation session message limit reached.", file=sys.stderr)
+        return 1
+    except (BrokenPipeError, OSError):
+        return 1
+    finally:
+        with suppress(OSError, ValueError, sqlite3.Error):
+            connection.close()
+
+
+def registration_preview(project, harness):
+    # The adapter configuration remains the user's responsibility. No discovery,
+    # registration, credential persistence, native command launch or probe.
+    return dict(harness=harness, status="manual-unqualified", transport="stdio",
+                command=sys.executable, args=["-I", "-B", str(Path(__file__).resolve().parents[1] / "orchestrate.py"),
+                                             "mcp", "--project", str(project), "serve"],
+                required_environment=[TOKEN_ENV],
+                note="Use the selected harness's local stdio registration and secure environment injection; do not store the credential in project config. No automatic native registration or permission grant.")
+
+
+def configure(parser, _command):
+    actions = parser.add_subparsers(dest="mcp_action", required=True)
+    grant = actions.add_parser("grant", help="preview or explicitly issue one scoped external session grant", allow_abbrev=False)
+    grant.add_argument("assignment")
+    grant.add_argument("--requester", required=True)
+    grant.add_argument("--target", required=True)
+    grant.add_argument("--recipient", required=True)
+    grant.add_argument("--ttl", type=int, default=3600)
+    grant.add_argument("--approve", metavar="DIGEST")
+    actions.add_parser("serve", help="serve the scoped stdio session (credential from environment)", allow_abbrev=False)
+    actions.add_parser("list", help="operator-only list of grants and proposals", allow_abbrev=False)
+    revoke = actions.add_parser("revoke", help="revoke a grant and all associated MCP access", allow_abbrev=False)
+    revoke.add_argument("grant")
+    proposal = actions.add_parser("proposal", help="operator preview or approve the exact proposed plan", allow_abbrev=False)
+    proposal.add_argument("proposal")
+    proposal.add_argument("--approve", metavar="DIGEST")
+    registration = actions.add_parser("registration", help="print local stdio registration preview; no changes", allow_abbrev=False)
+    registration.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode", "other"))
+
+
+def execute(args, project):
+    if args.mcp_action == "serve":
+        return serve(project)
+    if args.mcp_action == "grant":
+        result = delegation.issue(project, args.assignment, requester=args.requester, target=args.target,
+                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve)
+    elif args.mcp_action == "list":
+        result = delegation.list_proposals(project)
+    elif args.mcp_action == "revoke":
+        result = delegation.revoke(project, args.grant)
+    elif args.mcp_action == "proposal":
+        result = delegation.preview(project, args.proposal, approval=args.approve)
+    else:
+        result = registration_preview(project, args.harness)
+    print(json.dumps(result, indent=2))
+    return 0

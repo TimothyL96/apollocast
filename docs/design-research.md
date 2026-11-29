@@ -446,6 +446,8 @@ No requirement to implement native subagents or custom hook observation (R06) to
 
 ### 7.2 Apollo as a local MCP server
 
+**Implementation checkpoint:** [G05 local MCP delegation](local-delegation.md) implements a narrow external capability route for one exact saved report/check draft. It uses underscore-separated wire names, separate operator approval and reviewed result references. The wider scenarios, native registration/identity and managed-agent scope described here remain design targets.
+
 This is a particularly useful bidirectional integration. Apollo uses a harness to perform work; a harness that is already running can also ask Apollo to coordinate work. [AionUi](https://github.com/iOfficeAI/AionUi), [Agent Office](https://github.com/arxdsilva/agent-office) and [AgentOfficeHQ](https://github.com/enciyo/AgentOfficeHQ) document related local MCP and team handoff patterns.
 
 ```text

@@ -342,7 +342,7 @@ def attempt_metrics(state, events, result, captured_at):
 
 
 def save_approval(project, plan, expected, *, draft_revision=None):
-    from . import preparation
+    from . import delegation, preparation
 
     validate(HASH, expected, "plan digest")
     if digest(plan) != expected:
@@ -356,6 +356,7 @@ def save_approval(project, plan, expected, *, draft_revision=None):
         project_db.execute("BEGIN")
         preparation.require_current(project_db, plan, draft_revision)
         preparation.require_approval(project_db, plan, expected)
+        delegation.require_approval(project_db, plan, project=project)
     with registration.approve(workspace) as admissions, connection(workspace, write=True) as db:
         if admissions:
             registration.verify_journal(db, workspace, admissions)
@@ -369,6 +370,7 @@ def save_approval(project, plan, expected, *, draft_revision=None):
             project_db.execute("BEGIN IMMEDIATE")
             preparation.require_current(project_db, plan, draft_revision)
             preparation.require_approval(project_db, plan, expected)
+            delegation.require_approval(project_db, plan, project=project)
             preparation.require_head(project, plan)
             project_db.execute("CREATE TABLE IF NOT EXISTS execution_binding (id INTEGER PRIMARY KEY "
                                "CHECK(id=1), workspace TEXT NOT NULL, slots INTEGER NOT NULL)")
@@ -381,13 +383,16 @@ def save_approval(project, plan, expected, *, draft_revision=None):
         if row is not None:
             if json.loads(row["plan"]) != plan:
                 raise ValueError("Plan digest collision or journal changed")
+            delegation.record_admission(db, plan, expected)
             return
         db.execute("INSERT INTO execution(id,project,plan,state,owner) VALUES (?,?,?,'approved',NULL)",
                    (expected, plan["project"], encoded(plan)))
         db.executemany("INSERT INTO jobs(run,id,state) VALUES (?,?,'pending')",
                        ((expected, job["id"]) for job in plan["jobs"]))
+        delegation.record_admission(db, plan, expected)
         event(db, expected, "plan-approved", assignment=plan["assignment"]["id"],
-              assignment_revision=plan["assignment"]["revision"])
+              assignment_revision=plan["assignment"]["revision"],
+              **({"delegation": plan["delegation"]} if "delegation" in plan else {}))
 
 
 def get_run(db, project, workspace, run):
