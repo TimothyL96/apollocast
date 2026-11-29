@@ -303,3 +303,8 @@ Give the README header and closing lines a clearer hierarchy. Keep the six benef
 ## 2026-11-29 | Aligned capability presentation
 
 Use a two-column table to align the six capabilities with their benefits. Preserve their descriptions and order.
+
+
+## 2026-11-29 | README hierarchy and CI fixture corrections
+
+Keep the README slogan prominent and the origin note smaller, with a single closing line. Verify integration status by its labeled fields, and match the Windows test mock to the probe interface.

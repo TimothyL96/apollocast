@@ -290,15 +290,32 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   // merely to exercise this browser fixture.
   await pointerClick("#integrations-setup");
   await wait("!document.querySelector('#integrations-content').hidden");
-  assert.deepEqual(await js("[...document.querySelectorAll('.integration-card')].map(card => card.dataset.harness)"),
-    ["codex", "claude", "copilot", "cline", "opencode"]);
+  const integrationHarnesses = ["codex", "claude", "copilot", "cline", "opencode"];
+  async function assertUncheckedIntegrations() {
+    // Summary facts and installation details are separate lists. Inspect the
+    // actual version/account/inference fields, not concatenated card text.
+    const observed = await js(`(() => {
+      const facts = list => Object.fromEntries([...list.children].map(row => [
+        row.querySelector("dt").textContent, row.querySelector("dd").textContent
+      ]));
+      return [...document.querySelectorAll(".integration-card")].map(card => {
+        const summary = facts(card.querySelector(":scope > .integration-facts"));
+        const details = facts(card.querySelector(":scope > .integration-details > .integration-facts"));
+        return {harness:card.dataset.harness, version:summary.Version,
+          account:summary.Account, inference:details.Inference};
+      });
+    })()`);
+    assert.deepEqual(observed, integrationHarnesses.map(harness => ({harness,
+      version:"Not checked", account:"Use native setup · not checked", inference:"Not verified"})));
+  }
   assert.match(await js("document.querySelector('#integration-openchamber').textContent"), /\bnot (?:been )?paired\b/);
-  assert.ok(await js("[...document.querySelectorAll('.integration-card .integration-facts')].every(list => list.textContent.includes('Not checked'))"));
+  await assertUncheckedIntegrations();
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
   assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
   await send("Emulation.clearDeviceMetricsOverride");
   await pointerClick("#integrations-refresh");
   await wait("!document.querySelector('#integrations-refresh').disabled");
+  await assertUncheckedIntegrations();
   await pointerClick("#integrations-mcp");
   await wait("!document.querySelector('#inventory-content').hidden");
   await pointerClick("#project-setup");

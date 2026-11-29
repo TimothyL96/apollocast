@@ -692,7 +692,9 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                 spec["argv"].append(invocation.argv[invocation.argv.index("--output-last-message") + 1])
             return json.dumps(spec).encode("ascii")
 
-        def codex_executable(argv, _cwd):
+        def codex_executable(argv, _cwd, *, env=None, trusted_posix=False):
+            self.assertTrue(trusted_posix)
+            self.assertIsNone(env)
             message = f"codex-cli {adapters.CODEX_VERSION}" if "--version" in argv else "Logged in using ChatGPT"
             return subprocess.CompletedProcess(argv, 0, message, "")
 

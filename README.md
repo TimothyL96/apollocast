@@ -4,17 +4,11 @@
 
 *Evolved from [cursor-orchestration](https://github.com/TimothyL96/cursor-orchestration). 🌱*
 
-<br>
-
 <h3>Your AI. Your architecture.</h3>
 
 A local-first AI harness for software engineering, from a single agent to entire networks.
 
-<br>
-
-*Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.* ☀️
-
-<br>
+<p><sub><i>Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.</i> ☀️</sub></p>
 
 [Explore Apollo](#why-apollo) · [Get started](#quick-start) · [Documentation](#explore-further) · [Roadmap](TODO.md)
 
@@ -107,12 +101,6 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 <div align="center">
 
-<br>
-
-**The model is only the beginning.**
-
-<h3>The future of intelligence is still unwritten.</h3>
-
-<br>
+**The model is only the beginning. The future of intelligence is still unwritten.**
 
 </div>
