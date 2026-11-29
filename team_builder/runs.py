@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "foundation", "context-map", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -668,6 +668,10 @@ def perform(project, action, args, *, expected_identity=None):
         "prepare-job": (("assignment", "revision", "job", "plan_id"), (*PLAN_OPTIONS, "digest", "selection")),
         "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
+        "memory": (("id", "job"), ("query", "checkpoint")),
+        "memory-save": (("id", "job", "approval", "claims"), ("query",)),
+        "memory-load": (("id", "job", "view_id"), ()),
+        "memory-remove": (("id", "job", "view_id"), ()),
         "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
         "review": (("id",), ()), "verdict": (("id", "handoff", "verdict", "by", "note"), ("jobs", "dispositions")),
         "amendment-preview": (("id", "handoff"), ("spec",)),
@@ -696,6 +700,15 @@ def perform(project, action, args, *, expected_identity=None):
     validate(HASH, args["id"], "run ID")
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
+    if action in ("memory", "memory-save", "memory-load", "memory-remove"):
+        from run_engine import memory
+        if action == "memory":
+            return memory.inspect(project, args["id"], args["job"], query=args.get("query"), checkpoint=args.get("checkpoint"))
+        if action == "memory-save":
+            return memory.save(project, args["id"], args["job"], approval=args["approval"], claims=args["claims"], query=args.get("query"))
+        if action == "memory-load":
+            return memory.load(project, args["id"], args["job"], args["view_id"])
+        return memory.remove(project, args["id"], args["job"], args["view_id"])
     if action in ("foundation", "context-map"):
         from run_engine import foundation
 

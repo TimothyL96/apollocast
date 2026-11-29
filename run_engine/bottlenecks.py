@@ -1,0 +1,96 @@
+"""Conservative timing projections from retained local observations, never provider estimates."""
+import math
+from collections import defaultdict
+
+from . import trace
+
+
+def distribution(values, unknown):
+    values = sorted(values)
+    def percentile(q):
+        return values[math.ceil(q * len(values)) - 1] if values else None
+    return dict(known=len(values), unknown=unknown, p50_ms=percentile(.5), p95_ms=percentile(.95),
+                max_ms=values[-1] if values else None)
+
+
+def work_path(plan, attempts, complete):
+    # A weighted static dependency path, not an inferred provider schedule.
+    # Only known elapsed claim-to-terminal intervals contribute to the weight.
+    weights = defaultdict(int)
+    known, incomplete = set(), set()
+    for item in attempts.values():
+        elapsed = trace.elapsed(item["claimed_at"], item["ended_at"])
+        if elapsed is None:
+            incomplete.add(item["job"])
+        else:
+            weights[item["job"]] += elapsed
+            known.add(item["job"])
+    graph = {job["id"]: job["needs"] for job in plan["jobs"]}
+    pending = set(graph)
+    paths = {}
+    while pending:
+        ready = sorted(key for key in pending if all(dep in paths for dep in graph[key]))
+        if not ready:
+            return dict(coverage="unknown-graph", jobs=[], observed_weight_ms=None, unknown_jobs=sorted(pending))
+        for key in ready:
+            prior = max((paths[dep] for dep in graph[key]), default=(0, ()))
+            paths[key] = (prior[0] + weights[key], (*prior[1], key))
+            pending.remove(key)
+    unknown = sorted((set(graph) - known) | incomplete)
+    weight, path = max(paths.values(), default=(0, ()))
+    return dict(coverage="complete-static-weights" if complete and not unknown else "partial-observed-weights",
+                jobs=list(path) if known else [], observed_weight_ms=weight if known else None,
+                unknown_jobs=unknown, method="sum-of-observed-claim-durations-on-dependency-path",
+                actual_wall_clock_critical_path="not-established")
+
+
+def project(plan, events, attempts, states, complete):
+    graph = {job["id"]: job["needs"] for job in plan["jobs"]}
+    completed, controls, waits, peaks = {}, {}, [], {}
+    unknown_waits = 0
+    admitted = None
+    for event in events:
+        kind, job, details, at = (event[k] for k in ("kind", "job", "details", "at"))
+        if kind == "control-accepted" and details.get("action") == "retry":
+            controls[event["id"]] = details.get("requeued", [])
+        elif kind == "run-started":
+            admitted = at
+            for key in controls.get(details.get("intent"), []):
+                completed.pop(key, None)
+        elif kind in ("job-passed", "attempt-passed", "job-carried"):
+            completed[job] = at
+        elif kind in ("job-pending", "job-failed", "job-blocked", "job-cancelled", "job-interrupted",
+                      "attempt-failed", "attempt-blocked", "attempt-cancelled", "attempt-interrupted", "attempt-deferred"):
+            completed.pop(job, None)
+        elif kind == "attempt-started":
+            needs = graph[job]
+            if admitted is not None and all(key in completed for key in needs):
+                times = [admitted, *(completed[key] for key in needs)]
+                anchor = max(times, key=trace.at)
+                elapsed = trace.elapsed(anchor, at)
+            else:
+                elapsed = None
+            if elapsed is None:
+                unknown_waits += 1
+            else:
+                waits.append(elapsed)
+            active = details.get("active")
+            if isinstance(active, dict):
+                for scope in ("run", "project", "workspace"):
+                    count = active.get(scope)
+                    if type(count) is int and 1 <= count <= plan[scope + "_slots"]:
+                        peaks[scope] = max(peaks.get(scope, 0), count)
+    execution = [trace.elapsed(item["dispatched_at"], item["ended_at"]) for item in attempts.values()]
+    preparation = [trace.elapsed(item["claimed_at"], item["dispatched_at"]) for item in attempts.values()]
+    blocked = [dict(job=key, nonpassing_prerequisites=[dep for dep in graph[key] if states.get(dep) != "passed"])
+               for key in graph if states.get(key) == "blocked"]
+    def series(items):
+        known = [value for value in items if value is not None]
+        return distribution(known, len(items) - len(known))
+    return dict(coverage="retained-complete" if complete else "partial-retained",
+                dependency_work_path=work_path(plan, attempts, complete),
+                ready_to_claim=dict(**distribution(waits, unknown_waits),
+                    basis="latest-run-admission-and-observed-prerequisite-pass; includes-local-wait-not-provider-queue"),
+                preparation=series(preparation), execution=series(execution),
+                observed_active_peaks={scope: peaks.get(scope) for scope in ("run", "project", "workspace")},
+                blocked_dependencies=blocked, provider_queue="unknown", tool_contention="unknown")

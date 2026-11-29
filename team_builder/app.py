@@ -38,7 +38,8 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/builder.css": ("builder.css", "text/css; charset=utf-8")}
 LIMIT = 32 * 1024 * 1024
 ACTIONS = {"projects", "list", "get", "create", "update", "preview", "save-profile", "export", "import",
-           "profile-library", "profile-pin", "profile-version", "profile-put", "profile-restore"}
+           "profile-library", "profile-pin", "profile-version", "profile-put", "profile-restore",
+           "profile-versions", "profile-default", "profile-retire"}
 CATALOG_ACTIONS = {"list", "show", "test", "propose", "prepare", "candidate", "approve"}
 PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save"}
 
@@ -212,7 +213,7 @@ def configure(parser, command):
         new = subs.add_parser("create")
         new.add_argument("--title", required=True)
         new.add_argument("--criteria", default="")
-        new.add_argument("--profile", default="Delivery")
+        new.add_argument("--profile", help="named profile; otherwise use the explicit project default or Delivery")
         subs.add_parser("show").add_argument("id")
         update = subs.add_parser("update", help="save a draft exported by assignment show")
         update.add_argument("id")
@@ -233,6 +234,14 @@ def configure(parser, command):
         restore = subs.add_parser("restore", help="materialize a pinned profile as a new reusable template")
         restore.add_argument("version_id")
         restore.add_argument("--name", required=True)
+        versions = subs.add_parser("versions", help="list immutable configuration versions")
+        versions.add_argument("--after")
+        versions.add_argument("--limit", type=int, default=50)
+        default = subs.add_parser("default", help="read, select or clear a pinned profile default")
+        choice = default.add_mutually_exclusive_group()
+        choice.add_argument("--version-id")
+        choice.add_argument("--clear", action="store_true")
+        subs.add_parser("retire", help="retire a version for new selection, preserving historical references").add_argument("version_id")
 
 
 def read_document(filename, *, limit=LIMIT):
@@ -257,7 +266,7 @@ def execute(args, project):
         return
     payload = vars(args).copy()
     action = {"show": "get", "save": "save-profile"}.get(args.operation, args.operation)
-    if args.command == "profile" and action in ("pin", "version", "put", "restore"):
+    if args.command == "profile" and action in ("pin", "version", "put", "restore", "versions", "default", "retire"):
         action = "profile-" + action
     if action == "update":
         payload = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
@@ -265,6 +274,8 @@ def execute(args, project):
             raise ValueError("Draft ID must match the selected assignment")
     elif action == "import":
         payload["profile"] = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
+    if action == "profile-default" and not args.clear and args.version_id is None:
+        payload.pop("version_id", None)
     if action == "profile-put":
         payload["definition"] = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
     result = perform(project, action, payload)

@@ -1,0 +1,127 @@
+"""Operator-only scoped raw references and disposable derived evidence views.
+
+Canonical source and report bytes remain in Git and the existing attempt store.
+Derived records never confer access and never silently enter a model prompt.
+"""
+import json
+
+from team_builder.run_evidence import preview
+from team_builder.store import database
+from tool_catalog.checks import HASH, digest, validate
+
+VERSION = 1
+MAX_VIEW_BYTES = 32 * 1024
+MAX_ARTIFACT_BYTES = 8 * 1024
+MAX_CLAIMS = 64
+TABLE = "derived_evidence_views"
+
+
+def artifact(kind, origin, content, budget, *, incomplete=False):
+    key = digest(dict(version=VERSION, kind=kind, origin=origin))
+    safe = preview(content, limit=min(budget, MAX_ARTIFACT_BYTES))
+    return dict(id=key, kind=kind, origin=origin, text=safe["text"], redacted=safe["redacted"],
+                truncated=incomplete or safe["truncated"], line_basis="redacted-view")
+
+
+def inspect(project, run, job, *, query=None, checkpoint=None):
+    from . import foundation
+    view = foundation.scoped(project, run, job, query=query, checkpoint=checkpoint, include_archive=True)
+    manifest = dict(version=VERSION, run=run, job=job, checkpoint=view["checkpoint"],
+                    artifacts=[dict(id=item["id"], text_sha256=digest(item["text"]), truncated=item["truncated"],
+                                    redacted=item["redacted"]) for item in view["archive"]])
+    return dict(id=digest(manifest), manifest=manifest, view=view, coverage="bounded-approved-snapshot",
+                retention="canonical-artifacts-in-existing-store; derived-views-only",
+                authority="operator-inspection-only")
+
+
+def normalize_claims(view, claims):
+    """Human-selected, exact evidence lines, not automatic fact adjudication."""
+    if not isinstance(claims, list) or len(claims) > MAX_CLAIMS:
+        raise ValueError("Choose up to 64 evidence claims")
+    artifacts = {item["id"]: item for item in view["view"]["archive"]}
+    result, seen = [], set()
+    for claim in claims:
+        if (not isinstance(claim, dict) or set(claim) != {"kind", "evidence", "opposes"} or
+                claim["kind"] not in ("finding", "hypothesis", "counterexample") or
+                not isinstance(claim["evidence"], list) or not 1 <= len(claim["evidence"]) <= 8 or
+                not isinstance(claim["opposes"], list) or len(claim["opposes"]) > MAX_CLAIMS or
+                any(not isinstance(key, str) or key not in seen for key in claim["opposes"]) or
+                len(set(claim["opposes"])) != len(claim["opposes"])):
+            raise ValueError("A claim requires selected evidence and valid earlier contradiction references")
+        references = []
+        for ref in claim["evidence"]:
+            if not isinstance(ref, dict) or set(ref) != {"artifact", "line"}:
+                raise ValueError("Choose an exact artifact and redacted-view line")
+            validate(HASH, ref["artifact"], "evidence artifact ID")
+            item = artifacts.get(ref["artifact"])
+            line = ref["line"]
+            lines = item["text"].splitlines() if item else []
+            if (type(line) is not int or not 1 <= line <= len(lines) or not lines[line-1].strip() or
+                    "redacted]" in lines[line-1] or (item["truncated"] and line == len(lines))):
+                raise ValueError("Claim evidence is missing, excluded, redacted or truncated")
+            if ref in references:
+                raise ValueError("Duplicate claim evidence reference")
+            references.append(ref)
+        body = dict(kind=claim["kind"], evidence=references, opposes=claim["opposes"])
+        key = digest(body)
+        if key in seen:
+            raise ValueError("Duplicate claim")
+        seen.add(key)
+        result.append(dict(id=key, **body))
+    return result
+
+
+def save(project, run, job, *, approval, claims, query=None):
+    validate(HASH, approval, "approved evidence view ID")
+    view = inspect(project, run, job, query=query)
+    if view["id"] != approval:
+        raise ValueError("The scoped evidence view changed; inspect it again")
+    normalized = normalize_claims(view, claims)
+    doc = dict(version=VERSION, manifest=view["manifest"], claims=normalized)
+    key = digest(doc)
+    with database(project) as db:
+        db.execute(f"CREATE TABLE IF NOT EXISTS {TABLE} (id TEXT PRIMARY KEY, run TEXT NOT NULL, job TEXT NOT NULL, document TEXT NOT NULL)")
+        db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?,?)", (key, run, job, json.dumps(doc, sort_keys=True)))
+        if json.loads(db.execute(f"SELECT document FROM {TABLE} WHERE id=?", (key,)).fetchone()[0]) != doc:
+            raise ValueError("Derived evidence view identity changed")
+    # A concurrent run or source change may make a saved view immediately stale;
+    # it cannot be read as current without the full revalidation below.
+    return dict(id=key, **doc, authority="operator-selected-not-verified-claim")
+
+
+def stored(db, run, job, key):
+    validate(HASH, key, "derived evidence view ID")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone():
+        raise ValueError("Unknown derived view in this scope")
+    row = db.execute(f"SELECT document FROM {TABLE} WHERE id=? AND run=? AND job=?", (key, run, job)).fetchone()
+    if row is None:
+        raise ValueError("Unknown derived view in this scope")
+    doc = json.loads(row[0])
+    if (digest(doc) != key or doc["version"] != VERSION or doc["manifest"]["run"] != run or doc["manifest"]["job"] != job):
+        raise ValueError("Derived evidence view changed")
+    return doc
+
+
+def load(project, run, job, key):
+    with database(project, read_only=True) as db:
+        doc = stored(db, run, job, key)
+    view = inspect(project, run, job, checkpoint=doc["manifest"]["checkpoint"])
+    if view["manifest"] != doc["manifest"]:
+        raise ValueError("Derived evidence view is stale")
+    claims = [{k: item[k] for k in ("kind", "evidence", "opposes")} for item in doc["claims"]]
+    if normalize_claims(view, claims) != doc["claims"]:
+        raise ValueError("Derived claim evidence changed")
+    return dict(id=key, **doc, evidence=view["view"]["archive"], authority="operator-selected-not-verified-claim")
+
+
+def remove(project, run, job, key):
+    # Explicitly remove a derived view even if its source has become stale.
+    # Do not erase canonical audit evidence needed for an approved run.
+    from . import journal
+    workspace = journal.location(project)
+    with journal.connection(workspace) as run_db:
+        journal.get_run(run_db, project, workspace, run)
+    with database(project) as db:
+        stored(db, run, job, key)
+        db.execute(f"DELETE FROM {TABLE} WHERE id=? AND run=? AND job=?", (key, run, job))
+    return dict(id=key, removed=True, canonical_evidence="retained")

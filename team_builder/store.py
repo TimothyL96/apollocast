@@ -150,9 +150,20 @@ def perform(project, action, args):
             return dict(project=project.name, tickets=tickets, profiles=profiles, seat_defaults=seat_defaults(),
                         shared_guidance=[shared_guidance.public(item) for item in shared_guidance.documents(db).values()],
                         planning_limits=planning_limits())
-        if action in ("profile-pin", "profile-version", "profile-put", "profile-restore"):
+        if action in ("profile-pin", "profile-version", "profile-put", "profile-restore", "profile-versions",
+                      "profile-default", "profile-retire"):
             from . import configurations
 
+            if action not in ("profile-version", "profile-versions") and not (action == "profile-default" and "version_id" not in args):
+                db.execute("BEGIN IMMEDIATE")
+            if action == "profile-versions":
+                return configurations.catalogue(db, after=args.get("after"), limit=args.get("limit", 50))
+            if action == "profile-default":
+                if "version_id" not in args:
+                    return dict(default=configurations.default(db))
+                return configurations.set_default(db, args["version_id"])
+            if action == "profile-retire":
+                return configurations.retire(db, args.get("version_id"))
             if action == "profile-pin":
                 return configurations.pin(db, profile(db, args.get("name")))
             if action == "profile-version":
@@ -162,6 +173,7 @@ def perform(project, action, args):
                 document = args.get("definition")
                 configurations.fields(document, ("kind", "definition"))
                 return configurations.put(db, document["kind"], document["definition"])
+            configurations.selectable(db, args.get("version_id"))
             team, workflow = configurations.restore(db, args.get("version_id"))
             result = save_profile(db, args.get("name"), team)
             return dict(**result, version_id=args["version_id"], work_contract_defaults=workflow)
@@ -171,9 +183,17 @@ def perform(project, action, args):
                      for name, team in db.execute("SELECT name, team FROM profiles ORDER BY name")]
             return built_ins + saved
         if action == "create":
+            db.execute("BEGIN IMMEDIATE")
             key = "t-" + uuid.uuid4().hex[:12]
-            draft = ticket_fields(dict(title=args.get("title"), criteria=args.get("criteria", ""),
-                                       team=profile(db, args.get("profile", "Delivery"))))
+            from . import configurations
+            selected = args.get("profile")
+            if selected is None and configurations.default(db):
+                default_id = configurations.default(db)
+                configurations.selectable(db, default_id)
+                team, _ = configurations.restore(db, default_id)
+            else:
+                team = profile(db, selected if selected is not None else "Delivery")
+            draft = ticket_fields(dict(title=args.get("title"), criteria=args.get("criteria", ""), team=team))
             display_names(draft["team"], key)
             db.execute("INSERT INTO tickets VALUES (?, 1, ?)", (key, json.dumps(draft)))
             return get_ticket(db, key)

@@ -131,7 +131,7 @@ def acceptance_evidence(raw, seat):
 def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None, project_slots=None,
               allow_unready=False):
     validate(KEY, assignment, "assignment ID")
-    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract"), "execution specification")
+    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version"), "execution specification")
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError(f"Plan needs one to {MAX_JOBS} useful jobs")
     workspace, workspace_slots, project_slots = journal.workspace_policy(
@@ -148,6 +148,10 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         if not journal.exists_table(db, "tickets"):
             raise ValueError("Create and save an assignment before planning")
         ticket = get_ticket(db, assignment)
+        configuration_lineage = None
+        if "configuration_version" in spec:
+            from team_builder import configurations
+            configuration_lineage = configurations.lineage(db, spec["configuration_version"], ticket["team"])
         seats = {s["id"]: s for s in ticket["team"]["nodes"]}
         specs = {}
         for raw in spec["jobs"]:
@@ -162,7 +166,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
             else:
                 optional += ("guidance", "disclose")
                 if raw["kind"] == "harness":
-                    optional += ("mcp",)
+                    optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths") if raw["kind"] == "edit" else ()
                 known_fields(raw, common + ("paths",), optional + ("timeout_seconds",) + edit_fields, raw["kind"] + " job")
             job_id = raw["id"]
@@ -238,6 +242,17 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     tool_job(project, db, rev, entries, request, grant, seats, allow_unready, verified_commits)
                     job["mcp"] = grant
                     job["permissions"].append("run one native MCP CSV check with the exact approved input")
+            if "retrieval_query" in raw:
+                from . import retrieval
+                if raw["kind"] != "harness" or "mcp" in raw or "acceptance" in raw:
+                    raise ValueError("Targeted lexical retrieval supports ordinary report jobs only")
+                job["retrieval_query"] = retrieval.validate_query(raw["retrieval_query"])
+                job["permissions"].append("deliver bounded redacted lexical matches from approved source and selected prerequisites only")
+            if "restart_context" in raw:
+                if raw["restart_context"] != "structured" or "mcp" in raw or "acceptance" in raw or raw["kind"] != "harness":
+                    raise ValueError("Structured restart supports ordinary report jobs only")
+                job["restart_context"] = "structured"
+                job["permissions"].append("on an explicitly approved retry, deliver validated metadata of this job's own retained attempts")
             if "disclose" in raw:
                 job["disclose"] = keys(raw["disclose"], "disclosed dependencies")
             specs[job_id] = job
@@ -262,6 +277,12 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         if job["kind"] != "tool":
             seat = seats[job["seat"]]
             job["context"] = context.manifest(seat, job)
+            if "retrieval_query" in job:
+                disclosed = context.content_dependencies(job)
+                if not job["files"] and not disclosed:
+                    raise ValueError("Targeted retrieval needs approved source or content dependencies")
+                if any(key not in specs or specs[key].get("candidate") or specs[key]["kind"] == "edit" or "mcp" in specs[key] for key in disclosed):
+                    raise ValueError("Targeted retrieval does not support candidate, edit or native-tool handoffs")
             job["seat_instructions"] = "" if "acceptance" in job else seat["effective_instructions"]
             if context.includes(job, "source"):
                 job["permissions"].append("read explicitly approved committed snapshots")
@@ -291,6 +312,10 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["review"] = freeze(project, entries, plan, spec["review"])
     elif any("acceptance" in job for job in specs.values()):
         raise ValueError("A source-blind acceptance job requires a human review checkpoint")
+    if any(job.get("restart_context") == "structured" for job in plan["jobs"]) and "work_contract" not in spec:
+        raise ValueError("Structured restart requires a cumulative work contract")
+    if configuration_lineage is not None:
+        plan["configuration_lineage"] = configuration_lineage
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
     return plan

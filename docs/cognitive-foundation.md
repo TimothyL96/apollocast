@@ -1,8 +1,8 @@
-# Cognitive foundation (G07 implementation checkpoint)
+# Cognitive foundation (G07 follow-up checkpoint)
 
 This is a usable, bounded foundation on the existing assignment/profile store, frozen plan, scheduler, journal and review engine. It is not complete P09/P11 acceptance. All mechanisms below are optional; an ordinary approved plan still uses its original execution contract. No learned controller, model planner, embedding provider or separate scheduler is required. See [TODO](../TODO.md) for the complete acceptance gates and [collective inference](collective-inference.md) for the target architecture.
 
-## Freeze an exact work contract
+## Freeze a bounded work contract
 
 Add this optional top-level object to an ordinary execution specification, or select **Work contract** in the existing plan editor:
 
@@ -18,7 +18,24 @@ Add this optional top-level object to an ordinary execution specification, or se
 
 This is a fragment, not a full runnable specification; include the existing `jobs` array. `exact` means every listed job is required, including the listed verification jobs. It does not mean every seat must run. `max_attempts_per_job` defaults to three; `max_activations` defaults to the number of jobs multiplied by that cap. Limits must reserve at least one claim for each required job. The plan freezes the goal, assignment and source revisions, configuration, evaluator and job manifest digests. Approval and dispatch validate the frozen contract. The existing scheduler checks cumulative journal reservations in its admission transaction. A deferred, uncertain or failed claim still counts, so it cannot be accidentally refunded and reused. A retry may not consume capacity reserved for a required job's first claim. Cancellation/failed prerequisites may leave required work incomplete; the contract does not imply completion.
 
-A journal claim is not an inference request, token count, billable unit or guaranteed successful attempt. Actual usage is distinct and may be unknown. Separate verification retry reserves, minimum/adaptive participation, additional hard resource limits and cumulative amendments are not supported by this contract. Exact mode rejects conditional satisfaction skipping. Existing plans without the object retain their prior semantics and serialized form.
+A journal claim is not an inference request, token count, billable unit or guaranteed successful attempt. Actual usage is distinct and may be unknown. Token/cost/deadline hard limits and cumulative amendments remain unsupported. All bounded work contracts reject conditional satisfaction skipping. Existing plans without the object retain their prior semantics and serialized form.
+
+The follow-up adds optional `verification_reserve`, a map of local check or source-blind acceptance job IDs to **total** protected claims (1 to the per-job cap), including the first claim. A reserve cannot be borrowed by unrelated jobs even after a check passes. `max_depth` bounds the static prerequisite graph depth including its root (1). These are deterministic admission constraints. For example, with required `work` and `check` and an optional ordinary report leaf `extra`:
+
+```json
+{
+  "work_contract": {
+    "participation": "minimum",
+    "required_jobs": ["work", "check"],
+    "max_activations": 3,
+    "max_attempts_per_job": 2,
+    "verification_reserve": {"check": 2},
+    "max_depth": 2
+  }
+}
+```
+
+`minimum` and `adaptive` currently freeze the same static eligible/required envelope; neither dynamically creates or removes work. Optional jobs must be ordinary report leaves, never prerequisites, native tool calls, edits, acceptance checks or review evidence. Only an unstarted optional leaf can be skipped for exhausted protected capacity. Dispatched failures are not treated as optional success. In the example, the required work and two check claims consume all available capacity. This deliberately conservative allocation is not an adaptive optimization algorithm. The plan editor exposes these fields, and the foundation projection reports required participation, optional skips and reserve consumption.
 
 ## Compose and pin reusable configuration
 
@@ -29,6 +46,10 @@ python -I orchestrate.py profile pin 'Delivery' --project PROJECT
 python -I orchestrate.py profile version VERSION_ID --project PROJECT
 python -I orchestrate.py profile put --file component.json --project PROJECT
 python -I orchestrate.py profile restore PROFILE_VERSION_ID --name 'My restored team' --project PROJECT
+python -I orchestrate.py profile versions --limit 50 --project PROJECT
+python -I orchestrate.py profile default --version-id PROFILE_VERSION_ID --project PROJECT
+python -I orchestrate.py profile default --clear --project PROJECT
+python -I orchestrate.py profile retire VERSION_ID --project PROJECT
 ```
 
 `pin` materializes effective runtime choices from the named saved/built-in profile. Its pinned team retains seat identifiers, next seat counter, names, reporting and effective role guidance. It intentionally omits tool grants, local guidance references, assignment notes/scope and job dependency selections. Credentials are not a supported field; do not paste sensitive values into free-text instructions. Original legacy exports remain unchanged. `restore` writes a new ordinary named profile and returns workflow defaults for explicit application in a plan; it does not apply them automatically or overwrite an existing profile. Definitions are local, not portable references to another project's store.
@@ -45,7 +66,9 @@ A component input has two fields, for example:
 }
 ```
 
-Agent definitions use `role` (role version digest), `settings` and optional `context`; team definitions use `slots`, optional `next_id` and `nodes` with `id`, `parent`, `agent` (agent version digest), optional `name`/`name_mode`. A workflow definition uses `participation: "exact"` and `max_attempts_per_job` (1–3). A profile definition uses `team` and `workflow` version digests. Cross-kind/unknown references and unrecognized fields are rejected. Editing a definition produces a new version; existing approvals still freeze their original effective inputs. Full version browsing/default selection, retire operations, explicit component lineage in a run and advanced role behaviors are open.
+Agent definitions use `role` (role version digest), `settings` and optional `context`; team definitions use `slots`, optional `next_id` and `nodes` with `id`, `parent`, `agent` (agent version digest), optional `name`/`name_mode`. A workflow definition uses `participation: "exact"` and `max_attempts_per_job` (1–3). A profile definition uses `team` and `workflow` version digests. Cross-kind/unknown references and unrecognized fields are rejected. Editing a definition produces a new version; existing approvals still freeze their original effective inputs. `versions` lists a page of immutable definitions and their retirement status, using `next_after` with `--after`. Select a project-local default profile version explicitly; newly created assignments without a named profile use its team, while existing assignments and explicit named profile selections are unchanged. Default selection does not apply workflow limits or grant authority. Retirement preserves historical definitions and references, rejects new selection and cannot invalidate the current default without clearing or changing it first.
+
+Set `configuration_version` to an explicit profile version digest at the top level of an execution specification (or in the plan editor). Apollo checks the assignment's grant-free materialized configuration against that version and pins the transitive component lineage and workflow. Apply the workflow defaults explicitly; no grants, local guidance selections or native credentials are imported. Retired components cannot be newly selected; an already approved plan retains its immutable lineage. Advanced role behaviors, cross-project portability and full version authoring/selection UI remain open.
 
 ## Separate work ordering from disclosure
 
@@ -60,6 +83,8 @@ Ordinary report and scoped edit jobs can optionally specify `disclose`, a list o
 
 The job still waits for both prerequisites. Only the selected prerequisite output is eligible for prompt delivery, subject to the saved seat context policy. `disclose: []` creates order-only dependencies; omitting the field preserves the existing context behavior. Unknown IDs, excluded dependency-content policies and unsupported job routes fail validation. Source-blind acceptance retains its independent observation contract. A native harness's host visibility is not guaranteed by this prompt selection. No observer, new communication transport or permission is introduced.
 
+Ordinary source-enabled reports can additionally set `retrieval_query` to a nonempty literal query of at most 128 characters. This opt-in replaces full source snapshot delivery and selected ordinary dependency bodies with bounded, redacted lexical excerpts (up to 24 matching lines across inputs, four per artifact, 512 bytes per line, and 32 KiB for dependency selection bodies). Source remains the approved Git revision; selected dependencies are still verified against the journal. Match line/column coordinates refer to the redacted view, not raw source. Missing, truncated and exhausted results are explicit. The trace distinguishes transformed handoff bytes from raw report delivery. Source-blind acceptance, edit, candidate and native-tool routes do not support this mode. It is not semantic or interactive agent retrieval, an access expansion or a native host-isolation guarantee.
+
 ## Inspect identities, evidence and scoped context
 
 ```sh
@@ -68,11 +93,26 @@ python -I orchestrate.py run PLAN_DIGEST --project PROJECT --context-map REPORT_
 python -I orchestrate.py run PLAN_DIGEST --project PROJECT --context-map REPORT_JOB --checkpoint CHECKPOINT_DIGEST
 ```
 
-`--foundation` returns a bounded projection of the retained journal, including run-bound stable logical seat and task identities, distinct attempt IDs, manifest digest, participation, activation reservation and outstanding attempts, retained event references, observed elapsed/preparation/execution times and existing usage coverage. Native session IDs, native resume/compact/fork/steer and unknown charges are not invented. Coverage is partial when the retained trace window or attempt reconciliation is incomplete. This projection does not itself adjudicate task or mechanism acceptance.
+`--foundation` returns a bounded projection of the retained journal, including run-bound stable logical seat and task identities, distinct attempt IDs, manifest digest, participation, activation reservation and outstanding attempts, retained event references, observed elapsed/preparation/execution times and existing usage coverage. The follow-up also shows configuration lineage, known/unknown timing distributions, observed ready-to-claim delays, peak concurrent reservations, blocked prerequisites and a dependency-weighted path of observed claim durations. These are journal-derived measurements, not a measured wall-clock critical path or a provider queue estimate; satisfaction/gate waits can be included in ready-to-claim timing. Incomplete durations and unobserved contention stay unknown. Native session IDs, native resume/compact/fork/steer and unknown charges are not invented. Coverage is partial when the retained trace window or attempt reconciliation is incomplete. This projection does not itself adjudicate task or mechanism acceptance.
 
-`--context-map` is an operator-only current approved report-job view. It reads only that job's approved committed source and selected passed prerequisite evidence. Source is read from Git objects, not the working tree. It includes static Python classes/functions/imports with source lines and bounded redacted lexical matches (24 total). Other languages and incomplete parsing are explicitly labelled. Report bytes and ordinary receipt references are checked against retained attempt and journal evidence; stale/missing/mismatched evidence fails closed. Candidate/edit/native-MCP handoffs are labelled unsupported in this lookup. The output is an inspection view, not an exact reconstruction of token exposure. It does not give the agent arbitrary retrieval access. Redaction is conservative, not proof that arbitrary pasted content is secret-free. A checkpoint binds the journal watermark and approved job; a changed HEAD, assignment, selected guidance or checkpoint invalidates current lookup. A cancelled/superseded/interrupted run is refused. Checkpoint is inspection-only, not a continuation or approval token. Existing scheduler resume/retry remains the supported route; native session restoration is not enabled.
+`--context-map` is an operator-only current approved report-job view. It reads only that job's approved committed source and selected passed prerequisite evidence. Source is read from Git objects, not the working tree. It includes static Python classes/functions/imports with source lines, a bounded approved-file/folder/build/test map, inferred Python import edges (unresolved edges remain labelled), and bounded redacted lexical matches (24 total). Other languages and incomplete parsing are explicitly labelled. Report bytes and ordinary receipt references are checked against retained attempt and journal evidence; stale/missing/mismatched evidence fails closed. Candidate/edit/native-MCP handoffs are labelled unsupported in this lookup. The output is an inspection view, not an exact reconstruction of token exposure. It does not give the agent arbitrary retrieval access. Redaction is conservative, not proof that arbitrary pasted content is secret-free. A checkpoint binds the journal watermark and approved job; a changed HEAD, assignment, selected guidance or checkpoint invalidates current lookup. A cancelled/superseded/interrupted run is refused. The operator inspection checkpoint is not a continuation or approval token. Existing scheduler resume/retry remains the supported route; native session restoration is not enabled.
 
-No general semantic index, proactive or procedural memory, cross-run/team retrieval, verified fork/restore, archival retention/deletion or broader repository access has been shipped by this checkpoint.
+### Preserve selected findings and contradictions
+
+```sh
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --query 'symbol'
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --save-memory VIEW_DIGEST --claims claims.json
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --load-memory DERIVED_DIGEST
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --remove-memory DERIVED_DIGEST
+```
+
+The view references canonical approved Git blobs and retained handoff evidence. Its redacted archive is capped at 8 KiB per artifact and 32 KiB total. `claims.json` is an array of operator-selected `finding`, `hypothesis` or `counterexample` records. Each includes `evidence` (1-8 `{"artifact": "ARTIFACT_ID", "line": 1}` references to nonblank complete redacted-view lines) and `opposes` (IDs of earlier claims in the same record, or an empty array). IDs are content digests of the normalized claim without its `id` field. The system validates references, not truth or logical contradiction. Save uses the exact inspected view digest; read revalidates the current scope, source, artifact content and journal watermark. Stale or foreign views are rejected. Removal deletes only the derived record, leaving canonical audit evidence in place. Stored records do not become prompts or cross-run memory automatically. Redaction is bounded and pattern-based; do not put secrets into selected inputs.
+
+### Structured restart
+
+Set `restart_context: "structured"` on an ordinary report job with a cumulative work contract. The existing revision-bound retry action captures the root job's settled attempt history and evidence references, selected dependency origins, source/goal/contract/job digests and cumulative claims. Only a single explicit retry root is supported; descendants restart cold. The accepted checkpoint is checked before admission and again before fresh dispatch. A changed history, missing event, changed manifest or regressed claim count is rejected. Prior successful report bytes are revalidated when present. The fresh native turn receives bounded retained metadata plus its ordinary authorized context, not the failed raw output, prior hidden reasoning or a restored native session. Its trace records a checkpoint digest. Unknown lifecycle evidence fails closed; no claims are refunded. This is a structured reactivation, not native resume, compact, fork or steer.
+
+No general semantic index, active agent lookup service, proactive/procedural memory, cross-run/team retrieval, verified native fork/restore, canonical archival retention/deletion or broader repository access has been shipped by this checkpoint.
 
 ## Run a paired no-paid fixture
 

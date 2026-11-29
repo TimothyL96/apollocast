@@ -22,6 +22,7 @@ MAX_SYMBOLS = 128
 
 
 def read(project, run):
+    from . import bottlenecks
     workspace = journal.location(project)
     with journal.connection(workspace) as db:
         db.execute("BEGIN")
@@ -31,9 +32,12 @@ def read(project, run):
         through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
         records, complete = trace.trace_window(db, run, through)
         projection = trace.Projection(db, run, plan, complete)
-        last = {}
+        last, observed_events = {}, []
         for record in records:
-            event = projection.observe(trace.decode(record, run, projection.specs))
+            decoded = trace.decode(record, run, projection.specs)
+            event = projection.observe(decoded)
+            if event:
+                observed_events.append(decoded)
             if event and event.get("attempt"):
                 last[event["attempt"]] = event["id"]
         states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
@@ -56,16 +60,21 @@ def read(project, run):
         models, tools = projection.calls()
         required = plan.get("work_contract", {}).get("required_jobs", [])
         passed = [key for key in required if states.get(key) == "passed"]
+        full = projection.complete and projection.clean and retained == observed_states
         result = dict(version=VERSION, run=run, through=through, revision=journal.revision(db, run),
                       source_revision=plan["commit"], state=row["state"], contract=plan.get("work_contract"),
                       identities=[contracts.identity(plan, run, job) for job in plan["jobs"]],
                       participation=dict(required=required, passed=passed, missing=sorted(set(required)-set(passed)),
-                                         coverage="exact" if "work_contract" in plan else "legacy"),
+                                         coverage=plan.get("work_contract", {}).get("participation", "legacy"),
+                                         optional=plan.get("work_contract", {}).get("optional_jobs", []),
+                                         optional_skipped=[key for key in plan.get("work_contract", {}).get("optional_jobs", []) if states.get(key) == "skipped"]),
                       reservation=contracts.reservation(plan, used), claimed=sum(used.values()),
                       outstanding=db.execute("SELECT count(*) FROM attempts WHERE run=? AND state IN (?,?)",
                                              (run, *scheduler.ACTIVE)).fetchone()[0],
                       attempts=attempts, usage=projection.usage(models, tools),
-                      coverage="complete" if projection.complete and projection.clean and retained == observed_states else "partial",
+                      coverage="complete" if full else "partial",
+                      configuration_lineage=plan.get("configuration_lineage"),
+                      bottlenecks=bottlenecks.project(plan, observed_events, projection.attempts, states, full),
                       mechanism_acceptance="not-evaluated", task_outcome="not-evaluated",
                       lifecycle=dict(native_resume="unsupported", native_compact="unsupported",
                                      native_fork="unsupported", native_steer="unsupported",
@@ -130,7 +139,7 @@ def verify_origin(db, run, owner, item, *, state="passed"):
     return finished[0]["id"]
 
 
-def scoped(project, run, job_id, *, query=None, checkpoint=None):
+def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive=False):
     """Inspect only a job's approved source and selected prerequisite evidence.
 
     This is a local operator view, not an agent-side retrieval service. No
@@ -142,6 +151,7 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None):
         raise ValueError("Choose a nonempty lexical query of at most 128 characters")
     if checkpoint is not None:
         validate(HASH, checkpoint, "checkpoint digest")
+    from . import memory, repository_map
     workspace = journal.location(project)
     with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
         db.execute("BEGIN")
@@ -169,12 +179,21 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None):
         if checkpoint is not None and checkpoint != key:
             raise ValueError("The scoped checkpoint changed; inspect current approved inputs again")
         files, handoffs, found = [], [], 0
+        archive = []
+        budget = memory.MAX_VIEW_BYTES
+        def archive_item(kind, origin, text, *, incomplete=False):
+            nonlocal budget
+            if include_archive:
+                item = memory.artifact(kind, origin, text, budget, incomplete=incomplete)
+                archive.append(item)
+                budget -= len(item["text"].encode("utf-8"))
         for entry in job["files"] if context.includes(job, "source") else []:
             source.safe_path(entry["path"])
             text = source.contents(project, entry).decode("utf-8")
             hits = matches(text, query, MAX_MATCHES - found) if found < MAX_MATCHES else []
             found += len(hits)
             files.append(dict(**entry, symbols=symbols(entry["path"], text), matches=hits))
+            archive_item("committed-source", dict(source_revision=plan["commit"], file=entry), text)
         for dep in context.content_dependencies(job):
             owner = owners[dep]
             status = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, dep)).fetchone()
@@ -190,11 +209,16 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None):
                 record.update(status="verified-retained", event=event, attempt=item["attempt"],
                               origin_run=item.get("origin_run", run), references=journal.evidence_references(item),
                               matches=hits, truncated=data["excerpt"])
+                archive_item("retained-handoff", dict(job=dep, holder=owner["seat"], event=event,
+                    attempt=item["attempt"], run=item.get("origin_run", run), references=record["references"]),
+                    data["content"], incomplete=data["excerpt"])
             handoffs.append(record)
         # Check the mutable project revision again before returning a live view.
         preparation.require_head(project, plan)
         return dict(version=VERSION, checkpoint=key, manifest=manifest, identity=contracts.identity(plan, run, job),
                     source=files, handoffs=handoffs, order_only=context.manifest(seat, job)["order_only_dependencies"],
+                    repository=repository_map.build(files, plan["commit"]),
                     coverage="approved-snapshot-only", match_limit=MAX_MATCHES, matches_returned=found,
                     match_limit_reached=found >= MAX_MATCHES,
-                    native_isolation="unverified", continuation="inspection-only")
+                    native_isolation="unverified", continuation="inspection-only",
+                    **({"archive": archive} if include_archive else {}))

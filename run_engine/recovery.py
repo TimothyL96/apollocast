@@ -114,7 +114,7 @@ def retry_counts(db, run):
     return counts
 
 
-def retry_plan(db, run, plan, job):
+def retry_plan(db, run, plan, job, *, project=None):
     jobs = {item["id"]: item["state"] for item in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
     retryable = ("failed", "blocked", "interrupted")
     returned = returned_jobs(db, run)
@@ -140,7 +140,18 @@ def retry_plan(db, run, plan, job):
     for key in sorted(roots):
         if counts[key] >= journal.MAX_ATTEMPTS - 1:
             return "rejected", "Retry limit reached", {"affected_job": key, "limit": journal.MAX_ATTEMPTS - 1}
-    return "accepted", None, {"retry_jobs": sorted(roots), "requeued": sorted(affected)}
+    details = {"retry_jobs": sorted(roots), "requeued": sorted(affected)}
+    from . import continuation
+    selected = next(item for item in plan["jobs"] if item["id"] == job)
+    if continuation.enabled(selected):
+        if roots != {job}:
+            return "rejected", "Structured restart requires one retry root", {}
+        try:
+            details["structured_restart"] = continuation.capture(project, db, run, plan, selected,
+                revision=journal.revision(db, run), requeued=affected)
+        except (ValueError, OSError, KeyError) as error:
+            return "rejected", str(error), {}
+    return "accepted", None, details
 
 
 def apply(db, project, run, row, admission, action, job, *, project_db):
@@ -171,7 +182,7 @@ def apply(db, project, run, row, admission, action, job, *, project_db):
         except (ValueError, OSError) as error:
             return "rejected", str(error), {}
         if action == "retry":
-            return retry_plan(db, run, plan, job)
+            return retry_plan(db, run, plan, job, project=project)
     else:
         return "rejected", "This control cannot apply to a " + state + " run", {}
     return "accepted", None, {}

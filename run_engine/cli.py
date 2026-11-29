@@ -32,6 +32,7 @@ def configure(parser, command):
     actions.add_argument("--status", action="store_true", help="read the run, jobs, attempts and event history")
     actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
     actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
+    actions.add_argument("--memory", metavar="JOB", help="inspect or maintain scoped derived evidence views")
     actions.add_argument("--trace", action="store_true", help="inspect a bounded local run trace")
     actions.add_argument("--pause", action="store_true", help="pause new work and allow dispatched attempts to settle")
     actions.add_argument("--resume", action="store_true", help="continue pending work from a paused run")
@@ -46,13 +47,21 @@ def configure(parser, command):
     parser.add_argument("--timezone", metavar="ZONE", help="IANA timezone for the trace calendar day (default: UTC)")
     parser.add_argument("--utc-offset-minutes", type=int, help="calendar offset for runtimes without IANA timezone data")
     parser.add_argument("--query", help="bounded lexical query for --context-map")
+    memory_actions = parser.add_mutually_exclusive_group()
+    memory_actions.add_argument("--save-memory", metavar="VIEW_DIGEST", help="save evidence claims against an exact memory view")
+    memory_actions.add_argument("--load-memory", metavar="DERIVED_DIGEST", help="revalidate a saved evidence view")
+    memory_actions.add_argument("--remove-memory", metavar="DERIVED_DIGEST", help="remove only a derived evidence view")
+    parser.add_argument("--claims", help="JSON array file for --save-memory")
     parser.add_argument("--checkpoint", help="expected scoped checkpoint digest for --context-map")
     parser.add_argument("--revision", help="apply the control to this revision from current status")
 
 
 def execute(args, project):
-    if args.command == "run" and (args.query is not None or args.checkpoint is not None) and args.context_map is None:
-        raise ValueError("--query and --checkpoint require --context-map")
+    if args.command == "run":
+        if (args.query is not None or args.checkpoint is not None) and args.context_map is None and args.memory is None:
+            raise ValueError("--query and --checkpoint require --context-map or --memory")
+        if args.memory is None and any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.claims)):
+            raise ValueError("Memory controls require --memory JOB")
     if args.command == "plan":
         if ((args.apply_grant is None) != (args.grant is None) or
                 (args.apply_grant is not None and args.prepare_job is None)):
@@ -79,6 +88,27 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.memory is not None:
+        from . import memory
+        if any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)) or args.after:
+            raise ValueError("Memory inspection does not take run controls or trace pagination")
+        if (args.save_memory is None) != (args.claims is None):
+            raise ValueError("Use --save-memory with --claims")
+        if any(x is not None for x in (args.load_memory, args.remove_memory)) and (args.query is not None or args.checkpoint is not None):
+            raise ValueError("Saved view controls use their own pinned checkpoint")
+        if args.save_memory is not None:
+            if args.checkpoint is not None:
+                raise ValueError("Save memory uses the approved view digest")
+            result = memory.save(project, args.id, args.memory, approval=args.save_memory,
+                                 claims=read_document(args.claims, limit=256 * 1024), query=args.query)
+        elif args.load_memory is not None:
+            result = memory.load(project, args.id, args.memory, args.load_memory)
+        elif args.remove_memory is not None:
+            result = memory.remove(project, args.id, args.memory, args.remove_memory)
+        else:
+            result = memory.inspect(project, args.id, args.memory, query=args.query, checkpoint=args.checkpoint)
+        print(json.dumps(result, indent=2))
+        return 0
     elif args.foundation or args.context_map is not None:
         if any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)) or args.after:
             raise ValueError("Foundation inspection does not take run controls or trace pagination")

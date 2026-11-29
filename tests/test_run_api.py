@@ -472,11 +472,11 @@ class RunApiTests(unittest.TestCase):
         retry = dict(id=run, action="retry", revision=current["revision"], job="check")
         original = recovery.retry_plan
 
-        def require_project_reservation(*args):
+        def require_project_reservation(*args, **kwargs):
             with closing(sqlite3.connect(self.project / RUNS.parent / "builder.sqlite3", timeout=0)) as competing:
                 with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
                     competing.execute("BEGIN IMMEDIATE")
-            return original(*args)
+            return original(*args, **kwargs)
 
         self.release_start.unlink()
         with mock.patch.object(recovery, "retry_plan", side_effect=require_project_reservation):

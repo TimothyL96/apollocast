@@ -63,7 +63,7 @@ def freeze(root, spec):
                 row = journal.get_run(db, path, workspace, item["run"])
                 plan = json.loads(row["plan"])
                 contracts.require(plan)
-                if ("work_contract" not in plan or "review" in plan or "delivery" in plan or
+                if ("work_contract" not in plan or plan["work_contract"]["participation"] != "exact" or "review" in plan or "delivery" in plan or
                         "amendment" in plan or any(job["kind"] != "tool" or job.get("candidate") or
                         job["tool"] not in (SCOPE, CSV_ROWS) for job in plan["jobs"])):
                     raise ValueError("No-paid trials require bounded built-in local check plans only")

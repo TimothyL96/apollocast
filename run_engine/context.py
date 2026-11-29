@@ -44,6 +44,10 @@ def manifest(seat, job):
         effective.append("role_instructions")
     if job.get("guidance"):
         effective.append("shared_guidance")
+    if "retrieval_query" in job:
+        effective.append("targeted_retrieval")
+    if job.get("restart_context") == "structured":
+        effective.append("structured_restart")
     available = dict(role_instructions=True, assignment_note=True, written_scope=True,
                      source=bool(job["files"]), dependency_outputs=bool(disclosed), native_tool="mcp" in job)
     effective.extend(key for key in selected if available[key])

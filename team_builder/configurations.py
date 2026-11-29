@@ -120,3 +120,107 @@ def restore(db, key):
     team = materialize_team(db, body(db, profile["team"], "team"))
     workflow = body(db, profile["workflow"], "workflow")
     return team, workflow
+
+
+def exists(db, table):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
+
+
+def retired(db, key):
+    return exists(db, "configuration_retired") and bool(db.execute(
+        "SELECT 1 FROM configuration_retired WHERE id=?", (key,)).fetchone())
+
+
+def component_ids(db, key):
+    """Exact transitive component versions; references cannot grant authority."""
+    result = {}
+    def visit(version, kind):
+        if version in result:
+            if result[version] != kind:
+                raise ValueError("Inconsistent configuration reference kind")
+            return
+        doc = get(db, version, kind)
+        result[version] = kind
+        definition = doc["definition"]
+        if kind == "profile":
+            visit(definition["team"], "team")
+            visit(definition["workflow"], "workflow")
+        elif kind == "team":
+            for node in definition["nodes"]:
+                visit(node["agent"], "agent")
+        elif kind == "agent":
+            visit(definition["role"], "role")
+    visit(key, "profile")
+    return result
+
+
+def selectable(db, key):
+    ids = component_ids(db, key)
+    if any(retired(db, version) for version in ids):
+        raise ValueError("A pinned configuration component is retired; select an active version")
+    return ids
+
+
+def signature(team):
+    portable = model.profile_template(team)
+    return dict(slots=portable["slots"], next_id=portable["next_id"], nodes=[dict(
+        id=seat["id"], parent=seat["parent"], role=seat["role"], name=seat["name"], name_mode=seat["name_mode"],
+        instructions=seat["instructions"], settings={**portable["defaults"],
+            **portable["role_defaults"].get(seat["role"], {}), **seat["settings"]},
+        **({"context": seat["context"]} if "context" in seat else {})) for seat in portable["nodes"]])
+
+
+def lineage(db, key, team, *, new=True):
+    ids = selectable(db, key) if new else component_ids(db, key)
+    materialized, workflow = restore(db, key)
+    if signature(materialized) != signature(team):
+        raise ValueError("The assignment no longer matches the selected reusable configuration; pin the effective configuration again")
+    return dict(version=VERSION, profile=key, components=ids, team_sha256=digest(signature(team)),
+                workflow=workflow, authority="separate-approved-job-manifest")
+
+
+def require_lineage(db, plan, *, new=False):
+    if "configuration_lineage" in plan:
+        actual = plan["configuration_lineage"]
+        if actual != lineage(db, actual["profile"], plan["assignment"]["team"], new=new):
+            raise ValueError("The frozen reusable configuration lineage changed")
+
+
+def default(db):
+    if not exists(db, "configuration_default"):
+        return None
+    row = db.execute("SELECT id FROM configuration_default WHERE singleton=1").fetchone()
+    return row[0] if row else None
+
+
+def set_default(db, key):
+    if key is not None:
+        selectable(db, key)
+    db.execute("CREATE TABLE IF NOT EXISTS configuration_default (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)")
+    db.execute("DELETE FROM configuration_default")
+    if key is not None:
+        db.execute("INSERT INTO configuration_default VALUES (1,?)", (key,))
+    return dict(default=key)
+
+
+def retire(db, key):
+    get(db, key)
+    selected = default(db)
+    if selected and key in component_ids(db, selected):
+        raise ValueError("Clear or replace the selected default before retiring its component")
+    db.execute("CREATE TABLE IF NOT EXISTS configuration_retired (id TEXT PRIMARY KEY)")
+    db.execute("INSERT OR IGNORE INTO configuration_retired VALUES (?)", (key,))
+    return dict(id=key, retired=True, historical_versions_preserved=True)
+
+
+def catalogue(db, *, after=None, limit=50):
+    if after is not None:
+        validate(HASH, after, "configuration page cursor")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Configuration page limit must be one to 100")
+    rows = db.execute(f"SELECT id FROM {TABLE} WHERE id>? ORDER BY id LIMIT ?", (after or "", limit + 1)).fetchall() if exists(db, TABLE) else []
+    records = []
+    for (key,) in rows[:limit]:
+        doc = get(db, key)
+        records.append(dict(id=key, kind=doc["kind"], retired=retired(db, key)))
+    return dict(versions=records, default=default(db), next_after=records[-1]["id"] if len(rows)>limit else None)

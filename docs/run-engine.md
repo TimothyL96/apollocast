@@ -31,7 +31,7 @@ The [first check example](../examples/README.md#run-your-first-check) supplies a
 
 ### Optional exact work contract and disclosure
 
-See [cognitive foundation](cognitive-foundation.md) for cumulative journal-claim bounds, required job participation, selected prerequisite disclosure, and scoped evidence inspection. These are opt-in additions to the existing plan and scheduler. Exact work contracts currently cannot use conditional satisfaction skipping or cumulative amendments.
+See [cognitive foundation](cognitive-foundation.md) for cumulative journal-claim bounds, required/optional static participation, protected verification capacity, component lineage, selected prerequisite disclosure, bounded lexical retrieval, derived evidence views and structured fresh retry. These are opt-in additions to the existing plan and scheduler. Bounded work contracts cannot use conditional satisfaction skipping or cumulative amendments. The structured retry path does not restore native session state.
 
 ### Skip work when the criteria already pass
 

@@ -41,6 +41,7 @@ OUTPUT_KEYS = {"candidate": "sha256", "receipt": "id", "patch": "id"}
 COMMUNICATION_KEYS = {
     "candidate-report": {"candidate"}, "native-mcp-report": {"candidate", "mcp", "receipt"},
     "tool-receipt": {"receipt"}, "patch-receipt": {"patch"}, "approved-observations": {"receipt"},
+    "targeted-report": {"candidate"}, "targeted-receipt": {"receipt"},
 }
 
 
@@ -271,6 +272,8 @@ class Projection:
                         not bounded_id(item.get("sha256"), SHA256) or type(item.get("bytes")) is not int or
                         not 1 <= item["bytes"] <= HANDOFF_BYTES or type(item.get("truncated")) is not bool):
                     continue
+                if kind in ("targeted-report", "targeted-receipt") and ("retrieval_query" not in spec or not item["truncated"]):
+                    continue
                 if kind == "candidate-report" and not item["truncated"] and item["sha256"] != refs["candidate"]:
                     continue
                 source, attempt, origin_run = (origin.get(key) for key in ("job", "attempt", "run"))
@@ -360,6 +363,11 @@ class Projection:
             harness = details.get("harness")
             if harness in ("codex", "claude", "copilot", "cline", "opencode") and harness == self.seats.get(spec["seat"], {}).get("effective", {}).get("harness"):
                 visible["harness"] = harness
+            if spec.get("restart_context") == "structured" and "structured_restart" in details:
+                if bounded_id(details["structured_restart"], SHA256):
+                    visible["structured_restart"] = dict(checkpoint=details["structured_restart"], lifecycle="fresh-activation")
+                else:
+                    self.clean = False
             if spec.get("guidance"):
                 from team_builder.shared_guidance import projection
                 selected = projection(spec["guidance"])

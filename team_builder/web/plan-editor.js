@@ -91,10 +91,15 @@ window.ApolloPlanning = (() => {
       throw Error("A plan can contain up to " + limit + " jobs.");
     }
     if (!object(raw) || !Array.isArray(raw.jobs) ||
-        (raw.work_contract !== undefined && !object(raw.work_contract)) ||
+        (raw.configuration_version !== undefined && typeof raw.configuration_version !== "string") ||
+        (raw.work_contract !== undefined && (!object(raw.work_contract) ||
+          !optionalList(raw.work_contract.required_jobs) ||
+          (raw.work_contract.verification_reserve !== undefined && !object(raw.work_contract.verification_reserve)))) ||
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
-          typeof job.instruction !== "string" || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) ||
+          typeof job.instruction !== "string" ||
+          (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
+          (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
             ("input_file" in job && typeof job.input_file !== "string"))) ||
           (job.kind !== "tool" && !job.acceptance && !stringList(job.paths)) ||
@@ -292,6 +297,7 @@ window.ApolloPlanning = (() => {
       const seat = selectedSeat() || seats.find(node => node.role === "worker")?.id || seats[0]?.id || "local-check";
       const job = {id: numbered("job", spec.jobs), seat, kind: "tool", instruction: "", tool: "", input: {}};
       spec.jobs.push(job);
+      if (spec.work_contract?.required_jobs) spec.work_contract.required_jobs.push(job.id);
       active = job.id;
       jobFilter.value = "";
       jobChanged();
@@ -323,6 +329,11 @@ window.ApolloPlanning = (() => {
           delete job.acceptance[previous];
         }
       }
+      if (spec.work_contract?.verification_reserve && Object.hasOwn(spec.work_contract.verification_reserve, previous)) {
+        if (next !== undefined) spec.work_contract.verification_reserve[next] = spec.work_contract.verification_reserve[previous];
+        delete spec.work_contract.verification_reserve[previous];
+      }
+      if (spec.work_contract?.required_jobs) spec.work_contract.required_jobs = revise(spec.work_contract.required_jobs);
       if (spec.satisfaction) spec.satisfaction = revise(spec.satisfaction);
       if (spec.review) {
         spec.review.authors = revise(spec.review.authors);
@@ -362,8 +373,9 @@ window.ApolloPlanning = (() => {
       const kind = selectField(parent, "Job type", types, job.kind, value => {
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "restart_context", "retrieval_query"]) delete job[key];
         job.kind = value;
+        if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
         else job.paths = oldPaths;
         const cleared = !reviewKinds.has(value) && clearReviewJob(job.id);
@@ -463,6 +475,21 @@ window.ApolloPlanning = (() => {
           parent.append(element("p", "Unselected prerequisites remain order-only. The saved seat policy must allow dependency content. This does not prove native host isolation.", "hint"));
         }
       }
+      if (job.kind === "harness" && !job.acceptance && !job.mcp) {
+        const retrieval = textField(parent, "Targeted lexical context query (optional)", job.retrieval_query, value => {
+          if (!value.trim()) delete job.retrieval_query;
+          else job.retrieval_query = value;
+          changed();
+        });
+        retrieval.maxLength = 128;
+        parent.append(element("p", "Uses bounded redacted matches instead of full source and selected prerequisite content. No match is not proof of absence.", "hint"));
+        selectField(parent, "Retry context", [["cold", "Fresh activation"], ["structured", "Fresh activation with validated prior-attempt metadata"]],
+          job.restart_context || "cold", value => {
+            if (value === "cold") delete job.restart_context;
+            else job.restart_context = value;
+            changed();
+          });
+      }
       editSatisfaction(parent, job);
       parent.append(button("Remove job", () => {
         if (!window.confirm("Remove " + job.id + " from the plan draft and its job references?")) return;
@@ -486,8 +513,11 @@ window.ApolloPlanning = (() => {
           delete job.mcp;
           delete job.guidance;
           delete job.disclose;
+          delete job.restart_context;
+          delete job.retrieval_query;
         } else {
           delete job.acceptance;
+          if (spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
           job.paths = [];
         }
         jobChanged();
@@ -514,7 +544,11 @@ window.ApolloPlanning = (() => {
       check.checked = Boolean(job.mcp);
       check.dataset.nativeMcp = "";
       check.onchange = () => {
-        if (check.checked) job.mcp = {tool: nativeCsvTool, input: head ? {commit: head} : {}};
+        if (check.checked) {
+          job.mcp = {tool: nativeCsvTool, input: head ? {commit: head} : {}};
+          delete job.restart_context;
+          delete job.retrieval_query;
+        }
         else delete job.mcp;
         jobChanged();
         $("execution-job").querySelector("[data-native-mcp]")?.focus();
@@ -644,16 +678,31 @@ window.ApolloPlanning = (() => {
       header.append(title);
       parent.append(header);
       const mode = selectField(parent, "Work contract", [["legacy", "Existing per-job limits"],
-        ["exact", "Exact required jobs and cumulative claim limits"]], spec.work_contract ? "exact" : "legacy", value => {
+        ["exact", "Exact required jobs and cumulative claim limits"],
+        ["minimum", "Minimum required jobs with optional report leaves"],
+        ["adaptive", "Adaptive envelope (static actions only)"]], spec.work_contract ? (spec.work_contract.participation || "exact") : "legacy", value => {
         if (value === "legacy") delete spec.work_contract;
-        else spec.work_contract = {};
+        else {
+          spec.work_contract ??= {};
+          spec.work_contract.participation = value;
+          if (value === "exact") delete spec.work_contract.required_jobs;
+          else spec.work_contract.required_jobs ??= spec.jobs.map(job => job.id);
+        }
         changed(true);
         parent.querySelector("[data-work-contract-mode]")?.focus();
       });
       mode.dataset.workContractMode = "";
       if (spec.work_contract) {
+        if (["minimum", "adaptive"].includes(spec.work_contract.participation)) {
+          pickList(parent, "Required jobs", spec.jobs, spec.work_contract.required_jobs || [], values => {
+            spec.work_contract.required_jobs = values;
+            changed();
+          });
+          parent.append(element("p", "Only unstarted optional report leaves can be skipped for capacity. Mandatory checks, dependencies and reviewed work must remain required. No automatic adaptation is enabled.", "hint"));
+        }
         for (const [key, label, max] of [["max_activations", "Maximum total journal claims (optional)", planningLimits().jobs * 3],
-          ["max_attempts_per_job", "Maximum claims per job (optional)", 3]]) {
+          ["max_attempts_per_job", "Maximum claims per job (optional)", 3],
+          ["max_depth", "Maximum dependency depth (optional)", planningLimits().jobs]]) {
           const input = textField(parent, label, spec.work_contract[key], value => {
             if (value === "") delete spec.work_contract[key];
             else spec.work_contract[key] = Number(value);
@@ -663,8 +712,29 @@ window.ApolloPlanning = (() => {
           input.min = 1;
           if (Number.isFinite(max)) input.max = max;
         }
-        parent.append(element("p", "Reserves an initial claim for every required job. Not a token or cost limit. Conditional satisfaction and cumulative amendments are not supported.", "hint"));
+        for (const job of spec.jobs.filter(job => job.kind === "tool" || job.acceptance)) {
+          const input = textField(parent, "Protected total claims for check " + job.id, spec.work_contract.verification_reserve?.[job.id], value => {
+            if (value === "") {
+              if (spec.work_contract.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
+            } else {
+              spec.work_contract.verification_reserve ??= {};
+              spec.work_contract.verification_reserve[job.id] = Number(value);
+            }
+            changed();
+          });
+          input.type = "number";
+          input.min = 1;
+          input.max = 3;
+        }
+        parent.append(element("p", "Reserves an initial claim for every required job. Extra check claims are earmarked until used; unused claims are not reallocated. Not a token or cost limit. Conditional satisfaction and cumulative amendments are not supported.", "hint"));
       }
+      const version = textField(parent, "Pinned reusable profile version (optional)", spec.configuration_version, value => {
+        if (!value.trim()) delete spec.configuration_version;
+        else spec.configuration_version = value.trim();
+        changed();
+      });
+      version.maxLength = 64;
+      parent.append(element("p", "Use a version from the project profile catalogue. It must match effective reusable settings; scope and grants remain separately approved.", "hint"));
       const savedCriteria = assignment.criteria.trim();
       if (!savedCriteria && !spec.review) {
         parent.append(element("p", "Save acceptance criteria in Edit assignment brief to bind them to job observations.", "hint"));
@@ -844,7 +914,8 @@ window.ApolloPlanning = (() => {
         ["Plan digest", result.id], ["Git commit", plan.commit],
         ["Slots", Object.entries(plan.limits).map(([scope, value]) => scope + " " + value).join(" · ")],
         ["Satisfaction checks", plan.satisfaction.join(", ")],
-        ["Work contract", plan.work_contract ? "Exact jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
+        ["Pinned profile", plan.configuration_lineage?.profile],
+        ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
       ]));
       for (const job of plan.jobs) {
         const owner = plan.assignment.seats.find(seat => seat.id === job.seat);

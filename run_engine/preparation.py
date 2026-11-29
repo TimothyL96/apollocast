@@ -131,6 +131,8 @@ def unresolved(job):
 
 
 def require_approval(db, plan, plan_id):
+    from team_builder import configurations
+    configurations.require_lineage(db, plan, new=True)
     contracts.require(plan)
     seats = seats_for(plan)
     for seat in seats.values():
