@@ -302,3 +302,7 @@ Verified the patch checksum, reproduced the two expected output blobs, checked t
 ## 2026-11-29 | README graphics and research references
 
 Verified the README and research handoff against its source blobs and checksum, preserved the public clone URL, checked README links and parsed the new five-panel SVG. The research docs add CI-34, clarify Context Engine, and distinguish evidence transfer, competing choices and stopping. Existing runtime and roadmap are unchanged. No browser or runtime test rerun.
+
+## 2026-11-29 | README and Live Office artwork
+
+Verified the main-compatible handoff, including both output blobs, the unchanged quick-start commands, and local file links. Opened the WebP and checked it has no embedded EXIF, XMP, or other metadata chunks. The README and its new image are the only product files changed. Runtime, research and roadmap are unchanged; no runtime tests were run.

@@ -279,3 +279,7 @@ Accept both unpaired wordings in the browser assertion without changing runtime 
 ## 2026-11-29 | README graphics and research references
 
 Keep the Apollo namesake and self-organization question in the README. Use five concept illustrations and distinguish selection from scoped observation: neither grants execution authority. Context Engine names the existing context, memory and session-continuity design; it does not add a new service or roadmap item. Keep CI-34 and the earlier studies as research analogies, not measured Apollo results.
+
+## 2026-11-29 | README and Live Office artwork
+
+Keep the README hero to one sentence, lead with useful outcomes, and consolidate the documentation and research links. Keep the five-pattern diagram and use the new Live Office artwork as an explicitly aspirational concept, not a screenshot or a fixed interface design.

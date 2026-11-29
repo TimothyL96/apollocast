@@ -6,63 +6,54 @@
 
 **Your AI. Your architecture.**
 
-A fully customizable, local-first AI harness for software engineering. Run one agent or an entire network with your choice of models, coding harnesses and tools.
-
-Design how they work. Discover what works better.
+A local-first AI harness for software engineering, from a single agent to entire networks.
 
 *Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.*
 
-[Get started](#quick-start) · [Explore Apollo](#meet-apollo) · [Documentation](docs/README.md) · [Research & design](docs/research-index.md)
+[Explore Apollo](#why-apollo) · [Get started](#quick-start) · [Documentation](#explore-further) · [Roadmap](TODO.md)
 
 </div>
-
-> **Building toward this vision.** [Follow the roadmap →](TODO.md) · Concept illustrations below.
 
 <p align="center">
   <img src="docs/assets/design/readme-intelligence-patterns.svg" width="950" alt="Five intelligence patterns: hierarchy, peer network, hybrid coordination, competing teams with separate selection, and a scoped observer outside the reporting hierarchy">
 </p>
 
-<p align="center"><i>Shape the connections, not just the crew. Dashed arrows carry observations, not commands.</i></p>
+<p align="center"><i>Shape your crew, instructions, context and connections.</i></p>
 
 ## Why Apollo?
 
-**Intelligence is more than the model.** Context runs out. Work gets repeated. More agents don't automatically mean better answers. Apollo is designed to get more out of the AI you already have.
+**Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers. We're building Apollo as a fully customizable system to get more out of the AI you already have.
 
-- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions. Save your setups.
-- 🧠 **Context Engine.** Keep memory, recover context and reuse evidence across sessions.
-- 🕸️ **Intelligence Graph.** Design teams, branches, observers and how knowledge flows.
-- 🛰️ **Apollo HQ.** Follow live work, decisions, costs and independently verified results.
-- ⚡ **Intelligence Engine.** Combine rules, algorithms and AI to adapt, delegate or stop.
-- 🔬 **Research Lab.** Compare approaches, measure outcomes and save what works.
+- 🧠 **Context Engine.** Recover context and carry knowledge and evidence across sessions.
+- 🕸️ **Intelligence Graph.** Explore independently with teams, branches, observers and selective sharing.
+- ⚡ **Intelligence Engine.** Make compute count: investigate, adapt, delegate or stop.
+- 🛰️ **Apollo HQ.** Trace live work, decisions, costs and independent verification.
+- 🔬 **Research Lab.** Turn controlled experiments into better strategies.
+- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions. Save your profiles.
 
 ## Meet Apollo
 
 **One engine. Four ways to work.**
 
-| | Experience | The idea |
-| --- | --- | --- |
-| ⚡ | **Core** | Keep simple tasks simple, from the terminal or UI. |
-| 🧩 | **Orchestration** | Build your own teams, roles and workflows. |
-| 🛰️ | **HQ** | Live Office, execution history and evidence inspection. |
-| 🔬 | **Research Lab** | Discover which ways of working pay off. |
+| Core | Orchestration | HQ | Research Lab |
+| :---: | :---: | :---: | :---: |
+| Solo agent, CLI or UI | Team and workflow builder | Live Office and inspector | Experimental workbench |
 
-Start with **Quick**, get a suggested setup with **Recommended**, or design your own with **Custom**. Choose personalities, reasoning effort, context, permissions and budgets. Use only the capabilities you need.
+Start **Quick**, choose **Recommended**, or go **Custom**. Tune personalities, reasoning effort, permissions and budgets.
 
-**Imagine a stubborn bug.** One team reproduces it. Another tests a different hypothesis. An observer spots missing evidence. An independent reviewer checks the fix. Watch the investigation unfold and keep the evidence for next time.
+**Imagine a stubborn bug.** One team reproduces it. Another tests a rival explanation. An observer flags missing evidence. An independent reviewer checks the fix.
 
 <p align="center">
-  <img src="docs/assets/research/24_apollo_hq_floor_plan.svg" width="420" alt="Illustrative Apollo HQ floor plan with independent discovery rooms, integration lab and observatory">
+  <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
 </p>
 
-<p align="center"><i>Illustrative HQ layout, not a screenshot. The Live Office targets stylized 2D/2.5D scenes.</i></p>
-
-[See the product design](docs/design-research.md) · [Explore the architecture](docs/collective-inference.md)
+<p align="center"><i>Apollo HQ · Live Office concept</i></p>
 
 ## 🔬 Beyond orchestration
 
 **What happens when intelligence learns to organize itself?**
 
-Compare a single agent, fresh sessions or entire teams on the same tasks. Find out whether gains come from a better model or a better way of working. Measure quality, reliability, cost and time, and improve recommendations through validated experiments.
+Test single agents, fresh-session refinement and entire teams on the same tasks. Control models and budgets to isolate what the architecture contributes. Use validated results on quality, reliability, cost and time to guide future recommendations.
 
 <p align="center">
   <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
@@ -72,9 +63,7 @@ Compare a single agent, fresh sessions or entire teams on the same tasks. Find o
 
 **Inspired by nature. Engineered with science.**
 
-From the brain's networks to nature's adaptations, Apollo draws on neuroscience, biology, evolution, computer science, classical AI, information and decision theory, and mathematical optimization. The ambition: improve the system around the model, without training another one.
-
-[Discover the science](docs/scientific-research.md) · [Explore advanced research](docs/advanced-collective-research.md)
+Neuroscience, biology and evolution inspire how Apollo explores, remembers and adapts. Computer science, classical AI, information theory, decision theory and mathematical optimization turn those ideas into testable mechanisms. The ambition: improve intelligence around the model, without training another one.
 
 ## Quick start
 
@@ -93,10 +82,21 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
 
+## Explore further
+
+[Documentation index](docs/README.md) · [Research index](docs/research-index.md)
+
+| Product & architecture | Science & research |
+| --- | --- |
+| [Product design](docs/design-research.md) | [Scientific research](docs/scientific-research.md) |
+| [Collective inference](docs/collective-inference.md) | [Advanced collective research](docs/advanced-collective-research.md) |
+
 ---
 
 <div align="center">
 
-**The model is only the beginning. The future of intelligence is still unwritten.**
+**The model is only the beginning.**
+
+*The future of intelligence is still unwritten.*
 
 </div>
