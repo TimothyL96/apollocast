@@ -20,6 +20,8 @@ A local-first AI harness for software engineering, from a single agent to entire
 
 <p align="center"><i>Shape your crew, instructions, context and connections.</i></p>
 
+<br>
+
 ## Why Apollo?
 
 **Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers.
@@ -35,9 +37,13 @@ We're building Apollo as a **fully customizable and adaptive system** to get mor
 | 🔬 **Research Lab** | Run experiments, measure outcomes and discover better strategies. |
 | 🎛️ **Make it yours** | Mix models, harnesses, tools, roles and instructions in reusable profiles. |
 
+<br>
+
 ## Meet Apollo
 
-**Imagine a stubborn bug.** One team reproduces it; another challenges the diagnosis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist. An independent reviewer checks the fix.
+**Imagine a stubborn bug.**
+
+One team reproduces it; another challenges the diagnosis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist. An independent reviewer checks the fix.
 
 Start with a ready-made or saved profile, let Apollo recommend a strategy, or design your own. Keep it fixed or let it evolve within your limits. Work from your terminal or steer progress in Apollo HQ.
 
@@ -46,6 +52,8 @@ Start with a ready-made or saved profile, let Apollo recommend a strategy, or de
 </p>
 
 <p align="center"><i>Apollo HQ · Live Office concept</i></p>
+
+<br>
 
 ## 🔬 Beyond orchestration
 
@@ -67,6 +75,8 @@ Computer science, classical AI, information theory, decision theory and mathemat
 
 Collective intelligence, swarm behavior and organizational principles guide how independent minds specialize, collaborate and converge.
 
+<br>
+
 <a name="quick-start"></a>
 
 ## 🚀 Quick start
@@ -86,6 +96,8 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
 
+<br>
+
 <a name="explore-further"></a>
 
 ## 📚 Explore further
@@ -97,10 +109,12 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 | [Product design](docs/design-research.md) | [Scientific research](docs/scientific-research.md) |
 | [Collective inference](docs/collective-inference.md) | [Advanced collective research](docs/advanced-collective-research.md) |
 
----
+<br>
+<br>
 
 <div align="center">
-
-**The model is only the beginning. The future of intelligence is still unwritten.**
-
+  <p><i>The model is only the beginning.</i></p>
+  <h3>The future of intelligence is still unwritten.</h3>
 </div>
+
+<br>

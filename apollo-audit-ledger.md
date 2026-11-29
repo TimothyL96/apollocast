@@ -336,3 +336,8 @@ Refined README hierarchy and corrected two CI test fixtures. Production behavior
 ## 2026-11-29 | Research diagram contrast
 
 Adjusted contrast in ten research SVGs. Verified SVG structure, labels, and geometry were preserved. No runtime, Markdown, or roadmap changes.
+
+
+## 2026-11-29 | README spacing and closing
+
+Updated README spacing and closing typography. Links, tables, images, quick start, and runtime are unchanged.

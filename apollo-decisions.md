@@ -313,3 +313,8 @@ Keep the README slogan prominent and the origin note smaller, with a single clos
 ## 2026-11-29 | Research diagram contrast
 
 Use neutral backgrounds where exposed text needs contrast and a theme-independent stroke for target rings. Keep diagram content and geometry unchanged.
+
+
+## 2026-11-29 | README spacing and closing
+
+Add breathing room before the main sections and give the bug example a standalone opening. Keep the closing centered and theme-aware, without an emoji or divider.
