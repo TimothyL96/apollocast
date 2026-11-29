@@ -275,3 +275,7 @@ Added `docs/research-index.md` as the standalone reading map for the four new re
 Lead with “Your AI. Your architecture.” and “Design how they work. Discover what works better.” Keep single-agent and multi-agent paths, configurable tools and roles, persistent context, team topology, observers, and selective sharing. Show hierarchy, peer, and hybrid arrangements with existing diagrams. HQ and experiment figures remain illustrative. Present neuroscience, biology, and evolution as inspiration, not implementation claims. Keep current support separate from the product vision.
 
 Accept both unpaired wordings in the browser assertion without changing runtime behavior. G03 remains the next roadmap item.
+
+## 2026-11-29 | README graphics and research references
+
+Keep the Apollo namesake and self-organization question in the README. Use five concept illustrations and distinguish selection from scoped observation: neither grants execution authority. Context Engine names the existing context, memory and session-continuity design; it does not add a new service or roadmap item. Keep CI-34 and the earlier studies as research analogies, not measured Apollo results.

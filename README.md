@@ -6,34 +6,34 @@
 
 **Your AI. Your architecture.**
 
-A fully customizable, local-first AI harness for software engineering. Run one agent or an entire network across the models and coding harnesses you choose.
+A fully customizable, local-first AI harness for software engineering. Run one agent or an entire network with your choice of models, coding harnesses and tools.
 
 Design how they work. Discover what works better.
 
-*Inspired by Apollo, the Greek god of music and prophecy: many voices, one purpose.*
+*Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.*
 
 [Get started](#quick-start) · [Explore Apollo](#meet-apollo) · [Documentation](docs/README.md) · [Research & design](docs/research-index.md)
 
 </div>
 
-> **Building toward this vision.** Explore the intended product below. [Available today](docs/harness-qualification.md) · [Roadmap](TODO.md). All visuals are illustrative.
+> **Building toward this vision.** [Follow the roadmap →](TODO.md) · Concept illustrations below.
 
-| Hierarchy | Peer network | Hybrid |
-| :---: | :---: | :---: |
-| ![Tree of agents](docs/assets/research/04_organization_graph.svg) | ![Decentralized agent network](docs/assets/research/21_topology_decentralized.svg) | ![Hybrid agent network](docs/assets/research/22_topology_hybrid.svg) |
+<p align="center">
+  <img src="docs/assets/design/readme-intelligence-patterns.svg" width="950" alt="Five intelligence patterns: hierarchy, peer network, hybrid coordination, competing teams with separate selection, and a scoped observer outside the reporting hierarchy">
+</p>
 
-<p align="center"><i>Shape the connections, not just the crew.</i></p>
+<p align="center"><i>Shape the connections, not just the crew. Dashed arrows carry observations, not commands.</i></p>
 
 ## Why Apollo?
 
-**Intelligence is more than the model.** Shape how agents reason, remember and work together.
+**Intelligence is more than the model.** Context runs out. Work gets repeated. More agents don't automatically mean better answers. Apollo is designed to get more out of the AI you already have.
 
-- 🎛️ **Make it yours.** Mix harnesses, models and tools. Customize roles and instructions. Save your favorite setups as reusable profiles.
-- 🧠 **Context Engine.** Preserve memory and evidence across sessions. Recover context without starting from scratch.
-- 🕸️ **Intelligence Graph.** Design hierarchies, peer networks and competing teams. Branch ideas, place observers and control what agents share.
-- 🛰️ **Apollo HQ.** See who's working, what's changing, what it costs and what's verified.
-- ⚡ **Intelligence Engine.** Combine algorithms, rules and AI. Adapt strategies and learn when to investigate, delegate or stop.
-- 🔬 **Research Lab.** Compare strategies on the same tasks. Discover what actually works.
+- 🎛️ **Make it yours.** Mix models, harnesses, tools, roles and instructions. Save your setups.
+- 🧠 **Context Engine.** Keep memory, recover context and reuse evidence across sessions.
+- 🕸️ **Intelligence Graph.** Design teams, branches, observers and how knowledge flows.
+- 🛰️ **Apollo HQ.** Follow live work, decisions, costs and independently verified results.
+- ⚡ **Intelligence Engine.** Combine rules, algorithms and AI to adapt, delegate or stop.
+- 🔬 **Research Lab.** Compare approaches, measure outcomes and save what works.
 
 ## Meet Apollo
 
@@ -41,10 +41,10 @@ Design how they work. Discover what works better.
 
 | | Experience | The idea |
 | --- | --- | --- |
-| ⚡ | **Core** | One agent, from the terminal or UI. |
-| 🧩 | **Orchestration** | Your team builder and workflow designer. |
+| ⚡ | **Core** | Keep simple tasks simple, from the terminal or UI. |
+| 🧩 | **Orchestration** | Build your own teams, roles and workflows. |
 | 🛰️ | **HQ** | Live Office, execution history and evidence inspection. |
-| 🔬 | **Research Lab** | Your experimental workbench. |
+| 🔬 | **Research Lab** | Discover which ways of working pay off. |
 
 Start with **Quick**, get a suggested setup with **Recommended**, or design your own with **Custom**. Choose personalities, reasoning effort, context, permissions and budgets. Use only the capabilities you need.
 
@@ -60,9 +60,9 @@ Start with **Quick**, get a suggested setup with **Recommended**, or design your
 
 ## 🔬 Beyond orchestration
 
-**What if the system around the model could get better, too?**
+**What happens when intelligence learns to organize itself?**
 
-Compare single agents, fresh sessions and entire teams. Measure quality, reliability, cost and time. Save what works and improve recommendations through validated experiments.
+Compare a single agent, fresh sessions or entire teams on the same tasks. Find out whether gains come from a better model or a better way of working. Measure quality, reliability, cost and time, and improve recommendations through validated experiments.
 
 <p align="center">
   <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
@@ -97,6 +97,6 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 <div align="center">
 
-**The model is only the beginning. Engineer what comes next.**
+**The model is only the beginning. The future of intelligence is still unwritten.**
 
 </div>

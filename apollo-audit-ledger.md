@@ -298,3 +298,7 @@ Exact clean parent `3258df51704caf620125c664e88991eb12d26ea5`. Inspected actual 
 The README was shortened and revised around user-controlled architecture. It uses existing topology, HQ, and experiment visuals and preserves the quick-start destination. The browser test now accepts both “not paired” and “not been paired” while rejecting paired wording. No production behavior or roadmap status changed.
 
 Verified the patch checksum, reproduced the two expected output blobs, checked the referenced local documentation paths, and tested current, historical, and paired wording in Node. The full Windows Edge browser suite was not rerun.
+
+## 2026-11-29 | README graphics and research references
+
+Verified the README and research handoff against its source blobs and checksum, preserved the public clone URL, checked README links and parsed the new five-panel SVG. The research docs add CI-34, clarify Context Engine, and distinguish evidence transfer, competing choices and stopping. Existing runtime and roadmap are unchanged. No browser or runtime test rerun.
