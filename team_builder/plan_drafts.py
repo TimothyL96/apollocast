@@ -50,7 +50,7 @@ def save(project, assignment, expected_assignment, expected_draft, spec):
         raise ValueError("Expected a saved assignment revision")
     if type(expected_draft) is not int or expected_draft < 0:
         raise ValueError("Expected a plan draft revision")
-    if (not isinstance(spec, dict) or set(spec) - {"jobs", "review", "satisfaction"}
+    if (not isinstance(spec, dict) or set(spec) - {"jobs", "review", "satisfaction", "work_contract"}
             or not isinstance(spec.get("jobs"), list) or len(spec["jobs"]) > MAX_JOBS):
         raise ValueError(f"A plan draft needs a jobs array of up to {MAX_JOBS} jobs")
     encoded = json.dumps(spec, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(

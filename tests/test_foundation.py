@@ -1,0 +1,295 @@
+"""No-paid G07 checks on the real plan, journal, scheduler and lookup path."""
+
+import copy
+import json
+import os
+import sys
+from collections import Counter
+from unittest import mock, TestCase, skipUnless
+
+from run_engine import adapters, contracts, context, foundation, journal, planner, process, recovery, scheduler, trials
+from team_builder import runs
+from team_builder.store import perform
+from tool_catalog.checks import digest
+from tests import patched_environment
+from tests import test_run_engine
+
+
+class ContractTests(TestCase):
+    def setUp(self):
+        self.plan = dict(assignment=dict(id="t", revision=1, title="Goal", criteria="Check", team={}),
+                         commit="c" * 40, satisfaction=[], jobs=[dict(id="work", seat="one"),
+                         dict(id="verify", seat="two")])
+        self.plan["work_contract"] = contracts.freeze(self.plan, {"max_activations": 3})
+
+    def test_contract_drift_and_unsupported_limits(self):
+        contracts.require(self.plan)
+        changed = copy.deepcopy(self.plan)
+        changed["assignment"]["criteria"] = "Changed"
+        with self.assertRaisesRegex(ValueError, "contract changed"):
+            contracts.require(changed)
+        for spec in ({"max_activations": 1}, {"max_attempts_per_job": True},
+                     {"participation": "adaptive"}, {"token_limit": 100}, {"max_activations": True}):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                contracts.freeze(self.plan, spec)
+        with self.assertRaises(ValueError):
+            contracts.require(dict(self.plan, amendment={}))
+
+    def test_protected_claim_and_stable_identity(self):
+        used = Counter(work=1)
+        self.assertIsNone(contracts.admission_problem(self.plan, used, ["work"]))
+        self.assertIsNotNone(contracts.admission_problem(self.plan, Counter(work=2), ["work"]))
+        self.assertIsNone(contracts.admission_problem(self.plan, Counter(work=2), ["verify"]))
+        self.assertIsNotNone(contracts.admission_problem(self.plan, Counter(work=2, verify=1), ["verify"]))
+        self.assertEqual(contracts.reservation(self.plan, used)["protected_unstarted"], 1)
+        run = digest(self.plan)
+        self.assertNotEqual(contracts.identity(self.plan, run, self.plan["jobs"][0])["agent"],
+                            contracts.identity(self.plan, run, self.plan["jobs"][1])["agent"])
+        self.assertNotEqual(contracts.identity(self.plan, run, self.plan["jobs"][0])["task"],
+                            contracts.identity(self.plan, "b" * 64, self.plan["jobs"][0])["task"])
+
+    def test_redaction_and_static_source(self):
+        text = "<thinking>\nsecret planted phrase\n</thinking>\nvisible planted phrase\n"
+        self.assertEqual([hit["text"] for hit in foundation.matches(text, "planted", 3)], ["visible planted phrase"])
+        self.assertEqual(foundation.symbols("sample.py", "import sys\nclass Demo:\n def run(self): pass\n")["coverage"], "static-only")
+        self.assertEqual(foundation.symbols("sample.py", "def !")["coverage"], "parse-failed")
+        self.assertEqual(foundation.symbols("sample.go", "")["coverage"], "unsupported-language")
+
+
+# Reuse the existing isolated real-Git fixture setup, not its inherited tests.
+class FoundationTests(TestCase):
+    setUp = test_run_engine.RunEngineTests.setUp
+    prepare = test_run_engine.RunEngineTests.prepare
+    git = test_run_engine.RunEngineTests.git
+    new_project = test_run_engine.RunEngineTests.new_project
+    scope_job = test_run_engine.RunEngineTests.scope_job
+    assignment = test_run_engine.RunEngineTests.assignment
+    approve = test_run_engine.RunEngineTests.approve
+    child = test_run_engine.RunEngineTests.child
+    run_cli = test_run_engine.RunEngineTests.run_cli
+
+    def plan(self, ticket, jobs, **fields):
+        return planner.make_plan(self.project, ticket["id"], dict(jobs=jobs, **fields))
+
+    def test_actual_local_check_and_no_paid_repeats(self):
+        observations = []
+        for repeat in range(2):
+            project = self.new_project("trial-" + str(repeat))
+            ticket = self.assignment(project)
+            plan = planner.make_plan(project, ticket["id"], dict(jobs=[self.scope_job(project)],
+                        work_contract=dict(max_activations=1)))
+            run = self.approve(plan, project)
+            actual = scheduler.execute(project, run)
+            self.assertEqual(actual["state"], "completed")
+            evidence = foundation.read(project, run)
+            self.assertEqual(evidence["participation"]["passed"], ["scope"])
+            self.assertEqual(evidence["claimed"], 1)
+            self.assertEqual(evidence["reservation"]["remaining"], 0)
+            self.assertEqual(evidence["outstanding"], 0)
+            self.assertEqual(evidence["mechanism_acceptance"], "not-evaluated")
+            self.assertEqual(evidence["task_outcome"], "not-evaluated")
+            self.assertEqual(evidence["usage"]["model_requests"]["observed"], 0)
+            self.assertEqual(evidence["usage"]["cost"]["reported_usd"], None)
+            self.assertEqual(foundation.read(project, run), evidence)
+            self.assertEqual(runs.perform(project, "foundation", {"id": run}), evidence)
+            observations.append((project, run, evidence))
+        self.assertNotEqual(observations[0][1], observations[1][1])
+        self.assertNotEqual(observations[0][2]["identities"], observations[1][2]["identities"])
+        with self.assertRaises(ValueError):
+            foundation.read(observations[0][0], observations[1][1])
+
+    def test_retry_rejected_at_total_claim_limit(self):
+        ticket = self.assignment()
+        job = self.scope_job()
+        # Existing scope evaluator returns a deterministic failed disposition.
+        self.project.joinpath("source.txt").write_text("changed", encoding="utf-8")
+        self.git(self.project, "add", "source.txt")
+        base = job["input"]["base"]
+        self.git(self.project, "commit", "-qm", "change fixture")
+        job["input"].update(base=base, head=self.git(self.project, "rev-parse", "HEAD"), allowed=["fixture.json"])
+        plan = self.plan(ticket, [job], work_contract=dict(max_activations=1))
+        run = self.approve(plan)
+        actual = scheduler.execute(self.project, run)
+        self.assertEqual(actual["state"], "failed")
+        with journal.connection(journal.location(self.project)) as db:
+            outcome, reason, _ = recovery.retry_plan(db, run, plan, "scope")
+        self.assertEqual(outcome, "rejected")
+        self.assertIn("activation limit", reason)
+        evidence = foundation.read(self.project, run)
+        self.assertEqual(evidence["participation"]["missing"], ["scope"])
+        self.assertEqual(evidence["reservation"]["remaining"], 0)
+        observed = trials.observation(self.project, dict(run=run, evaluator="scope",
+                                      work_contract=plan["work_contract"], repeat="failure", variant="baseline"))
+        self.assertEqual(observed["task_outcome"], "fail", observed)
+        self.assertEqual(observed["mechanism_outcome"], "pass", observed)
+
+    def test_exact_approved_scope_and_checkpoint(self):
+        ticket = self.assignment(profile="Delivery")
+        job = dict(id="report", seat="worker-2", kind="harness", instruction="Review approved source",
+                   paths=["source.txt"])
+        plan = self.plan(ticket, [job], work_contract={})
+        run = self.approve(plan)
+        view = foundation.scoped(self.project, run, "report", query="approved")
+        self.assertEqual([item["path"] for item in view["source"]], ["source.txt"])
+        self.assertEqual(view["source"][0]["matches"][0]["text"], "approved source")
+        self.assertEqual(foundation.scoped(self.project, run, "report", query="approved", checkpoint=view["checkpoint"]), view)
+        self.assertEqual(runs.perform(self.project, "context-map", dict(id=run, job="report", query="approved")), view)
+        self.assertEqual(self.run_cli(run, "--context-map", "report", "--query", "approved"), view)
+        self.assertEqual(self.run_cli(run, "--foundation"), foundation.read(self.project, run))
+        with self.assertRaises(ValueError):
+            foundation.scoped(self.project, run, "other")
+        with self.assertRaises(ValueError):
+            foundation.scoped(self.project, run, "report", checkpoint="0" * 64)
+        self.project.joinpath("source.txt").write_text("unapproved working tree", encoding="utf-8")
+        self.assertEqual(foundation.scoped(self.project, run, "report", query="unapproved")["matches_returned"], 0)
+        self.git(self.project, "add", "source.txt")
+        self.git(self.project, "commit", "-qm", "new revision")
+        with self.assertRaisesRegex(ValueError, "HEAD changed"):
+            foundation.scoped(self.project, run, "report")
+
+    @skipUnless(os.name == "posix" and process.available(), "trusted POSIX lifecycle")
+    def test_real_synthetic_report_handoff_with_order_only_private_fact(self):
+        ticket = self.assignment(profile="Delivery")
+        ticket["team"]["nodes"][1]["settings"] = dict(harness="codex", provider="chatgpt")
+        ticket = perform(self.project, "update", ticket)
+        cli = self.workspace / "codex"
+        cli.write_text(f"#!{sys.executable}\n" + '''import sys
+from pathlib import Path
+if sys.argv[1:] == ['--version']:
+ print('codex-cli ''' + adapters.CODEX_VERSION + '''')
+elif sys.argv[1:] == ['login', 'status']:
+ print('Logged in using ChatGPT')
+else:
+ text=sys.stdin.read()
+ out=Path(sys.argv[sys.argv.index('--output-last-message')+1])
+ if 'PRIVATE-JOB' in text:
+  out.write_text('HIDDEN-FACT')
+ elif 'PUBLIC-JOB' in text:
+  out.write_text('PUBLIC-FACT')
+ else:
+  assert 'PUBLIC-FACT' in text and 'HIDDEN-FACT' not in text
+  out.write_text('Validated complementary PUBLIC-FACT')
+''', encoding="utf-8")
+        cli.chmod(0o700)
+        home = self.workspace / "codex-home"
+        home.mkdir()
+        def job(key, instruction, **fields):
+            return dict(id=key, seat="worker-2", kind="harness", instruction=instruction,
+                        paths=["source.txt"], timeout_seconds=8, **fields)
+        jobs = [job("private", "PRIVATE-JOB"), job("public", "PUBLIC-JOB"),
+                job("reader", "Use selected report", needs=["private", "public"], disclose=["public"])]
+        with patched_environment({"APOLLO_CODEX_EXECUTABLE": str(cli), "CODEX_HOME": str(home)}):
+            plan = self.plan(ticket, jobs, work_contract=dict(max_activations=3))
+            run = self.approve(plan)
+            with self.assertRaisesRegex(ValueError, "Disclosure"):
+                self.plan(ticket, jobs[:2] + [dict(jobs[2], disclose=["unknown"])])
+            result = scheduler.execute(self.project, run)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(context.content_dependencies(plan["jobs"][2]), ["public"])
+        view = foundation.scoped(self.project, run, "reader", query="FACT")
+        self.assertEqual(view["order_only"], ["private"])
+        self.assertEqual([item["job"] for item in view["handoffs"]], ["public"])
+        self.assertEqual(view["handoffs"][0]["matches"][0]["text"], "PUBLIC-FACT")
+        self.assertNotIn("HIDDEN-FACT", json.dumps(view))
+        attempts = foundation.read(self.project, run)["attempts"]
+        self.assertEqual(len({item["agent"] for item in attempts}), 1)
+        self.assertEqual(len({item["task"] for item in attempts}), 3)
+        # Tampering with the retained artifact is not treated as fresh evidence.
+        public_attempt = result["jobs"]["public"]["attempts"][0]["id"]
+        scheduler.attempt_path(self.project, run, public_attempt).joinpath("candidate.txt").write_text("STALE-FACT")
+        with self.assertRaises(ValueError):
+            foundation.scoped(self.project, run, "reader", query="FACT")
+
+    def test_versioned_configuration_components_and_explicit_restore(self):
+        ticket = self.assignment(profile="Delivery")
+        team = ticket["team"]
+        team["next_id"] = 100
+        worker = team["nodes"][1]
+        worker.update(note="assignment only", scope="source.txt", tools=["scope-check@1.0.0"],
+                      settings=dict(harness="codex"), instructions="Reusable fixture guidance")
+        ticket = perform(self.project, "update", ticket)
+        perform(self.project, "save-profile", dict(name="Pinned fixture", id=ticket["id"], revision=ticket["revision"]))
+        exported = perform(self.project, "export", dict(name="Pinned fixture"))
+        pinned = perform(self.project, "profile-pin", dict(name="Pinned fixture"))
+        self.assertEqual(pinned, perform(self.project, "profile-pin", dict(name="Pinned fixture")))
+        def get(key):
+            return perform(self.project, "profile-version", dict(version_id=key))
+        def put(kind, definition):
+            return perform(self.project, "profile-put", dict(definition=dict(kind=kind, definition=definition)))
+        roster = get(pinned["definition"]["team"])
+        self.assertEqual(roster["definition"]["next_id"], 100)
+        agent = get(roster["definition"]["nodes"][1]["agent"])
+        role = get(agent["definition"]["role"])
+        self.assertEqual(role["definition"]["instructions"], "Reusable fixture guidance")
+        updated = put("role", dict(role["definition"], instructions="Revised fixture guidance"))
+        self.assertNotEqual(role["id"], updated["id"])
+        self.assertEqual(get(role["id"]), role)
+        with self.assertRaises(ValueError):
+            put("agent", dict(role=roster["id"], settings={}))
+        with self.assertRaises(ValueError):
+            put("agent", dict(role=role["id"], settings={}, tools=["scope-check@1.0.0"]))
+        with self.assertRaises(ValueError):
+            put("workflow", dict(participation="adaptive", max_attempts_per_job=1))
+        result = perform(self.project, "profile-restore", dict(version_id=pinned["id"], name="Restored fixture"))
+        self.assertEqual(result["work_contract_defaults"]["participation"], "exact")
+        restored = perform(self.project, "export", dict(name="Restored fixture"))["team"]
+        self.assertEqual(restored["next_id"], 100)
+        self.assertEqual(restored["nodes"][1]["instructions"], "Reusable fixture guidance")
+        self.assertEqual(restored["nodes"][1]["settings"]["harness"], "codex")
+        self.assertEqual(restored["nodes"][1]["tools"], [])
+        self.assertEqual(restored["nodes"][1]["note"], "")
+        self.assertEqual(perform(self.project, "export", dict(name="Pinned fixture")), exported)
+        other = self.new_project("other-profile")
+        with self.assertRaises(ValueError):
+            perform(other, "profile-version", dict(version_id=pinned["id"]))
+
+    def test_paired_local_trial_manifest_execution_and_replay(self):
+        other = self.new_project("trial-treatment")
+        self.git(other, "fetch", "--no-tags", str(self.project), "HEAD")
+        self.git(other, "reset", "--hard", "FETCH_HEAD")
+        pair = dict(repeat="repeat-1")
+        for variant, project in (("baseline", self.project), ("treatment", other)):
+            ticket = self.assignment(project)
+            plan = planner.make_plan(project, ticket["id"], dict(jobs=[self.scope_job(project)],
+                                     work_contract=dict(max_activations=1)))
+            run = self.approve(plan, project)
+            pair[variant] = dict(project=project.name, run=run, evaluator="scope")
+        spec = dict(version=1, pairs=[pair], max_activations=2)
+        preview = trials.inspect(self.workspace, spec)
+        self.assertEqual(preview["manifest"]["reserved_activations"], 2)
+        self.assertNotIn("rows", preview)
+        with self.assertRaises(ValueError):
+            trials.inspect(self.workspace, spec, approval="0" * 64)
+        for item in preview["manifest"]["variants"]:
+            self.assertEqual(foundation.read(self.workspace / item["project"], item["run"])["claimed"], 0)
+        with self.assertRaises(ValueError):
+            trials.inspect(self.workspace, dict(spec, max_activations=1))
+        with self.assertRaises(ValueError):
+            trials.inspect(self.workspace, dict(spec, pairs=[dict(pair, treatment=pair["baseline"])]))
+        result = trials.inspect(self.workspace, spec, approval=preview["id"])
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["task_pass"], 2, result)
+        self.assertEqual(result["mechanism_pass"], 2, result)
+        self.assertEqual(result["rows"], trials.inspect(self.workspace, spec, record=True)["rows"])
+        with self.assertRaises(ValueError):
+            trials.inspect(self.workspace, spec, approval=preview["id"])
+        self.assertEqual(sum(row["claimed"] for row in result["rows"]), 2)
+
+
+    def test_task_pass_does_not_waive_injected_claim_violation(self):
+        ticket = self.assignment()
+        jobs = [self.scope_job(job="scope"), self.scope_job(job="second")]
+        plan = self.plan(ticket, jobs, work_contract=dict(max_activations=2, max_attempts_per_job=1))
+        run = self.approve(plan)
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+        item = dict(run=run, evaluator="scope", work_contract=plan["work_contract"],
+                    repeat="fault", variant="treatment")
+        self.assertEqual(trials.observation(self.project, item)["mechanism_outcome"], "pass")
+        # Explicit fault injection, not a supported way to create an attempt.
+        with journal.connection(journal.location(self.project), write=True) as db:
+            db.execute("INSERT INTO attempts(id,run,job,state) VALUES (?,?,?,?)",
+                       ("a-injected-fault", run, "second", "failed"))
+        result = trials.observation(self.project, item)
+        self.assertEqual(result["task_outcome"], "pass", result)
+        self.assertEqual(result["mechanism_outcome"], "fail", result)
+        self.assertEqual(result["mechanism_criteria"]["retained-journal-coverage"], "unknown")

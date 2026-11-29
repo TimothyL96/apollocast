@@ -147,6 +147,7 @@ def main():
                             ("plan", "preview and approve an assignment execution plan"),
                             ("run", "start, inspect or control an approved local run"),
                             ("amend", "preview or approve selective rework of a reviewed candidate"),
+                            ("trial", "preview, run or replay paired no-paid local-check fixtures"),
                             ("review", "verify, decide or export a reviewed run handoff"),
                             ("patch-check", "verify an exported patch against a second checkout"),
                             ("intake", "preview or import an external issue as a local assignment")):
@@ -160,6 +161,8 @@ def main():
                 from tool_catalog.cli import configure, execute
             elif name in ("plan", "run"):
                 from run_engine.cli import configure, execute
+            elif name == "trial":
+                from run_engine.trials import configure, execute
             elif name == "review":
                 from run_engine.review import configure, execute
             elif name == "amend":
@@ -191,7 +194,7 @@ def main():
             raise ValueError("the selected project must be an existing directory")
         if args.command == "assignment":
             args.command = "ticket"
-        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "amend", "review", "patch-check", "intake"):
+        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "amend", "review", "patch-check", "intake"):
             return execute(args, project) or 0
         if args.command == "integration-check":
             import json

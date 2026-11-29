@@ -18,7 +18,7 @@ from team_builder import shared_guidance
 from tool_catalog.checks import BUILTINS, digest
 from tool_catalog import project_checks
 from tool_catalog.registry import evaluate, initialize, lookup, publish
-from . import acceptance, claude, context, delivery, edits, journal, planner, process, registration, source
+from . import acceptance, claude, contracts, context, delivery, edits, journal, planner, process, registration, source
 
 
 ACTIVE = ("running", "lease-unconfirmed")
@@ -44,6 +44,7 @@ def attempt_path(project, run, attempt, *, create=False):
 
 
 def current_inputs(project, plan, db):
+    contracts.require(plan)
     if source.head(project, timeout=3) != plan["commit"]:
         raise ValueError("The project HEAD changed. Preview and approve a new plan.")
     if not matches_ticket(db, plan["assignment"]):
@@ -129,6 +130,11 @@ def claim(workspace, run, plan, job, admission):
         if journal.chargeable_attempts(db, run, job["id"]) >= journal.MAX_ATTEMPTS:
             journal.set_job(db, run, job["id"], "blocked", "Attempt limit reached")
             return None
+        if "work_contract" in plan:
+            problem = contracts.admission_problem(plan, contracts.counts(db, run), [job["id"]])
+            if problem:
+                journal.set_job(db, run, job["id"], "blocked", problem)
+                return None
         key = journal.unique_id("a")
         db.execute("INSERT INTO attempts(id,run,job,state) VALUES (?,?,?,'running')", (key, run, job["id"]))
         db.execute("UPDATE jobs SET state='running' WHERE run=? AND id=?", (run, job["id"]))
@@ -296,14 +302,10 @@ def dependency_content(project, plan, run, items, *, acceptance=None, combined=N
             body = journal.encoded(item["patch"])
             reference = dict(patch=item["patch"]["id"])
         else:
+            from . import review
+
             candidate = item["candidate"]
-            path = attempt_path(project, origin_run, item["attempt"]) / "candidate.txt"
-            if process.file_size(path) != candidate["bytes"] or candidate["bytes"] > process.OUTPUT_LIMIT:
-                raise ValueError("Dependency candidate size changed: " + item["job"])
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != candidate["sha256"]:
-                raise ValueError("Dependency candidate content changed: " + item["job"])
-            body = raw.decode("utf-8")
+            body = review.candidate_report_bytes(project, origin_run, item["attempt"], candidate).decode("utf-8")
             reference = dict(candidate=candidate["sha256"])
         raw = body.encode("utf-8")
         text = raw[:budget].decode("utf-8", errors="ignore")

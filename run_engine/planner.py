@@ -8,7 +8,7 @@ from team_builder.store import database, get_ticket
 from tool_catalog.checks import CSV_ROWS, JOIN, KEY, REF, SCOPE, check_scope, digest, validate
 from tool_catalog.project_checks import recipe as project_check
 from tool_catalog.registry import lookup
-from . import acceptance, adapters, context, delivery, edits, integration, journal, source
+from . import acceptance, adapters, contracts, context, delivery, edits, integration, journal, source
 from .limits import MAX_JOBS
 
 
@@ -131,7 +131,7 @@ def acceptance_evidence(raw, seat):
 def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None, project_slots=None,
               allow_unready=False):
     validate(KEY, assignment, "assignment ID")
-    known_fields(spec, ("jobs",), ("satisfaction", "review"), "execution specification")
+    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract"), "execution specification")
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError(f"Plan needs one to {MAX_JOBS} useful jobs")
     workspace, workspace_slots, project_slots = journal.workspace_policy(
@@ -160,7 +160,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
             elif "acceptance" in raw and raw["kind"] == "harness":
                 known_fields(raw, common + ("acceptance",), optional + ("timeout_seconds",), "source-blind acceptance job")
             else:
-                optional += ("guidance",)
+                optional += ("guidance", "disclose")
                 if raw["kind"] == "harness":
                     optional += ("mcp",)
                 edit_fields = ("write_paths", "new_paths") if raw["kind"] == "edit" else ()
@@ -238,6 +238,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     tool_job(project, db, rev, entries, request, grant, seats, allow_unready, verified_commits)
                     job["mcp"] = grant
                     job["permissions"].append("run one native MCP CSV check with the exact approved input")
+            if "disclose" in raw:
+                job["disclose"] = keys(raw["disclose"], "disclosed dependencies")
             specs[job_id] = job
 
     by_seat = {}
@@ -289,6 +291,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["review"] = freeze(project, entries, plan, spec["review"])
     elif any("acceptance" in job for job in specs.values()):
         raise ValueError("A source-blind acceptance job requires a human review checkpoint")
+    if "work_contract" in spec:
+        plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
     return plan
 
 

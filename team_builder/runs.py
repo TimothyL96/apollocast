@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "foundation", "context-map", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -262,7 +262,8 @@ def plan_view(plan, *, full_text=False):
                 assignment=dict(id=assignment["id"], revision=assignment["revision"], title=display(assignment["title"]),
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
-                reviewer=plan.get("review", {}).get("reviewer"))
+                reviewer=plan.get("review", {}).get("reviewer"),
+                **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}))
 
 
 def controls(state):
@@ -666,6 +667,7 @@ def perform(project, action, args, *, expected_identity=None):
         "approve": (("assignment", "revision", "digest"), PLAN_OPTIONS),
         "prepare-job": (("assignment", "revision", "job", "plan_id"), (*PLAN_OPTIONS, "digest", "selection")),
         "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
+        "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
         "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
         "review": (("id",), ()), "verdict": (("id", "handoff", "verdict", "by", "note"), ("jobs", "dispositions")),
         "amendment-preview": (("id", "handoff"), ("spec",)),
@@ -694,6 +696,11 @@ def perform(project, action, args, *, expected_identity=None):
     validate(HASH, args["id"], "run ID")
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
+    if action in ("foundation", "context-map"):
+        from run_engine import foundation
+
+        return foundation.read(project, args["id"]) if action == "foundation" else foundation.scoped(
+            project, args["id"], args["job"], query=args.get("query"), checkpoint=args.get("checkpoint"))
     if action == "trace":
         from run_engine import trace
 

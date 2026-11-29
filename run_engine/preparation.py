@@ -8,7 +8,7 @@ from team_builder.store import Conflict, database, matches_ticket
 from tool_catalog import project_checks
 from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
 from tool_catalog.registry import lookup, stored
-from . import acceptance, adapters, claude, context, integration, journal, planner, process, source
+from . import acceptance, adapters, claude, contracts, context, integration, journal, planner, process, source
 
 
 TABLE = "execution_tool_grants"
@@ -131,6 +131,7 @@ def unresolved(job):
 
 
 def require_approval(db, plan, plan_id):
+    contracts.require(plan)
     seats = seats_for(plan)
     for seat in seats.values():
         context.require_seat_setup(seat)

@@ -130,6 +130,12 @@ def retry_plan(db, run, plan, job):
     for key in sorted(affected):
         if journal.chargeable_attempts(db, run, key) >= journal.MAX_ATTEMPTS:
             return "rejected", "Attempt limit reached", {"affected_job": key, "limit": journal.MAX_ATTEMPTS}
+    if "work_contract" in plan:
+        from . import contracts
+
+        problem = contracts.admission_problem(plan, contracts.counts(db, run), affected)
+        if problem:
+            return "rejected", problem, {}
     counts = retry_counts(db, run)
     for key in sorted(roots):
         if counts[key] >= journal.MAX_ATTEMPTS - 1:

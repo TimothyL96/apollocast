@@ -30,6 +30,8 @@ def configure(parser, command):
     parser.add_argument("id", help="approved plan digest")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--status", action="store_true", help="read the run, jobs, attempts and event history")
+    actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
+    actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
     actions.add_argument("--trace", action="store_true", help="inspect a bounded local run trace")
     actions.add_argument("--pause", action="store_true", help="pause new work and allow dispatched attempts to settle")
     actions.add_argument("--resume", action="store_true", help="continue pending work from a paused run")
@@ -43,10 +45,14 @@ def configure(parser, command):
     parser.add_argument("--limit", type=int, help="maximum events in one trace page (default: 50, maximum: 100)")
     parser.add_argument("--timezone", metavar="ZONE", help="IANA timezone for the trace calendar day (default: UTC)")
     parser.add_argument("--utc-offset-minutes", type=int, help="calendar offset for runtimes without IANA timezone data")
+    parser.add_argument("--query", help="bounded lexical query for --context-map")
+    parser.add_argument("--checkpoint", help="expected scoped checkpoint digest for --context-map")
     parser.add_argument("--revision", help="apply the control to this revision from current status")
 
 
 def execute(args, project):
+    if args.command == "run" and (args.query is not None or args.checkpoint is not None) and args.context_map is None:
+        raise ValueError("--query and --checkpoint require --context-map")
     if args.command == "plan":
         if ((args.apply_grant is None) != (args.grant is None) or
                 (args.apply_grant is not None and args.prepare_job is None)):
@@ -73,6 +79,15 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.foundation or args.context_map is not None:
+        if any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)) or args.after:
+            raise ValueError("Foundation inspection does not take run controls or trace pagination")
+        from . import foundation
+
+        result = foundation.read(project, args.id) if args.foundation else foundation.scoped(
+            project, args.id, args.context_map, query=args.query, checkpoint=args.checkpoint)
+        print(json.dumps(result, indent=2))
+        return 0
     elif args.trace:
         if args.sha256 is not None or args.revision is not None:
             raise ValueError("--trace does not take --sha256 or --revision")

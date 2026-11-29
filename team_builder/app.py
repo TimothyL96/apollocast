@@ -38,7 +38,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/builder.css": ("builder.css", "text/css; charset=utf-8")}
 LIMIT = 32 * 1024 * 1024
 ACTIONS = {"projects", "list", "get", "create", "update", "preview", "save-profile", "export", "import",
-           "profile-library"}
+           "profile-library", "profile-pin", "profile-version", "profile-put", "profile-restore"}
 CATALOG_ACTIONS = {"list", "show", "test", "propose", "prepare", "candidate", "approve"}
 PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save"}
 
@@ -226,6 +226,13 @@ def configure(parser, command):
         load = subs.add_parser("import")
         load.add_argument("--name", required=True)
         load.add_argument("--file", required=True)
+        subs.add_parser("pin", help="pin immutable grant-free reusable configuration components").add_argument("name")
+        subs.add_parser("version", help="read a pinned configuration component").add_argument("version_id")
+        put = subs.add_parser("put", help="save a typed immutable configuration component")
+        put.add_argument("--file", required=True)
+        restore = subs.add_parser("restore", help="materialize a pinned profile as a new reusable template")
+        restore.add_argument("version_id")
+        restore.add_argument("--name", required=True)
 
 
 def read_document(filename, *, limit=LIMIT):
@@ -250,12 +257,16 @@ def execute(args, project):
         return
     payload = vars(args).copy()
     action = {"show": "get", "save": "save-profile"}.get(args.operation, args.operation)
+    if args.command == "profile" and action in ("pin", "version", "put", "restore"):
+        action = "profile-" + action
     if action == "update":
         payload = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
         if not isinstance(payload, dict) or payload.get("id") != args.id:
             raise ValueError("Draft ID must match the selected assignment")
     elif action == "import":
         payload["profile"] = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
+    if action == "profile-put":
+        payload["definition"] = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
     result = perform(project, action, payload)
     if action == "list":
         result = result["tickets" if args.command == "ticket" else "profiles"]

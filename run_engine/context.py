@@ -35,15 +35,20 @@ def manifest(seat, job):
     if job["kind"] == "edit":
         effective.append("edit_contract")
     selected = policy["inputs"]
+    disclosed = job.get("disclose", job["needs"] if "dependency_outputs" in selected else [])
+    if (not isinstance(disclosed, list) or any(not isinstance(key, str) for key in disclosed)
+            or len(set(disclosed)) != len(disclosed) or not set(disclosed) <= set(job["needs"])
+            or (disclosed and "dependency_outputs" not in selected)):
+        raise ValueError("Disclosure must select only approved content dependencies")
     if seat.get("effective_instructions"):
         effective.append("role_instructions")
     if job.get("guidance"):
         effective.append("shared_guidance")
     available = dict(role_instructions=True, assignment_note=True, written_scope=True,
-                     source=bool(job["files"]), dependency_outputs=bool(job["needs"]), native_tool="mcp" in job)
+                     source=bool(job["files"]), dependency_outputs=bool(disclosed), native_tool="mcp" in job)
     effective.extend(key for key in selected if available[key])
     return dict(version=CONTEXT_VERSION, mode=policy["mode"], selected=selected, effective=effective,
-                order_only_dependencies=job["needs"] if "dependency_outputs" not in selected else [])
+                order_only_dependencies=[key for key in job["needs"] if key not in disclosed])
 
 
 def require_manifest(seat, job):

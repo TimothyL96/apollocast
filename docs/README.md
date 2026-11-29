@@ -22,6 +22,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 ## 🧱 Current implementation and evidence
 
 - [Optional environment settings](../.env.example) lists the settings read from the process environment.
+- [Cognitive foundation](cognitive-foundation.md) documents the optional exact work contract, reusable versions, scoped context inspection and paired no-paid fixture.
 - [Architecture](architecture.md) describes the local state and execution boundaries.
 - [Live Office local API](live-office-api.md) documents the loopback requests and evidence references.
 - [Platform and integration foundation](platform-support.md) explains current platform boundaries, local detection and the structured protocol candidate. [Native capability inventory](tools.md#inspect-native-capabilities) explains the G03-A descriptive manifests, explicit diagnostics, source freshness and profile preview boundaries.

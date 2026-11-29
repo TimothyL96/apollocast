@@ -77,6 +77,12 @@ When pausing or cancelling an active run, Live Office sends `allow_attempt_progr
 
 Request `trace` with the run ID for its first page. To read the rest of that same frame, repeat the request with the original `through` and the returned `next_after` as `after`. Stop when `next_after` is null. An explicit `through` also fixes the summary and usage to that point. Inspect each metric's coverage before comparing totals across runs. [Reading the trace in Live Office](live-office.md#read-a-run-trace)
 
+## Cognitive foundation inspection and reusable versions
+
+The same authenticated, project-selected loopback API accepts `runs-foundation` with `{"id": "RUN_DIGEST"}`, and `runs-context-map` with `{"id": "RUN_DIGEST", "job": "REPORT_JOB"}` and optional `query` and `checkpoint`. Both are read-only operator inspections; the context map is restricted to currently approved source and selected retained evidence. It is not an agent tool or a native continuation handle.
+
+Profile actions: `profile-pin` (`name`), `profile-version` (`version_id`), `profile-put` (`definition`, containing `kind` and `definition`), and `profile-restore` (`version_id`, `name`). Writes stay inside the existing project profile store. Versions are immutable; restore materializes a new ordinary profile and returns workflow defaults for explicit application. No grants or native credentials are conferred. [Supported definitions, execution constraints and inspection limitations](cognitive-foundation.md).
+
 ## Evidence references
 
 Use an attempt's `evidence` link with the parent run `id`, the attempt `id` as `attempt`, and the supplied `kind` and `sha256`. The endpoint ties `receipt` and `candidate` to a recorded finish event and the exact approved attempt. Use `kind: "committed"` with a review candidate's project-relative `path` and `sha256` to preview that file from the frozen commit. Inspection is limited to the bound project and accepts no arbitrary filesystem path.

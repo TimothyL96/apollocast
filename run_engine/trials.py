@@ -1,0 +1,203 @@
+"""Headless paired, no-paid local-check trials over already approved plans.
+
+The ordinary scheduler remains the only executor. This deliberately limited
+fixture route does not launch any native harness or user-supplied check code.
+"""
+
+import json
+import platform
+import sys
+
+from team_builder.app import read_document
+from team_builder.store import database
+from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
+from . import contracts, foundation, journal, planner, review, scheduler, source
+
+VERSION = 1
+MAX_PAIRS = 8
+
+
+def project_path(root, relative):
+    source.safe_path(relative)
+    path = root / relative
+    if path.resolve(strict=True) != path or not path.is_dir():
+        raise ValueError("Trials need distinct existing non-redirected project directories")
+    return path
+
+
+def freeze(root, spec):
+    planner.known_fields(spec, ("version", "pairs", "max_activations"), (), "trial specification")
+    if type(spec["version"]) is not int or spec["version"] != VERSION:
+        raise ValueError("Unsupported trial version")
+    pairs = spec["pairs"]
+    if not isinstance(pairs, list) or not 1 <= len(pairs) <= MAX_PAIRS:
+        raise ValueError("Provide one to eight paired fixtures")
+    seen_projects, seen_runs, repeats = set(), set(), set()
+    seen_paths = []
+    rows = []
+    for pair in pairs:
+        planner.known_fields(pair, ("repeat", "baseline", "treatment"), (), "paired trial")
+        repeat = pair["repeat"]
+        validate(KEY, repeat, "repeat identity")
+        if repeat in repeats:
+            raise ValueError("Repeat identities must be unique")
+        repeats.add(repeat)
+        current = []
+        for variant in ("baseline", "treatment"):
+            item = pair[variant]
+            planner.known_fields(item, ("project", "run", "evaluator"), (), "trial variant")
+            path = project_path(root, item["project"])
+            identity = path.stat()
+            project_identity = (identity.st_dev, identity.st_ino)
+            validate(HASH, item["run"], "trial run ID")
+            validate(KEY, item["evaluator"], "evaluator job ID")
+            if (project_identity in seen_projects or item["run"] in seen_runs or
+                    any(path in other.parents or other in path.parents for other in seen_paths)):
+                raise ValueError("A repeat requires a distinct project and approved run, not a retry")
+            seen_projects.add(project_identity)
+            seen_paths.append(path)
+            seen_runs.add(item["run"])
+            workspace = journal.location(path)
+            with journal.connection(workspace) as db:
+                db.execute("BEGIN")
+                row = journal.get_run(db, path, workspace, item["run"])
+                plan = json.loads(row["plan"])
+                contracts.require(plan)
+                if ("work_contract" not in plan or "review" in plan or "delivery" in plan or
+                        "amendment" in plan or any(job["kind"] != "tool" or job.get("candidate") or
+                        job["tool"] not in (SCOPE, CSV_ROWS) for job in plan["jobs"])):
+                    raise ValueError("No-paid trials require bounded built-in local check plans only")
+                evaluator = next((job for job in plan["jobs"] if job["id"] == item["evaluator"]), None)
+                if evaluator is None:
+                    raise ValueError("The approved evaluator is missing")
+                approvals = list(journal.matching_events(db, item["run"], kind="plan-approved"))
+                if len(approvals) != 1:
+                    raise ValueError("The trial plan approval is missing or ambiguous")
+                approval = approvals[0]["id"]
+            if source.head(path) != plan["commit"]:
+                raise ValueError("The trial source revision changed")
+            with database(path, read_only=True) as db:
+                scheduler.current_inputs(path, plan, db)
+            pin = dict(tool=evaluator["tool"], tool_sha256=evaluator["tool_sha256"],
+                       input_sha256=evaluator["input_sha256"], input_file=evaluator["input_file"],
+                       observed_file=evaluator.get("observed_file"))
+            entry = dict(repeat=repeat, variant=variant, project=item["project"], run=item["run"],
+                         evaluator=item["evaluator"], evaluator_pin=pin, revision=plan["commit"],
+                         initial_approval=approval, work_contract=plan["work_contract"],
+                         project_identity=list(project_identity), route="local-catalog", native_usage="not-applicable")
+            current.append(entry)
+        if (current[0]["revision"] != current[1]["revision"] or
+                current[0]["evaluator_pin"] != current[1]["evaluator_pin"] or
+                current[0]["work_contract"]["goal_sha256"] != current[1]["work_contract"]["goal_sha256"]):
+            raise ValueError("Paired fixtures must pin the same source, goal and evaluator")
+        rows.extend(current)
+    claimed = sum(row["work_contract"]["max_activations"] for row in rows)
+    maximum = spec["max_activations"]
+    if type(maximum) is not int or not claimed <= maximum <= MAX_PAIRS * 2 * contracts.MAX_ACTIVATIONS:
+        raise ValueError("Trial activation budget does not cover the approved plans")
+    return dict(version=VERSION, analysis_unit="paired-fixture-repeat", data="user-selected-local-no-paid-fixture",
+                environment=dict(system=platform.system(), python=list(sys.version_info[:3])),
+                max_activations=maximum, reserved_activations=claimed, variants=rows,
+                applicable_mechanism_criteria=["journal-claim-bound", "verified-local-evaluator", "retained-journal-coverage",
+                                               "required-job-claims"],
+                native_qualification="not-applicable", comparison="descriptive-fixture-only")
+
+
+def observation(path, item):
+    evidence = foundation.read(path, item["run"])
+    task, receipt_ref, issue = "unknown", None, None
+    workspace = journal.location(path)
+    with journal.connection(workspace) as db, database(path, read_only=True) as project_db:
+        db.execute("BEGIN")
+        row = journal.get_run(db, path, workspace, item["run"])
+        plan = json.loads(row["plan"])
+        job = next(job for job in plan["jobs"] if job["id"] == item["evaluator"])
+        attempt, _, _ = journal.job_attempt(db, item["run"], plan, job)
+        if attempt and attempt["state"] in ("passed", "failed"):
+            try:
+                result = json.loads(attempt["result"])
+                evaluator_state = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (item["run"], job["id"])).fetchone()[0]
+                if evaluator_state != attempt["state"]:
+                    raise ValueError("Evaluator state changed")
+                _, observed, issue = review.tool_observation(path, project_db, plan, item["run"], job,
+                                                              attempt["id"], result.get("receipt"), [], {})
+                if issue is None:
+                    receipt = observed["receipt"]
+                    if (receipt["disposition"] == "pass") != (attempt["state"] == "passed"):
+                        raise ValueError("Evaluator disposition changed")
+                    foundation.verify_origin(db, item["run"], job, dict(result, attempt=attempt["id"]),
+                                             state=attempt["state"])
+                    task, receipt_ref = receipt["disposition"], receipt["id"]
+            except (OSError, ValueError, KeyError, TypeError, UnicodeError):
+                issue = "invalid evaluator provenance"
+        if evidence["through"] != (db.execute("SELECT max(cursor) FROM events WHERE run=?", (item["run"],)).fetchone()[0] or 0):
+            raise ValueError("The trial journal changed during inspection")
+    reserve = evidence["reservation"]
+    contract = item["work_contract"]
+    cap_ok = (reserve["remaining"] >= 0 and reserve["remaining"] >= reserve["protected_unstarted"] and
+              all(value <= contract["max_attempts_per_job"] for value in reserve["by_job"].values()))
+    terminal = evidence["state"] in ("completed", "failed")
+    criteria = {"journal-claim-bound": "pass" if cap_ok else "fail",
+                "verified-local-evaluator": "fail" if issue else "pass" if receipt_ref else "unknown",
+                "retained-journal-coverage": "pass" if evidence["coverage"] == "complete" else "unknown",
+                "required-job-claims": "pass" if all(reserve["by_job"].values()) else "unknown"}
+    mechanism = ("fail" if "fail" in criteria.values() else "pass" if terminal and evidence["outstanding"] == 0
+                 and all(value == "pass" for value in criteria.values()) else "unknown")
+    return dict(repeat=item["repeat"], variant=item["variant"], run=item["run"], state=evidence["state"],
+                task_outcome=task, mechanism_outcome=mechanism, mechanism_criteria=criteria,
+                evaluator_receipt=receipt_ref, checkpoint=evidence["checkpoint"], issue=issue,
+                claimed=evidence["claimed"], outstanding=evidence["outstanding"], usage=evidence["usage"])
+
+
+def inspect(root, spec, *, approval=None, record=False):
+    manifest = freeze(root, spec)
+    key = digest(manifest)
+    launches = []
+    if approval is not None:
+        validate(HASH, approval, "trial manifest approval")
+        if approval != key:
+            raise ValueError("The trial manifest changed; preview before executing")
+        # All variants must be fresh before any dispatch. Later claims are still
+        # validated by the ordinary scheduler against their initial approval.
+        for item in manifest["variants"]:
+            path = project_path(root, item["project"])
+            with journal.connection(journal.location(path)) as db:
+                row = journal.get_run(db, path, journal.location(path), item["run"])
+                if row["state"] != "approved" or journal.revision(db, item["run"]) != item["initial_approval"] or contracts.counts(db, item["run"]):
+                    raise ValueError("Trial execution requires fresh approved runs, not prior attempts")
+        for item in manifest["variants"]:
+            path = project_path(root, item["project"])
+            current = path.stat()
+            if [current.st_dev, current.st_ino] != item["project_identity"]:
+                raise ValueError("Trial project identity changed before dispatch")
+            # Retain every result; a failed/cancelled task is not silently removed.
+            try:
+                scheduler.execute(path, item["run"], expected=item["initial_approval"])
+                launches.append(dict(run=item["run"], status="scheduler-returned"))
+            except (ValueError, OSError):
+                # The ordinary journal remains canonical; the record below will
+                # identify unstarted/interrupted runs rather than fabricate a result.
+                launches.append(dict(run=item["run"], status="dispatch-refused-or-failed"))
+            if foundation.read(path, item["run"])["state"] == "cancelled":
+                break
+    result = dict(id=key, manifest=manifest, execution_requested=approval is not None, launches=launches)
+    if approval is not None or record:
+        rows = [observation(project_path(root, item["project"]), item) for item in manifest["variants"]]
+        result.update(rows=rows, count=len(rows),
+                      task_pass=sum(row["task_outcome"] == "pass" for row in rows),
+                      mechanism_pass=sum(row["mechanism_outcome"] == "pass" for row in rows),
+                      interpretation="No model comparison or native qualification; replay does not run work")
+    return result
+
+
+def configure(parser, _command):
+    parser.add_argument("--file", required=True, help="versioned paired local-check trial JSON or -")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--approve", help="execute fresh approved local plans for this exact manifest digest")
+    action.add_argument("--record", action="store_true", help="read the retained comparison without execution")
+
+
+def execute(args, project):
+    result = inspect(project, read_document(args.file, limit=64 * 1024), approval=args.approve, record=args.record)
+    print(json.dumps(result, indent=2))
+    return 0

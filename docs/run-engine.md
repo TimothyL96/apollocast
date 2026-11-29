@@ -29,6 +29,10 @@ A specification has a `jobs` array. Each job needs an `id`, `seat`, `kind`, and 
 
 The [first check example](../examples/README.md#run-your-first-check) supplies a complete tool specification. The [release-notes execution fixture](../examples/0006-release-notes/execution.json) shows two edit jobs, an exact-tree check, and a restricted reviewer. To bind evidence to acceptance criteria, add a [review checkpoint](run-review.md).
 
+### Optional exact work contract and disclosure
+
+See [cognitive foundation](cognitive-foundation.md) for cumulative journal-claim bounds, required job participation, selected prerequisite disclosure, and scoped evidence inspection. These are opt-in additions to the existing plan and scheduler. Exact work contracts currently cannot use conditional satisfaction skipping or cumulative amendments.
+
 ### Skip work when the criteria already pass
 
 When a deterministic check fully covers the saved criteria, add its job ID to top-level `satisfaction`, for example `"satisfaction": ["check-flags"]`. The scheduler runs those checks first on committed inputs. If all pass, the run is `satisfied` and skips ordinary jobs without probing their harnesses. A failed criterion lets ordinary work proceed. An unavailable check holds the gated work. A change-scope check alone is ineligible for this gate. [Observed satisfaction run](../examples/0006-release-notes/README.md)

@@ -91,9 +91,10 @@ window.ApolloPlanning = (() => {
       throw Error("A plan can contain up to " + limit + " jobs.");
     }
     if (!object(raw) || !Array.isArray(raw.jobs) ||
+        (raw.work_contract !== undefined && !object(raw.work_contract)) ||
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
-          typeof job.instruction !== "string" || !optionalList(job.needs) || !optionalList(job.guidance) ||
+          typeof job.instruction !== "string" || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
             ("input_file" in job && typeof job.input_file !== "string"))) ||
           (job.kind !== "tool" && !job.acceptance && !stringList(job.paths)) ||
@@ -316,6 +317,7 @@ window.ApolloPlanning = (() => {
         ids.map(id => id === previous ? next : id);
       for (const job of spec.jobs) {
         if (job.needs) job.needs = revise(job.needs);
+        if (job.disclose) job.disclose = revise(job.disclose);
         if (job.acceptance && Object.hasOwn(job.acceptance, previous)) {
           if (next !== undefined) job.acceptance[next] = job.acceptance[previous];
           delete job.acceptance[previous];
@@ -360,7 +362,7 @@ window.ApolloPlanning = (() => {
       const kind = selectField(parent, "Job type", types, job.kind, value => {
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose"]) delete job[key];
         job.kind = value;
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
         else job.paths = oldPaths;
@@ -442,6 +444,25 @@ window.ApolloPlanning = (() => {
         [...$("execution-job").querySelectorAll("[data-job-dependencies] input")]
           .find(input => input.value === id)?.focus();
       }).dataset.jobDependencies = "";
+      if (job.kind !== "tool" && !job.acceptance) {
+        const mode = selectField(parent, "Prerequisite content", [["default", "Use saved seat context policy"],
+          ["selected", "Disclose only selected prerequisite outputs"]], job.disclose === undefined ? "default" : "selected", value => {
+          if (value === "default") delete job.disclose;
+          else job.disclose = [];
+          changed(true);
+          parent.querySelector("[data-disclosure-mode]")?.focus();
+        });
+        mode.dataset.disclosureMode = "";
+        if (job.disclose !== undefined) {
+          const eligible = spec.jobs.filter(item => item !== job && (job.needs?.includes(item.id) ||
+            seatFor(job.seat)?.needs?.includes(item.seat)));
+          pickList(parent, "Disclosed prerequisite outputs", eligible, job.disclose, values => {
+            job.disclose = values;
+            changed();
+          });
+          parent.append(element("p", "Unselected prerequisites remain order-only. The saved seat policy must allow dependency content. This does not prove native host isolation.", "hint"));
+        }
+      }
       editSatisfaction(parent, job);
       parent.append(button("Remove job", () => {
         if (!window.confirm("Remove " + job.id + " from the plan draft and its job references?")) return;
@@ -464,6 +485,7 @@ window.ApolloPlanning = (() => {
           delete job.paths;
           delete job.mcp;
           delete job.guidance;
+          delete job.disclose;
         } else {
           delete job.acceptance;
           job.paths = [];
@@ -621,6 +643,28 @@ window.ApolloPlanning = (() => {
       title.id = "execution-review-heading";
       header.append(title);
       parent.append(header);
+      const mode = selectField(parent, "Work contract", [["legacy", "Existing per-job limits"],
+        ["exact", "Exact required jobs and cumulative claim limits"]], spec.work_contract ? "exact" : "legacy", value => {
+        if (value === "legacy") delete spec.work_contract;
+        else spec.work_contract = {};
+        changed(true);
+        parent.querySelector("[data-work-contract-mode]")?.focus();
+      });
+      mode.dataset.workContractMode = "";
+      if (spec.work_contract) {
+        for (const [key, label, max] of [["max_activations", "Maximum total journal claims (optional)", planningLimits().jobs * 3],
+          ["max_attempts_per_job", "Maximum claims per job (optional)", 3]]) {
+          const input = textField(parent, label, spec.work_contract[key], value => {
+            if (value === "") delete spec.work_contract[key];
+            else spec.work_contract[key] = Number(value);
+            changed();
+          });
+          input.type = "number";
+          input.min = 1;
+          if (Number.isFinite(max)) input.max = max;
+        }
+        parent.append(element("p", "Reserves an initial claim for every required job. Not a token or cost limit. Conditional satisfaction and cumulative amendments are not supported.", "hint"));
+      }
       const savedCriteria = assignment.criteria.trim();
       if (!savedCriteria && !spec.review) {
         parent.append(element("p", "Save acceptance criteria in Edit assignment brief to bind them to job observations.", "hint"));
@@ -800,6 +844,7 @@ window.ApolloPlanning = (() => {
         ["Plan digest", result.id], ["Git commit", plan.commit],
         ["Slots", Object.entries(plan.limits).map(([scope, value]) => scope + " " + value).join(" · ")],
         ["Satisfaction checks", plan.satisfaction.join(", ")],
+        ["Work contract", plan.work_contract ? "Exact jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
       ]));
       for (const job of plan.jobs) {
         const owner = plan.assignment.seats.find(seat => seat.id === job.seat);

@@ -150,6 +150,21 @@ def perform(project, action, args):
             return dict(project=project.name, tickets=tickets, profiles=profiles, seat_defaults=seat_defaults(),
                         shared_guidance=[shared_guidance.public(item) for item in shared_guidance.documents(db).values()],
                         planning_limits=planning_limits())
+        if action in ("profile-pin", "profile-version", "profile-put", "profile-restore"):
+            from . import configurations
+
+            if action == "profile-pin":
+                return configurations.pin(db, profile(db, args.get("name")))
+            if action == "profile-version":
+                key = args.get("version_id")
+                return dict(id=key, **configurations.get(db, key))
+            if action == "profile-put":
+                document = args.get("definition")
+                configurations.fields(document, ("kind", "definition"))
+                return configurations.put(db, document["kind"], document["definition"])
+            team, workflow = configurations.restore(db, args.get("version_id"))
+            result = save_profile(db, args.get("name"), team)
+            return dict(**result, version_id=args["version_id"], work_contract_defaults=workflow)
         if action == "profile-library":
             built_ins = [profile_summary(name, team, True) for name, team in PRESETS.items()]
             saved = [profile_summary(name, template(json.loads(team)), False)
