@@ -288,3 +288,8 @@ Keep the README hero to one sentence, lead with useful outcomes, and consolidate
 ## 2026-11-29 | Optional adaptation and README narrative
 
 Distinguish reusable profiles from optional, budget- and permission-bounded adaptation during a run. Describe Apollo HQ as a visual workspace for following and inspecting work. Use a concrete investigation example instead of a four-way table.
+
+
+## 2026-11-29 | Three scientific foundations
+
+Organize the README science section around biological inspiration, computational methods, and how independent agents cooperate and reach decisions.

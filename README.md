@@ -61,7 +61,7 @@ Neuroscience, biology and evolution inspire how Apollo explores, remembers and a
 
 Computer science, classical AI, information theory, decision theory and mathematical optimization turn those ideas into testable mechanisms.
 
-The ambition: amplify intelligence through architecture, without training another model.
+Collective intelligence, swarm behavior and organizational principles guide how independent minds specialize, collaborate and converge.
 
 <a name="quick-start"></a>
 

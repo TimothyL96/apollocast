@@ -311,3 +311,8 @@ Verified the main-compatible handoff, including both output blobs, the unchanged
 ## 2026-11-29 | Optional adaptation and README narrative
 
 Updated the README narrative, optional adaptation wording, and science section. Preserved the quick-start commands and existing section links. No runtime or roadmap changes.
+
+
+## 2026-11-29 | Three scientific foundations
+
+Reworded only the third paragraph of the README science section. The first two paragraphs, research references, and runtime are unchanged.
