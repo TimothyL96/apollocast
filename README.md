@@ -2,7 +2,7 @@
 
 # 🚀 Apollo Cast
 
-*Evolved from [cursor-orchestration](https://github.com/TimothyL96/cursor-orchestration). 🌱*
+<p><sub><i>Evolved from <a href="https://github.com/TimothyL96/cursor-orchestration">cursor-orchestration</a>.</i> 🌱</sub></p>
 
 <h3>Your AI. Your architecture.</h3>
 
@@ -16,9 +16,9 @@ An intelligence-first AI harness for software engineering, from a single agent t
 
 <p align="center">
   <img src="docs/assets/design/readme-intelligence-patterns.svg" width="950" alt="Five intelligence patterns: hierarchy, peer network, hybrid coordination, competing teams with separate selection, and a scoped observer outside the reporting hierarchy">
+  <br>
+  <sub><i>Shape your crew, instructions, context and connections.</i></sub>
 </p>
-
-<p align="center"><sub><i>Shape your crew, instructions, context and connections.</i></sub></p>
 
 <br>
 
@@ -49,9 +49,9 @@ Start with a ready-made or saved profile, let Apollo recommend a strategy, or de
 
 <p align="center">
   <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
+  <br>
+  <sub><i>Apollo HQ · Live Office concept</i></sub>
 </p>
-
-<p align="center"><sub><i>Apollo HQ · Live Office concept</i></sub></p>
 
 <br>
 
@@ -63,9 +63,9 @@ Compare single agents, fresh sessions and entire teams under controlled conditio
 
 <p align="center">
   <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
+  <br>
+  <sub><i>Illustrative tradeoffs, not measured Apollo results.</i></sub>
 </p>
-
-<p align="center"><sub><i>Illustrative tradeoffs, not measured Apollo results.</i></sub></p>
 
 **🧬 Inspired by nature. Engineered with science.**
 

@@ -346,3 +346,8 @@ Updated README spacing and closing typography. Links, tables, images, quick star
 ## 2026-11-29 | Intelligence-first pitch and image captions
 
 Updated the opening pitch and the format of three captions. Other README content, assets, runtime, and roadmap are unchanged.
+
+
+## 2026-11-29 | Caption grouping and origin typography
+
+Adjusted the README origin line and grouped three captions with their images. Copy, links, assets, and runtime are unchanged.

@@ -323,3 +323,8 @@ Add breathing room before the main sections and give the bug example a standalon
 ## 2026-11-29 | Intelligence-first pitch and image captions
 
 Use intelligence-first in the opening pitch while preserving the local coordination model. Use smaller GitHub-native typography for image captions.
+
+
+## 2026-11-29 | Caption grouping and origin typography
+
+Keep the project-origin line visually secondary. Group each image and its caption together to reduce the gap.
