@@ -19,7 +19,3 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
-
-# ChatGPT work tracker
-apollo-decisions.md
-apollo-audit-ledger.md
