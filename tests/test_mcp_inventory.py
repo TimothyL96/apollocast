@@ -57,6 +57,23 @@ class InventoryTests(unittest.TestCase):
                     revision=inspection["revision"] if inspection else "uninspected")
         return self.execute("check", **dict(args, **overrides))
 
+    def test_setup_preview_is_revision_bound_and_read_only(self):
+        inspection = self.source(self.approve_inspection())
+        target = next(item["id"] for item in self.execute("inventory")["sources"] if item["id"] != "claude-project")
+        args = dict(source="claude-project", server="disabled", revision=inspection["revision"], target=target, approved=True)
+        with self.assertRaises(ValueError):
+            self.execute("setup-preview", **dict(args, approved=False))
+        with self.assertRaises(Conflict):
+            self.execute("setup-preview", **dict(args, revision="old"))
+        result = self.execute("setup-preview", **args)
+        self.assertEqual(result["configured_tools"], ["browse"])
+        self.assertFalse(result["enabled"])
+        self.assertFalse(result["apply_supported"])
+        self.assertEqual(result["state"], "unknown-target")
+        self.execute("inspect", source=target, approved=True)
+        self.assertEqual(self.execute("setup-preview", **args)["state"], "possible-name-conflict")
+        self.probe.assert_not_called()
+
     def test_listing_and_permission_do_not_open_files_start_processes_or_contact_servers(self):
         with patch("subprocess.Popen", side_effect=AssertionError("unexpected process")):
             data = self.execute("inventory")

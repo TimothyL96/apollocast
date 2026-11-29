@@ -29,8 +29,8 @@ _CODEX_TOOL_KINDS = {
 }
 _CODEX_ITEM_EVENTS = ("item.started", "item.updated", "item.completed")
 _CLAUDE_PASSIVE_BLOCKS = ("text", "thinking", "redacted_thinking")
-_TOOL_KINDS = (*_CODEX_TOOL_KINDS.values(), "provider-tool")
-_TOOL_STATES = ("permitted", "retry-denied", "rejected", "unclassified", "pending")
+_TOOL_KINDS = (*_CODEX_TOOL_KINDS.values(), "provider-tool", "acp-tool", "acp-permission")
+_TOOL_STATES = ("permitted", "retry-denied", "rejected", "unclassified", "pending", "refused")
 _COVERAGE = ("complete", "partial", "unknown")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -151,6 +151,12 @@ def safe_tool_observations(summary):
             return None
         entry = {key: call[key] for key in ("kind", "state")}
         if entry["state"] in ("permitted", "retry-denied", "rejected") and entry["kind"] != "native-mcp":
+            return None
+        if entry["kind"] == "acp-permission" and entry["state"] != "refused":
+            return None
+        if entry["state"] == "refused" and entry["kind"] != "acp-permission":
+            return None
+        if entry["kind"].startswith("acp-") and coverage != "partial":
             return None
         if entry["state"] == "permitted":
             receipt = call.get("receipt")

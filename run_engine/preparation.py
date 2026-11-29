@@ -3,6 +3,7 @@
 import json
 
 from team_builder.plan_drafts import stored_draft
+from team_builder import shared_guidance
 from team_builder.store import Conflict, database, matches_ticket
 from tool_catalog import project_checks
 from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
@@ -31,6 +32,8 @@ def scope(job):
             result["native_profile"] = job["native_profile"]
         if "context" in job:
             result["context"] = job["context"]
+        if "guidance" in job:
+            result["guidance"] = shared_guidance.projection(job["guidance"])
         if "mcp" in job:
             result["mcp"] = scope(dict(job["mcp"], kind="tool"))
         if job.get("new_paths"):
@@ -133,6 +136,7 @@ def require_approval(db, plan, plan_id):
         context.require_seat_setup(seat)
     for job in plan["jobs"]:
         context.require_manifest(seats.get(job["seat"], {}), job)
+        shared_guidance.require_current(db, plan, job, seats.get(job["seat"], {}))
         problem = unresolved(job)
         if problem:
             raise ValueError(problem)
@@ -224,6 +228,11 @@ def pinned_mcp(db, plan, job, seat):
 
 
 def harness_readiness(project, db, plan, job, seat, route_reports):
+    try:
+        shared_guidance.require_current(db, plan, job, seat)
+    except ValueError as error:
+        return dict(blocked(str(error)), approval_blocked=True, tools=[], requirements=[],
+                    route=dict(name="Shared guidance", status="blocked"))
     claude_seat = seat["effective"].get("harness") == "claude"
     unsupported_edit = claude_seat and job["kind"] == "edit"
     native_kind = seat["effective"].get("harness")

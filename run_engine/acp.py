@@ -117,6 +117,20 @@ class ReportSession:
         self.cancelled = False
         self.sent = 0
         self._tool_seen = False
+        # Local correlation only. Never retain tool names, titles, arguments,
+        # results, paths or native IDs in a durable observation.
+        self._observed_calls = {}
+
+    def _observe_call(self, kind, key, state):
+        if key in self._observed_calls or len(self._observed_calls) < 32:
+            previous = self._observed_calls.get(key)
+            if previous and previous['state'] != 'pending':
+                return
+            self._observed_calls[key] = dict(kind=kind, state=state)
+
+    def tool_observations(self):
+        calls = list(self._observed_calls.values())
+        return dict(coverage='partial' if calls else 'unknown', calls=calls)
 
     def _event(self, stage):
         # Protocol milestones are tentative until transport exit and the
@@ -216,6 +230,9 @@ class ReportSession:
             self.unexpected_access = True
             if not _rpc_id(message['id']):
                 self._fail('Invalid ACP agent request ID')
+            # A refusal response is produced by this client. It is not proof
+            # that the native server obeyed the refusal or never used its own tools.
+            self._observe_call('acp-permission', ('request', message['id']), 'refused')
             if method == 'session/request_permission' and params.get('sessionId') == self.session and self.session:
                 return self._send(dict(id=message['id'], result=dict(outcome=dict(outcome='cancelled'))))
             return self._send(dict(id=message['id'], error=dict(code=-32601, message='Unsupported by this client')))
@@ -240,6 +257,15 @@ class ReportSession:
             self._fail('ACP update arrived outside the active session')
         if kind in ('tool_call', 'tool_call_update', 'subagent_update', 'session_message', 'session_message_chunk'):
             self.unexpected_access = True
+            if kind in ('tool_call', 'tool_call_update'):
+                call = update.get('toolCallId')
+                if _identifier(call):
+                    state = 'unclassified' if update.get('status') in ('completed', 'failed') else 'pending'
+                    self._observe_call('acp-tool', ('call', call), state)
+                else:
+                    self._observe_call('acp-tool', ('unknown-call',), 'unclassified')
+            else:
+                self._observe_call('acp-tool', ('other-update',), 'unclassified')
             if not self._tool_seen:
                 self._event('tool-observed')
                 self._tool_seen = True

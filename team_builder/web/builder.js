@@ -106,7 +106,8 @@ async function api(action, body = {}) {
   if (!ok) throw Error(data.error || "Request failed");
   return data;
 }
-const planning = ApolloPlanning.bind(api, () => selected, () => catalog.planning_limits);
+const planning = ApolloPlanning.bind(api, () => selected, () => catalog.planning_limits,
+  () => catalog.shared_guidance || []);
 const issueIntake = ApolloIssueWorkflow.bindIntake(api, {
   project: () => $("project-name").textContent || catalog.project,
   assignment: () => draft?.id,
@@ -355,6 +356,8 @@ function profileComparison(before, after, label = "Compare with draft") {
     }
     if ([...(old?.needs || [])].sort().join(",") !== [...(next?.needs || [])].sort().join(","))
       addDifference(rows, "Job dependencies", jobs(oldSeats, old?.needs), jobs(newSeats, next?.needs));
+    addDifference(rows, "Shared guidance", (old?.guidance || []).map(guidanceLabel).join("; "),
+      (next?.guidance || []).map(guidanceLabel).join("; "));
     addDifference(rows, "Permitted tools", toolLabel(old?.tools), toolLabel(next?.tools));
     runtimeDifferences(rows, old?.settings || {}, next?.settings || {}, "Runtime override · ");
     group(label, rows);
@@ -402,6 +405,7 @@ function renderProfile(name, team) {
       "Effort: " + (settings.reasoning || "Native/default unresolved")].join(" · ")),
       element("p", route?.reason || "No current route observation."),
       element("p", "Apollo guidance: " + defaultSourceLabel(node, "instructions") + " · " + customizationLabel(node.instructions_override)),
+      element("p", "Shared team/seat guidance: " + [...new Set([...(team.guidance || []), ...(node.guidance || [])])].map(guidanceLabel).join("; ")),
       element("p", "Native instruction precedence, tool visibility and actual account/model remain unknown."),
       element("p", "Tool pins: " + (node.tools?.join(", ") || "None") + " · Job authorization not granted"));
     effective.append(info);
@@ -954,8 +958,36 @@ function showRuntime(node) {
       roleSettings[key] || teamSettings[key] || "Use runtime default";
   }
 }
+function guidanceLabel(ref) {
+  const item = (catalog?.shared_guidance || []).find(resource => resource.ref === ref);
+  return item ? `${item.name} · ${item.kind} · ${item.origin} (${item.state})` : `${ref} · unresolved local reference`;
+}
+function guidanceChoices(parent, title, selected, update) {
+  const box = element("fieldset", undefined, "execution-choices");
+  box.append(element("legend", title));
+  const resources = catalog?.shared_guidance || [];
+  const keys = [...new Set([...resources.map(item => item.ref), ...selected])];
+  if (!keys.length) box.append(element("p", "Register resources in Integrations → Shared setup.", "hint"));
+  let values = [...selected];
+  for (const ref of keys) {
+    const label = element("label"), check = element("input");
+    check.type = "checkbox"; check.checked = values.includes(ref);
+    check.onchange = () => {
+      const next = check.checked ? [...values, ref] : values.filter(value => value !== ref);
+      if (next.length > 8) { check.checked = false; return; }
+      values = next; update(values);
+    };
+    label.append(check, document.createTextNode(guidanceLabel(ref))); box.append(label);
+  }
+  box.append(element("p", "Selections are text-only guidance, not native skill activation or permission. Review & start freezes exact content and source revisions.", "hint"));
+  parent.append(box);
+}
 function renderDefaults() {
   const area = $("defaults"); area.replaceChildren();
+  guidanceChoices(area, "Team-wide shared guidance", draft.team.guidance || [], values => {
+    if (values.length) draft.team.guidance = values; else delete draft.team.guidance;
+    changed();
+  });
   const choose = field(area, "Apply defaults to", select([["all","All roles"], ...roles.map(r=>[r,labels[r]])], "all"));
   const settings = element("div"); area.append(settings);
   function show() {
@@ -1132,12 +1164,17 @@ function renderContextRoute() {
     renderInstructions();
   }
 }
+let contextGuidance = [];
 function openContext(node) {
   contextSeat = node;
   contextMode.value = contextRoute(node);
   contextCustomization.value = node.context_override?.mode || "";
   contextInputs = new Set(node.context_override?.inputs || []);
   instructionsCustomization.value = node.instructions_override?.mode || "";
+  const shared = $("seat-shared-guidance"); shared.replaceChildren();
+  if (draft.team.guidance?.length) shared.append(element("p", "Team-wide: " + draft.team.guidance.map(guidanceLabel).join("; "), "hint"));
+  contextGuidance = [...(node.guidance || [])];
+  guidanceChoices(shared, "Additional seat guidance", contextGuidance, values => { contextGuidance = values; });
   instructionText.value = node.instructions_override?.text || "";
   instructionText.maxLength = 2 * catalog.seat_defaults.override_limit;
   $("seat-context-mode-field").hidden = node.role !== "reviewer";
@@ -1156,7 +1193,8 @@ function contextSummary(node) {
   if (contextRoute(node) === sourceBlind) return "Source-blind acceptance only";
   const state = {add:"Added", replace:"Replaced"};
   return "Context · " + (state[node.context_override?.mode] || "Default") +
-    " / Instructions · " + (state[node.instructions_override?.mode] || "Default");
+    " / Instructions · " + (state[node.instructions_override?.mode] || "Default") +
+    (node.guidance?.length ? " / " + node.guidance.length + " shared" : "");
 }
 function applyContext() {
   const setting = contextMode.value;
@@ -1166,7 +1204,9 @@ function applyContext() {
   if (!restricted) {
     modified.push(updateSeatOverride("context_override", contextOverride()));
     modified.push(updateSeatOverride("instructions_override", instructionsOverride()));
+    modified.push(updateSeatOverride("guidance", contextGuidance.length ? contextGuidance : null));
   }
+  if (restricted) modified.push(updateSeatOverride("guidance", null));
   if (modified.some(Boolean)) {
     changed();
     $("seat-context-summary").textContent = contextSummary(contextSeat);

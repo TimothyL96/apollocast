@@ -222,8 +222,9 @@ const OfficeTrace = (() => {
     }
 
     function toolCall(context, event, call) {
-      const target = call.tool || title(call.kind);
-      const row = element("li", party(event.origin) + " → " + target + " · " + title(call.state));
+      const target = call.tool || (call.kind === "acp-permission" ? "ACP authority request" : call.kind === "acp-tool" ? "ACP activity (identity unverified)" : title(call.kind));
+      const state = call.state === "refused" ? "Client refusal response produced" : title(call.state);
+      const row = element("li", party(event.origin) + " → " + target + " · " + state);
       if (!call.receipt) return row;
       const observed = element("p", "Observed receipt digest ");
       observed.append(element("code", call.receipt, "hash"));
@@ -294,6 +295,11 @@ const OfficeTrace = (() => {
       if (event.kind === "attempt-dispatched" && event.tool) {
         item.append(element("p", (party(event.recipient) || "Registered check") + " → " + event.tool, "trace-note"));
       }
+      if (event.guidance_delivery) {
+        const guidance = event.guidance_delivery;
+        item.append(element("p", `${guidance.resources} shared guidance resources / ${guidance.files} files bound to dispatch as user-turn text. Native activation and model attention unverified.`, "trace-note"));
+      }
+      if (event.tool_calls?.coverage === "partial") item.append(element("p", "Partial tool observation; other native activity is unknown.", "trace-note"));
       if (event.tool_calls?.calls?.length) {
         const calls = element("ul", null, "trace-calls trace-note");
         calls.append(...event.tool_calls.calls.map(call => toolCall(context, event, call)));

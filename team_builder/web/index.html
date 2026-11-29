@@ -175,6 +175,31 @@
             <button id="native-catalog-group" type="button" disabled>Confirm selected gateway group</button>
           </div>
         </section>
+        <section class="integration-support" aria-labelledby="shared-guidance-heading">
+          <h2 id="shared-guidance-heading">Shared setup · instructions &amp; skills</h2>
+          <p>Reference existing personal or native resources without copying your setup. Choose only the text files you want to make available for explicit plan approval. Supporting scripts are text data, never executed by this editor.</p>
+          <p id="shared-guidance-message" role="status" aria-live="polite"></p>
+          <button id="shared-guidance-refresh" type="button">Refresh shared resources</button>
+          <div id="shared-guidance-list"></div>
+          <details id="shared-reference-form"><summary>Reference existing files</summary>
+            <label class="field">Kind<select id="shared-reference-kind"><option value="instruction">Instruction</option><option value="skill">Skill</option></select></label>
+            <label class="field">Resource name<input id="shared-reference-name" maxlength="64"></label>
+            <label class="field">Absolute local root<input id="shared-reference-root" placeholder="Choose the existing instruction or skill directory"></label>
+            <label class="field">Selected relative files, one per line<textarea id="shared-reference-files" rows="3" placeholder="SKILL.md
+references/checks.md"></textarea></label>
+            <button id="shared-reference-inspect" type="button">Inspect selected text files</button>
+            <div id="shared-reference-preview"></div>
+          </details>
+          <details id="shared-author-form"><summary>Author or revise an Apollo-owned resource</summary>
+            <p id="shared-author-mode" class="hint">New local resource</p>
+            <label class="field">Kind<select id="shared-author-kind"><option value="instruction">Instruction</option><option value="skill">Skill</option></select></label>
+            <label class="field">Resource name<input id="shared-author-name" maxlength="64"></label>
+            <div id="shared-author-files"></div>
+            <button id="shared-author-add" type="button">Add supporting file</button>
+            <button id="shared-author-save" type="button">Save private revision</button>
+            <button id="shared-author-reset" type="button">New resource</button>
+          </details>
+        </section>
         <section class="integration-support" aria-labelledby="integration-support-heading">
           <h2 id="integration-support-heading">Your existing setup</h2>
           <div class="integration-support-grid">
@@ -400,6 +425,7 @@ python -I orchestrate.py ui --project "PATH"</code></pre>
           <label id="seat-instructions-field" class="field" hidden>Custom instructions
             <textarea id="seat-instructions" rows="3"></textarea>
           </label>
+          <div id="seat-shared-guidance"></div>
           <div class="seat-effective">
             <h4>Effective instructions</h4>
             <p id="instructions-default-source" class="hint"></p>

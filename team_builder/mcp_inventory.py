@@ -15,7 +15,8 @@ from .store import Conflict
 
 
 REQUESTS = {"mcp-inventory": (), "mcp-inspect": ("source", "approved"),
-            "mcp-check": ("source", "server", "endpoint", "revision", "approved"), "mcp-forget": ("source", "revision")}
+            "mcp-check": ("source", "server", "endpoint", "revision", "approved"), "mcp-forget": ("source", "revision"),
+            "mcp-setup-preview": ("source", "server", "revision", "target", "approved")}
 HARNESS_LABELS = {"codex": "Codex", "claude": "Claude Code", "copilot": "GitHub Copilot CLI"}
 
 
@@ -118,6 +119,27 @@ def perform(project, action, args, *, expected_identity=None):
         raise ValueError("This operation requires explicit approval for the selected source")
     with cache() as db:
         original = snapshots(db, key).get(source)
+    if action == "mcp-setup-preview":
+        target = next((item for item in mcp_sources.sources(project) if item["id"] == args["target"]), None)
+        if target is None or target["id"] == source:
+            raise ValueError("Select a different listed native configuration target")
+        if (not original or original[1]["revision"] != args["revision"] or
+                freshness(project, source, original[1]) != "current"):
+            raise Conflict("The source changed. Inspect the current registration first.")
+        server = next((row for row in original[1]["servers"] if row["name"] == args["server"]), None)
+        if server is None:
+            raise ValueError("Select a server from the inspected source")
+        with cache() as db:
+            saved = snapshots(db, key).get(target["id"])
+        state = "unknown-target"
+        if saved and freshness(project, target["id"], saved[1]) == "current":
+            state = "possible-name-conflict" if any(row["name"] == server["name"] for row in saved[1]["servers"]) else "not-declared-in-inspected-target"
+        check_project(project, expected_identity)
+        return dict(source=source, revision=original[1]["revision"], server=server["name"], transport=server["transport"],
+                    configured_tools=server.get("declared_tools"), enabled=server.get("enabled"), target=target, state=state, apply_supported=False,
+                    precedence="Native effective precedence and equivalent server identity are unverified.",
+                    authentication="Use the selected client's own sign-in or native credential configuration; no secrets copied.",
+                    action="Review the source and the selected native target. Register manually using that native client only if appropriate. Do not infer permission or equivalence from a matching name; no native change or connection was made.")
     if action == "mcp-inspect":
         check_project(project, expected_identity)
         observation = dict(mcp_sources.inspect_source(project, source), inspected_at=observed_at())

@@ -19,3 +19,6 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Private Apollo-authored guidance revisions.
+/.orchestrate/shared-guidance/

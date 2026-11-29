@@ -98,6 +98,7 @@ class AcpContractTests(unittest.TestCase):
         replies = self.client.feed(rpc(id='permission', method='session/request_permission',
                                       params={'sessionId': 'fixture', 'options': [{'optionId': 'allow'}]}))
         self.assertEqual(json.loads(replies[0])['result']['outcome'], {'outcome': 'cancelled'})
+        self.assertEqual(self.client.tool_observations(), dict(coverage="partial", calls=[dict(kind="acp-permission", state="refused")]))
         self.client.feed(update('agent_message_chunk', content={'type': 'text', 'text': 'report'}))
         with self.assertRaises(acp.ProtocolError):
             self.client.feed(response(prompt, stopReason='end_turn'))
@@ -117,6 +118,8 @@ class AcpContractTests(unittest.TestCase):
         self.client.feed(update('tool_call', title='private file', toolCallId='secret-id'))
         self.client.feed(update('tool_call_update', toolCallId='secret-id', status='completed'))
         self.assertEqual(self.events.count({'stage': 'tool-observed', 'provisional': True}), 1)
+        self.assertEqual(self.client.tool_observations(), dict(coverage="partial", calls=[dict(kind="acp-tool", state="unclassified")]))
+        self.assertNotIn("secret-id", repr(self.client.tool_observations()))
         self.client.feed(update('agent_message_chunk', content={'type': 'text', 'text': 'report'}))
         with self.assertRaises(acp.ProtocolError):
             self.client.feed(response(prompt, stopReason='end_turn'))

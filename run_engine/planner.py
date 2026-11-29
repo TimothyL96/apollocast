@@ -3,6 +3,7 @@
 import json
 
 from team_builder.model import check_graph, integer, mapping, string
+from team_builder import shared_guidance
 from team_builder.store import database, get_ticket
 from tool_catalog.checks import CSV_ROWS, JOIN, KEY, REF, SCOPE, check_scope, digest, validate
 from tool_catalog.project_checks import recipe as project_check
@@ -142,6 +143,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
     entries = source.tree(project, rev, include_directories=has_new_paths)
     verified_commits = set()
     source_files = {}
+    guidance_bytes = 0
     with database(project, read_only=True) as db:
         if not journal.exists_table(db, "tickets"):
             raise ValueError("Create and save an assignment before planning")
@@ -158,6 +160,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
             elif "acceptance" in raw and raw["kind"] == "harness":
                 known_fields(raw, common + ("acceptance",), optional + ("timeout_seconds",), "source-blind acceptance job")
             else:
+                optional += ("guidance",)
                 if raw["kind"] == "harness":
                     optional += ("mcp",)
                 edit_fields = ("write_paths", "new_paths") if raw["kind"] == "edit" else ()
@@ -201,6 +204,16 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                         "use the trusted native account, provider and configuration at execution; native startup may load local extensions; no OS sandbox guarantee"
                         if integration.native_acp(harness) else
                         "use the locally reviewed Claude restricted Anthropic API route on POSIX; native managed policy must permit this work")
+                if "acceptance" not in raw:
+                    guidance = shared_guidance.freeze(db, ticket["team"], seats[seat], raw.get("guidance", []))
+                    if guidance:
+                        guidance_bytes += sum(f["bytes"] for r in guidance["resources"] for f in r["files"])
+                        if guidance_bytes > 2 * 1024 * 1024:
+                            raise ValueError("Combined frozen guidance exceeds 2 MiB across the plan")
+                        job["guidance"] = guidance
+                        job["permissions"].append("supply selected shared text to the approved native account; no native skill activation or additional tool authority")
+                elif seats[seat].get("guidance"):
+                    raise ValueError("Source-blind acceptance cannot receive seat-specific shared guidance; remove the selection")
                 if "acceptance" in raw:
                     job["acceptance"] = acceptance_evidence(raw["acceptance"], seats[seat])
                     job["acceptance_profile"] = adapters.ACCEPTANCE_PROFILE

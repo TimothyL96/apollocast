@@ -147,7 +147,7 @@ def native_handshake(harness, *, approved=False, expected_stamp=None):
 
 
 def managed_report(invocation, *, output, timeout, cancel, started, attempt, publish,
-                   observe_capabilities=lambda _: None):
+                   observe_capabilities=lambda _: None, observe_tools=lambda _: None):
     """Scheduler-owned native report turn. Never use the diagnostic trial.
 
     The operator opted into a trusted native configuration; the fixed tool
@@ -209,3 +209,5 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
     # ContainmentLost MUST propagate into scheduler lease recovery.
     except (OSError, UnicodeError):
         return 'failed', 'Native ACP subprocess or candidate output failed'
+    finally:
+        observe_tools(exchange.session.tool_observations())

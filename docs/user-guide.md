@@ -89,6 +89,12 @@ In the CLI, edit the seat in the JSON returned by `assignment show` and pass the
 }
 ```
 
+## Reuse local instructions and skills
+
+In **Integrations -> Shared setup**, register explicit existing local text files or author private instruction/skill resources. Do not put credentials in guidance. Choose team-wide resources in defaults, seat-specific resources in **Context & instructions**, and optional additional resources in a task. The approval preview shows exact frozen text and order; the permission scope remains independent. Resources are supplied as ordinary approved user-turn text, not native skill activation. Source-blind acceptance and deterministic checks do not receive the text. Reinspect any changed reference, then preview and approve again. See [shared guidance and native setup](tools.md#shared-guidance-and-native-setup).
+
+Profiles with shared guidance use JSON version 4: they contain only opaque resource IDs, not local source paths or file contents. In another project, register the intended sources and replace unresolved IDs with those local selections. Profiles without shared guidance retain the existing v1-v3 formats. No native installation or config mutation is performed by selecting a resource.
+
 ## Save and reuse a team
 
 1. **Save a starting team.** Save the assignment draft, then choose **Save as profile** and give it a new name. The profile keeps the roster, reporting lines, naming modes and custom names, parallel slots, runtime settings, and tool pins. Customized context and instructions become profile defaults for the next assignment. A seat that used its built-in role defaults can keep inheriting them.

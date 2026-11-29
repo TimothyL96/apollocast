@@ -342,6 +342,28 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(call["reference"], dict(id=run, attempt=attempt, kind="receipt", job="source", sha256=key))
         self.assertIn(call["reference"], after["events"][-1]["references"])
 
+    def test_shared_guidance_dispatch_binding_and_acp_refusal_projection(self):
+        from team_builder.shared_guidance import projection, DELIVERY
+        guidance = dict(version=1, delivery=DELIVERY, selection=[], resources=[dict(
+            ref="g-" + "1" * 32, revision="2" * 64, name="fixture", kind="instruction", origin="reference",
+            files=[dict(path="review.md", bytes=14, sha256="3" * 64, identity="4" * 64, text="private prompt")])])
+        job = dict(self.source, guidance=guidance)
+        run = self.approve(dict(self.plan, jobs=[job, self.check, self.reader]))
+        with journal.connection(self.workspace, write=True) as db:
+            attempt, _ = self.start(db, job, run=run)
+            dispatch = self.dispatch(db, job, attempt, run=run, guidance_delivery=digest(projection(guidance)))
+            cursor = self.record(db, "attempt-progress", run=run, job=job["id"], attempt=attempt,
+                                 stage="tool-observations", tool_calls=dict(coverage="partial", calls=[
+                                     dict(kind="acp-permission", state="refused", private="private data")]))[1]
+        data = trace.read(self.project, run, through=cursor)
+        event = next(e for e in data["events"] if e["cursor"] == dispatch)
+        self.assertEqual(event["guidance_delivery"]["state"], "dispatch-input-bound")
+        self.assertEqual(event["guidance_delivery"]["files"], 1)
+        self.assertEqual(data["events"][-1]["tool_calls"], dict(coverage="partial", calls=[dict(kind="acp-permission", state="refused")]))
+        self.assertNotIn("private prompt", repr(data))
+        self.assertNotIn("private data", repr(data))
+        self.assertIsNone(data["usage"]["tool_calls"]["observed"])
+
     def test_corrupt_foreign_records_and_legacy_are_bounded(self):
         with journal.connection(self.workspace, write=True) as db:
             self.record(db, "run-started")

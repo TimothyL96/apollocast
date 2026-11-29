@@ -360,6 +360,16 @@ class Projection:
             harness = details.get("harness")
             if harness in ("codex", "claude", "copilot", "cline", "opencode") and harness == self.seats.get(spec["seat"], {}).get("effective", {}).get("harness"):
                 visible["harness"] = harness
+            if spec.get("guidance"):
+                from team_builder.shared_guidance import projection
+                selected = projection(spec["guidance"])
+                if details.get("guidance_delivery") == digest(selected):
+                    visible["guidance_delivery"] = dict(delivery=selected["delivery"],
+                        resources=len(selected["resources"]),
+                        files=sum(len(item["files"]) for item in selected["resources"]),
+                        sha256=details["guidance_delivery"], state="dispatch-input-bound")
+                else:
+                    self.clean = False
             self.route_counts["dispatch", None, spec["seat"]] += 1
             if "communications" in details and spec["kind"] != "tool":
                 handoffs = self.communications(event, spec, seat, True)
@@ -705,7 +715,8 @@ class Projection:
             if coverage != "complete":
                 tool_complete = False
             if isinstance(summary, dict):
-                observed_tools += len(summary.get("calls", ()))
+                # Refusing a permission request does not establish an actual tool call.
+                observed_tools += sum(item["kind"] != "acp-permission" for item in summary.get("calls", ()))
             elif "receipt" in call["references"]:
                 observed_tools += 1
             usage = call["usage"] or {}

@@ -14,14 +14,14 @@ from run_engine import acceptance, amendment, context, review, scheduler
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
 
-from . import mcp_inventory, native_catalog, plan_drafts, run_launch
+from . import mcp_inventory, native_catalog, plan_drafts, run_launch, shared_guidance
 from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
            "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
-           *mcp_inventory.REQUESTS, *native_catalog.REQUESTS}
+           *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
 
@@ -246,6 +246,14 @@ def plan_view(plan, *, full_text=False):
                       "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile"):
             if field in job:
                 item[field] = job[field]
+        if "guidance" in job:
+            item["guidance"] = shared_guidance.projection(job["guidance"])
+            if full_text:
+                for projected, frozen in zip(item["guidance"]["resources"], job["guidance"]["resources"]):
+                    for file, actual in zip(projected["files"], frozen["files"]):
+                        # The local operator explicitly selected these sources; preview
+                        # the exact text before sending it to a native account.
+                        file["text"] = actual["text"]
         if "mcp" in job:
             item["mcp"] = {key: job["mcp"][key] for key in ("tool", "input_sha256", "observed_file")}
         jobs.append(item)
@@ -643,6 +651,8 @@ def evidence(project, args, *, raw_patch=False):
 def perform(project, action, args, *, expected_identity=None):
     if project.resolve(strict=True) != project:
         raise ValueError("The selected project path now points to a different directory")
+    if action in shared_guidance.REQUESTS:
+        return shared_guidance.perform(project, action, args, expected_identity=expected_identity)
     if action in native_catalog.REQUESTS:
         return native_catalog.perform(project, action, args, expected_identity=expected_identity)
     if action in mcp_inventory.REQUESTS:

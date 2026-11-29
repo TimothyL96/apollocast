@@ -112,6 +112,9 @@ def job_inputs(job):
     for field in ("input_file", "observed_file"):
         if job.get(field):
             details[field] = job[field]["path"]
+    if "guidance" in job:
+        from team_builder.shared_guidance import projection
+        details["guidance"] = projection(job["guidance"])
     if "mcp" in job:
         details["mcp"] = job_inputs(job["mcp"])
     return details
@@ -124,10 +127,12 @@ def approval_inputs(plan):
     inputs.update(assignment_title=assignment["title"], assignment_criteria=assignment["criteria"],
                   review_authors=checkpoint["authors"], review_reviewer=checkpoint["reviewer"],
                   review_candidates=[file["path"] for file in checkpoint["candidates"]])
+    if assignment["team"].get("guidance"):
+        inputs["team_guidance"] = assignment["team"]["guidance"]
     for seat in assignment["team"]["nodes"]:
         inputs["seat " + seat["id"]] = {key: seat[key] for key in
                                        ("role", "instructions", "scope", "note", "tools", "effective", "needs", "context",
-                                        "effective_context", "effective_instructions")
+                                        "effective_context", "effective_instructions", "guidance")
                                        if key in seat}
     return inputs
 

@@ -37,6 +37,8 @@ def manifest(seat, job):
     selected = policy["inputs"]
     if seat.get("effective_instructions"):
         effective.append("role_instructions")
+    if job.get("guidance"):
+        effective.append("shared_guidance")
     available = dict(role_instructions=True, assignment_note=True, written_scope=True,
                      source=bool(job["files"]), dependency_outputs=bool(job["needs"]), native_tool="mcp" in job)
     effective.extend(key for key in selected if available[key])
@@ -49,6 +51,8 @@ def require_manifest(seat, job):
     if job["kind"] == "tool":
         return
     if "acceptance" in job:
+        if "guidance" in job:
+            raise ValueError("Source-blind acceptance cannot receive shared guidance")
         acceptance.instructions(job)
     current = "effective_context" in seat
     if current:

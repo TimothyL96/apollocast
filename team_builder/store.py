@@ -100,6 +100,8 @@ def needs_extended_instructions(team):
 
 
 def profile_version(team):
+    if team.get("guidance") or any(seat.get("guidance") for seat in team["nodes"]):
+        return 4  # Opaque local resource references, never personal paths or contents.
     if needs_extended_instructions(team):
         return 3
     return 2 if any("context" in seat for seat in team["nodes"]) else 1
@@ -109,6 +111,8 @@ def save_profile(db, name, team, *, version=None):
     name = string(name, "profile name", required=True, limit=80)
     data = profile_template(team)
     minimum = profile_version(data)
+    if version in (1, 2, 3) and minimum == 4:
+        raise ValueError("Profiles with shared guidance references require profile version 4")
     if version in (1, 2) and (minimum == 3 or needs_extended_instructions(team)):
         raise ValueError("Profiles with instructions above 4,000 characters require profile version 3")
     if version == 1 and minimum == 2:
@@ -142,7 +146,9 @@ def perform(project, action, args):
             tickets = [{"id": key, "title": json.loads(draft)["title"]}
                        for key, draft in db.execute("SELECT id, draft FROM tickets ORDER BY rowid DESC")]
             profiles = list(PRESETS) + [row[0] for row in db.execute("SELECT name FROM profiles ORDER BY name")]
+            from . import shared_guidance
             return dict(project=project.name, tickets=tickets, profiles=profiles, seat_defaults=seat_defaults(),
+                        shared_guidance=[shared_guidance.public(item) for item in shared_guidance.documents(db).values()],
                         planning_limits=planning_limits())
         if action == "profile-library":
             built_ins = [profile_summary(name, team, True) for name, team in PRESETS.items()]
@@ -162,7 +168,7 @@ def perform(project, action, args):
                 return {"version": profile_version(team), "team": team}
             portable = mapping(args.get("profile"), "profile document")
             version = portable.get("version")
-            if type(version) is not int or version not in (1, 2, 3):
+            if type(version) is not int or version not in (1, 2, 3, 4):
                 raise ValueError("Unsupported profile version")
             return save_profile(db, args.get("name"), portable.get("team"), version=version)
         key = string(args.get("id"), "assignment ID", required=True, limit=64)

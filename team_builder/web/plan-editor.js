@@ -93,7 +93,7 @@ window.ApolloPlanning = (() => {
     if (!object(raw) || !Array.isArray(raw.jobs) ||
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
-          typeof job.instruction !== "string" || !optionalList(job.needs) ||
+          typeof job.instruction !== "string" || !optionalList(job.needs) || !optionalList(job.guidance) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
             ("input_file" in job && typeof job.input_file !== "string"))) ||
           (job.kind !== "tool" && !job.acceptance && !stringList(job.paths)) ||
@@ -114,7 +114,7 @@ window.ApolloPlanning = (() => {
     return raw;
   }
 
-  function bind(api, selectedSeat, planningLimits) {
+  function bind(api, selectedSeat, planningLimits, sharedResources = () => []) {
     let assignment, teamDirty, catalog, spec, revision, basedOn, head, reviewKinds, active, busy, dirty = false;
     const contracts = new Map();
     const panel = $("execution-editor");
@@ -360,7 +360,7 @@ window.ApolloPlanning = (() => {
       const kind = selectField(parent, "Job type", types, job.kind, value => {
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance"]) delete job[key];
         job.kind = value;
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
         else job.paths = oldPaths;
@@ -380,6 +380,27 @@ window.ApolloPlanning = (() => {
           editAcceptance(parent, job);
         }
         if (!job.acceptance) {
+          const inherited = [...new Set([...(assignment.team.guidance || []), ...(owner?.guidance || [])])];
+          if (inherited.length) parent.append(element("p", "Team/seat shared guidance applies; exact sources are frozen in the plan preview.", "hint"));
+          const resources = sharedResources();
+          if (resources.length || job.guidance?.length) {
+            const choices = element("fieldset", null, "execution-choices");
+            choices.append(element("legend", "Additional task guidance"));
+            for (const ref of [...new Set([...resources.map(item => item.ref), ...(job.guidance || [])])]) {
+              const resource = resources.find(item => item.ref === ref);
+              const label = element("label"), check = element("input");
+              check.type = "checkbox"; check.checked = (job.guidance || []).includes(ref);
+              check.onchange = () => {
+                const values = changeSelection(job.guidance || [], ref, check.checked);
+                if (values.length > 8) { check.checked = false; return; }
+                if (values.length) job.guidance = values; else delete job.guidance;
+                changed();
+              };
+              label.append(check, document.createTextNode(resource ? `${resource.name} · ${resource.kind} (${resource.state})` : `${ref} · unresolved`));
+              choices.append(label);
+            }
+            parent.append(choices);
+          }
           textField(parent, "Approved read paths (one per line)", (job.paths || []).join("\n"), value => {
             job.paths = lines(value); changed();
           }, true);
@@ -442,6 +463,7 @@ window.ApolloPlanning = (() => {
           job.needs = [];
           delete job.paths;
           delete job.mcp;
+          delete job.guidance;
         } else {
           delete job.acceptance;
           job.paths = [];
@@ -807,6 +829,21 @@ window.ApolloPlanning = (() => {
               Object.entries(owner?.settings || {}).map(([key, value]) => key + " · " +
                 (value ? value + " (" + owner.settings_source[key] + ")" : "Default")).join("\n")],
           ]));
+        if (job.guidance) {
+          const shared = element("details", null, "execution-preview-job");
+          shared.append(element("summary", "Shared guidance · exact approved user-turn text"),
+            element("p", "Not native activation. " + job.guidance.precedence),
+            element("p", "Selection order: " + job.guidance.selection.map(item => item.layer + " / " + item.ref).join("; ")));
+          for (const resource of job.guidance.resources) {
+            shared.append(element("h4", resource.name + " · " + resource.kind + " · " + resource.origin),
+              element("p", "Revision " + resource.revision, "hint"));
+            for (const file of resource.files) {
+              shared.append(element("p", file.path + " · " + file.bytes + " bytes · SHA-256 " + file.sha256, "hint"),
+                element("pre", file.text || "Content not included in this view", "readiness-paths"));
+            }
+          }
+          card.append(shared);
+        }
         parent.append(card);
       }
       const review = plan.review_checkpoint;

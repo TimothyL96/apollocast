@@ -167,6 +167,21 @@ class RunApiTests(unittest.TestCase):
             self.assertIsNone(selected(forgotten))
             probe.assert_called_once_with(check["endpoint"])
 
+    def test_shared_guidance_http_consent_and_exact_revision(self):
+        path = self.work / "guidance"
+        path.mkdir()
+        (path / "review.md").write_text("Review the approved change", encoding="utf-8")
+        args = dict(root=str(path), name="review", kind="instruction", files=["review.md"], approved=True)
+        self.post("shared-guidance-inspect", args, 403, token="wrong")
+        self.post("shared-guidance-inspect", dict(args, approved=False), 400)
+        preview = self.post("shared-guidance-inspect", args)
+        self.assertNotIn("Review the approved change", repr(preview))
+        saved = self.post("shared-guidance-register", dict(args, digest=preview["digest"]))
+        view = self.post("shared-guidance-view", dict(ref=saved["ref"], revision=saved["revision"], approved=True))
+        self.assertEqual(view["files"][0]["text"], "Review the approved change")
+        (path / "review.md").write_text("Changed", encoding="utf-8")
+        self.post("shared-guidance-view", dict(ref=saved["ref"], revision=saved["revision"], approved=True), 400)
+
     def test_native_catalog_http_consent_and_revision(self):
         source = "claude-project-settings"
         folder = self.project / ".claude"

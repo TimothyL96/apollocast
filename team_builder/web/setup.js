@@ -92,7 +92,7 @@
       $(name + "-page").hidden = name !== page;
       $(name + "-setup").setAttribute("aria-pressed", String(name === page));
     }
-    if (page === "integrations") { refreshIntegrations(); refreshNativeCatalog(); }
+    if (page === "integrations") { refreshIntegrations(); refreshNativeCatalog(); refreshSharedGuidance(); }
     if (page === "project" && !loaded) refresh();
     if (page === "inventory") refreshInventory();
     if (page === "provider") refreshProviders();
@@ -467,6 +467,114 @@
     }
   };
 
+  // Shared local references; no directory scans or native installs.
+  const sharedMessage = $("shared-guidance-message");
+  let sharedBusy = false, authorRevision = null;
+  function referenceValues() {
+    return {kind:$("shared-reference-kind").value, name:$("shared-reference-name").value.trim(),
+      root:$("shared-reference-root").value.trim(), files:$("shared-reference-files").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean), approved:true};
+  }
+  function authorFile(path = "", text = "") {
+    const row = element("div", undefined, "execution-pair");
+    const name = element("input"), body = element("textarea");
+    name.value = path; name.placeholder = "Relative file path"; name.setAttribute("aria-label", "Relative file path");
+    body.value = text; body.rows = 4; body.setAttribute("aria-label", "File text");
+    row.append(name, body, button("Remove file", () => row.remove()));
+    $("shared-author-files").append(row);
+  }
+  function authorReset() {
+    authorRevision = null;
+    $("shared-author-name").value = "";
+    $("shared-author-kind").value = "instruction";
+    $("shared-author-files").replaceChildren(); authorFile("instructions.md");
+    $("shared-author-mode").textContent = "New local resource";
+  }
+  authorReset();
+  $("shared-author-reset").onclick = authorReset;
+  $("shared-author-add").onclick = () => { if ($("shared-author-files").children.length < 12) authorFile(); };
+  $("shared-author-kind").onchange = () => {
+    if (!authorRevision && $("shared-author-files").children.length === 1) {
+      const path = $("shared-author-files").querySelector("input");
+      if (["instructions.md", "SKILL.md"].includes(path.value)) path.value = $("shared-author-kind").value === "skill" ? "SKILL.md" : "instructions.md";
+    }
+  };
+  async function sharedWork(work) {
+    if (sharedBusy) return;
+    sharedBusy = true; sharedMessage.textContent = "Checking selected local resources…";
+    try { await work(); sharedMessage.textContent = "Local resources only. No native configuration or execution changed."; }
+    catch (error) { sharedMessage.textContent = error.message; }
+    finally { sharedBusy = false; }
+  }
+  async function sharedList() {
+    const result = await api("runs-shared-guidance");
+    if (catalog) catalog.shared_guidance = result.resources.map(({source_root, ...item}) => item);
+    if (draft) renderDefaults();
+    $("shared-author-form").hidden = !result.author_supported;
+    const list = $("shared-guidance-list"); list.replaceChildren();
+    if (!result.resources.length) list.append(element("p", "No selected shared resources yet.", "hint"));
+    for (const item of result.resources) {
+      const card = element("section", undefined, "inventory-server");
+      card.append(element("h3", `${item.name} · ${item.kind}`), element("p", `${item.origin} · ${item.state} · ${item.files.length} selected files`),
+        element("p", item.files.map(file => file.path).join(", "), "hint"));
+      const target = element("div"), scope = element("select"), harness = element("select");
+      for (const name of ["codex", "claude", "copilot", "opencode", "cline"]) harness.add(new Option(name, name));
+      for (const name of ["user", "project"]) scope.add(new Option(name, name));
+      harness.setAttribute("aria-label", "Native harness"); scope.setAttribute("aria-label", "Native scope");
+      const route = {ref:item.ref, revision:item.revision};
+      card.append(harness, scope, button("Preview native setup", () => sharedWork(async () => {
+        const preview = await api("runs-shared-guidance-setup", {...route, harness:harness.value, scope:scope.value, approved:true});
+        target.replaceChildren(element("p", "Candidate path: " + (preview.target || "Unsupported") + " · " + preview.state),
+          element("p", "Selected source root: " + preview.source_root), element("p", preview.precedence),
+          element("p", preview.authentication), element("p", preview.reload), element("p", preview.action));
+      })), target);
+      if (item.origin === "owned" && item.state === "registered") card.append(button("Revise owned text", () => sharedWork(async () => {
+        const view = await api("runs-shared-guidance-view", {...route, approved:true});
+        authorRevision = route; $("shared-author-form").open = true;
+        $("shared-author-kind").value = item.kind; $("shared-author-name").value = item.name;
+        $("shared-author-files").replaceChildren(); for (const file of view.files) authorFile(file.path, file.text);
+        $("shared-author-mode").textContent = "New revision of " + item.name;
+      })));
+      if (item.origin === "reference") card.append(button("Reinspect selected source", () => {
+        $("shared-reference-form").open = true; $("shared-reference-kind").value = item.kind;
+        $("shared-reference-name").value = item.name; $("shared-reference-root").value = item.source_root;
+        $("shared-reference-files").value = item.files.map(file => file.path).join("\n");
+        $("shared-reference-preview").replaceChildren(); $("shared-reference-inspect").focus();
+      }));
+      card.append(button("Forget registration", () => { if (window.confirm("Forget this local reference? Original and authored files are retained. Profiles referencing it need review.")) sharedWork(async () => {
+        await api("runs-shared-guidance-forget", route); await sharedList();
+      }); }));
+      list.append(card);
+    }
+  }
+  function refreshSharedGuidance() { return sharedWork(sharedList); }
+  $("shared-guidance-refresh").onclick = refreshSharedGuidance;
+  $("shared-reference-inspect").onclick = () => {
+    const values = referenceValues();
+    if (!window.confirm("Read only the selected local text files? Review them for private information before sending any approved plan to a native account.")) return;
+    sharedWork(async () => {
+      const result = await api("runs-shared-guidance-inspect", values);
+      const preview = $("shared-reference-preview");
+      preview.replaceChildren(element("p", result.resource.files.map(file => file.path + " · " + file.bytes + " bytes").join("; ")),
+        button("Register this inspected revision", () => sharedWork(async () => {
+          await api("runs-shared-guidance-register", {...values, digest:result.digest}); preview.replaceChildren(); await sharedList();
+        })));
+    });
+  };
+  $("shared-author-save").onclick = () => {
+    const files = Object.create(null);
+    for (const row of $("shared-author-files").children) {
+      const path = row.querySelector("input").value.trim();
+      if (Object.hasOwn(files, path)) { sharedMessage.textContent = "Duplicate path"; return; }
+      files[path] = row.querySelector("textarea").value;
+    }
+    if (!window.confirm("Save these exact text files as a private Apollo-owned revision? Existing sources are not overwritten.")) return;
+    sharedWork(async () => {
+      await api("runs-shared-guidance-author", {kind:$("shared-author-kind").value, name:$("shared-author-name").value.trim(),
+        files, ref:authorRevision?.ref || null, revision:authorRevision?.revision || null, approved:true});
+      authorReset(); await sharedList();
+    });
+  };
+
   const inventoryContent = $("inventory-content");
   const inventorySources = $("inventory-sources");
   const inventorySource = $("inventory-source");
@@ -559,6 +667,24 @@
       card.append(details);
     }
     if (!current) card.append(element("p", "Historical observation only. Inspect again before relying on these details or checking the endpoint.", "inventory-meta"));
+    if (current) {
+      const options = inventory.sources.filter(item => item.id !== source.id);
+      if (options.length) {
+        const setup = element("details", undefined, "integration-details");
+        const target = element("select");
+        target.setAttribute("aria-label", "Native MCP configuration target");
+        for (const item of options) target.add(new Option(item.label + " · " + item.harness, item.id));
+        const result = element("div");
+        setup.append(element("summary", "Preview registration in another native surface"), target,
+          button("Preview selected target", async () => {
+            try {
+              const data = await api("runs-mcp-setup-preview", {source:source.id, server:name, revision:source.inspection.revision, target:target.value, approved:true});
+              result.replaceChildren(element("p", data.target.label + " · " + data.state), element("p", data.precedence), element("p", data.authentication), element("p", data.action));
+            } catch (error) { result.textContent = error.message; }
+          }), result);
+        card.append(setup);
+      }
+    }
 
     const columns = element("div", undefined, "inventory-server-body");
     const observedTools = element("section", undefined, "inventory-observation");

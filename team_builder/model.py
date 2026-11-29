@@ -220,6 +220,11 @@ def validate_team(raw):
                     r"[a-z][a-z0-9-]{0,47}@[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", p) for p in pins)):
             raise ValueError("Seat tools must be pinned as name@version")
         seat["tools"] = list(dict.fromkeys(pins))
+        if "guidance" in node:
+            from .shared_guidance import refs
+            selected = refs(node["guidance"])
+            if selected:
+                seat["guidance"] = selected
         clean[key] = seat
     roots = [s for s in clean.values() if s["role"] == "coordinator"]
     if clean and (len(roots) != 1 or roots[0]["parent"] is not None):
@@ -233,8 +238,14 @@ def validate_team(raw):
     if set(roles).difference(ROLES):
         raise ValueError("Unknown role in defaults")
     next_id = integer(raw.get("next_id", len(clean) + 1), "Next seat number", 2 ** 31 - 1)
-    return dict(slots=slots, next_id=next_id, nodes=list(clean.values()), defaults=options(raw.get("defaults", {})),
-                role_defaults={role: options(settings) for role, settings in roles.items()})
+    result = dict(slots=slots, next_id=next_id, nodes=list(clean.values()), defaults=options(raw.get("defaults", {})),
+                  role_defaults={role: options(settings) for role, settings in roles.items()})
+    if "guidance" in raw:
+        from .shared_guidance import refs
+        selected = refs(raw["guidance"])
+        if selected:
+            result["guidance"] = selected
+    return result
 
 
 def display_names(team, ticket_id):

@@ -23,6 +23,12 @@ For Codex, choose `codex` as **Harness** and set **Provider** to `chatgpt`. Leav
 
 For Claude Code, see the [Claude Code report route](#claude-code-report-route) for seat settings and provider requirements. For experimental Copilot ACP, use the [explicit local opt-in and report-only instructions](platform-support.md#managed-copilot-acp-report-experimental-opt-in).
 
+## Shared guidance and native extension qualification
+
+The implemented managed fallback supplies exact approved local user-turn text. It is intentionally not a qualified system-prompt append, native skill activation or extension grant. The existing restricted native MCP CSV grant remains separate; unexpected ACP tool activity or permission requests still prevent report acceptance. ACP refusal evidence is partial and is not an independent tool receipt. Native setup previews are read-only; no automatic links, configuration changes, reload or account transfer are supported.
+
+For real qualification, use a disposable guidance root with a harmless instruction and a skill with explicit supporting text; separately authorize each native executable/version, local account route and any live request. Prove actual user-turn delivery on two qualified harnesses and native skill recognition/use on a qualified route, with observed behavior distinct from the frozen prompt. Test mandatory policy, native precedence, denied and revoked scope, changed config/source, duplicate/conflicting identifiers, unrelated inherited extensions, cancellation and lifecycle recovery. Prove an independent receipt for any new native tool route and verify no unselected tools or spawning are authorized. Qualify minimal opt-in reference/link application and rollback on a disposable target before enabling any permanent native write. Record exact native version, platform, scope and observed evidence rather than infer support from a successful fixture or ACP advertisement. Retain unknown and unsupported states. The G03 checkpoint does not complete these native acceptance gates or Windows authoring/target traversal.
+
 ## Read observed usage
 
 Live Office and `run --status` show recorded milestones and available token counts. The Claude CLI may include a USD estimate. Billed cost remains unknown. The journal retains selected progress, usage, and mapped guidance, with prompts and raw vendor streams kept out of diagnostics. The browser fixture suite exercises usage estimates and replayed recovery guidance.
