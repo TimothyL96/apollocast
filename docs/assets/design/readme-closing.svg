@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="850" height="178" viewBox="0 0 850 178" role="img" aria-labelledby="title desc">
+  <title id="title">The model is only the beginning. The future of intelligence is still unwritten.</title>
+  <desc id="desc">Apollo Cast closing signature in midnight violet, with a golden celestial spark and a subtle orbital horizon.</desc>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#151729"/>
+      <stop offset="1" stop-color="#30243E"/>
+    </linearGradient>
+    <radialGradient id="dawn" cx="50%" cy="100%" r="65%">
+      <stop offset="0" stop-color="#A78068" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#A78068" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#C8A36D" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#C8A36D" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#C8A36D" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="850" height="178" rx="8"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="850" height="178" fill="url(#night)"/>
+    <rect width="850" height="178" fill="url(#dawn)"/>
+    <path d="M-90 228 Q425 98 940 228" fill="none" stroke="url(#orbit)" stroke-width=".9"/>
+    <path d="M-90 241 Q425 111 940 241" fill="none" stroke="url(#orbit)" stroke-width=".6" opacity=".45"/>
+    <g fill="#E2D5F0" opacity=".42">
+      <circle cx="58" cy="42" r="1"/><circle cx="89" cy="134" r=".8"/>
+      <circle cx="204" cy="28" r=".9"/><circle cx="699" cy="41" r="1"/>
+      <circle cx="779" cy="57" r=".8"/><circle cx="800" cy="28" r=".7"/>
+    </g>
+    <g fill="#E4C488">
+      <path d="M425 17 Q426.3 26 435 27 Q426.3 28.3 425 37 Q423.7 28.3 415 27 Q423.7 26 425 17Z"/>
+      <path d="M396 27 H409 M441 27 H454" stroke="#E4C488" stroke-width=".7" opacity=".58"/>
+    </g>
+    <g text-anchor="middle">
+      <text x="425" y="62" fill="#DDD0E5" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-style="italic">The model is only the beginning.</text>
+      <text x="425" y="103" fill="#FFF4E2" font-family="Georgia, 'Times New Roman', serif" font-size="33">The future of intelligence is still unwritten.</text>
+      <text x="425" y="149" fill="#E4C488" font-family="Arial, Helvetica, sans-serif" font-size="13" letter-spacing="4.2">APOLLO CAST</text>
+    </g>
+  </g>
+  <rect x=".5" y=".5" width="849" height="177" rx="7.5" fill="none" stroke="#B39173" stroke-opacity=".34"/>
+</svg>

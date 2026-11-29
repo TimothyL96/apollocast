@@ -17,7 +17,7 @@ An intelligence-first AI harness for software engineering, from a single agent t
 <p align="center">
   <img src="docs/assets/design/readme-intelligence-patterns.svg" width="950" alt="Five intelligence patterns: hierarchy, peer network, hybrid coordination, competing teams with separate selection, and a scoped observer outside the reporting hierarchy">
   <br>
-  <sub><i>Shape your crew, instructions, context and connections.</i></sub>
+  <i>Shape your crew, instructions, context and connections.</i>
 </p>
 
 <br>
@@ -50,7 +50,7 @@ Start with a ready-made or saved profile, let Apollo recommend a strategy, or de
 <p align="center">
   <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
   <br>
-  <sub><i>Apollo HQ · Live Office concept</i></sub>
+  <i>Apollo HQ · Live Office concept</i>
 </p>
 
 <br>
@@ -64,7 +64,7 @@ Compare single agents, fresh sessions and entire teams under controlled conditio
 <p align="center">
   <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
   <br>
-  <sub><i>Illustrative tradeoffs, not measured Apollo results.</i></sub>
+  <i>Illustrative tradeoffs, not measured Apollo results.</i>
 </p>
 
 **🧬 Inspired by nature. Engineered with science.**
@@ -110,11 +110,7 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 | [Collective inference](docs/collective-inference.md) | [Advanced collective research](docs/advanced-collective-research.md) |
 
 <br>
-<br>
 
-<div align="center">
-  <p><i>The model is only the beginning.</i></p>
-  <h3>The future of intelligence is still unwritten.</h3>
-</div>
-
-<br>
+<p align="center">
+  <img src="docs/assets/design/readme-closing.svg" width="850" alt="The model is only the beginning. The future of intelligence is still unwritten. · Apollo Cast">
+</p>

@@ -351,3 +351,8 @@ Updated the opening pitch and the format of three captions. Other README content
 ## 2026-11-29 | Caption grouping and origin typography
 
 Adjusted the README origin line and grouped three captions with their images. Copy, links, assets, and runtime are unchanged.
+
+
+## 2026-11-29 | Readable README captions and celestial footer
+
+Updated README caption sizing and closing spacing, and added the standalone footer SVG. Verified patch checksum, exact indexed README and SVG, and staged whitespace. No runtime files changed.

@@ -328,3 +328,8 @@ Use intelligence-first in the opening pitch while preserving the local coordinat
 ## 2026-11-29 | Caption grouping and origin typography
 
 Keep the project-origin line visually secondary. Group each image and its caption together to reduce the gap.
+
+
+## 2026-11-29 | Readable README captions and celestial footer
+
+Keep the three figure captions in normal italic text within their image groups. Use a compact SVG for the closing signature while preserving both sentences in accessible text.
