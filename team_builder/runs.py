@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-decision", "candidate-decision-load", "policy-preview", "policy-apply", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -244,7 +244,7 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "merge"):
             if field in job:
                 item[field] = job[field]
         if "guidance" in job:
@@ -297,7 +297,7 @@ def clean_event(event, proofs):
     visible = {key: details[key] for key in ("assignment", "assignment_revision", "seat", "active", "receipt",
                                              "candidate", "patch", "mcp", "action", "expected", "attempts", "requeued", "limit",
                                              "job", "affected_job", "handoff", "verdict", "jobs", "evidence_revision",
-                                             "parent", "successor", "digest", "origin", "pending_admission", "policy_proposal")
+                                             "parent", "successor", "digest", "origin", "pending_admission", "policy_proposal", "merge", "observer_proposal")
                if key in details}
     if event["kind"] == "dependency-handoff":
         visible["inputs"] = inputs(details)
@@ -459,11 +459,12 @@ def read_status(project, run, after=0, limit=100):
     return result
 
 
-def apply_control(project, args, *, policy_proposal=None):
+def apply_control(project, args, *, policy_proposal=None, observer_proposal=None):
     run, action = args["id"], args["action"]
     result = recovery.control(project, run, action, revision=args["revision"], job=args.get("job"), dispatch=False,
                               allow_attempt_progress=args.get("allow_attempt_progress", False),
-                              **({"policy_proposal": policy_proposal} if policy_proposal is not None else {}))
+                              **({"policy_proposal": policy_proposal} if policy_proposal is not None else {}),
+                              **({"observer_proposal": observer_proposal} if observer_proposal is not None else {}))
     accepted = result["control"]
     if (action in recovery.DISPATCH and accepted["outcome"] == "accepted" and result["launch_pending"] and
             result["revision"] == accepted["event"]):
@@ -504,6 +505,8 @@ def review_view(report):
                     job["observation"]["acceptance_proof"] = observation["acceptance_proof"]["id"]
             if observation.get("context_proof"):
                 job["observation"]["context_proof"] = proof_view(observation["context_proof"])
+            if observation.get("merge"):
+                job["observation"]["merge"] = observation["merge"]
     handoff["issues"] = [display(issue) for issue in handoff["issues"]]
     if "amendment" in handoff:
         handoff["amendment"]["findings"] = findings_view(handoff["amendment"]["findings"])
@@ -676,7 +679,12 @@ def perform(project, action, args, *, expected_identity=None):
         "candidate-compare": (("id", "alternatives"), ()),
         "candidate-decision": (("id", "alternatives", "policy"), ("parent", "approval")),
         "candidate-decision-load": (("id", "decision"), ()),
+        "candidate-history": (("id",), ()),
+        "candidate-checkpoint": (("id", "action"), ("parent", "approval")),
+        "candidate-fork-preview": (("id", "checkpoint"), ()),
+        "candidate-merge": (("id", "checkpoints"), ()),
         "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
+        "observer-retry": (("id", "observer"), ("approval",)),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
@@ -717,6 +725,20 @@ def perform(project, action, args, *, expected_identity=None):
         if not isinstance(args["alternatives"], list):
             raise ValueError("Candidate alternatives must be a list")
         return collective.compare(project, [args["id"], *args["alternatives"]])
+    if action in ("candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge"):
+        from run_engine import candidate_lifecycle as lifecycle
+        if action == "candidate-history":
+            return lifecycle.history(project, args["id"])
+        if action == "candidate-fork-preview":
+            return lifecycle.fork_preview(project, args["id"], args["checkpoint"])
+        if action == "candidate-merge":
+            pool = args["checkpoints"]
+            if not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args["id"]:
+                raise ValueError("The first candidate checkpoint must belong to the selected run")
+            return lifecycle.merge_preview(project, pool)
+        if "approval" in args:
+            return lifecycle.save(project, args["id"], args["action"], parent=args.get("parent"), approval=args["approval"])
+        return lifecycle.preview(project, args["id"], args["action"], parent=args.get("parent"))
     if action in ("candidate-decision", "candidate-decision-load"):
         from run_engine import selection
         if action == "candidate-decision-load":
@@ -727,6 +749,14 @@ def perform(project, action, args, *, expected_identity=None):
         if "approval" in args:
             return selection.save(project, pool, args["policy"], approval=args["approval"], parent=args.get("parent"))
         return selection.preview(project, pool, args["policy"], parent=args.get("parent"))
+    if action == "observer-retry":
+        from run_engine import collective
+        if "approval" not in args:
+            return collective.retry_proposal(project, args["id"], args["observer"])
+        proposed = collective.retry_admission(project, args["id"], args["observer"], args["approval"])
+        request = proposed["action"]
+        return apply_control(project, dict(id=args["id"], action="retry", job=request["job"], revision=request["revision"]),
+                             policy_proposal=proposed["policy_proposal"], observer_proposal=proposed)
     if action in ("policy-preview", "policy-apply"):
         from run_engine import policy
         if action == "policy-preview":

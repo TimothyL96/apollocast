@@ -34,10 +34,18 @@ def configure(parser, command):
     actions.add_argument("--advance-policy", metavar="DIGEST", help="advance one eligible preapproved retry rule")
     actions.add_argument("--run-policy", metavar="DIGEST", help="advance eligible preapproved retry steps in the foreground until blocked or exhausted")
     actions.add_argument("--collective", action="store_true", help="inspect planned collective topology or scoped observer events")
+    actions.add_argument("--observer-retry", metavar="SEAT", help="preview a scoped advisory observer retry proposal")
+    parser.add_argument("--observer-approve", metavar="DIGEST", help="apply an exact observer-linked retry proposal")
     actions.add_argument("--candidate-decision", metavar="FILE", help="preview a candidate preference policy JSON document")
     actions.add_argument("--decision-id", metavar="DIGEST", help="revalidate a saved candidate decision")
     parser.add_argument("--save-decision", metavar="DIGEST", help="save the exact candidate decision preview")
     actions.add_argument("--compare-candidate", action="append", metavar="RUN", help="compare approved candidate runs without applying them")
+    actions.add_argument("--candidate-checkpoint", metavar="FILE", help="preview capture, prune or restore of an exact candidate checkpoint")
+    actions.add_argument("--candidate-history", action="store_true", help="inspect candidate checkpoint history")
+    actions.add_argument("--candidate-fork", metavar="CHECKPOINT", help="preview or export a human-reviewed candidate Git bundle")
+    actions.add_argument("--candidate-merge", metavar="FILE", help="preview a compatible combined candidate, without approval or export")
+    parser.add_argument("--save-checkpoint", metavar="DIGEST", help="save the exact checkpoint preview")
+    parser.add_argument("--fork-approve", metavar="DIGEST", help="export the exact reviewed bundle as binary stdout")
     parser.add_argument("--observer", metavar="SEAT", help="inspect a configured metadata observer with --collective")
     actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
     actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
@@ -67,8 +75,14 @@ def configure(parser, command):
 
 def execute(args, project):
     if args.command == "run":
+        if args.save_checkpoint is not None and args.candidate_checkpoint is None:
+            raise ValueError("--save-checkpoint requires --candidate-checkpoint")
+        if args.fork_approve is not None and args.candidate_fork is None:
+            raise ValueError("--fork-approve requires --candidate-fork")
         if args.save_decision is not None and args.candidate_decision is None:
             raise ValueError("--save-decision requires --candidate-decision")
+        if args.observer_approve is not None and args.observer_retry is None:
+            raise ValueError("--observer-approve requires --observer-retry")
         if args.observer is not None and not args.collective:
             raise ValueError("--observer requires --collective")
         if (args.query is not None or args.checkpoint is not None) and args.context_map is None and args.memory is None:
@@ -101,6 +115,33 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.candidate_checkpoint is not None or args.candidate_history or args.candidate_fork is not None or args.candidate_merge is not None:
+        from . import candidate_lifecycle as lifecycle
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Candidate lifecycle uses its own exact revision controls")
+        if args.candidate_history:
+            result = lifecycle.history(project, args.id)
+        elif args.candidate_fork is not None:
+            if args.fork_approve is not None:
+                sys.stdout.buffer.write(lifecycle.fork(project, args.id, args.candidate_fork, approval=args.fork_approve))
+                return 0
+            result = lifecycle.fork_preview(project, args.id, args.candidate_fork)
+        elif args.candidate_merge is not None:
+            document = read_document(args.candidate_merge, limit=256 * 1024)
+            planner.known_fields(document, ("checkpoints",), (), "candidate merge request")
+            pool = document["checkpoints"]
+            if not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args.id:
+                raise ValueError("The first candidate checkpoint must belong to the selected run")
+            result = lifecycle.merge_preview(project, pool)
+        else:
+            document = read_document(args.candidate_checkpoint, limit=256 * 1024)
+            planner.known_fields(document, ("action",), ("parent",), "candidate checkpoint request")
+            if args.save_checkpoint is None:
+                result = lifecycle.preview(project, args.id, document["action"], parent=document.get("parent"))
+            else:
+                result = lifecycle.save(project, args.id, document["action"], parent=document.get("parent"), approval=args.save_checkpoint)
+        print(json.dumps(result, indent=2))
+        return 0
     elif args.candidate_decision is not None or args.decision_id is not None:
         from . import selection
         if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
@@ -130,6 +171,16 @@ def execute(args, project):
         result = policy.inspect(project, args.id) if args.policy else policy.advance(project, args.id, args.advance_policy)
         print(json.dumps(result, indent=2))
         return 0 if args.policy or result["control"]["outcome"] == "accepted" else 1
+    elif args.observer_retry is not None:
+        from . import collective
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Observer retry uses its exact proposal digest")
+        if args.observer_approve is None:
+            result = collective.retry_proposal(project, args.id, args.observer_retry)
+        else:
+            result = collective.retry_observed(project, args.id, args.observer_retry, args.observer_approve)
+        print(json.dumps(result, indent=2))
+        return 0 if args.observer_approve is None or result["control"]["outcome"] == "accepted" else 1
     elif args.collective or args.compare_candidate is not None:
         from . import collective
         if any(value is not None for value in (args.sha256, args.revision, args.timezone, args.utc_offset_minutes)):

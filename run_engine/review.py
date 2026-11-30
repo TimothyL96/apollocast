@@ -396,7 +396,19 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
                 issues.append(f"{key}: source-blind acceptance proof or permission profile could not be verified")
                 continue
             observation["acceptance_proof"] = proof
-        if "context" in job:
+        if "merge" in job:
+            from . import candidate_lifecycle
+            try:
+                proof = candidate_lifecycle.proof(origin_plan, job, output["patch"])
+                if (not combined or combined["target"] != proof["target"] or output.get("merge") != proof or
+                        finished[0]["details"].get("merge") != digest(proof) or
+                        lifecycle["attempt-dispatched"].get(attempt["id"], [])):
+                    raise ValueError("Deterministic merge proof changed")
+            except (ValueError, KeyError, TypeError):
+                issues.append(f"{key}: deterministic merge proof could not be verified")
+                continue
+            observation["merge"] = proof
+        elif "context" in job:
             dispatched = lifecycle["attempt-dispatched"].get(attempt["id"], [])
             try:
                 proof = context_observation(project, db, origin_plan, origin_run, job, attempt["id"], combined)

@@ -8,9 +8,9 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from tool_catalog.checks import HASH, KEY, obj, validate
+from tool_catalog.checks import HASH, KEY, obj, text_schema, validate
 from tool_catalog.mcp import VERSION, error, tool_result
-from . import delegation
+from . import delegation, evidence_exchange
 
 TOKEN_ENV = "APOLLO_MCP_TOKEN"
 MAX_MESSAGE = 32 * 1024
@@ -24,7 +24,13 @@ TOOLS = {
     "apollo_get_status": ("Inspect the correlated proposal or admitted run state.", obj(proposal=HASH)),
     "apollo_get_result": ("Obtain current human-reviewed evidence references only, if the recipient is authorized.", obj(proposal=HASH)),
 }
-PROPOSAL_TOOLS = {"apollo_propose_task", "apollo_request_review"}
+QUERY_TOOLS = {"apollo_request_evidence", "apollo_get_evidence"}
+TOOLS.update({
+    "apollo_request_evidence": ("Request a bounded lexical excerpt of the one approved report; operator release required.",
+                                obj(proposal=HASH, correlation=KEY, query=text_schema(length=128))),
+    "apollo_get_evidence": ("Fetch one exact operator-released excerpt, revalidated against the current report.", obj(query=HASH)),
+})
+PROPOSAL_TOOLS = {"apollo_propose_task", "apollo_request_review", "apollo_request_evidence"}
 
 
 class Session:
@@ -38,7 +44,8 @@ class Session:
         actor = self.connection.actor
         return {name: entry for name, entry in TOOLS.items()
                 if (name not in PROPOSAL_TOOLS or actor == grant["requester"])
-                and (name != "apollo_get_result" or actor == grant["recipient"])}
+                and (name != "apollo_get_result" or actor == grant["recipient"])
+                and (name not in QUERY_TOOLS or (grant.get("evidence_queries") is True and actor == grant["recipient"]))}
 
     def call(self, name, args, grant):
         if not isinstance(name, str) or name not in self.tools(grant):
@@ -50,6 +57,10 @@ class Session:
                         commit=grant["commit"], targets=[dict(id=grant["target"], job=grant["job"], kind=grant["kind"])],
                         recipient=grant["recipient"], expires=grant["expires"], max_proposals=grant["max_proposals"],
                         authority="proposal-only", native_identity="not-attested")
+        if name == "apollo_request_evidence":
+            return evidence_exchange.request(self.connection, args["proposal"], args["correlation"], args["query"])
+        if name == "apollo_get_evidence":
+            return evidence_exchange.fetch(self.connection, args["query"])
         if name in PROPOSAL_TOOLS:
             proposal = self.connection.propose(args["correlation"], "task" if name == "apollo_propose_task" else "review")
             return dict(proposal=proposal, requires_human_approval=True, execution_started=False)
@@ -168,6 +179,7 @@ def configure(parser, _command):
     grant.add_argument("--recipient", required=True)
     grant.add_argument("--ttl", type=int, default=3600)
     grant.add_argument("--approve", metavar="DIGEST")
+    grant.add_argument("--evidence-queries", action="store_true", help="allow bounded operator-reviewed report excerpt requests")
     actions.add_parser("serve", help="serve the scoped stdio session (credential from environment)", allow_abbrev=False)
     actions.add_parser("list", help="operator-only list of grants and proposals", allow_abbrev=False)
     revoke = actions.add_parser("revoke", help="revoke a grant and all associated MCP access", allow_abbrev=False)
@@ -175,6 +187,11 @@ def configure(parser, _command):
     proposal = actions.add_parser("proposal", help="operator preview or approve the exact proposed plan", allow_abbrev=False)
     proposal.add_argument("proposal")
     proposal.add_argument("--approve", metavar="DIGEST")
+    queries = actions.add_parser("evidence-queries", help="list pending or released report queries for a proposal", allow_abbrev=False)
+    queries.add_argument("proposal")
+    release = actions.add_parser("evidence-release", help="preview or approve the exact redacted excerpt", allow_abbrev=False)
+    release.add_argument("query")
+    release.add_argument("--approve", metavar="DIGEST")
     registration = actions.add_parser("registration", help="print local stdio registration preview; no changes", allow_abbrev=False)
     registration.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode", "other"))
 
@@ -184,13 +201,17 @@ def execute(args, project):
         return serve(project)
     if args.mcp_action == "grant":
         result = delegation.issue(project, args.assignment, requester=args.requester, target=args.target,
-                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve)
+                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve, evidence_queries=args.evidence_queries)
     elif args.mcp_action == "list":
         result = delegation.list_proposals(project)
     elif args.mcp_action == "revoke":
         result = delegation.revoke(project, args.grant)
     elif args.mcp_action == "proposal":
         result = delegation.preview(project, args.proposal, approval=args.approve)
+    elif args.mcp_action == "evidence-queries":
+        result = evidence_exchange.list_requests(project, args.proposal)
+    elif args.mcp_action == "evidence-release":
+        result = evidence_exchange.preview(project, args.query, approval=args.approve)
     else:
         result = registration_preview(project, args.harness)
     print(json.dumps(result, indent=2))

@@ -30,6 +30,8 @@ def scope(job):
         result.update(files=[entry["path"] for entry in job["files"]], write_paths=job.get("write_paths", []))
         if "native_profile" in job:
             result["native_profile"] = job["native_profile"]
+        if "merge" in job:
+            result["merge"] = job["merge"]
         if "context" in job:
             result["context"] = job["context"]
         if "guidance" in job:
@@ -134,8 +136,9 @@ def require_approval(db, plan, plan_id):
     from team_builder import configurations
     configurations.require_lineage(db, plan, new=True)
     contracts.require(plan)
-    from . import graph
+    from . import candidate_lifecycle, graph
     graph.require_plan(plan)
+    candidate_lifecycle.require_plan(plan)
     seats = seats_for(plan)
     for seat in seats.values():
         context.require_seat_setup(seat)
@@ -147,6 +150,8 @@ def require_approval(db, plan, plan_id):
             raise ValueError(problem)
         if job["kind"] == "tool":
             approved_tool(db, plan, job, plan_id, seats)
+        elif "merge" in job:
+            continue  # Exact local reconstruction, not a native edit route.
         elif job["kind"] == "edit" and seats[job["seat"]]["effective"].get("harness") == "claude":
             raise ValueError(claude.EDIT_UNSUPPORTED)
         elif integration.needs_native_profile(seats[job["seat"]]["effective"].get("harness"), job):
@@ -338,6 +343,18 @@ def readiness(project, plan, *, only=None):
                 with db:
                     db.execute("BEGIN")
                     report = tool_readiness(db, plan, job, plan_id, seats, input_problem)
+            elif "merge" in job:
+                from . import candidate_lifecycle
+                try:
+                    candidate_lifecycle.require_plan(plan)
+                    refs = [{k: item[k] for k in ("run", "checkpoint")} for item in job["merge"]["parents"]]
+                    if candidate_lifecycle.merge_preview(project, refs) != job["merge"]:
+                        raise ValueError("Merge preview changed")
+                    report = dict(ready=True, status="ready", reason="Exact local reconstruction; no native launch",
+                                  approval_blocked=False)
+                except (OSError, ValueError) as error:
+                    report = dict(blocked(str(error)), approval_blocked=True)
+                report.update(tools=[], requirements=[], can_prepare=False, route=dict(name="Deterministic merge", status=report["status"]))
             else:
                 report = harness_readiness(project, db, plan, job, seats[job["seat"]], route_reports)
             problem = unresolved(job)

@@ -444,6 +444,14 @@ class Projection:
             self.change_job(event["job"], "pending" if state == "deferred" else state, visible["reason"], event)
             visible.update(state=state, next_action=RECOMMENDATIONS.get(state),
                            references=self.events_for(facts["references"], self.run, event["job"], key))
+            if "merge" in spec and state == "passed":
+                frozen = spec["merge"]
+                proof = dict(preview=frozen["id"], target=frozen["target"], patch=facts["references"].get("patch"),
+                             parents=[item["checkpoint"] for item in frozen["parents"]], authority="local-reconstruction-no-native-dispatch")
+                if facts["dispatched_at"] is None and proof["patch"] and details.get("merge") == digest(proof):
+                    visible["merge"] = dict(proof, coverage="recorded-local-reconstruction")
+                else:
+                    self.clean = False
             if visible["references"]:
                 origin = (dict(actor("tool", run=self.run, job=spec["id"], attempt=key), tool=spec["tool"])
                           if spec["kind"] == "tool" else seat)
@@ -522,6 +530,21 @@ class Projection:
             if action != "retry" or not bounded_id(details["policy_proposal"], SHA256):
                 return False
             visible["policy_proposal"] = details["policy_proposal"]
+        if "observer_proposal" in details:
+            proposal = details["observer_proposal"]
+            if (kind != "control-accepted" or not isinstance(proposal, dict) or
+                    digest({k: v for k, v in proposal.items() if k != "id"}) != proposal.get("id") or
+                    proposal.get("run") != self.run or proposal.get("policy_proposal") != details.get("policy_proposal") or
+                    not bounded_id(proposal.get("observation")) or
+                    proposal.get("observer") not in {item["id"] for item in self.plan["assignment"]["team"]["nodes"]}):
+                return False
+            pinned = proposal.get("action")
+            if (not isinstance(pinned, dict) or digest(pinned) != proposal["policy_proposal"] or
+                    pinned.get("trigger_event") != proposal["observation"] or pinned.get("job") != event["job"] or
+                    pinned.get("revision") != details.get("expected") or
+                    proposal.get("subject") != self.specs.get(event["job"], {}).get("seat")):
+                return False
+            visible["observer_proposal"] = {key: proposal[key] for key in ("id", "observer", "observation", "subject", "policy_proposal")}
         if event["job"] is not None:
             visible["affected_seat"] = self.specs[event["job"]]["seat"]
         if kind == "control-accepted":

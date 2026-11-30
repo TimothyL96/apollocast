@@ -190,6 +190,38 @@ class RunApiTests(unittest.TestCase):
         self.assertIsNone(stopped["action"])
         self.assertIn("step limit", stopped["reason"])
 
+    def test_observer_linked_retry_http_preserves_detached_admission(self):
+        from tests.test_collective_graph import team
+        self.ticket["team"] = team()
+        self.ticket["team"]["nodes"][0]["tools"] = [CSV_ROWS]
+        self.ticket["team"]["architecture"]["observers"] = [dict(seat="watch", mode="advisory", cadence="final", events=["attempt-failed"], limit=50)]
+        self.ticket = perform(self.project, "update", self.ticket)
+        self.job["input"]["expected"] = ["m01"]
+        self.spec = dict(jobs=[dict(self.job, seat="alpha")], work_contract=dict(max_activations=2),
+                         retry_policy=dict(mode="rule", jobs=["check"], max_retries=1))
+        preview = self.post("plan", self.plan_args())
+        run = self.post("approve", dict(self.plan_args(), digest=preview["id"]))["id"]
+        args = dict(id=run, observer="watch")
+        self.post("observer-retry", args, 403, token="wrong")
+        self.post("observer-retry", args, 400)
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "failed")
+        proposal = self.post("observer-retry", args)
+        self.post("observer-retry", dict(args, approval="0" * 64), 400)
+        self.post("observer-retry", dict(args, observer="beta", approval=proposal["id"]), 400)
+        self.release_start.unlink()
+        admitted = self.post("observer-retry", dict(args, approval=proposal["id"]))
+        self.assertTrue(admitted["launch_pending"])
+        self.assertEqual(admitted["control"]["observer_proposal"], proposal)
+        self.post("observer-retry", dict(args, approval=proposal["id"]), 400)
+        self.release.touch()
+        self.release_start.touch()
+        settled = self.wait_for(lambda: self.post("status", dict(id=run)),
+                                lambda data: data["state"] == "failed" and not data["launch_pending"]
+                                and len(data["jobs"]["check"]["attempts"]) == 2)
+        events = self.post("trace", dict(id=run, limit=100))["events"]
+        self.assertEqual([e["observer_proposal"]["id"] for e in events if "observer_proposal" in e], [proposal["id"]])
+        self.assertEqual(len(settled["jobs"]["check"]["attempts"]), 2)
+
     def test_mcp_inventory_is_project_bound_and_requires_separate_approvals(self):
         from team_builder import mcp_check
         fixture = {"mcpServers": {"export-docs": {"type": "http", "url": "https://docs.example.org/mcp",

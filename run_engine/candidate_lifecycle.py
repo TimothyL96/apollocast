@@ -1,0 +1,346 @@
+"""Revision-bound candidate checkpoints and portable reviewed Git forks.
+
+Canonical evidence remains in the original run. Checkpoint pruning only changes
+availability in this catalogue. Forks are explicit, portable Git bundles, not
+native session clones, permission grants, or new scheduled work. A combined
+merge preview is not a checked or approved candidate.
+"""
+import hashlib
+import json
+from contextlib import contextmanager
+
+from team_builder.store import database, Conflict
+from tool_catalog.checks import HASH, digest, validate
+from . import collective, delivery, edits, journal, process, review, source
+
+VERSION = 1
+TABLE = "candidate_checkpoints"
+MAX_VERSIONS = 64
+MAX_BUNDLE = 16 * 1024 * 1024
+FORK_REF = "refs/heads/apollo-candidate"
+
+
+@contextmanager
+def read_scope(project, run):
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
+        db.execute("BEGIN")
+        project_db.execute("BEGIN")
+        row = journal.get_run(db, project, workspace, run)
+        yield db, project_db, row, workspace
+
+
+def snapshot(project, db, project_db, run, row, *, approved=False):
+    plan = json.loads(row["plan"])
+    evaluator = collective.evaluator(plan)
+    report = review.build_handoff(project, db, project_db, run, row)
+    handoff, verdict = report["handoff"], report["verdict"]
+    candidate = handoff.get("delivery")
+    if (not candidate or report.get("superseded_by") or handoff["issues"] or
+            handoff["state"] not in ("completed", "satisfied") or
+            any(item["state"] != "passed" for item in handoff["criteria"]) or
+            (verdict and verdict["verdict"] != "approved")):
+        raise ValueError("Candidate checkpoint requires current verified passing protected evidence")
+    if approved and (not verdict or verdict["verdict"] != "approved" or verdict["handoff"] != report["handoff_id"]):
+        raise ValueError("Fork export requires the exact current human-approved handoff")
+    return dict(run=run, handoff=report["handoff_id"], evidence_revision=handoff["evidence_revision"],
+                evaluator=evaluator, candidate={key: candidate[key] for key in ("id", "base", "target", "commit", "sha256", "bytes")})
+
+
+def records(db, run):
+    if not journal.exists_table(db, TABLE):
+        return []
+    result = []
+    for key, seq, raw in db.execute(f"SELECT id,sequence,document FROM {TABLE} WHERE run=? ORDER BY sequence", (run,)):
+        doc = json.loads(raw)
+        prior = result[-1] if result else None
+        expected = "capture" if not prior else "prune" if prior["state"] == "active" else "restore"
+        if (digest(doc) != key or doc.get("version") != VERSION or doc.get("sequence") != seq or
+                seq != len(result) + 1 or doc.get("run") != run or doc.get("action") != expected or
+                doc.get("parent") != (prior["id"] if prior else None) or
+                doc.get("state") != ("pruned" if expected == "prune" else "active") or
+                (prior is not None and doc.get("snapshot") != prior["snapshot"])):
+            raise ValueError("Candidate checkpoint history changed")
+        result.append(dict(id=key, **doc))
+        if len(result) > MAX_VERSIONS:
+            raise ValueError("Candidate checkpoint history exceeds its bound")
+    return result
+
+
+def history(project, run):
+    with read_scope(project, run) as (db, project_db, row, _):
+        saved = records(project_db, run)
+        current = saved[-1] if saved else None
+        valid = False
+        if current:
+            try:
+                valid = current["snapshot"] == snapshot(project, db, project_db, run, row)
+            except (OSError, ValueError):
+                pass
+        return dict(run=run, checkpoints=saved, head=current["id"] if current else None,
+                    available=bool(current and current["state"] == "active" and valid), current=valid,
+                    retention="all-original-run-artifacts-retained")
+
+
+def preview(project, run, action, *, parent=None):
+    if action not in ("capture", "prune", "restore"):
+        raise ValueError("Unknown candidate checkpoint action")
+    if parent is not None:
+        validate(HASH, parent, "checkpoint parent")
+    with read_scope(project, run) as (db, project_db, row, _):
+        saved = records(project_db, run)
+        prior = saved[-1] if saved else None
+        if parent != (prior["id"] if prior else None) or len(saved) >= MAX_VERSIONS:
+            raise Conflict("Candidate checkpoint revision changed or history limit reached")
+        expected = "capture" if prior is None else "prune" if prior["state"] == "active" else "restore"
+        if action != expected:
+            raise ValueError("Invalid candidate checkpoint transition")
+        if action == "prune":
+            # Removal from the catalogue is permitted even for stale evidence.
+            selected = prior["snapshot"]
+        else:
+            selected = snapshot(project, db, project_db, run, row)
+            if prior and selected != prior["snapshot"]:
+                raise ValueError("Cannot restore stale or changed candidate evidence")
+        doc = dict(version=VERSION, run=run, sequence=len(saved) + 1, action=action, parent=parent,
+                   state="pruned" if action == "prune" else "active", snapshot=selected)
+    return dict(id=digest(doc), **doc)
+
+
+def save(project, run, action, *, parent=None, approval):
+    validate(HASH, approval, "candidate checkpoint preview")
+    result = preview(project, run, action, parent=parent)
+    if result["id"] != approval:
+        raise Conflict("Candidate checkpoint preview changed")
+    doc = {key: value for key, value in result.items() if key != "id"}
+    with database(project) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(f"CREATE TABLE IF NOT EXISTS {TABLE} (id TEXT PRIMARY KEY, run TEXT NOT NULL, "
+                   "sequence INTEGER NOT NULL, document TEXT NOT NULL, UNIQUE(run,sequence))")
+        previous = records(db, run)
+        if (previous[-1]["id"] if previous else None) != parent or len(previous) + 1 != doc["sequence"]:
+            raise Conflict("Candidate checkpoint revision changed")
+        db.execute(f"INSERT INTO {TABLE} VALUES (?,?,?,?)", (approval, run, doc["sequence"], journal.encoded(doc)))
+    # As with other derived records, every use revalidates the original artifacts.
+    # A concurrent source change cannot turn this record into permission to export.
+    return dict(result, saved=True, retention="all-original-run-artifacts-retained")
+
+
+def active(project, db, project_db, run, row, key, *, approved=False):
+    validate(HASH, key, "checkpoint ID")
+    saved = records(project_db, run)
+    if not saved or saved[-1]["id"] != key or saved[-1]["state"] != "active":
+        raise ValueError("Select the current active candidate checkpoint")
+    current = snapshot(project, db, project_db, run, row, approved=approved)
+    if current != saved[-1]["snapshot"]:
+        raise ValueError("Candidate checkpoint evidence is stale")
+    return current
+
+
+def fork_preview(project, run, checkpoint):
+    with read_scope(project, run) as (db, project_db, row, _):
+        selected = active(project, db, project_db, run, row, checkpoint, approved=True)
+        doc = dict(version=VERSION, kind="reviewed-git-bundle", run=run, checkpoint=checkpoint,
+                   snapshot=selected, ref=FORK_REF, prerequisite=selected["candidate"]["base"],
+                   authority="operator-export-only-no-run-or-budget-transfer")
+    return dict(id=digest(doc), **doc)
+
+
+def fork(project, run, checkpoint, *, approval):
+    validate(HASH, approval, "candidate fork preview")
+    proposed = fork_preview(project, run, checkpoint)
+    if proposed["id"] != approval:
+        raise Conflict("Candidate fork preview changed")
+    with read_scope(project, run) as (db, project_db, row, _):
+        selected = active(project, db, project_db, run, row, checkpoint, approved=True)
+        if selected != proposed["snapshot"]:
+            raise Conflict("Candidate fork inputs changed")
+        plan = json.loads(row["plan"])
+        with delivery.resolve(project, db, run, plan) as (candidate, _, root):
+            delivery.verify_seal(db, run, candidate)
+            if any(candidate[key] != value for key, value in selected["candidate"].items()):
+                raise ValueError("Candidate fork tree changed")
+            # Only a temporary repository is changed. The bundle contains one
+            # reviewed candidate ref and requires the original base commit.
+            source.git(root, "update-ref", FORK_REF, candidate["commit"])
+            artifact = root / "candidate.bundle"
+            source.git(root, "bundle", "create", str(artifact), FORK_REF, "^" + candidate["base"])
+            if artifact.stat().st_size > MAX_BUNDLE:
+                raise ValueError("Reviewed Git bundle exceeds 16 MiB")
+            source.git(root, "bundle", "verify", str(artifact))
+            expected = (candidate["commit"] + " " + FORK_REF + "\n").encode("ascii")
+            if source.git(root, "bundle", "list-heads", str(artifact)) != expected:
+                raise ValueError("Candidate fork ref changed")
+            with artifact.open("rb") as stream:
+                raw = stream.read(MAX_BUNDLE + 1)
+            if not raw or len(raw) > MAX_BUNDLE:
+                raise ValueError("Invalid reviewed Git bundle size")
+    if fork_preview(project, run, checkpoint) != proposed:
+        raise Conflict("Candidate fork approval changed during export")
+    return raw
+
+
+def _merge(project, runs):
+    """Build a disposable exact tree and a bounded ordinary text edit proposal."""
+    if not isinstance(runs, list) or not 2 <= len(runs) <= 8:
+        raise ValueError("Choose two to eight active candidate checkpoints")
+    for item in runs:
+        if not isinstance(item, dict) or set(item) != {"run", "checkpoint"}:
+            raise ValueError("Choose exact run and checkpoint IDs")
+        validate(HASH, item["run"], "candidate run")
+        validate(HASH, item["checkpoint"], "candidate checkpoint")
+    if len({item["run"] for item in runs}) != len(runs):
+        raise ValueError("Merge candidates must be distinct runs")
+    workspace = journal.location(project)
+    snapshots, chunks, changes, prefixes = [], [], {}, {}
+    remaining = delivery.MAX_PATCH
+    with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
+        db.execute("BEGIN")
+        project_db.execute("BEGIN")
+        base, evaluator = None, None
+        for item in runs:
+            run = item["run"]
+            row = journal.get_run(db, project, workspace, run)
+            selected = active(project, db, project_db, run, row, item["checkpoint"])
+            if base is None:
+                base, evaluator = selected["candidate"]["base"], selected["evaluator"]
+            elif base != selected["candidate"]["base"] or evaluator != selected["evaluator"]:
+                raise ValueError("Merge candidates need the same base and protected evaluator")
+            plan = json.loads(row["plan"])
+            with delivery.resolve(project, db, run, plan) as (candidate, patch, _):
+                delivery.verify_seal(db, run, candidate)
+                if any(candidate[key] != value for key, value in selected["candidate"].items()):
+                    raise ValueError("Merge candidate evidence changed")
+                remaining -= len(patch)
+                if remaining < 0:
+                    raise ValueError("The merged patch exceeds 8 MiB")
+                parts = []
+                for job, attempt, raw, receipt, _, origin, _ in delivery.current_edits(project, db, run, plan):
+                    delivery.merge_paths(dict(job, id=run[:12] + ":" + job["id"]), receipt, changes, prefixes)
+                    parts.append(raw)
+                if b"".join(parts) != patch:
+                    raise ValueError("Merge source patch changed")
+                chunks.append(patch)
+            snapshots.append(dict(item, snapshot=selected))
+        patch = b"".join(chunks)
+        with delivery.repository(project, base) as root:
+            target = delivery.apply(root, base, patch)
+            delivery.paths_match(root, base, target, [item[1] for item in changes.values()])
+            commit = delivery.commit_tree(root, base, target)
+            # Materialize a normal edit proposal, not an unchecked patch import.
+            # Larger candidates can still be compared, but this executable route
+            # intentionally retains the existing per-job source/write bounds.
+            replacements = sorted(path for path, (_, change) in changes.items() if change["before"] is not None)
+            additions = sorted(set(changes) - set(replacements))
+            proposal = None
+            reason = None
+            try:
+                if len(changes) > edits.MAX_WRITES:
+                    raise ValueError("Merged text edit exceeds the existing write-count limit")
+                entries = source.tree(project, base, include_directories=bool(additions))
+                files = source.manifest(project, entries, replacements) if replacements else []
+                approved = edits.write_scope(entries, files, replacements, additions, base)
+                parts, remaining_text = [], source.MAX_CONTEXT
+                for path, (_, change) in sorted(changes.items()):
+                    size = int(source.git(root, "cat-file", "-s", change["after"]))
+                    remaining_text -= size
+                    if remaining_text < 0:
+                        raise ValueError("Merged text edit exceeds the existing content limit")
+                    content = source.git(root, "cat-file", "blob", change["after"])
+                    if len(content) != size:
+                        raise ValueError("Merged blob size changed")
+                    parts.append(dict(path=path, content=content.decode("utf-8")))
+                raw = journal.encoded(dict(changes=parts)).encode("ascii")
+                if len(raw) > process.OUTPUT_LIMIT:
+                    raise ValueError("Merged text edit proposal exceeds the existing output limit")
+                rebuilt, actual = edits.build(project, approved, raw)
+                if actual != [change for _, change in sorted(changes.values(), key=lambda item: item[1]["path"])] or delivery.apply(root, base, rebuilt) != target:
+                    raise ValueError("Merged text edit does not reconstruct the exact tree")
+                proposal = raw
+            except (ValueError, UnicodeError, OSError) as error:
+                reason = str(error)
+        if source.head(project) != base:
+            raise ValueError("Merge base changed")
+    doc = dict(version=VERSION, kind="unverified-compatible-merge-preview", parents=snapshots, base=base,
+               evaluator=evaluator, target=target, commit=commit, paths=sorted(changes),
+               patch_sha256=hashlib.sha256(patch).hexdigest(), bytes=len(patch),
+               state="fresh-protected-checks-and-human-review-required", exportable=False,
+               edit=dict(write_paths=replacements, new_paths=additions,
+                         proposal_sha256=hashlib.sha256(proposal).hexdigest() if proposal is not None else None,
+                         proposal_bytes=len(proposal) if proposal is not None else None,
+                         blocked=reason))
+    return dict(id=digest(doc), **doc), proposal
+
+
+def merge_preview(project, runs):
+    return _merge(project, runs)[0]
+
+
+def freeze(project, requested):
+    if not isinstance(requested, dict) or set(requested) != {"checkpoints", "approval"}:
+        raise ValueError("A merge edit requires exact checkpoint references and the merge preview digest")
+    validate(HASH, requested["approval"], "merge preview digest")
+    preview = merge_preview(project, requested["checkpoints"])
+    if preview["id"] != requested["approval"] or preview["edit"]["blocked"] is not None:
+        raise ValueError("Merge preview changed or cannot fit the approved text edit limits")
+    return preview
+
+
+def require_plan(plan):
+    merged = [job for job in plan["jobs"] if "merge" in job]
+    if not merged:
+        return
+    if (len(merged) != 1 or plan.get("amendment") or plan.get("delegation") or plan["satisfaction"] or
+            any(job["kind"] != "tool" or not job.get("candidate") for job in plan["jobs"] if job is not merged[0])):
+        raise ValueError("A merge delivery needs only one deterministic edit and fresh protected candidate checks")
+    job = merged[0]
+    preview = job["merge"]
+    if (not isinstance(preview, dict) or digest({k: v for k, v in preview.items() if k != "id"}) != preview.get("id") or
+            preview.get("version") != VERSION or preview.get("kind") != "unverified-compatible-merge-preview" or
+            preview.get("exportable") is not False or preview.get("base") != plan["commit"] or
+            preview.get("evaluator") != collective.evaluator(plan) or job["kind"] != "edit" or job["needs"] or
+            job.get("guidance") or job.get("native_profile") or job.get("mcp") or
+            preview["edit"]["blocked"] is not None or job["write_paths"] != preview["edit"]["write_paths"] or
+            job.get("new_paths", []) != preview["edit"]["new_paths"] or job["paths"] != job["write_paths"]):
+        raise ValueError("Merge delivery must retain its exact edit scope and protected evaluator")
+    validate(HASH, preview["edit"]["proposal_sha256"], "merge proposal digest")
+    if not 0 < preview["edit"]["proposal_bytes"] <= process.OUTPUT_LIMIT:
+        raise ValueError("Merge proposal exceeded its bound")
+
+
+def require_current(project, plan):
+    require_plan(plan)
+    for job in plan["jobs"]:
+        if "merge" in job:
+            refs = [{k: item[k] for k in ("run", "checkpoint")} for item in job["merge"]["parents"]]
+            if merge_preview(project, refs) != job["merge"]:
+                raise ValueError("Merge parent evidence or exact preview changed")
+
+
+def materialize(project, plan, job, run, attempt, root):
+    require_plan(plan)
+    frozen = job["merge"]
+    refs = [{k: item[k] for k in ("run", "checkpoint")} for item in frozen["parents"]]
+    preview, proposal = _merge(project, refs)
+    if preview != frozen or proposal is None:
+        raise ValueError("Merge parent evidence or exact preview changed")
+    approved = edits.scope(project, plan["commit"], job)
+    with (root / edits.PROPOSAL).open("xb") as stream:
+        stream.write(proposal)
+    receipt = edits.materialize(project, root, plan, run, job, attempt, approved)
+    with delivery.repository(project, plan["commit"]) as candidate:
+        patch = edits._read(root / edits.PATCH)
+        scope = delivery.edit_scope(candidate, plan, run, job, attempt, patch, receipt)
+        if delivery.apply(candidate, plan["commit"], patch) != frozen["target"]:
+            raise ValueError("Merge candidate tree changed")
+    return dict(patch=receipt, scope=scope, merge=proof(plan, job, receipt))
+
+
+def proof(plan, job, receipt):
+    require_plan(plan)
+    preview = job["merge"]
+    if (receipt["proposal_sha256"] != preview["edit"]["proposal_sha256"] or
+            receipt["proposal_bytes"] != preview["edit"]["proposal_bytes"]):
+        raise ValueError("Deterministic merge proposal changed")
+    return dict(preview=preview["id"], target=preview["target"], patch=receipt["id"],
+                parents=[item["checkpoint"] for item in preview["parents"]], authority="local-reconstruction-no-native-dispatch")

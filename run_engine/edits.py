@@ -223,4 +223,7 @@ def verify(project, root, plan, run, job, attempt, recorded):
     rebuilt, changes = build(project, approved, proposal)
     if rebuilt != patch or recorded != _receipt(plan, run, job, attempt, proposal, patch, changes):
         raise ValueError("The edit receipt no longer matches the approved base, owner, attempt and patch")
+    if "merge" in job:
+        from . import candidate_lifecycle
+        candidate_lifecycle.proof(plan, job, recorded)
     return patch

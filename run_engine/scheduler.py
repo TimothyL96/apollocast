@@ -47,9 +47,10 @@ def current_inputs(project, plan, db):
     from team_builder import configurations
     configurations.require_lineage(db, plan)
     contracts.require(plan)
-    from . import graph, policy
+    from . import candidate_lifecycle, graph, policy
     graph.require_plan(plan)
     policy.require(plan)
+    candidate_lifecycle.require_plan(plan)
     if source.head(project, timeout=3) != plan["commit"]:
         raise ValueError("The project HEAD changed. Preview and approve a new plan.")
     if not matches_ticket(db, plan["assignment"]):
@@ -179,6 +180,7 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
                       **({"delivery": result["delivery"]} if "delivery" in result else {}),
                       **({"context_proof": result["context_proof"]["id"]} if "context_proof" in result else {}),
                       **({"acceptance_proof": result["acceptance_proof"]["id"]} if "acceptance_proof" in result else {}),
+                      **({"merge": digest(result["merge"])} if "merge" in result else {}),
                       **({"patch": result["patch"]["id"]} if "patch" in result else {}))
         registration.save_checkpoint(db, admission)
 
@@ -753,6 +755,13 @@ def worker(project, workspace, run, plan, job, attempt, stopping, admission):
 def run_job(project, workspace, run, plan, job, attempt, cancel, admission):
     seats = {seat["id"]: seat for seat in plan["assignment"]["team"]["nodes"]}
     context.require_manifest(seats.get(job["seat"], {}), job)
+    if "merge" in job:
+        from . import candidate_lifecycle
+        if cancel():
+            return "cancelled", {}, "Cancelled before merge reconstruction"
+        result = candidate_lifecycle.materialize(project, plan, job, run, attempt,
+                                                attempt_path(project, run, attempt, create=True))
+        return ("cancelled", {}, "Cancelled during merge reconstruction") if cancel() else ("passed", result, None)
     candidate_checks = {item["id"] for item in plan["jobs"] if item.get("candidate")}
     items = dependency_results(workspace, run, job, plan=plan, candidate_checks=candidate_checks)
     with ExitStack() as stack:

@@ -219,7 +219,7 @@ def freeze(db, team, seat, job_refs):
 
 
 def require_current(db, plan, job, seat):
-    if job['kind'] == 'tool' or 'acceptance' in job:
+    if job['kind'] == 'tool' or 'acceptance' in job or 'merge' in job:
         if 'guidance' in job:
             raise ValueError('This job route cannot receive shared guidance')
         return

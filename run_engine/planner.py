@@ -174,7 +174,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                         optional += ("observe_jobs",)
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
-                edit_fields = ("write_paths", "new_paths") if raw["kind"] == "edit" else ()
+                edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
                 known_fields(raw, common + ("paths",), optional + ("timeout_seconds",) + edit_fields, raw["kind"] + " job")
             job_id = raw["id"]
             validate(KEY, job_id, "job ID")
@@ -209,13 +209,21 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                            permissions=["read approved assignment and job intent",
                                         "write one local candidate output through the adapter"])
                 harness = seats[seat]["effective"].get("harness")
-                if integration.needs_native_profile(harness):
+                if "merge" in raw:
+                    from . import candidate_lifecycle
+                    if raw.get("guidance") or raw.get("needs") or raw.get("disclose") or raw.get("routes"):
+                        raise ValueError("Merge edit does not receive guidance, dependencies or communication")
+                    job["merge"] = candidate_lifecycle.freeze(project, raw["merge"])
+                    job["permissions"] = ["reconstruct the exact reviewed parent edits locally; no model dispatch"]
+                elif integration.needs_native_profile(harness):
                     job["native_profile"] = integration.native_profile(harness)
                     job["permissions"].append(
                         "use the trusted native account, provider and configuration at execution; native startup may load local extensions; no OS sandbox guarantee"
                         if integration.native_acp(harness) else
                         "use the locally reviewed Claude restricted Anthropic API route on POSIX; native managed policy must permit this work")
-                if "acceptance" not in raw:
+                if "merge" in raw:
+                    pass  # No native prompt or shared guidance is supplied.
+                elif "acceptance" not in raw:
                     guidance = shared_guidance.freeze(db, ticket["team"], seats[seat], raw.get("guidance", []))
                     if guidance:
                         guidance_bytes += sum(f["bytes"] for r in guidance["resources"] for f in r["files"])
@@ -347,6 +355,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
     if "retry_policy" in spec:
         from . import policy
         plan["retry_policy"] = policy.freeze(plan, spec["retry_policy"])
+    from . import candidate_lifecycle
+    candidate_lifecycle.require_plan(plan)
     return plan
 
 

@@ -52,6 +52,54 @@ def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
                 native_exposure="not-performed")
 
 
+def retry_proposal(project, run, observer):
+    """Bind one observed failure to the already approved retry policy.
+
+    The observer never authorizes the retry. The operator must select the exact
+    proposal, and ordinary revision/capacity admission still governs execution.
+    """
+    from . import policy
+    selected = policy.inspect(project, run)
+    action = selected["action"]
+    if action is None or selected["policy"]["mode"] != "rule":
+        raise ValueError("No eligible preapproved retry rule for observer intervention")
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        row = journal.get_run(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+        graph.require_plan(plan)
+        configured = next((p for p in graph.observers(plan["assignment"]["team"]) if p["seat"] == observer), None)
+        job = next((j for j in plan["jobs"] if j["id"] == action["job"]), None)
+        if (not configured or configured["mode"] != "advisory" or not job or job["seat"] not in configured["subjects"] or
+                "attempt-failed" not in configured["events"] or journal.revision(db, run) != action["revision"] or
+                (configured["cadence"] == "final" and row["state"] not in FINAL)):
+            raise ValueError("Observer has no eligible scoped failure observation at this revision")
+        events = list(journal.matching_events(db, run, attempt=action["attempt"], kind="attempt-failed"))
+        if len(events) != 1 or events[0]["id"] != action["trigger_event"] or events[0]["job"] != job["id"]:
+            raise ValueError("Observer failure evidence changed")
+    doc = dict(version=1, run=run, observer=observer, observation=action["trigger_event"], subject=job["seat"],
+               subscription=digest(configured), policy_proposal=selected["digest"], action=action,
+               authority="operator-confirmation-required-no-observer-grant")
+    return dict(id=digest(doc), **doc)
+
+
+def retry_admission(project, run, observer, approval):
+    validate(HASH, approval, "observer retry proposal digest")
+    proposed = retry_proposal(project, run, observer)
+    if proposed["id"] != approval:
+        raise ValueError("Observer intervention proposal changed")
+    return proposed
+
+
+def retry_observed(project, run, observer, approval):
+    from . import recovery
+    proposed = retry_admission(project, run, observer, approval)
+    action = proposed["action"]
+    return recovery.control(project, run, "retry", revision=action["revision"], job=action["job"],
+                            policy_proposal=proposed["policy_proposal"], observer_proposal=proposed)
+
+
 def observation_snapshot(db, run, plan, job):
     """Materialize only the selected passing attempts' bounded lifecycle metadata."""
     expected = graph.observer_inputs(plan["assignment"]["team"], plan["jobs"], job)

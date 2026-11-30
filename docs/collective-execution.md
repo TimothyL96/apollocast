@@ -60,7 +60,7 @@ This plan excerpt assumes the graph above, eligible ordinary report seats, and a
 }
 ```
 
-The planner resolves exact routes, validates a real prior request and unique correlated reply, and freezes `graph_routes` with the ordinary job manifest. Approval and execution recompute these records and verify seat context. Both Setup and Office plan previews expose the selected exchanges. Trace annotates validated prepared/dispatched handoffs with channel policy and correlation; it does not infer actual model attention or native data exposure. Internal report exchanges in this checkpoint are predeclared DAG handoffs; a separately approved external fixed-draft request is also supported. Communication configuration may contain cycles; mandatory execution prerequisites may not. No live mailbox, dynamic request, native suspend/steer, quorum or late-response lifecycle is implemented here.
+The planner resolves exact routes, validates a real prior request and unique correlated reply, and freezes `graph_routes` with the ordinary job manifest. Approval and execution recompute these records and verify seat context. Both Setup and Office plan previews expose the selected exchanges. Trace annotates validated prepared/dispatched handoffs with channel policy and correlation; it does not infer actual model attention or native data exposure. Internal report exchanges in this checkpoint are predeclared DAG handoffs; a separately approved external fixed-draft request is also supported. Communication configuration may contain cycles; mandatory execution prerequisites may not. The bounded external delegation reply can additionally carry an operator-released evidence excerpt (see [local delegation](local-delegation.md#progressive-evidence-requests)). No general live mailbox, dynamic task request, native suspend/steer, quorum or late-response lifecycle is implemented here.
 
 ## Inspect observers and candidates
 
@@ -80,7 +80,7 @@ For independently approved combined-candidate runs with the same project, base, 
 python -I orchestrate.py run RUN_A --project PROJECT --compare-candidate RUN_B
 ```
 
-Repeat `--compare-candidate` for up to eight total runs. The Office also offers a comparison form on reviewed candidate runs. The existing review engine reconstructs the candidate and validates evidence, eligibility, criterion states, supersession and any recorded human verdict. Duplicate eligible trees count once. No eligible tree produces no recommendation; one eligible tree can be identified; multiple distinct eligible trees cause abstention. Changed evaluator contracts are rejected. This comparison is read-only: no selection verdict, patch application, candidate fork, merge, prune or automatic promotion is performed. Human review and exact verified export still own final delivery.
+Repeat `--compare-candidate` for up to eight total runs. The Office also offers a comparison form on reviewed candidate runs. The existing review engine reconstructs the candidate and validates evidence, eligibility, criterion states, supersession and any recorded human verdict. Duplicate eligible trees count once. No eligible tree produces no recommendation; one eligible tree can be identified; multiple distinct eligible trees cause abstention. Changed evaluator contracts are rejected. This comparison is read-only: no selection verdict, patch application or automatic promotion is performed. Candidate lifecycle operations are separate exact-preview actions below. Human review and exact verified export still own final delivery.
 
 ## Follow-up: topology starters and bounded execution
 
@@ -126,8 +126,48 @@ python -I orchestrate.py run RUN_ID --project PROJECT --run-policy PREVIEW_DIGES
 
 Use one of the last two commands, not both against the same preview. `--run-policy` is an explicitly invoked bounded foreground sequence using the same scheduler, not a background controller. A successful control invocation means the step was admitted, not that the task passed. Office exposes inspection and one-step advance. There is no automatic expansion, intervention, budget grant, native continuation or rollback of source changes.
 
+## Candidate checkpoint lifecycle and checked merge
+
+An operator can capture the current independently passing reviewed candidate handoff into a project-local checkpoint catalogue, prune its availability, or restore the same still-valid candidate. Every operation previews a digest and saves an exact successor with the prior checkpoint ID (`parent`); 64 revisions per run are allowed. Capture and restore reconstruct and revalidate the current handoff, protected evaluator, base, patch and tree. Pruning removes eligibility from this catalogue, not source files, original run artifacts or historical evidence. This is not native session rollback. A changed handoff cannot replace the captured snapshot within this run's catalogue; create a new independently reviewed run for a new checkpoint identity.
+
+Create `capture.json` containing `{"action":"capture"}`. For subsequent transitions use `{"action":"prune","parent":"CURRENT_CHECKPOINT_ID"}` or `{"action":"restore","parent":"PRUNED_CHECKPOINT_ID"}` in a new document, using the actual IDs. Office's Candidate checkpoints inspector also supports the exact preview/save sequence.
+
+```sh
+python -I orchestrate.py run RUN_ID --project PROJECT --candidate-checkpoint capture.json
+python -I orchestrate.py run RUN_ID --project PROJECT --candidate-checkpoint capture.json --save-checkpoint PREVIEW_DIGEST
+python -I orchestrate.py run RUN_ID --project PROJECT --candidate-history
+```
+
+A current active checkpoint with the exact human-approved handoff can be exported as a portable Git fork artifact. The bundle contains only `refs/heads/apollo-candidate`, requires its exact original base commit and is limited to 16 MiB. It is built in a disposable repository. Inspect the preview, then redirect binary stdout to a new file. Import into a separate repository that contains the required base if desired; no existing branch, working tree, budget, permission or session is changed or transferred by Apollo.
+
+```sh
+python -I orchestrate.py run RUN_ID --project PROJECT --candidate-fork CHECKPOINT_ID
+python -I orchestrate.py run RUN_ID --project PROJECT --candidate-fork CHECKPOINT_ID --fork-approve PREVIEW_DIGEST > candidate.bundle
+git bundle verify candidate.bundle
+git bundle list-heads candidate.bundle
+```
+
+For two to eight distinct active checkpoints, prepare `merge.json` with `{"checkpoints":[{"run":"RUN_A","checkpoint":"CHECKPOINT_A"},{"run":"RUN_B","checkpoint":"CHECKPOINT_B"}]}`. Use the first run as the anchor. Both parents must be current, have independently passing protected evidence, share the exact base, goal, criterion definitions and protected evaluator, and have disjoint compatible paths (including case and path-prefix collisions). Same-path changes are refused, not heuristically resolved. The preview reconstructs the combined tree and records its target and source provenance; it cannot be exported as a verified delivery.
+
+```sh
+python -I orchestrate.py run RUN_A --project PROJECT --candidate-merge merge.json
+```
+
+Office also previews this operation and shows the merge job fragment when the text edit fits existing source, output and write bounds. To execute, prepare a **fresh ordinary plan** on the same base with one eligible edit seat and the same goal, criteria and protected candidate checks. Copy the exact preview `write_paths` into `paths` and `write_paths`, copy `new_paths`, and attach `merge: {"checkpoints": [...], "approval": "PREVIEW_DIGEST"}` to that edit job. The normal JSON import/plan editor preserves pinned parents and destinations. No additional ordinary work, prior-result satisfaction, amendment, native tool use or delegation is supported on this deterministic route. Preview and approve the whole new plan, then explicitly start it. The scheduler revalidates active parents, reconstructs the exact edit proposal locally without native preflight or dispatch, and runs fresh protected checks on the combined candidate. No parent passing receipt can satisfy the new checks. The new candidate requires its own human verdict before export. A pruned/stale parent blocks future reconstruction; a separately completed and verified child retains its own evidence. Larger merges may have a valid unverified preview but be ineligible for execution under these bounds.
+
+## Observer-attributed bounded retry
+
+An advisory observer with an explicit subject subscription to the current failed attempt's lifecycle event can propose the already pinned retry rule. Passive, unrelated or stale observations cannot do so. This is an operator-confirmed control, not independent observer authority or an instruction to a native session. Use the Office observer inspector or:
+
+```sh
+python -I orchestrate.py run RUN_ID --project PROJECT --observer-retry OBSERVER_SEAT
+python -I orchestrate.py run RUN_ID --project PROJECT --observer-retry OBSERVER_SEAT --observer-approve PREVIEW_DIGEST
+```
+
+The exact observer proposal binds its observation event, failed attempt, run revision and current ordinary retry proposal. The same existing capacity, step, cooldown and repeated-failure protections are checked again at admission. The accepted control retains observer attribution in Trace; an earlier accepted control cannot be relabeled. A retry admission is not a task-success claim. No other interventions, native steering or automatic permission change are provided by this route.
+
 ## Evidence and remaining scope
 
 [Graph contract tests](../tests/test_collective_graph.py) exercise rootless/forest and nested graphs, compatibility, version round trips, cycles, behavior and directional/correlation restrictions. [Collective runtime tests](../tests/test_collective_runs.py) execute actual local fixture report handoffs with a planted private fact, two distinct scoped observer projections over real local check attempts, and independently reviewed candidate runs including a failing and tampered candidate. The [HTTP tests](../tests/test_run_api.py) and [editor tests](../tests/graph-editor.test.mjs) exercise the existing authenticated API, channel presets and history; [browser scenario](../tests/builder-browser.mjs) requires actual save/reload on a reachable local browser. Verification results belong in the [audit ledger](project-history/apollo-audit-ledger.md).
 
-This is not full G08 acceptance. Remaining work includes executable workflow/policy presets and richer behavior bindings; true independent population/session and native isolation qualification; candidate workspace fork/restore/prune/merge; runtime durable peer/managed requests, progressive disclosure, waits, quorum/backpressure and richer results; observer activation on further routes/states, independent model votes, evidence acquisition and scoped intervention; wider typed manual/rule action admission, resource envelopes and rollback/circuit breakers beyond retries; full visual layout/group/room/evidence UX, accessibility and end-to-end browser/native slices. The [follow-up contract and policy tests](../tests/test_collective_followup.py) and [delegation fixture](../tests/test_delegation_mcp.py) cover the additional mechanisms. Existing G01–G07 blockers remain. The ordinary scheduler and reviewed delivery are still the authoritative execution path. G09/G10 do not replace these missing mechanisms.
+This is not full G08 acceptance. Remaining work includes executable workflow/policy presets and richer behavior bindings; true independent population/session and native isolation qualification; native candidate workspace/session fork and restoration beyond verified checkpoint availability and portable Git export, and overlapping or richer checked merges; general runtime durable peer/managed requests, progressive disclosure beyond the one-report opt-in route, waits, quorum/backpressure and richer results; observer activation on further routes/states, independent model votes, broader evidence acquisition and intervention beyond operator-confirmed retry; wider typed manual/rule action admission, resource envelopes and rollback/circuit breakers beyond retries; full visual layout/group/room/evidence UX, accessibility and end-to-end browser/native slices. The [follow-up contract and policy tests](../tests/test_collective_followup.py) and [delegation fixture](../tests/test_delegation_mcp.py) cover the earlier additional mechanisms. The [lifecycle and evidence fixtures](../tests/test_collective_completion.py) exercise durable reconnect disclosure, stale and revoked denial, independently checked candidates, exact Git bundle import, prune/restore, disjoint merge with fresh checks and operator-confirmed observer retry. Existing G01–G07 blockers remain. The ordinary scheduler and reviewed delivery are still the authoritative execution path. G09/G10 do not replace these missing mechanisms.

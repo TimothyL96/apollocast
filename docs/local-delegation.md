@@ -64,7 +64,26 @@ The proposal-to-run mapping is unique and recorded with the ordinary approval tr
 
 ## Typed graph routing
 
-For a graph-bound requester seat, an explicitly authorized `delegate` channel must reach the target. The result route is separately checked: a reply to the requester requires a full-authorized `reply` edge from the target; a different recipient seat requires a full-authorized `share` edge (the target itself requires no extra route). This narrow evidence-reference bridge cannot satisfy a targeted or denied result channel. Exact expanded channel identities and architecture digest freeze with the grant and proposal and are revalidated at approval. Reporting parent, group membership and channel configuration do not themselves grant the bearer credential or approve work. Legacy external operator-assigned identities keep their prior contract; reissue older unpinned graph-seat grants before new approval. Existing approved work is not silently rewritten. The route remains a single fixed saved task, not an arbitrary live request, child activation or general mailbox.
+For a graph-bound requester seat, an explicitly authorized `delegate` channel must reach the target. The result route is separately checked: a reply to the requester requires a full-authorized `reply` edge from the target; a different recipient seat requires a full-authorized `share` edge (the target itself requires no extra route). A denied result channel remains ineligible. A targeted reply to the original requester is eligible only with the explicit report-evidence opt-in below. No other targeted delivery is enabled. Exact expanded channel identities and architecture digest freeze with the grant and proposal and are revalidated at approval. Reporting parent, group membership and channel configuration do not themselves grant the bearer credential or approve work. Legacy external operator-assigned identities keep their prior contract; reissue older unpinned graph-seat grants before new approval. Existing approved work is not silently rewritten. The route remains a single fixed saved task, not an arbitrary live request, child activation or general mailbox.
+
+## Progressive evidence requests
+
+For an ordinary graph-bound report with the original requester also the designated result recipient, explicitly add `--evidence-queries` to both grant preview and issuance. The graph must authorize delegation and a separate reply with targeted or full-authorized pass-on. Existing grants are unchanged; the new flag pins the opt-in in the exact grant/proposal. This is still the same fixed saved task and one activation, not a general task or report lookup. The two additional tools are visible only to that opted-in actor:
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `apollo_request_evidence` | `{"proposal":"PROPOSAL_ID","correlation":"evidence-1","query":"public finding"}` | Persist a bounded lexical request; no activation or automatic content release. |
+| `apollo_get_evidence` | `{"query":"QUERY_ID"}` | Retrieve the exact currently valid operator-released excerpt, otherwise return no content. |
+
+Queries are bounded to 128 characters and four per grant; do not include private terms or recognized secrets. Correlation is hashed, exact replay is idempotent, conflicting reuse is rejected. The operator can inspect the pending requests and preview a bounded redacted lexical selection from the one original current human-reviewed report. Explicitly approve the exact excerpt digest only if the disclosure is appropriate. Redaction is not a guarantee that every private fact is detected. A request or release does not authorize any new execution.
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT evidence-queries PROPOSAL_ID
+python -I -B orchestrate.py mcp --project PROJECT evidence-release QUERY_ID
+python -I -B orchestrate.py mcp --project PROJECT evidence-release QUERY_ID --approve RELEASE_PREVIEW_DIGEST
+```
+
+The durable query and release identity survive client disconnect/reconnect. The release stores the report reference and selection digest, not another copy of its text. Every fetch revalidates the actor, grant, project/source/draft, current exact human-approved handoff and report artifact bytes. Revoked/expired grants, stale evidence and changed bytes deny access even if the query had previously been released. Already retrieved text cannot be remotely recalled. No arbitrary artifact search, unsolicited send, additional task, broad managed-peer mailbox or general native qualification is implied.
 
 ## Lifecycle and trust boundary
 
@@ -82,4 +101,4 @@ Revocation/expiry/staleness deny further MCP access and new approval. Once a hum
 python -I -B -m unittest discover -s tests -p test_delegation_mcp.py -v
 ```
 
-Disposable fixture tests cover real stdio submission/reconnect/result retrieval, local-check scheduling and independent human approval, distinct requester/recipient, duplicate and invalid requests, absent pre-approval run, stale source/draft, revoked/expired and cross-project credentials, lease handling, credential storage and read-only registration previews. They use no external inference or native configuration mutation. Native identity/registration, actual cross-harness review, managed attempt-issued credentials, descendant/adaptive requests, richer proposal UX, scoped result-content transfer, real crash/platform qualification and retention of grant history are still open. General typed graph communication belongs to G08. These tests do not establish P08.3 or full P08 acceptance.
+Disposable fixture tests cover real stdio submission/reconnect/result retrieval, local-check scheduling and independent human approval, distinct requester/recipient, duplicate and invalid requests, absent pre-approval run, stale source/draft, revoked/expired and cross-project credentials, lease handling, credential storage and read-only registration previews. They use no external inference or native configuration mutation. Native identity/registration, actual cross-harness review, managed attempt-issued credentials, descendant/adaptive requests, richer proposal UX, general result-content transfer beyond the opt-in excerpt route, real crash/platform qualification and retention of grant history are still open. The [progressive disclosure fixture](../tests/test_collective_completion.py) additionally uses a real local report subprocess and reconnects the scoped MCP session, with pre-release denial, private-line exclusion, tamper and revocation cases. General typed graph communication belongs to G08. These tests do not establish P08.3 or full P08 acceptance.

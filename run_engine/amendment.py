@@ -216,6 +216,8 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
     proposed = planner.make_plan(project, assignment, spec, workspace=workspace, allow_unready=True)
     if "work_contract" in prior or "work_contract" in proposed:
         raise ValueError("Bounded work contracts do not yet support cumulative amendments")
+    if any("merge" in job for plan in (prior, proposed) for job in plan["jobs"]):
+        raise ValueError("Deterministic merge deliveries need a fresh independent plan, not a carried amendment")
     preparation.require_current(project_db, proposed, draft_revision)
     if "review" not in proposed or bool(prior["review"].get("delivery")) != bool(proposed["review"].get("delivery")):
         raise ValueError("Keep the same type of independent review checkpoint in the amended plan")

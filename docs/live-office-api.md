@@ -41,6 +41,11 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `candidate-compare` | Run `id`, `alternatives` (1–7 distinct other run IDs) | Revalidates same-project compatible protected evaluator and reviewed candidate evidence, reports eligibility/abstention. No approval, merge or export. |
 | `candidate-decision` | Run `id`, `alternatives`, `policy`; optional `parent`, `approval` | Exact candidate preference preview or digest-confirmed immutable advice save. No human verdict, grant, export or merge. |
 | `candidate-decision-load` | Run `id`, `decision` digest | Revalidates a saved decision and labels current versus historical advice. |
+| `candidate-history` | Run `id` | Immutable candidate availability revisions and current evidence validity. Original artifacts remain retained. |
+| `candidate-checkpoint` | Run `id`, `action` (`capture`, `prune`, `restore`); optional `parent`, `approval` | Exact preview or digest-confirmed successor; no source mutation or human verdict. |
+| `candidate-fork-preview` | Run `id`, `checkpoint` | Inspect the exact human-approved Git bundle export. Actual binary export is CLI-only. |
+| `candidate-merge` | Run `id`, `checkpoints` (2–8 exact run/checkpoint pairs) | Compatible disjoint reconstructed tree and bounded edit scope; explicitly unverified until a new approved plan runs fresh protected checks. |
+| `observer-retry` | Run `id`, `observer`; optional `approval` | Preview current scoped advisory retry or confirm exact digest through existing detached admission; no observer-granted authority. |
 | `policy-preview` | Run `id` | Inspect the frozen optional retry rule against settled current run and capacity. |
 | `policy-apply` | Run `id`, preview `digest` | Explicit exact-preview advance through ordinary retry admission; unavailable in propose-only mode. |
 | `control` | Run `id`, `action`, observed run `revision`, `job` for retry, optional `allow_attempt_progress` for pause or cancel | Current status and `control` with outcome, reason, and journal event ID. Actions are `start`, `pause`, `resume`, `cancel`, `retry`, and `recover`. |
@@ -52,7 +57,7 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `export-patch` | Run `id`, exact approved `handoff` digest | Returns the exact reviewed combined patch as UTF-8 in `patch`, with base and target tree identities in its header. |
 | `evidence` | Run `id`, `kind`, `sha256`, and `attempt` or `path` | Verifies and previews the exact recorded evidence reference. |
 
-Graph-mode plan previews/status include `collective` (planned-only topology), `custom_role` per configured seat and frozen `graph_routes` per job. Validated trace handoffs may include `approved_route`. These are distinct from observed execution or native exposure. [Typed collective execution](collective-execution.md).
+Graph-mode plan previews/status include `collective` (planned-only topology), `custom_role` per configured seat and frozen `graph_routes` per job. Validated trace handoffs may include `approved_route`. A deterministic merge edit additionally projects its pinned merge preview, parent checkpoints and locally reconstructed proof, not a native dispatch. Observer-linked retry controls retain the validated observation identity. These are distinct from observed native execution or exposure. [Typed collective execution](collective-execution.md).
 
 Capability manifests are descriptive evidence only; they do not admit work or grant permissions. ACP attempt details may contain `native_capabilities` (selected sanitized advertisements, executable revision and timestamp). Legacy MCP inspections without a file locator/revision must be re-inspected before endpoint checks.
 

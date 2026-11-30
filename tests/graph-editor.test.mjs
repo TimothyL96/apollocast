@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import test from "node:test";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 const graph = createRequire(import.meta.url)("../team_builder/web/graph-editor.js");
 
 test("two-way and request/reply presets are directed independent policies",()=>{
@@ -37,4 +39,21 @@ test("undo and redo require same assignment, current state and successful previe
   assert.equal(await history.move("redo",before,async value=>{assert.deepEqual(value,after);return value;}),true);
   history.sync("assignment:2",after);assert.equal(history.canUndo(),false);
   history.record(before,after);history.sync("assignment:2",{...after,slots:2});assert.equal(history.canUndo(),false);
+});
+
+
+test("plan import retains exact merge pins and refuses malformed or mixed-kind inputs",()=>{
+  const window={};
+  runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
+  const hash=letter=>letter.repeat(64);
+  const merge={approval:hash("a"),checkpoints:[{run:hash("b"),checkpoint:hash("c")},{run:hash("d"),checkpoint:hash("e")}]};
+  const job={id:"merge",kind:"edit",seat:"worker",instruction:"Reconstruct exact preview",paths:["a.txt"],write_paths:["a.txt"],new_paths:["b.txt"],merge};
+  const spec={jobs:[job]};
+  assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
+  assert.equal(window.ApolloPlanning.basicImport(spec,16).jobs[0].merge,merge);
+  const invalid=[{...merge,approval:"stale"},{...merge,checkpoints:[merge.checkpoints[0]]},{...merge,checkpoints:[merge.checkpoints[0],merge.checkpoints[0]]},{...merge,unknown:true}];
+  for(const value of invalid) assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...job,merge:value}]},16),/Import a specification/);
+  assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...job,kind:"harness"}]},16),/Import a specification/);
+  const ordinary={jobs:[{id:"old",kind:"edit",seat:"worker",instruction:"Edit",paths:["a.txt"]}]};
+  assert.equal(window.ApolloPlanning.basicImport(ordinary,16),ordinary);
 });

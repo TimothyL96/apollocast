@@ -87,6 +87,11 @@ window.ApolloPlanning = (() => {
   function basicImport(raw, limit) {
     const stringList = input => Array.isArray(input) && input.every(item => typeof item === "string");
     const optionalList = input => input === undefined || stringList(input);
+    const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+    const merge = value => object(value) && Object.keys(value).length === 2 && digest(value.approval) &&
+      Array.isArray(value.checkpoints) && value.checkpoints.length >= 2 && value.checkpoints.length <= 8 &&
+      value.checkpoints.every(item => object(item) && Object.keys(item).length === 2 && digest(item.run) && digest(item.checkpoint)) &&
+      new Set(value.checkpoints.map(item => item.run)).size === value.checkpoints.length;
     if (object(raw) && Array.isArray(raw.jobs) && raw.jobs.length > limit) {
       throw Error("A plan can contain up to " + limit + " jobs.");
     }
@@ -109,6 +114,7 @@ window.ApolloPlanning = (() => {
             Object.values(job.acceptance).some(fields => !stringList(fields)))) ||
           ("mcp" in job && (job.kind !== "harness" || !object(job.mcp) ||
             job.mcp.tool !== nativeCsvTool || !object(job.mcp.input))) ||
+          (job.merge !== undefined && (job.kind !== "edit" || !merge(job.merge))) ||
           (job.kind === "edit" && (!optionalList(job.write_paths) || !optionalList(job.new_paths))))) {
       throw Error("Import a specification with named jobs, supported job types and list fields.");
     }
@@ -385,6 +391,7 @@ window.ApolloPlanning = (() => {
       }).dataset.jobOwner = "";
       const types = seats.length || job.kind !== "tool" ? Object.entries(kinds) : [["tool", kinds.tool]];
       const kind = selectField(parent, "Job type", types, job.kind, value => {
+        if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
           "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs"]) delete job[key];
@@ -397,6 +404,11 @@ window.ApolloPlanning = (() => {
         $("execution-job").querySelector("[data-job-type]").focus();
       });
       kind.dataset.jobType = "";
+      if (job.merge) {
+        kind.disabled = true;
+        parent.append(element("p", "Pinned deterministic merge. No native edit is launched. To change the parents or destinations, import a new merge specification after a fresh preview.", "hint"),
+          facts([["Merge preview", job.merge.approval], ["Parent checkpoints", job.merge.checkpoints.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"]]));
+      }
       if (ownerContext?.mode === "source-blind-acceptance")
         parent.append(element("p", "Choose Harness response and enable Source-blind acceptance reviewer for this seat.", "hint"));
       textField(parent, "Job instruction", job.instruction, value => { job.instruction = value; changed(); }, true)
@@ -431,7 +443,7 @@ window.ApolloPlanning = (() => {
           }
           textField(parent, "Approved read paths (one per line)", (job.paths || []).join("\n"), value => {
             job.paths = lines(value); changed();
-          }, true);
+          }, true).readOnly = Boolean(job.merge);
           parent.append(element("p", sourceExcluded ?
             "The owning seat’s context excludes committed files. Read paths are withheld." :
             "Use project-relative files. End a directory in / to include its committed files.", "hint"));
@@ -439,12 +451,12 @@ window.ApolloPlanning = (() => {
         if (job.kind === "edit") {
           const destinations = element("div", null, "execution-pair");
           textField(destinations, "Existing files to replace (one per line)",
-            (job.write_paths || []).join("\n"), value => { job.write_paths = lines(value); changed(); }, true);
+            (job.write_paths || []).join("\n"), value => { job.write_paths = lines(value); changed(); }, true).readOnly = Boolean(job.merge);
           textField(destinations, "New files to create (one per line)",
-            (job.new_paths || []).join("\n"), value => { job.new_paths = lines(value); changed(); }, true);
+            (job.new_paths || []).join("\n"), value => { job.new_paths = lines(value); changed(); }, true).readOnly = Boolean(job.merge);
           const guidance = sourceExcluded ? "With committed files excluded, enter only new file destinations." :
             "Replacements must also be in the read scope.";
-          parent.append(destinations, element("p", "The edit job receives the edit protocol and approved project-relative destinations. " + guidance, "hint"));
+          parent.append(destinations, element("p", job.merge ? "Exact merge destinations are frozen by its preview and independently revalidated by the server." : "The edit job receives the edit protocol and approved project-relative destinations. " + guidance, "hint"));
         } else {
           const nativeEligible = !ownerContext || ownerContext.inputs.includes("native_tool");
           if (!job.acceptance && (job.mcp || (nativeEligible && owner?.effective?.harness === "codex" && owner.tools?.includes(nativeCsvTool)))) {
@@ -1016,7 +1028,9 @@ window.ApolloPlanning = (() => {
         card.open = job.id === active;
         card.append(element("summary", job.id + " · " + (owner?.name || job.seat)),
           facts([
-            ["Job type", kinds[job.kind]], ["Job instruction", job.instruction],
+            ["Job type", job.merge ? "Deterministic checked merge" : kinds[job.kind]], ["Job instruction", job.instruction],
+            ["Merge preview", job.merge?.id], ["Merge target tree", job.merge?.target],
+            ["Merge parents", job.merge?.parents?.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"],
             ["Owner role", owner?.custom_role?.label || owner?.role], ...ApolloReadiness.contextFacts(job.context),
             ["Effective seat instructions", ApolloReadiness.seatInstructions(job, owner), "readiness-paths"],
             ["Fixed acceptance instructions", job.acceptance_instructions],
@@ -1035,7 +1049,7 @@ window.ApolloPlanning = (() => {
             ["Permissions", job.permissions.join("\n")],
             ["Pinned tool", job.tool], ["Tool digest", job.tool_sha256], ["Input digest", job.input_sha256],
             ["Timeout", job.timeout_seconds ? job.timeout_seconds + " seconds" : null],
-            ["Runtime settings", job.kind === "tool" ? "Local catalog" :
+            ["Runtime settings", job.merge ? "Local checked reconstruction; no native dispatch" : job.kind === "tool" ? "Local catalog" :
               Object.entries(owner?.settings || {}).map(([key, value]) => key + " · " +
                 (value ? value + " (" + owner.settings_source[key] + ")" : "Default")).join("\n")],
           ]));
@@ -1093,5 +1107,5 @@ window.ApolloPlanning = (() => {
       isDirty: () => dirty, isBusy: () => Boolean(busy)};
   }
 
-  return {bind};
+  return {bind, basicImport};
 })();

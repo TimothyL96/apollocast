@@ -122,7 +122,7 @@ function facts(fields) {
 }
 
 async function api(action, values = {}, signal) {
-  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-decision", "candidate-decision-load", "policy-preview", "policy-apply"].includes(action) ? 120000 : 12000);
+  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
   const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     background: action === "status" || action === "trace",
@@ -471,8 +471,10 @@ function renderOverview(run, summary) {
     if (summary.review) controls.append(button(summary.review + " ↗", item => openReview(run.id, item, run.launch_pending),
       "review", summary.retry || summary.successor || run.launch_pending ? "text-button" : "primary"));
     if (run.plan.retry_policy) controls.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
-    if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool"))
+    if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool")) {
       controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
+      controls.append(button("Candidate checkpoints", trigger=>openCandidateLifecycle(run.id,trigger),"candidate-checkpoints"));
+    }
   }
   if (controls.childElementCount) section.append(controls);
   if (run.plan.collective) {
@@ -1389,6 +1391,98 @@ function openCandidateComparison(run, trigger) {
   });body.append(load,result);openDialog("Compare candidates",body,trigger);
 }
 
+async function openCandidateLifecycle(run, trigger) {
+  const ticket=++dialogTicket, selection=runSelection;
+  const current=()=>inspectIsCurrent(run,selection,ticket);
+  const writable=()=>current()&&controlsReady()&&!state.catchingUp&&state.replay===null;
+  openDialog("Candidate checkpoints",element("p","Verifying candidate history…"),trigger);
+  async function load() {
+    try {
+      const view=await api("candidate-history",{id:run});if(!current())return;
+      const body=element("div"), result=element("section");
+      body.append(element("p","Capture, prune or restore availability of this verified candidate. Pruning does not delete original run evidence or reset resource use."),facts([
+        ["Current checkpoint",view.head||"Not captured"],["Available",view.available?"Yes":"No"],["Evidence current",view.current?"Yes":"No"],
+      ]));
+      for(const entry of view.checkpoints){
+        const item=element("section",null,"candidate-item");item.append(element("strong",entry.sequence+" · "+entry.action),facts([
+          ["Checkpoint",entry.id],["State",entry.state],["Tree",entry.snapshot.candidate.target],["Handoff",entry.snapshot.handoff]
+        ]));body.append(item);
+      }
+      const latest=view.checkpoints.at(-1);
+      const action=!latest?"capture":latest.state==="active"?"prune":"restore";
+      const request={id:run,action,...(latest?{parent:latest.id}:{})};
+      body.append(button("Preview "+action,async()=>{
+        if(!writable())return;
+        result.replaceChildren(element("p","Checking exact checkpoint…"));
+        try {
+          const preview=await api("candidate-checkpoint",request);if(!current())return;
+          const status=element("p");status.setAttribute("role","status");
+          const confirm=button("Confirm "+action,async()=>{
+            if(!writable())return;confirm.disabled=true;
+            try{await api("candidate-checkpoint",{...request,approval:preview.id});if(current())await load();}
+            catch(error){if(current()){setText(status,error.message);confirm.disabled=false;}}
+          },null,"primary");
+          result.replaceChildren(facts([["Exact preview",preview.id],["Tree",preview.snapshot.candidate.target],["New state",preview.state]]),confirm,status);
+        }catch(error){if(current())result.replaceChildren(element("p",error.message));}
+      }));
+      if(view.available){
+        body.append(button("Preview reviewed Git fork",async()=>{
+          try{
+            const preview=await api("candidate-fork-preview",{id:run,checkpoint:view.head});if(!current())return;
+            result.replaceChildren(element("p","From the Apollo checkout, replace PROJECT with the selected project path and export this exact bundle. Import into a separate repository with the base commit; this does not create a new run or transfer grants."),facts([
+              ["Fork preview",preview.id],["Base",preview.prerequisite],["Ref",preview.ref]
+            ]),element("pre",`python -I orchestrate.py run ${run} --project "PROJECT" --candidate-fork ${view.head} --fork-approve ${preview.id} > candidate.bundle`));
+          }catch(error){if(current())result.replaceChildren(element("p",error.message));}
+        }));
+        const label=element("label","Other active candidate checkpoints (run ID and checkpoint ID per line)");
+        const refs=element("textarea");refs.rows=3;label.append(refs);body.append(label);
+        body.append(button("Preview compatible merge",async()=>{
+          result.replaceChildren(element("p","Checking parent evidence and disjoint edit paths…"));
+          try{
+            const lines=refs.value.trim().split(/\n/).filter(line=>line.trim()).map(line=>line.trim().split(/\s+/));
+            if(lines.some(parts=>parts.length!==2))throw Error("Use one run ID and one checkpoint ID per line.");
+            const checkpoints=[{run,checkpoint:view.head},...lines.map(([run,checkpoint])=>({run,checkpoint}))];
+            const preview=await api("candidate-merge",{id:run,checkpoints});if(!current())return;
+            result.replaceChildren(element("p","Unverified combined tree. A fresh exact plan, protected evaluator and human review are required before export."),facts([
+              ["Merge preview",preview.id],["Target tree",preview.target],["Paths",preview.paths.join("\n")],
+              ["Executable text edit",preview.edit.blocked||"Within existing limits"],["Protected evaluator",preview.evaluator]
+            ]));
+            if(!preview.edit.blocked){
+              result.append(element("p","Use this job fragment in a fresh execution specification with an eligible edit seat and the same protected candidate checks. Review and approve that full plan separately."),element("pre",JSON.stringify({kind:"edit",paths:preview.edit.write_paths,write_paths:preview.edit.write_paths,new_paths:preview.edit.new_paths,merge:{checkpoints,approval:preview.id}},null,2)));
+            }
+          }catch(error){if(current())result.replaceChildren(element("p",error.message));}
+        }));
+      }
+      body.append(result);replaceDialog("Candidate checkpoints",body);
+    }catch(error){if(current())replaceDialog("Candidate checkpoints",element("p",error.message));}
+  }
+  await load();
+}
+
+async function openObserverRetry(run,seat,trigger){
+  const ticket=++dialogTicket,selection=runSelection;
+  const current=()=>inspectIsCurrent(run,selection,ticket);
+  openDialog("Observer-linked retry",element("p","Checking scoped observation and approved policy…"),trigger);
+  try{
+    const view=await api("observer-retry",{id:run,observer:seat});if(!current())return;
+    const body=element("div"),status=element("p");status.setAttribute("role","status");
+    body.append(element("p","The observer does not authorize work. You may confirm this one exact already bounded retry; the existing scheduler and capacity limits remain authoritative."),facts([
+      ["Observer",view.observer],["Subject",view.subject],["Failure event",view.observation],
+      ["Job",view.action.job],["Proposal",view.id],["Policy proposal",view.policy_proposal]
+    ]));
+    const confirm=button("Confirm exact observed retry",async()=>{
+      if(!current()||!controlsReady()||state.catchingUp||state.replay!==null)return;
+      confirm.disabled=true;state.busy=true;
+      try{
+        const response=await api("observer-retry",{id:run,observer:seat,approval:view.id});if(!current())return;
+        if(response.control.outcome==="accepted"){$("inspect-dialog").close();notice("Observer-linked retry accepted.");}
+        else setText(status,response.control.reason||response.control.outcome);
+      }catch(error){if(current()){setText(status,error.message);confirm.disabled=false;}}
+      finally{state.busy=false;if(state.id===run&&runSelection===selection)await restartPoll();else render();}
+    },null,"primary");body.append(confirm,status);replaceDialog("Observer-linked retry",body);
+  }catch(error){if(current())replaceDialog("Observer-linked retry",element("p",error.message));}
+}
+
 async function openObserver(run, seat, trigger) {
   const ticket = ++dialogTicket;
   openDialog("Observer · " + seat, element("p","Reading recorded lifecycle metadata…"), trigger);
@@ -1402,6 +1496,8 @@ async function openObserver(run, seat, trigger) {
       for(const item of result.observations) list.append(element("li",item.kind+" · "+item.job+" · "+item.subject+(item.advice?" · proposed "+item.advice.action:"")));
       body.append(list);
       if(!result.observations.length)body.append(element("p","No matching events in this page."));
+      if(result.observer.mode==="advisory"&&result.observations.some(item=>item.kind==="attempt-failed")&&state.replay===null)
+        body.append(button("Inspect eligible retry",item=>openObserverRetry(run,seat,item),"observer-retry"));
       if(result.next_after!==null&&result.next_after!==undefined)body.append(button("Next observed event page",()=>load(result.next_after,result.through),"observer-next"));
       replaceDialog("Observer · "+seat,body);
     } catch(error) {if(ticket===dialogTicket)replaceDialog("Observer · "+seat,element("p",error.message));}
@@ -2086,6 +2182,8 @@ function planPreview(result) {
       ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
       ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
       ["Permissions", job.permissions.join("\n")],
+      ["Deterministic merge",job.merge ? "Exact local reconstruction, no native dispatch · "+job.merge.id:null],
+      ["Merge target tree",job.merge?.target], ["Merge parent checkpoints",job.merge?.parents.map(item=>item.checkpoint).join("\n")],
       ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],
       ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));
