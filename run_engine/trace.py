@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from team_builder.run_evidence import display
 from team_builder.store import Missing
 from tool_catalog.checks import HASH, digest, validate
-from . import context, diagnostics, journal
+from . import context, diagnostics, journal, quorum
 from .limits import MAX_JOBS, MAX_SLOTS
 
 
@@ -284,6 +284,13 @@ class Projection:
                 kind = "dependency-evidence"
             if not refs or not all(bounded_id(value, SHA256) for value in refs.values()):
                 continue
+            if "quorum" in spec and source in spec["quorum"]["members"]:
+                selection = self.attempts.get(recipient["attempt"], {}).get("quorum", {})
+                if not any(item["job"] == source and item["attempt"] == attempt and
+                           item["candidate"] == refs.get("candidate") and origin_run == self.run
+                           for item in selection.get("selected", [])):
+                    self.handoff_coverage = False
+                    continue
             sender = self.dependency(spec, origin_run, source, attempt, refs)
             if (sender is None or source in seen or
                     (dispatched and sender["seat"] != origin.get("seat"))):
@@ -346,6 +353,22 @@ class Projection:
         return dict(origin=relationship(carry["run"], spec, carry["attempt"]),
                     references=self.events_for(carry["evidence"], carry["run"], key, carry["attempt"]))
 
+    def request_gate(self, event, spec, selected):
+        proof = event["details"].get("request_gate")
+        source = spec.get("request_gate")
+        if not source or not isinstance(proof, dict) or not bounded_id(proof.get("attempt")):
+            return None
+        facts = self.attempts.get(proof["attempt"])
+        if not facts or facts["job"] != source or facts["state"] != "passed":
+            return None
+        expected = dict(source=source, attempt=proof["attempt"], event=facts.get("terminal_event"),
+                        report=facts["references"].get("candidate"),
+                        correlation=spec["graph_routes"][source]["correlation"], selected=selected)
+        if (not bounded_id(expected["event"]) or not bounded_id(expected["report"], SHA256) or
+                proof != expected or type(proof.get("selected")) is not bool):
+            return None
+        return dict(expected, coverage="recorded-metadata-review-verifies-report")
+
     def attempt_event(self, event, spec, visible):
         kind, details, key = (event[field] for field in ("kind", "details", "attempt"))
         seat = relationship(self.run, spec, key)
@@ -356,6 +379,18 @@ class Projection:
                 return False
             self.attempts[key] = facts
             visible["recipient"], visible["state"] = seat, "running"
+            if "request_gate" in spec:
+                gate = self.request_gate(event, spec, True)
+                if gate is None:
+                    self.clean = False
+                    return False
+                visible["request_gate"] = gate
+            if "quorum" in spec:
+                try:
+                    facts["quorum"] = visible["quorum"] = quorum.proof(self.db, self.run, spec, key)
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return False
         elif facts is None or facts["job"] != event["job"]:
             return False
         elif kind == "attempt-dispatched":
@@ -453,7 +488,7 @@ class Projection:
                 return False
             if state != "lease-unconfirmed":
                 self.day_events.append((event["at"], "attempt", key, "ended"))
-            facts.update(ended_at=event["at"] if state != "lease-unconfirmed" else None, state=state,
+            facts.update(ended_at=event["at"] if state != "lease-unconfirmed" else None, state=state, terminal_event=event["id"],
                          references=self.attempt_output(key, spec, state, details))
             self.change_job(event["job"], "pending" if state == "deferred" else state, visible["reason"], event)
             visible.update(state=state, next_action=RECOMMENDATIONS.get(state),
@@ -624,6 +659,12 @@ class Projection:
         elif kind.startswith("job-") and (kind[4:] in JOB_TERMINAL or kind == "job-pending"):
             self.change_job(key, kind[4:], visible["reason"], event)
             visible.update(state=kind[4:], next_action=RECOMMENDATIONS.get(kind[4:]))
+            if kind == "job-skipped" and "request_gate" in spec:
+                gate = self.request_gate(event, spec, False)
+                if gate is None:
+                    self.clean = False
+                    return None
+                visible["request_gate"] = gate
         elif kind.startswith("attempt-") or kind == "dependency-handoff":
             if not self.attempt_event(event, spec, visible):
                 self.clean = False
@@ -661,7 +702,11 @@ class Projection:
             spec = self.specs[key]
             if job["state"] not in ("pending", "blocked", "lease-unconfirmed"):
                 continue
-            needs = [item for item in spec["needs"] if self.jobs[item]["state"] != "passed"]
+            states = {name: info["state"] for name, info in self.jobs.items()}
+            members = spec.get("quorum", {}).get("members", [])
+            needs = [item for item in spec["needs"] if item not in members and states[item] != "passed"]
+            if members and sum(states[item] == "passed" for item in members) < spec["quorum"]["minimum"]:
+                needs.extend(item for item in members if states[item] in ("pending", "running", None))
             reason = job["reason"]
             if job["state"] == "pending":
                 same_seat = active_seats.get(spec["seat"])
@@ -674,7 +719,7 @@ class Projection:
                 elif gates and key not in self.plan["satisfaction"]:
                     reason, needs = "Waiting for the satisfaction checks", gates
                 elif needs:
-                    reason = "Waiting for prerequisites"
+                    reason = "Waiting for optional quorum or hard prerequisites" if members else "Waiting for prerequisites"
                 elif same_seat:
                     reason, needs = "Seat is busy", same_seat
                 elif active >= self.plan[scope + "_slots"]:

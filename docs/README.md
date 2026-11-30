@@ -1,5 +1,7 @@
 # Apollo Cast documentation
 
+Working on the repository with a coding agent? Start with [AGENTS.md](../AGENTS.md) for the reading order, authority boundaries, verification and handoff.
+
 New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbench. [Run your first check](../examples/README.md#run-your-first-check) to see how an assignment becomes a plan, a run, and a verified receipt. [Concepts](user-guide.md#a-small-vocabulary) explain the shared UI and CLI terminology.
 
 ## 🧭 Work through an assignment

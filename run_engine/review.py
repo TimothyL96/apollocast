@@ -10,7 +10,7 @@ from team_builder.store import Conflict, database, matches_ticket
 from tool_catalog import project_checks
 from tool_catalog.checks import HASH, JOIN, KEY, check_evidence, digest, validate
 from tool_catalog.registry import lookup, stored
-from . import context, delivery, edits, journal, native_mcp, planner, process, recovery, registration, scheduler, source
+from . import context, delivery, edits, journal, native_mcp, planner, process, recovery, registration, scheduler, source, quorum
 
 
 REVIEW_STATES = ("completed", "satisfied", "failed", "blocked")
@@ -248,7 +248,7 @@ def context_observation(project, db, plan, run, job, attempt, combined):
     seat = next(seat for seat in plan["assignment"]["team"]["nodes"] if seat["id"] == job["seat"])
     context.require_manifest(seat, job)
     checks = {item["id"] for item in plan["jobs"] if item.get("candidate")}
-    items = scheduler.read_dependency_results(db, run, plan, job, candidate_checks=checks)
+    items = scheduler.read_dependency_results(db, run, plan, job, candidate_checks=checks, attempt=attempt)
     deps = scheduler.context_inputs(project, plan, run, job, items, combined)
     if "retrieval_query" in job:
         from . import retrieval
@@ -279,6 +279,7 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
     review_jobs.update(key for criterion in plan["review"]["criteria"] for key in criterion["evidence"])
     scope_receipts = {item["job"]: item for item in combined["edits"]} if combined else {}
     candidate_checks = {job["id"] for job in plan["jobs"] if job.get("candidate")}
+    quorum_owners = quorum.owners(plan)
     for job in plan["jobs"]:
         key = job["id"]
         state = states.get(key, "missing")
@@ -293,6 +294,15 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         if attempt:
             info["attempt"] = attempt["id"]
         if row["state"] == "satisfied" and state == "skipped" and key not in gates and not attempt:
+            continue
+        if "request_gate" in job and (attempt or state == "skipped"):
+            try:
+                info["request_gate"] = quorum.request_proof(project, db, run, plan, job, attempt["id"] if attempt else None)
+            except (ValueError, KeyError, TypeError):
+                issues.append(f"{key}: approved request selection could not be verified")
+        if (key in quorum_owners and states.get(quorum_owners[key]) == "passed" and
+                state in ("failed", "blocked", "skipped")):
+            info["optional_quorum_member"] = True
             continue
         prior_check = row["state"] == "completed" and state == "failed" and key in gates - review_jobs
         if prior_check:
@@ -442,9 +452,15 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         key = job["id"]
         if key not in references:
             continue
-        declared = job["needs"]
-        disclosed = context.content_dependencies(job)
         origin_run = observations[key].get("origin", {}).get("run", run)
+        try:
+            declared = quorum.dependencies(db, origin_run, job, references[key]["attempt"])
+        except (ValueError, KeyError, TypeError):
+            issues.append(f"{key}: approved optional quorum could not be verified")
+            observations[key]["observation"] = None
+            invalid_handoffs.add(key)
+            continue
+        disclosed = [dep for dep in context.content_dependencies(job) if dep in declared]
         handoffs = origins[origin_run]["dependency-handoff"].get(references[key]["attempt"], [])
         recorded = [item["details"].get("inputs") for item in handoffs if item["job"] == key]
         wanted = [[references[dep] for dep in disclosed if dep in references]] if disclosed else []

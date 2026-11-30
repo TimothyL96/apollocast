@@ -8,6 +8,7 @@ from collections import Counter
 
 from tool_catalog.checks import digest
 from .limits import MAX_JOBS
+from . import quorum
 
 VERSION = 1
 MAX_ACTIVATIONS = MAX_JOBS * 3
@@ -38,7 +39,8 @@ def freeze(plan, requested):
         # Optional jobs are static report leaves. They cannot be mandatory
         # verification, edit, native-tool work, prerequisites or review evidence.
         protected = {j["id"] for j in jobs if j.get("kind") != "harness" or "acceptance" in j or "mcp" in j}
-        protected.update(dep for j in jobs for dep in j.get("needs", []))
+        protected.update(dep for j in jobs for dep in j.get("needs", [])
+                         if dep not in j.get("quorum", {}).get("members", []))
         review = plan.get("review", {})
         protected.update(review.get("authors", []))
         protected.update(dep for item in review.get("criteria", []) for dep in item.get("evidence", []))
@@ -46,18 +48,25 @@ def freeze(plan, requested):
             raise ValueError("Optional participation is restricted to non-required ordinary report leaves")
         extra.update(eligible_jobs=sorted(keys), optional_jobs=sorted(optional),
                      admission_policy="static-frozen-leaves-no-dynamic-actions")
+    quorum_members = quorum.validate_plan(plan, required)
+    if quorum_members:
+        extra["quorum_members"] = sorted(quorum_members)
+        extra["admission_policy"] = "frozen-optional-quorum-and-leaves"
     cap = requested.get("max_attempts_per_job", 3)
     total = requested.get("max_activations", len(jobs) * cap if type(cap) is int else 0)
     if type(cap) is not int or not 1 <= cap <= 3:
         raise ValueError("Per-job activation limit must be one to three")
-    if type(total) is not int or not len(required) <= total <= min(MAX_ACTIVATIONS, len(jobs) * cap):
-        raise ValueError("Activation limit must reserve at least one claim for every required job")
+    if quorum_members and cap != 1:
+        raise ValueError("Optional quorum currently requires one claim per frozen job")
+    initial = len(required) + len(quorum_members)
+    if type(total) is not int or not initial <= total <= min(MAX_ACTIVATIONS, len(jobs) * cap):
+        raise ValueError("Activation limit must reserve at least one claim for every required job and quorum member")
     if "verification_reserve" in requested:
         reserve = requested["verification_reserve"]
         eligible = {j["id"] for j in jobs if j.get("kind") == "tool" or "acceptance" in j}
         if (not isinstance(reserve, dict) or not set(reserve) <= eligible or
                 any(type(n) is not int or not 1 <= n <= cap for n in reserve.values()) or
-                len(required) + sum(n - 1 for n in reserve.values()) > total):
+                initial + sum(n - 1 for n in reserve.values()) > total):
             raise ValueError("Invalid protected verification reserve or insufficient total claims")
         extra["verification_reserve"] = dict(sorted(reserve.items()))
     if "max_depth" in requested:
@@ -91,6 +100,8 @@ def freeze(plan, requested):
 
 def require(plan):
     if "work_contract" not in plan:
+        if any("quorum" in job or "request_gate" in job for job in plan["jobs"]):
+            raise ValueError("Optional quorum requires a cumulative work contract")
         return
     actual = plan["work_contract"]
     if not isinstance(actual, dict) or "amendment" in plan:
@@ -126,11 +137,13 @@ def reservation(plan, used):
         return None
     remaining = contract["max_activations"] - sum(used.values())
     reserve = sum(used.get(key, 0) == 0 for key in contract["required_jobs"])
+    quorum_reserve = sum(used.get(key, 0) == 0 for key in contract.get("quorum_members", []))
     verification = sum(max(0, n - max(1, used.get(key, 0)))
                        for key, n in contract.get("verification_reserve", {}).items())
-    return dict(claimed=sum(used.values()), remaining=remaining, protected_unstarted=reserve,
+    return dict(claimed=sum(used.values()), remaining=remaining, protected_unstarted=reserve + quorum_reserve,
+                **({"protected_quorum": quorum_reserve} if "quorum_members" in contract else {}),
                 **({"protected_verification": verification} if "verification_reserve" in contract else {}),
-                discretionary=max(0, remaining - reserve - verification),
+                discretionary=max(0, remaining - reserve - quorum_reserve - verification),
                 by_job={key: used.get(key, 0) for key in contract.get("eligible_jobs", contract["required_jobs"])},
                 max_activations=contract["max_activations"], unit="journal-claims")
 

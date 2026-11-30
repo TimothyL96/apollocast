@@ -106,6 +106,15 @@ window.ApolloPlanning = (() => {
           typeof job.instruction !== "string" ||
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
           (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) || !optionalList(job.observe_jobs) ||
+          (job.request_gate !== undefined && (job.kind !== "harness" || typeof job.request_gate !== "string" ||
+            !idPattern.test(job.request_gate) || job.quorum || job.mcp || job.acceptance || job.observe_jobs ||
+            job.managed_reply || job.fresh_action || job.restart_context)) ||
+          (job.quorum !== undefined && (job.kind !== "harness" || !object(job.quorum) ||
+            !stringList(job.quorum.members) || !job.quorum.members.every(key=>idPattern.test(key)) || !job.quorum.members.length || job.quorum.members.length > 32 ||
+            new Set(job.quorum.members).size !== job.quorum.members.length || !Number.isInteger(job.quorum.minimum) ||
+            job.quorum.minimum < 1 || job.quorum.minimum > job.quorum.members.length ||
+            Object.keys(job.quorum).some(key=>!["members","minimum"].includes(key)) ||
+            job.mcp || job.acceptance || job.observe_jobs || job.managed_reply || job.fresh_action || job.restart_context)) ||
           (job.routes !== undefined && (!object(job.routes) || Object.values(job.routes).some(route => !object(route) || !["share","request","reply"].includes(route.kind) || (route.kind === "reply" && typeof route.request !== "string")))) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
             ("input_file" in job && typeof job.input_file !== "string"))) ||
@@ -363,6 +372,11 @@ window.ApolloPlanning = (() => {
         if (job.needs) job.needs = revise(job.needs);
         if (job.disclose) job.disclose = revise(job.disclose);
         if (job.observe_jobs) job.observe_jobs = revise(job.observe_jobs);
+        if (job.request_gate === previous) job.request_gate = next ?? "";
+        if (job.quorum) {
+          job.quorum.members = revise(job.quorum.members);
+          // Do not silently lower an approved threshold. Preview rejects an infeasible edit.
+        }
         if (job.routes) {
           const revised = {};
           for (const [key, route] of Object.entries(job.routes)) {
@@ -422,7 +436,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "managed_reply", "fresh_action"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -515,6 +529,7 @@ window.ApolloPlanning = (() => {
           return;
         }
         job.needs = values;
+        if (job.quorum) job.quorum.members = job.quorum.members.filter(key => edges.get(job.id).includes(key));
         if (job.disclose) job.disclose = job.disclose.filter(key => edges.get(job.id).includes(key));
         if (job.routes) job.routes = Object.fromEntries(Object.entries(job.routes).filter(([key]) => job.disclose?.includes(key)));
         jobChanged();
@@ -558,6 +573,34 @@ window.ApolloPlanning = (() => {
               job.routes[dep] = {kind:"reply",request:value};changed();
             });
           }
+        }
+      }
+      if (job.request_gate !== undefined || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.quorum && !job.observe_jobs && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
+        const sources = Object.entries(job.routes || {}).filter(([,route])=>route.kind === "request").map(([key])=>[key,key]);
+        if (job.request_gate !== undefined && job.request_gate && !sources.some(([key])=>key===job.request_gate)) sources.push([job.request_gate,job.request_gate+" (unresolved)"]);
+        if (sources.length || job.request_gate !== undefined) {
+          selectField(parent, "Request-gated report slot", [["", "Run normally"], ...sources], job.request_gate || "", value=>{
+            if (value) job.request_gate = value; else delete job.request_gate;
+            changed(true);
+          });
+          parent.append(element("p", "Use only an explicitly optional quorum member with an approved request edge and correlated reply to the requester seat. The source chooses from frozen slots; no task, tool or budget can be created. Server preview validates the complete exchange.", "hint"));
+        }
+      }
+      if (job.quorum || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.observe_jobs && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
+        selectField(parent, "Optional result quorum", [["off", "All prerequisites must pass"], ["on", "Continue at an approved threshold"]],
+          job.quorum ? "on" : "off", value => {
+            if (value === "off") delete job.quorum;
+            else job.quorum ??= {members: [], minimum: 1};
+            changed(true);
+          });
+        if (job.quorum) {
+          pickList(parent, "Optional quorum members", spec.jobs.filter(item => item !== job && item.kind === "harness" &&
+            (job.needs?.includes(item.id) || seatFor(job.seat)?.needs?.includes(item.seat))), job.quorum.members, values => {
+            job.quorum.members = values; changed();
+          });
+          const input = textField(parent, "Minimum passing reports", job.quorum.minimum, value => { job.quorum.minimum = Number(value); changed(); });
+          input.type = "number"; input.min = 1; input.max = 32;
+          parent.append(element("p", "Use minimum/adaptive participation, explicitly exclude these members from required jobs, reserve one claim for each member and set one attempt per job. Other prerequisites remain mandatory. Only the first passing results at the threshold are selected; late reports never enter this continuation. No native session waits. Server preview validates scope.", "hint"));
         }
       }
       if (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && seatFor(job.seat)?.custom_role?.behaviors.includes("observe")) {
@@ -630,6 +673,8 @@ window.ApolloPlanning = (() => {
           delete job.observe_jobs;
           delete job.managed_reply;
           delete job.fresh_action;
+          delete job.quorum;
+          delete job.request_gate;
         } else {
           delete job.acceptance;
           if (spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
@@ -666,6 +711,8 @@ window.ApolloPlanning = (() => {
           delete job.observe_jobs;
           delete job.managed_reply;
           delete job.fresh_action;
+          delete job.quorum;
+          delete job.request_gate;
         }
         else delete job.mcp;
         jobChanged();

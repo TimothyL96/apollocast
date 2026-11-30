@@ -13,6 +13,16 @@ def distribution(values, unknown):
                 max_ms=values[-1] if values else None)
 
 
+def dependency_graph(plan, attempts):
+    # Unselected optional reports are not prerequisites of a claimed reader.
+    # An unclaimed barrier has unknown selection; retain its possible edges.
+    selected = {item["job"]: {r["job"] for r in item["quorum"]["selected"]}
+                for item in attempts.values() if "quorum" in item}
+    return {job["id"]: [key for key in job["needs"]
+            if job["id"] not in selected or key not in job.get("quorum", {}).get("members", [])
+            or key in selected[job["id"]]] for job in plan["jobs"]}
+
+
 def work_path(plan, attempts, complete):
     # A weighted static dependency path, not an inferred provider schedule.
     # Only known elapsed claim-to-terminal intervals contribute to the weight.
@@ -25,7 +35,7 @@ def work_path(plan, attempts, complete):
         else:
             weights[item["job"]] += elapsed
             known.add(item["job"])
-    graph = {job["id"]: job["needs"] for job in plan["jobs"]}
+    graph = dependency_graph(plan, attempts)
     pending = set(graph)
     paths = {}
     while pending:
@@ -45,7 +55,7 @@ def work_path(plan, attempts, complete):
 
 
 def project(plan, events, attempts, states, complete):
-    graph = {job["id"]: job["needs"] for job in plan["jobs"]}
+    graph = dependency_graph(plan, attempts)
     completed, controls, waits, peaks = {}, {}, [], {}
     unknown_waits = 0
     admitted = None

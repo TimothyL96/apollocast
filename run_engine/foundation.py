@@ -194,14 +194,30 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
             found += len(hits)
             files.append(dict(**entry, symbols=symbols(entry["path"], text), matches=hits))
             archive_item("committed-source", dict(source_revision=plan["commit"], file=entry), text)
+        from . import quorum
+        attempt = journal.job_attempt(db, run, plan, job)[0] if "quorum" in job or "request_gate" in job else None
+        released = set(quorum.dependencies(db, run, job, attempt["id"] if attempt else None))
+        if "request_gate" in job:
+            if attempt:
+                quorum.request_proof(project, db, run, plan, job, attempt["id"])
+            else:
+                released.clear()
         for dep in context.content_dependencies(job):
             owner = owners[dep]
             status = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, dep)).fetchone()
             record = dict(job=dep, holder=owner["seat"], status="unavailable", references={}, matches=[])
-            if owner.get("candidate") or owner["kind"] == "edit" or "mcp" in owner:
+            if dep not in released:
+                record["status"] = "not-selected-by-request" if "request_gate" in job else "not-selected-by-quorum"
+            elif owner.get("candidate") or owner["kind"] == "edit" or "mcp" in owner:
                 record["status"] = "unsupported-in-lookup"
             elif status and status[0] == "passed":
-                item, = scheduler.read_dependency_results(db, run, plan, dict(job, needs=[dep]), candidate_checks=())
+                scoped_job = dict(job, needs=[dep])
+                # Before any claim, hard prerequisites remain inspectable under
+                # the existing grant; no optional result is released yet.
+                if not attempt:
+                    scoped_job.pop("quorum", None)
+                item, = scheduler.read_dependency_results(db, run, plan, scoped_job, candidate_checks=(),
+                                                          attempt=attempt["id"] if attempt else None)
                 event = verify_origin(db, run, owner, item)
                 data, = scheduler.dependency_content(project, plan, run, [item])
                 hits = matches(data["content"], query, MAX_MATCHES - found) if found < MAX_MATCHES else []

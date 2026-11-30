@@ -5,7 +5,10 @@ import json
 import os
 import sys
 from collections import Counter
+from pathlib import Path
 from unittest import mock, TestCase, skipUnless
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from run_engine import adapters, contracts, context, foundation, journal, planner, process, recovery, scheduler, trials
 from team_builder import runs

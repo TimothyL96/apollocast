@@ -4,8 +4,11 @@ import json
 import os
 import sys
 from collections import Counter
+from pathlib import Path
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from run_engine import (adapters, bottlenecks, continuation, contracts, foundation, journal,
                         memory, planner, preparation, process, recovery, repository_map, retrieval, scheduler)

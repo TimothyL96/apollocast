@@ -98,7 +98,7 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
 
-**Available now:** guided local checks, saved teams and scoped native report/edit routes, frozen plans, Live Office trace/replay, reviewed patch export and a bounded local MCP delegation interface. Native routes have specific prerequisites and qualification limits. The full Custom graph, adaptive strategy selection and Research Lab described above are the intended product, not shipped features. [Current capability map](docs/feature-map.md) · [Native qualification](docs/harness-qualification.md).
+**Available now:** guided local checks, saved teams and scoped native report/edit routes, frozen plans, Live Office trace/replay, reviewed patch export, and bounded collective workflows with editable typed graphs, scoped observers, candidate lifecycle, static exchanges, scoped local MCP delegation, reviewed deferred managed requests, and preapproved in-run request slots with optional result quorums. These mechanisms have specific route, policy and qualification limits. General in-run asynchronous coordination, complete Custom authoring, native lifecycle qualification, the Research Lab and intelligent strategy optimization remain open end-goal work. [Current capability map](docs/feature-map.md) · [Native qualification](docs/harness-qualification.md).
 
 <br>
 

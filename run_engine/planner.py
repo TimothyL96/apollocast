@@ -171,7 +171,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if typed:
                     optional += ("routes",)
                     if raw["kind"] == "harness":
-                        optional += ("observe_jobs", "managed_reply", "fresh_action")
+                        optional += ("observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate")
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
@@ -268,6 +268,14 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     raise ValueError("Structured restart supports ordinary report jobs only")
                 job["restart_context"] = "structured"
                 job["permissions"].append("on an explicitly approved retry, deliver validated metadata of this job's own retained attempts")
+            if "request_gate" in raw:
+                validate(KEY, raw["request_gate"], "request source job ID")
+                job["request_gate"] = raw["request_gate"]
+                job["permissions"].append("activate only when the exact approved request source selects this report slot")
+            if "quorum" in raw:
+                from . import quorum
+                job["quorum"] = quorum.normalize(raw["quorum"])
+                job["permissions"].append("wait without a process for the approved optional report quorum; disclose only selected authorized results")
             if "disclose" in raw:
                 job["disclose"] = keys(raw["disclose"], "disclosed dependencies")
             if "observe_jobs" in raw:
@@ -365,6 +373,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         raise ValueError("Structured restart requires a cumulative work contract")
     if configuration_lineage is not None:
         plan["configuration_lineage"] = configuration_lineage
+    if any("quorum" in job or "request_gate" in job for job in plan["jobs"]) and "work_contract" not in spec:
+        raise ValueError("Optional quorum requires a cumulative work contract")
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
     if "retry_policy" in spec:

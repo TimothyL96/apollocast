@@ -39,9 +39,19 @@ jobs:
         run: python -I -B -m unittest discover -s tests -v
 
   browser:
-    name: Team Builder and Live Office in Edge
-    runs-on: windows-latest
-    timeout-minutes: 8
+    name: Team Builder and Live Office on ${{ matrix.os }} (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            browser: Chrome
+          - os: ubuntu-latest
+            browser: Chrome
+          - os: windows-latest
+            browser: Edge
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -53,10 +63,23 @@ jobs:
       - name: Test guided journey projections
         run: node --test tests/journey.test.mjs tests/graph-editor.test.mjs
       - name: Locate Microsoft Edge
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge -PathType Leaf)) { throw "Microsoft Edge is not installed" }
           "BROWSER_BIN=$edge" >> $env:GITHUB_ENV
+      - name: Locate Google Chrome on macOS and Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            browser="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          else
+            browser="$(command -v google-chrome || command -v google-chrome-stable)"
+          fi
+          test -x "$browser"
+          printf 'BROWSER_BIN=%s\n' "$browser" >> "$GITHUB_ENV"
       - name: Test Team Builder and assignment editing
         run: node tests/builder-browser.mjs
       - name: Test Live Office runs, trace and replay

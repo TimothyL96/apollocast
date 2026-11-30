@@ -1586,6 +1586,36 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js("draft.team.nodes.every(n=>n.parent===null)"),true);
   assert.deepEqual(await js("draft.team.architecture.edges.map(e=>e.kind)"),["request","reply"]);
   await capture("typed-architecture");
+  // No account or inference: render the exact new inputs, persist and reopen the draft.
+  const exchange = await js("draft.team.architecture.edges.find(e=>e.kind==='request')");
+  const quorumFile = path.join(fixture, "quorum-plan.json");
+  const report = (id, seat, extra={}) => ({id,seat,kind:"harness",instruction:"Fixture "+id,paths:[],...extra});
+  await fs.writeFile(quorumFile, JSON.stringify({jobs:[report("requester",exchange.source),
+    report("responder",exchange.target,{needs:["requester"],disclose:["requester"],routes:{requester:{kind:"request"}},request_gate:"requester"}),
+    report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1}})],
+    work_contract:{participation:"minimum",required_jobs:["requester","continuation"],max_activations:3,max_attempts_per_job:1}}));
+  await click("#execution-open");
+  await wait("!document.querySelector('#execution-add').disabled");
+  await click(".execution-import summary");
+  const {root:quorumDOM}=await send("DOM.getDocument");
+  const quorumInput=await send("DOM.querySelector",{nodeId:quorumDOM.nodeId,selector:"#execution-import"});
+  await send("DOM.setFileInputFiles",{nodeId:quorumInput.nodeId,files:[quorumFile]});
+  await wait('document.querySelector("#execution-message").textContent.includes("Specification imported")');
+  const planField = label => `Array.from(document.querySelectorAll('label.field')).find(e=>e.firstChild?.textContent===${literal(label)})?.querySelector('input,select')?.value`;
+  await click('[data-job="responder"]');
+  assert.equal(await js(planField("Request-gated report slot")),"requester");
+  await click('[data-job="continuation"]');
+  assert.equal(await js(planField("Optional result quorum")),"on");
+  assert.equal(await js(planField("Minimum passing reports")),"1");
+  await click("#execution-save");
+  await wait('document.querySelector("#execution-state").textContent === "Plan draft · revision 1"');
+  await click("#execution-reload");
+  await wait("!document.querySelector('#execution-reload').disabled");
+  await click('[data-job="responder"]');
+  assert.equal(await js(planField("Request-gated report slot")),"requester");
+  await click('[data-job="continuation"]');
+  assert.equal(await js(planField("Optional result quorum")),"on");
+  assert.equal(await js(planField("Minimum passing reports")),"1");
   await send("Target.closeTarget", {targetId});
   assert.deepEqual(errors, []);
   await Promise.race([send("Browser.close"), closingBrowser]);

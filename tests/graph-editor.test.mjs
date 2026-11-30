@@ -71,3 +71,17 @@ test("managed reply and fresh action imports retain pins and reject mixed route 
   for(const job of [{...base,managed_reply:reply,fresh_action:fresh},{...base,fresh_action:{...fresh,kind:"auto"}},{...base,managed_reply:{proposal:"bad"}}])
     assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
 });
+
+test("optional quorum and request-gated jobs preserve exact approval inputs",()=>{
+  const window={};
+  runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
+  const base={id:"reader",kind:"harness",seat:"requester",instruction:"Read",paths:[],needs:["fast","late"]};
+  const quorum={members:["fast","late"],minimum:1};
+  const member={...base,id:"fast",seat:"worker",needs:["request"],request_gate:"request"};
+  const spec={jobs:[{...base,quorum},member]};
+  assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
+  for(const value of [{...quorum,minimum:0},{...quorum,minimum:3},{...quorum,members:["fast","fast"]},{...quorum,unknown:true}])
+    assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,quorum:value}]},16),/Import a specification/);
+  for(const job of [{...member,request_gate:"bad key"},{...member,quorum},{...member,kind:"edit"}])
+    assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
+});
