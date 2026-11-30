@@ -3,6 +3,21 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-01 | G08 continuation: active optional-slot cancellation (acceptance open)
+
+**Base:** `2f377e6`. Continue the authorized G08 implementation, local commit and ZIP/patch. Keep original 124 acceptance entries and two checked states. No G09 work or remote push.
+
+| Internal review | Evidence and remaining boundary |
+| --- | --- |
+| A: graph and resource contracts | Only a preapproved ordinary optional quorum job with one owned active attempt is eligible. Exact revision-bound operator control does not alter graph, threshold, cumulative activation charge, or permissions. Unknown process exit retains the lease and group capacity. |
+| B: communication and lifecycle | Persist exact attempt/correlation-bound intent through existing control journal. Reuse supervised process cancellation, reject predispatch launch after accepted intent, and atomically discard late candidate eligibility. Recovery honors the intent only after the existing process-exit proof. A supervised local Linux descendant fixture confirms termination without stopping the other responder. No native suspension, dynamically admitted requests or refund. |
+| C: evidence and review | Independently reconstruct accepted control, prior claim and revision, request proof and terminal receipt. A cancelled optional member remains nonfatal only when the original quorum is satisfied. Reject altered control receipts, mismatched terminal state and dispatch after accepted cancellation. Keep message text out of the control projection. |
+| D: authoring and inspection | Add `--cancel-slot JOB --revision EVENT_ID`, existing local control API and exact-attempt Office confirmation, trace pins and pending-until-exit status. Disable action in replay; no renderer qualification claimed. |
+
+**Verification:** 19-case quorum module passed; six cancellation cases reran after the final refinement, including one new predispatch test (20 distinct quorum cases overall, overlapping reruns). Trace 13/13, review 11/11, API 20/20, platform foundation 19 passed/one skipped, collective runs 4/4, collective completion 3/3, collective follow-up 9/9. Node journey and graph 12/12. Final compile-first syntax and Python 3.8 grammar for 132 files, changed JS syntax, checklist identity and diff whitespace passed. These are focused checks, not exact-final-tree full discovery. No hosted browser results, native accounts or provider execution; previously reported responsive failures await qualification. The planned fresh-actions module was not run in this sweep; full repository discovery was not run.
+
+**Still open:** general dynamic request admission/cancellation and nested descendant envelopes, repeated dynamic coordination, broader observer/evidence/adjudication and adaptive policy catalogue, full Custom authoring, and native isolation and qualification. Earlier implementation and external qualification gaps remain in their original IDs. The [collective guide](../collective-execution.md) and [TODO](../../TODO.md) describe the supported and outstanding mechanisms.
+
 ## 2026-12-01 | G08 continuation: optional-group admission, withdrawal and conflicting check evidence (acceptance open)
 
 **Base:** `c63c769`. User authorized continuing the next existing TODO work and delivering the repository. No remote push or G09 work. Existing 124 acceptance entries, including two checked items, are unchanged. P10 evidence/gap reconciliation and the current continuation are updated; this is not G08 acceptance.

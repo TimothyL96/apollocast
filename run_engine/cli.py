@@ -60,6 +60,7 @@ def configure(parser, command):
     actions.add_argument("--cancel", action="store_true", help="request cancellation of this run")
     actions.add_argument("--retry", metavar="JOB", help="retry a job and its dependent work")
     actions.add_argument("--withdraw", metavar="JOB", help="withdraw one unstarted optional quorum slot at the exact revision")
+    actions.add_argument("--cancel-slot", metavar="JOB", help="request cancellation of one active optional quorum slot at the exact revision")
     actions.add_argument("--recover", action="store_true", help="reconcile an interrupted scheduler and its attempts")
     actions.add_argument("--patch", metavar="ATTEMPT", help="write the verified patch bytes from an attempt")
     parser.add_argument("--sha256", metavar="RECEIPT", help="exact patch receipt ID required with --patch")
@@ -278,17 +279,17 @@ def execute(args, project):
             raise ValueError("--revision is used when starting or controlling a run")
         result = journal.status(project, args.id, after=args.after)
     else:
-        action = next((action for action in recovery.ACTIONS if getattr(args, action, False)), None)
+        action = next((action for action in recovery.ACTIONS if getattr(args, action.replace("-", "_"), False)), None)
         if action is None and args.revision is not None:
             action = "start"
         if action:
-            result = recovery.control(project, args.id, action, revision=args.revision, job=args.retry or args.withdraw)
+            result = recovery.control(project, args.id, action, revision=args.revision, job=args.retry or args.withdraw or args.cancel_slot)
         else:
             result = scheduler.execute(project, args.id, expected=args.revision)
     print(json.dumps(result, indent=2))
     if args.command == "run" and not args.status:
         if action and result["control"]["outcome"] != "accepted":
             return 1
-        if action not in ("pause", "cancel", "recover", "withdraw"):
+        if action not in ("pause", "cancel", "recover", "withdraw", "cancel-slot"):
             return {"completed": 0, "satisfied": 0, "cancelled": 130}.get(result["state"], 1)
     return 0

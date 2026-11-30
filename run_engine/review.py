@@ -317,15 +317,28 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
                     info["quorum_closed"] = quorum.closure_proof(db, run, plan, job, closure)
                 except (ValueError, KeyError, TypeError):
                     issues.append(f"{key}: approved optional slot closure could not be verified")
-        if key in quorum_owners and state == "cancelled":
-            try:
-                withdrawal, = [e for e in journal.matching_events(db, run, kind="job-cancelled")
-                               if e["job"] == key and "quorum_withdrawal" in e["details"]]
-                info["quorum_withdrawal"] = quorum.withdrawal_proof(project, db, run, plan, job, withdrawal)
-            except (ValueError, KeyError, TypeError, OSError):
-                # Whole-run cancellation is not a verified independent withdrawal.
-                if row["state"] != "cancelled":
-                    issues.append(f"{key}: optional withdrawal could not be verified")
+        if key in quorum_owners:
+            requests = [e for e in journal.matching_events(db, run, kind="control-accepted")
+                        if e["job"] == key and e["details"].get("action") == "cancel-slot"]
+            if requests or (attempt and state == "cancelled" and row["state"] != "cancelled"):
+                try:
+                    if attempt is None:
+                        raise ValueError("Missing cancelled attempt")
+                    terminal, = [e for e in journal.matching_events(db, run, attempt=attempt["id"], kind="attempt-cancelled")
+                                 if e["job"] == key and "slot_cancellation" in e["details"]]
+                    if len(requests) != 1 or state != "cancelled":
+                        raise ValueError("Optional cancellation did not settle as requested")
+                    info["slot_cancellation"] = quorum.cancelled_attempt_proof(project, db, run, plan, job, terminal)
+                except (ValueError, KeyError, TypeError, OSError):
+                    issues.append(f"{key}: optional active cancellation could not be verified")
+            elif state == "cancelled" and not attempt:
+                try:
+                    withdrawal, = [e for e in journal.matching_events(db, run, kind="job-cancelled")
+                                   if e["job"] == key and "quorum_withdrawal" in e["details"]]
+                    info["quorum_withdrawal"] = quorum.withdrawal_proof(project, db, run, plan, job, withdrawal)
+                except (ValueError, KeyError, TypeError, OSError):
+                    if row["state"] != "cancelled":
+                        issues.append(f"{key}: optional withdrawal could not be verified")
         if "request_gate" in job and (attempt or state == "skipped"):
             try:
                 info["request_gate"] = quorum.request_proof(project, db, run, plan, job, attempt["id"] if attempt else None)

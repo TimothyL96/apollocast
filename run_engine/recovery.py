@@ -10,7 +10,7 @@ from tool_catalog.checks import HASH, KEY, validate
 from . import claude, journal, process, registration, scheduler
 
 
-ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover", "withdraw")
+ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover", "withdraw", "cancel-slot")
 DISPATCH = journal.DISPATCH_STATES
 REVISION = re.compile(r"e-[a-f0-9]{32}")
 
@@ -71,12 +71,15 @@ def reconcile(db, project, run, row, admission):
             except (OSError, ValueError):
                 journal.event(db, run, "attempt-scratch-retained", job=attempt["job"], attempt=attempt["id"],
                               reason="The Claude Code scratch directory could not be removed")
-        outcome = "cancelled" if cancelled else "interrupted"
+        from . import quorum
+        slot = quorum.cancellation_request(db, run, attempt["job"], attempt["id"])
+        outcome = "cancelled" if cancelled or slot else "interrupted"
         reason = "Scheduler exited before publishing a verified result"
         db.execute("UPDATE attempts SET state=?,result=? WHERE id=?",
                    (outcome, journal.encoded({"reason": reason}), attempt["id"]))
         journal.set_job(db, run, attempt["job"], outcome, reason)
-        journal.event(db, run, "attempt-" + outcome, job=attempt["job"], attempt=attempt["id"], reason=reason)
+        journal.event(db, run, "attempt-" + outcome, job=attempt["job"], attempt=attempt["id"], reason=reason,
+                      **({"slot_cancellation": slot["event"]} if slot else {}))
     if cancelled:
         cancel_pending(db, run)
     next_state = "cancelled" if cancelled else "paused"
@@ -166,6 +169,17 @@ def apply(db, project, run, row, admission, action, job, *, project_db):
     state = row["state"]
     if action == "recover":
         return reconcile(db, project, run, row, admission)
+    if action == "cancel-slot":
+        if state != "running" or admission is None or admission.owner is None or row["owner"] != admission.owner:
+            return "rejected", "Cancel an optional slot only under an owned running admission", {}
+        from . import quorum
+        try:
+            pin = quorum.cancel_active(project, db, run, json.loads(row["plan"]), job)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            return "rejected", str(error), {}
+        # The worker observes the durable control and uses its existing native
+        # process cleanup path. Do not change attempt state or free capacity.
+        return "accepted", None, {"slot_cancellation": pin}
     if action == "withdraw":
         if state not in ("approved", "paused", "running"):
             return "rejected", "Withdraw requires an approved, paused or running plan", {}
@@ -288,8 +302,8 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
 def control(project, run, action, *, revision, job=None, dispatch=True, allow_attempt_progress=False, policy_proposal=None,
             observer_proposal=None, automatic_policy=None):
     """Apply an observed control revision once. Resume and retry dispatch their queued work."""
-    if action not in ACTIONS or (action in ("retry", "withdraw")) != (job is not None):
-        raise ValueError("Select a supported run control and specify a job only for retry or withdraw")
+    if action not in ACTIONS or (action in ("retry", "withdraw", "cancel-slot")) != (job is not None):
+        raise ValueError("Select a supported run control and specify a job only for retry, withdraw or cancel-slot")
     if type(allow_attempt_progress) is not bool or (allow_attempt_progress and action not in ("pause", "cancel")):
         raise ValueError("Only pause or cancel may allow intervening attempt progress")
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):

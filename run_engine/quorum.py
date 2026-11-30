@@ -462,6 +462,99 @@ def withdrawal_proof(project, db, run, plan, job, event):
     return record
 
 
+def cancellation_request(db, run, key, attempt):
+    """Read a durable exact-attempt cancellation receipt; no raw message text."""
+    if not journal.exists_table(db, "controls"):
+        return None
+    matches = []
+    for row in db.execute("SELECT response FROM controls WHERE run=? AND action='cancel-slot' AND job=?", (run, key)):
+        response = json.loads(row[0])
+        if response.get("outcome") != "accepted":
+            continue
+        pin = response.get("slot_cancellation")
+        if not isinstance(pin, dict) or not isinstance(response.get("event"), str):
+            raise ValueError("Invalid optional cancellation receipt")
+        if pin.get("attempt") != attempt:
+            continue
+        stored = db.execute("SELECT document FROM events WHERE run=? AND id=?", (run, response["event"])).fetchone()
+        event = json.loads(stored[0]) if stored else {}
+        if (event.get("kind") != "control-accepted" or event.get("job") != key or
+                event.get("details", {}).get("action") != "cancel-slot" or
+                event["details"].get("slot_cancellation") != pin):
+            raise ValueError("Optional cancellation receipt does not match the journal")
+        matches.append(dict(event=response["event"], **pin))
+    if len(matches) > 1:
+        raise ValueError("Duplicate optional slot cancellation")
+    return matches[0] if matches else None
+
+
+def cancel_active(project, db, run, plan, key):
+    """Authorize a cancellation request, not a terminal state or slot refund."""
+    owner = owners(plan).get(key)
+    job = next((item for item in plan["jobs"] if item["id"] == key), None)
+    row = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()
+    attempts = db.execute("SELECT id,state FROM attempts WHERE run=? AND job=?", (run, key)).fetchall()
+    if (owner is None or job is None or not ordinary(job) or row is None or row["state"] != "running" or
+            len(attempts) != 1 or attempts[0]["state"] != "running"):
+        raise ValueError("Cancel only an active ordinary optional quorum slot")
+    attempt = attempts[0]["id"]
+    if cancellation_request(db, run, key, attempt) is not None:
+        raise ValueError("An exact optional slot cancellation is already pending")
+    pin = dict(reader=owner, attempt=attempt, policy="operator-cancel-active")
+    if "request_gate" in job:
+        pin["request_gate"] = request_proof(project, db, run, plan, job, attempt)
+    return pin
+
+
+def cancellation_proof(project, db, run, plan, job, control):
+    """Reconstruct authority and correlation at the control's journal boundary."""
+    pin = control["details"].get("slot_cancellation")
+    owner = owners(plan).get(job["id"])
+    if (owner is None or not ordinary(job) or control["job"] != job["id"] or
+            control["kind"] != "control-accepted" or control["details"].get("action") != "cancel-slot" or
+            not isinstance(pin, dict)):
+        raise ValueError("Optional cancellation has no approved active slot")
+    attempt = pin.get("attempt")
+    row = db.execute("SELECT id FROM attempts WHERE run=? AND job=? AND id=?", (run, job["id"], attempt)).fetchone()
+    expected = dict(reader=owner, attempt=attempt, policy="operator-cancel-active")
+    if row is None:
+        raise ValueError("Optional cancellation has no matching attempt")
+    if "request_gate" in job:
+        expected["request_gate"] = request_proof(project, db, run, plan, job, attempt)
+    prior = list(_events_before(db, run, control["id"]))
+    starts = [e for e in prior if e["attempt"] == attempt and e["job"] == job["id"] and e["kind"] == "attempt-started"]
+    ends = [e for e in prior if e["attempt"] == attempt and e["kind"] in (
+        "attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled", "attempt-interrupted",
+        "attempt-deferred", "attempt-lease-unconfirmed")]
+    previous = next((e["id"] for e in reversed(prior) if e["kind"] not in
+                     ("control-stale", "control-rejected", "attempt-progress")), None)
+    if (pin != expected or len(starts) != 1 or ends or previous != control["details"].get("expected") or
+            any(e["job"] == job["id"] and e["kind"] == "control-accepted" and
+                e["details"].get("action") == "cancel-slot" for e in prior)):
+        raise ValueError("Optional cancellation claim, revision or correlation changed")
+    record = dict(event=control["id"], **expected)
+    replay = db.execute("SELECT response FROM controls WHERE run=? AND action='cancel-slot' AND expected=? AND job=?",
+                        (run, previous, job["id"])).fetchone()
+    if replay is None or json.loads(replay[0]) != dict(action="cancel-slot", outcome="accepted", reason=None,
+                                                       event=control["id"], slot_cancellation=expected):
+        raise ValueError("Optional cancellation control receipt changed")
+    return record
+
+
+def cancelled_attempt_proof(project, db, run, plan, job, terminal):
+    record = terminal["details"].get("slot_cancellation")
+    if terminal["kind"] != "attempt-cancelled" or not isinstance(record, str):
+        raise ValueError("Missing optional cancellation terminal proof")
+    control, = [e for e in _events_before(db, run, terminal["id"]) if e["id"] == record]
+    pin = cancellation_proof(project, db, run, plan, job, control)
+    row = db.execute("SELECT state,result FROM attempts WHERE run=? AND job=? AND id=?",
+                     (run, job["id"], terminal["attempt"])).fetchone()
+    if (pin["attempt"] != terminal["attempt"] or row is None or row["state"] != "cancelled" or
+            "candidate" in json.loads(row["result"] or "{}") or terminal["details"].get("candidate")):
+        raise ValueError("Optional cancellation terminal attempt changed")
+    return pin
+
+
 def verify_parallel_limits(db, run, plan):
     """Reconstruct group occupancy from the causal claim/terminal sequence."""
     groups = {job["id"]: job["quorum"]["max_parallel"] for job in plan["jobs"]

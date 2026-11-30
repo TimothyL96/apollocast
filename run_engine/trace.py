@@ -26,7 +26,7 @@ ZONE_NAME = re.compile(r"[A-Za-z0-9_+.-]{1,32}(?:/[A-Za-z0-9_+.-]{1,32}){0,4}")
 RUN_TERMINAL = frozenset({"completed", "satisfied", "failed", "blocked", "cancelled", "paused", "interrupted"})
 JOB_TERMINAL = frozenset({"passed", "failed", "blocked", "cancelled", "skipped", "interrupted"})
 ATTEMPT_TERMINAL = JOB_TERMINAL | {"lease-unconfirmed", "deferred"}
-CONTROL_ACTIONS = frozenset({"start", "pause", "resume", "cancel", "retry", "recover", "withdraw"})
+CONTROL_ACTIONS = frozenset({"start", "pause", "resume", "cancel", "retry", "recover", "withdraw", "cancel-slot"})
 RECOMMENDATIONS = {
     "approved": "Start the approved run.",
     "pausing": "Wait for dispatched attempts to settle.",
@@ -413,7 +413,7 @@ class Projection:
         elif facts is None or facts["job"] != event["job"]:
             return False
         elif kind == "attempt-dispatched":
-            if (facts["state"] != "running" or facts["dispatched_at"] is not None or
+            if (facts["state"] != "running" or facts["dispatched_at"] is not None or facts.get("slot_cancellation") or
                     details.get("seat") != spec["seat"] or
                     (spec["kind"] == "tool" and details.get("tool") != spec.get("tool"))):
                 return False
@@ -505,6 +505,15 @@ class Projection:
             if facts["state"] != "running" and not (facts["state"] == "lease-unconfirmed" and
                                                      state in ("cancelled", "interrupted")):
                 return False
+            if facts.get("slot_cancellation") and state != "lease-unconfirmed" and (
+                    state != "cancelled" or details.get("slot_cancellation") != facts["slot_cancellation"]["event"]):
+                return False
+            if "slot_cancellation" in details:
+                try:
+                    visible["slot_cancellation"] = quorum.cancelled_attempt_proof(
+                        self.project, self.db, self.run, self.plan, spec, event)
+                except (ValueError, KeyError, TypeError, OSError):
+                    return False
             if state != "lease-unconfirmed":
                 self.day_events.append((event["at"], "attempt", key, "ended"))
             facts.update(ended_at=event["at"] if state != "lease-unconfirmed" else None, state=state, terminal_event=event["id"],
@@ -639,6 +648,17 @@ class Projection:
                 except (ValueError, KeyError, TypeError, OSError):
                     return False
                 visible["withdrawal"] = pin
+            if action == "cancel-slot":
+                try:
+                    pin = quorum.cancellation_proof(self.project, self.db, self.run, self.plan,
+                                                    self.specs[event["job"]], event)
+                    facts = self.attempts.get(pin["attempt"], {})
+                    if self.state != "running" or facts.get("state") != "running" or facts.get("slot_cancellation"):
+                        return False
+                    facts["slot_cancellation"] = pin
+                except (ValueError, KeyError, TypeError, OSError):
+                    return False
+                visible["slot_cancellation"] = pin
             requeued = details.get("requeued", [])
             if (not isinstance(requeued, list) or len(requeued) > MAX_JOBS or
                     any(not isinstance(job, str) or job not in self.specs for job in requeued)):

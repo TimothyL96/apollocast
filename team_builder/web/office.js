@@ -24,7 +24,7 @@ const labels = {
   "not-assigned": "No assigned job", launch: "Waiting for admission",
 };
 const actions = {start: "Start", pause: "Pause", resume: "Resume", cancel: "Cancel run",
-  retry: "Retry", recover: "Reconcile", withdraw: "Withdraw optional slot"};
+  retry: "Retry", recover: "Reconcile", withdraw: "Withdraw optional slot", "cancel-slot": "Cancel active optional slot"};
 const localSeat = {id: "local-check", role: "local check", parent: null, name: "Local checks"};
 const mobile = matchMedia("(max-width:680px)");
 const emptyRoom = OfficeRoom.create($("empty-floor"), document.createElement("div"), () => {});
@@ -546,6 +546,12 @@ function jobRow(job, run) {
     withdraw.dataset.mutation = "";
     links.append(withdraw);
   }
+  if (!state.replay && job.cancellable_slot) {
+    const cancel = button("Cancel active optional slot", item => confirmControl("cancel-slot", spec.id, item), "cancel-slot-" + spec.id);
+    cancel.dataset.mutation = "";
+    links.append(cancel);
+  }
+  if (job.cancellation_pending) links.append(element("span", "Cancellation requested; awaiting verified exit", "hint"));
   row.append(links);
   return row;
 }
@@ -584,7 +590,7 @@ function buildInspector(run, events, verdict) {
   const visible = thread.slice(-5).reverse();
   const summary = !seat && runSummary(run, verdict);
   const jobKey = JSON.stringify(seat ? seatsJobs(seat, run).map(job =>
-    [job.spec.id, job.state, job.reason, job.queue, job.withdrawable, job.attempts.map(attempt => [attempt.id, attempt.state])]) :
+    [job.spec.id, job.state, job.reason, job.queue, job.withdrawable, job.cancellable_slot, job.cancellation_pending, job.attempts.map(attempt => [attempt.id, attempt.state])]) :
     summary);
   const catchingUp = state.replay === null && state.catchingUp;
   const key = JSON.stringify([run.id, state.replay !== null, run.state, seat?.id, jobKey,
@@ -1734,7 +1740,7 @@ function inspectIsCurrent(id, selection, ticket) {
 
 function confirmControl(action, job, trigger) {
   if (!controlsReady() || state.replay || state.run.launch_pending && action === "start") return;
-  if (state.catchingUp && ["launch", "retry", "withdraw"].includes(action)) return;
+  if (state.catchingUp && ["launch", "retry", "withdraw", "cancel-slot"].includes(action)) return;
   const {id, revision} = state.run;
   let args = job ? {id, action, revision, job} : {id, action, revision};
   if (state.run.state === "running" && ["pause", "cancel"].includes(action)) args.allow_attempt_progress = true;
@@ -1753,6 +1759,7 @@ function confirmControl(action, job, trigger) {
     cancel: "Cancel pending jobs and stop active work. Earlier evidence stays in the journal.",
     retry: "Requeue the jobs below and restart dispatch using the same frozen plan.",
     withdraw: "Withdraw " + job + " before it is claimed. This is irreversible for this approval and may make its optional quorum unreachable. No running process is stopped.",
+    "cancel-slot": "Request cancellation of " + job + " only. Its activation remains charged and its slot occupied until verified exit. The optional quorum threshold is unchanged.",
     recover: "Verify the last scheduler has exited and reconcile the recorded process lifecycle before releasing its admission.",
     launch: "Resend the recorded launch request with its original revision.",
   };
@@ -1771,7 +1778,7 @@ function confirmControl(action, job, trigger) {
   result.setAttribute("role", "status");
   const submit = button(label, async () => {
     if (!controlsReady() || !inspectIsCurrent(id, selection, ticket) || state.replay) return;
-    if (state.catchingUp && ["launch", "retry", "withdraw"].includes(action)) return;
+    if (state.catchingUp && ["launch", "retry", "withdraw", "cancel-slot"].includes(action)) return;
     submit.setAttribute("aria-disabled", "true");
     setText(result, "Sending to the local scheduler…");
     state.busy = true;

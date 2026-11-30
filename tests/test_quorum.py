@@ -1,12 +1,14 @@
 """Real scheduler and review with deterministic, no-account report fixtures."""
 import copy
 import json
+import os
 import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest import TestCase, mock
+from unittest import TestCase, mock, skipUnless
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run_engine import adapters, contracts, foundation, journal, planner, process, quorum, recovery, review, scheduler, trace
@@ -47,7 +49,7 @@ class QuorumTests(TestCase):
     def plan(self, ticket, spec):
         return planner.make_plan(self.project, ticket['id'], spec, workspace_slots=4, project_slots=4, allow_unready=True)
 
-    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None, on_active=None, before_start=None):
+    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None, on_active=None, before_start=None, observe_cancel=None):
         run = self.approve(plan)
         if before_start:
             before_start(run)
@@ -78,6 +80,10 @@ class QuorumTests(TestCase):
             key = invocation.supplied["job"].split("FIXTURE-", 1)[-1]
             if on_active:
                 on_active(run, key)
+            if observe_cancel:
+                outcome = observe_cancel(key, options["cancel"])
+                if outcome is not None:
+                    return outcome
             if key in readers:
                 observed.append(invocation.supplied)
                 release_late.set()
@@ -549,3 +555,233 @@ class QuorumTests(TestCase):
             candidate['jobs'][-1]['quorum']['max_parallel'] = cap
             with self.subTest(cap=cap), self.assertRaises(ValueError):
                 self.plan(ticket,candidate)
+
+    def test_cancel_active_request_retains_charge_rejects_late_candidate_and_replays(self):
+        from team_builder import runs
+        ticket, spec = self.request_plan()
+        for job in spec['jobs'][:3]:
+            job['request_payload'] = 'addressed'
+        plan = self.plan(ticket, spec)
+        recorded, observed = [], []
+
+        def active(run, key):
+            if key != 'fast':
+                return
+            status = runs.read_status(self.project, run)
+            self.assertTrue(status['jobs']['fast']['cancellable_slot'])
+            self.assertNotIn('cancellable_slot', status['jobs']['late'])
+            args = dict(id=run, action='cancel-slot', job='fast', revision=status['revision'])
+            for denied in ('reader', 'late', 'required'):
+                self.assertEqual(runs.perform(self.project, 'control', dict(args, job=denied))['control']['outcome'], 'rejected')
+            self.assertEqual(runs.perform(self.project, 'control', dict(args, revision='e-'+'0'*32))['control']['outcome'], 'rejected')
+            accepted = runs.perform(self.project, 'control', args)['control']
+            self.assertEqual(accepted['outcome'], 'accepted', accepted)
+            self.assertEqual(runs.perform(self.project, 'control', args)['control'], accepted)
+            pending = runs.read_status(self.project, run)
+            self.assertEqual(pending['state'], 'running')
+            self.assertEqual(pending['jobs']['fast']['state'], 'running')
+            self.assertTrue(pending['jobs']['fast']['cancellation_pending'])
+            self.assertNotIn('cancellable_slot', pending['jobs']['fast'])
+            self.assertEqual(pending['capacity']['run']['active'], 1)
+            self.assertEqual(runs.perform(self.project, 'control', dict(args, revision=pending['revision']))['control']['outcome'], 'rejected')
+            self.assertEqual(accepted['slot_cancellation']['attempt'], pending['jobs']['fast']['attempts'][0]['id'])
+            self.assertEqual(accepted['slot_cancellation']['request_gate']['message_sha256'], quorum.message_digest('PRIVATE-FAST')['message_sha256'])
+            recorded.append(accepted)
+
+        def poll(key, cancel):
+            observed.append((key, cancel()))
+            # Return a successful report even after cancellation to exercise
+            # the atomic finish/cancellation race, not just cooperative polling.
+
+        raw = json.dumps(dict(version=2, requests=[dict(job='fast', message='PRIVATE-FAST'),
+                          dict(job='late', message='PRIVATE-LATE')], report='PRIVATE-REPORT'))
+        run, result, prompts = self.execute(plan, late_wait=False, outputs={'required':raw}, on_active=active, observe_cancel=poll)
+        self.assertEqual(result['state'], 'completed', result)
+        self.assertEqual(len(recorded), 1)
+        self.assertIn(('fast', True), observed)
+        self.assertIn(('late', False), observed)
+        self.assertEqual(result['jobs']['fast']['state'], 'cancelled')
+        self.assertNotIn('candidate', result['jobs']['fast']['attempts'][0]['result'])
+        self.assertEqual([item['job'] for item in prompts[0]['dependencies']], ['late'])
+        self.assertNotIn('RESULT-fast', json.dumps(prompts))
+        with journal.connection(journal.location(self.project)) as db:
+            self.assertEqual(contracts.counts(db,run)['fast'], 1)
+        proof = dict(event=recorded[0]['event'], **recorded[0]['slot_cancellation'])
+        handoff = review.inspect(self.project, run)['handoff']
+        self.assertFalse(handoff['issues'], handoff['issues'])
+        self.assertEqual(handoff['jobs']['fast']['slot_cancellation'], proof)
+        traced = trace.read(self.project, run, limit=100)['events']
+        self.assertEqual([event['kind'] for event in traced if event.get('slot_cancellation') == proof],
+                         ['control-accepted','attempt-cancelled'])
+        self.assertNotIn('PRIVATE-FAST', json.dumps(traced))
+        self.assertNotIn('RESULT-fast', json.dumps(foundation.scoped(self.project,run,'reader',query='RESULT',include_archive=True)))
+        with journal.connection(journal.location(self.project), write=True) as db:
+            db.execute("UPDATE controls SET response='{}' WHERE run=? AND action='cancel-slot' AND job='fast' AND expected=?",
+                       (run, next(e['details']['expected'] for e in journal.matching_events(db,run,kind='control-accepted') if e['details']['action']=='cancel-slot')))
+        self.assertTrue(review.inspect(self.project, run)['handoff']['issues'])
+        self.assertFalse(any(event.get('slot_cancellation') for event in trace.read(self.project,run,limit=100)['events']))
+
+    def test_cancel_active_slot_cli_cannot_lower_threshold(self):
+        ticket, spec = self.request_plan()
+        plan = self.plan(ticket, spec)
+        controls = []
+        def active(run, key):
+            if key == 'fast':
+                revision = journal.status(self.project,run)['revision']
+                control = self.run_cli(run,'--cancel-slot','fast','--revision',revision)['control']
+                self.assertEqual(control['outcome'], 'accepted', control)
+                controls.append(control)
+        def poll(key, cancel):
+            if key == 'fast':
+                self.assertTrue(cancel())
+                return 'cancelled', 'fixture verified exit'
+        raw = json.dumps(dict(version=1,requests=['fast'],report='Only one requested slot'))
+        run, result, prompts = self.execute(plan, late_wait=False, outputs={'required':raw}, on_active=active, observe_cancel=poll)
+        self.assertEqual(len(controls), 1)
+        self.assertEqual(result['jobs']['fast']['state'], 'cancelled')
+        self.assertEqual(result['jobs']['reader']['state'], 'blocked')
+        self.assertFalse(prompts)
+        self.assertNotEqual(result['state'], 'completed')
+        self.assertTrue(review.inspect(self.project,run)['handoff']['issues'])
+
+    def test_active_cancellation_cannot_release_unconfirmed_process_lease(self):
+        ticket, spec = self.request_plan()
+        plan = self.plan(ticket, spec)
+        controls = []
+        def active(run, key):
+            if key == 'fast':
+                revision = journal.status(self.project,run)['revision']
+                control = recovery.control(self.project,run,'cancel-slot',revision=revision,job='fast',dispatch=False)['control']
+                self.assertEqual(control['outcome'], 'accepted', control)
+                controls.append(control)
+        def poll(key, cancel):
+            if key == 'fast':
+                self.assertTrue(cancel())
+                raise process.ContainmentLost('fixture unconfirmed process exit')
+        raw = json.dumps(dict(version=1,requests=['fast','late'],report='Request two slots'))
+        run, result, prompts = self.execute(plan,late_wait=False,outputs={'required':raw},on_active=active,observe_cancel=poll)
+        self.assertEqual(len(controls),1)
+        self.assertEqual(result['state'],'interrupted')
+        self.assertEqual(result['jobs']['fast']['state'],'lease-unconfirmed')
+        self.assertFalse(result['jobs']['late']['attempts'])
+        self.assertFalse(prompts)
+        from team_builder import runs
+        status = runs.read_status(self.project,run)
+        self.assertEqual(status['capacity']['run']['active'],1)
+        self.assertTrue(status['jobs']['fast']['cancellation_pending'])
+        self.assertNotIn('cancellable_slot',status['jobs']['fast'])
+        # An intent is inspectable, but not a false terminal cancellation.
+        traced = trace.read(self.project,run,limit=100)['events']
+        self.assertEqual([event['kind'] for event in traced if event.get('slot_cancellation')], ['control-accepted'])
+
+    def test_active_cancellation_survives_recovery_and_requires_proven_exit(self):
+        ticket, spec = self.setup_plan()
+        plan = self.plan(ticket, spec)
+        run = self.approve(plan)
+        workspace = journal.location(self.project)
+        plan, admission = scheduler.start_run(self.project, workspace, run)
+        job = next(item for item in plan['jobs'] if item['id'] == 'fast')
+        attempt = scheduler.claim(workspace,run,plan,job,admission,project=self.project)
+        self.assertIsNotNone(attempt)
+        scheduler.begin_work(workspace,attempt,job,admission)
+        revision = journal.status(self.project,run)['revision']
+        control = recovery.control(self.project,run,'cancel-slot',revision=revision,job='fast',dispatch=False)['control']
+        self.assertEqual(control['outcome'],'accepted')
+        scheduler.finish(workspace,run,'fast',attempt,'lease-unconfirmed',{},'Fixture ownership uncertain',admission)
+        scheduler.close_run(workspace,run,'interrupted',admission)
+        current = journal.status(self.project,run)
+        with mock.patch.object(process,'owner_state',return_value='stopped'), mock.patch.object(process,'attempt_stopped',return_value=False) as exited:
+            unknown = recovery.control(self.project,run,'recover',revision=current['revision'],dispatch=False)
+            self.assertEqual(unknown['control']['outcome'],'unknown')
+            self.assertEqual(unknown['jobs']['fast']['state'],'lease-unconfirmed')
+            exited.return_value = True
+            settled = recovery.control(self.project,run,'recover',revision=unknown['revision'],dispatch=False)
+        self.assertEqual(settled['state'],'paused')
+        self.assertEqual(settled['jobs']['fast']['state'],'cancelled')
+        self.assertEqual(settled['jobs']['late']['state'],'pending')
+        with journal.connection(workspace) as db:
+            terminal, = journal.matching_events(db,run,attempt=attempt,kind='attempt-cancelled')
+            self.assertEqual(quorum.cancelled_attempt_proof(self.project,db,run,plan,job,terminal),
+                             dict(event=control['event'],**control['slot_cancellation']))
+            self.assertEqual(contracts.counts(db,run)['fast'],1)
+        events = trace.read(self.project,run,limit=100)['events']
+        self.assertEqual([e['kind'] for e in events if e.get('slot_cancellation')],['control-accepted','attempt-cancelled'])
+
+    @skipUnless(os.name == 'posix' and process.available(), 'trusted POSIX lifecycle')
+    def test_active_slot_cancellation_through_supervised_local_process(self):
+        from concurrent.futures import ThreadPoolExecutor
+        ticket, spec = self.request_plan()
+        for job in spec['jobs']:
+            job['timeout_seconds'] = 15
+        plan = self.plan(ticket,spec)
+        run = self.approve(plan)
+        heartbeat = self.workspace / 'optional-heartbeat'
+        raw = json.dumps(dict(version=1,requests=['fast','late'],report='Two authorized requests'))
+        def adapter(seat, *, prompt, cwd, output_path, **kwargs):
+            supplied = json.loads(prompt.split('\n\n')[-1])
+            key = supplied['job'].split('FIXTURE-',1)[-1]
+            if key == 'fast':
+                script = ('import pathlib,sys,time,subprocess\n'
+                          'sys.stdin.read()\n'
+                          'pathlib.Path(sys.argv[1]).write_text("unaccepted early report")\n'
+                          'child = "import pathlib,sys,time\\np=pathlib.Path(sys.argv[1])\\nfor i in range(300):\\n p.write_text(str(i)); time.sleep(.05)"\n'
+                          'subprocess.Popen([sys.executable,"-I","-c",child,sys.argv[2]])\n'
+                          'time.sleep(15)')
+                argv = [sys.executable,'-I','-c',script,str(output_path),str(heartbeat)]
+            else:
+                script = 'import pathlib,sys; sys.stdin.read(); pathlib.Path(sys.argv[1]).write_text(sys.argv[2],encoding="utf-8")'
+                argv = [sys.executable,'-I','-c',script,str(output_path),raw if key == 'required' else 'RESULT-'+key]
+            # No native harness account or credentials: only the real supervised
+            # lifecycle around this disposable local Python fixture is exercised.
+            env = {k:v for k,v in os.environ.items() if k in ('PATH','SYSTEMROOT','TMP','TEMP','HOME','LANG')}
+            return SimpleNamespace(kind='codex',version='fixture',requested={},confirmed={},permission_profile='fixture',
+                                   capture_stdout=False,argv=argv,cwd=cwd,env=env,stdin=prompt)
+        notices = {job['id']:{'ready':True} for job in plan['jobs']}
+        with mock.patch.object(adapters,'prepare_adapter',side_effect=adapter), \
+                mock.patch.object(planner,'readiness',return_value=notices), \
+                mock.patch('run_engine.preparation.readiness',return_value=notices), ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(scheduler.execute,self.project,run)
+            deadline = time.monotonic()+10
+            while not heartbeat.exists() and time.monotonic()<deadline and not future.done():
+                time.sleep(.05)
+            self.assertTrue(heartbeat.exists(), 'Supervised optional descendant did not start')
+            current = journal.status(self.project,run)
+            attempt = current['jobs']['fast']['attempts'][0]['id']
+            control = recovery.control(self.project,run,'cancel-slot',revision=current['revision'],job='fast',dispatch=False)['control']
+            self.assertEqual(control['outcome'],'accepted',control)
+            result = future.result(timeout=25)
+        self.assertEqual(result['state'],'completed',result)
+        self.assertEqual(result['jobs']['fast']['state'],'cancelled')
+        self.assertEqual(result['jobs']['late']['state'],'passed')
+        with journal.connection(journal.location(self.project)) as db:
+            evidence = db.execute('SELECT evidence FROM attempts WHERE id=?',(attempt,)).fetchone()[0]
+        self.assertTrue(process.attempt_stopped(attempt,evidence))
+        last = heartbeat.stat().st_mtime_ns
+        time.sleep(.2)
+        self.assertEqual(heartbeat.stat().st_mtime_ns,last)
+        self.assertNotIn('candidate',result['jobs']['fast']['attempts'][0]['result'])
+        self.assertFalse(review.inspect(self.project,run)['handoff']['issues'])
+
+    def test_cancel_before_native_dispatch_does_not_launch_or_refund(self):
+        ticket, spec = self.setup_plan()
+        plan = self.plan(ticket,spec)
+        run = self.approve(plan)
+        workspace = journal.location(self.project)
+        plan, admission = scheduler.start_run(self.project,workspace,run)
+        job = next(item for item in plan['jobs'] if item['id']=='fast')
+        attempt = scheduler.claim(workspace,run,plan,job,admission,project=self.project)
+        self.assertIsNotNone(attempt)
+        self.assertEqual(scheduler.begin_work(workspace,attempt,job,admission),'running')
+        revision = journal.status(self.project,run)['revision']
+        accepted = recovery.control(self.project,run,'cancel-slot',revision=revision,job='fast',dispatch=False)['control']
+        self.assertEqual(accepted['outcome'],'accepted')
+        with mock.patch.object(process,'valid_attempt_evidence',return_value=True):
+            self.assertFalse(scheduler.dispatch_started(workspace,run,job,attempt,admission,{}))
+        scheduler.finish(workspace,run,'fast',attempt,'deferred',{},'Fixture declined dispatch',admission)
+        with journal.connection(workspace) as db:
+            self.assertEqual(contracts.counts(db,run)['fast'],1)
+            self.assertFalse(list(journal.matching_events(db,run,attempt=attempt,kind='attempt-dispatched')))
+            terminal, = journal.matching_events(db,run,attempt=attempt,kind='attempt-cancelled')
+            self.assertEqual(quorum.cancelled_attempt_proof(self.project,db,run,plan,job,terminal)['event'],accepted['event'])
+        scheduler.close_run(workspace,run,'paused',admission)
+        self.assertEqual(journal.status(self.project,run)['jobs']['fast']['state'],'cancelled')

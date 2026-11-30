@@ -224,6 +224,13 @@ def claim(workspace, run, plan, job, admission, *, project=None):
 def finish(workspace, run, job, attempt, state, result, reason, admission):
     with journal.transaction(workspace) as db:
         owned_run(db, workspace, admission)
+        slot = quorum.cancellation_request(db, run, job, attempt)
+        if slot and state != "lease-unconfirmed":
+            # Resolve the result/cancel race under the same write transaction.
+            # A verified exit still consumes its activation. A late report is
+            # not an accepted candidate or eligible quorum result.
+            state, reason = "cancelled", "Operator cancelled this active optional slot"
+            result = {key: value for key, value in result.items() if key != "candidate"}
         change = db.execute("UPDATE attempts SET state=?,result=? WHERE id=? AND state='running'",
                             (state, journal.encoded(result), attempt)).rowcount
         if not change:
@@ -233,6 +240,7 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
         journal.event(db, run, "attempt-" + state, job=job, attempt=attempt, reason=reason,
                       receipt=result.get("receipt", {}).get("id"),
                       candidate=result.get("candidate", {}).get("sha256"),
+                      **({"slot_cancellation": slot["event"]} if slot and state == "cancelled" else {}),
                       **({"confirmed": result["confirmed"]} if "confirmed" in result else {}),
                       **({"mcp": digest(result["mcp"])} if "mcp" in result else {}),
                       **({"scope": result["scope"]["id"]} if "scope" in result else {}),
@@ -602,7 +610,8 @@ def dispatch_started(workspace, run, job, attempt, admission, details, *, eviden
     if not process.valid_attempt_evidence(attempt, evidence):
         raise ValueError("Invalid managed lifecycle evidence")
     with journal.transaction(workspace) as db:
-        if owned_run(db, workspace, admission) != "running":
+        if (owned_run(db, workspace, admission) != "running" or
+                quorum.cancellation_request(db, run, job["id"], attempt) is not None):
             return False
         if db.execute("UPDATE attempts SET evidence=? WHERE id=? AND state='running' AND evidence='preparing'",
                       (evidence, attempt)).rowcount != 1:
@@ -854,7 +863,8 @@ def worker(project, workspace, run, plan, job, attempt, stopping, admission):
         if stopping.is_set():
             return True
         with journal.connection(workspace) as db:
-            return db.execute("SELECT state FROM execution WHERE id=?", (run,)).fetchone()[0] == "cancelling"
+            return (db.execute("SELECT state FROM execution WHERE id=?", (run,)).fetchone()[0] == "cancelling" or
+                    quorum.cancellation_request(db, run, job["id"], attempt) is not None)
 
     try:
         outcome, result, reason = "cancelled", {}, "Cancelled before dispatch"

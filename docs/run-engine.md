@@ -82,6 +82,7 @@ Read `run PLAN_DIGEST --status` and include `--revision REVISION` from the respo
 | `--cancel` | Cancel pending work and stop active harness trees. Earlier verified evidence remains available. |
 | `--retry JOB` | Requeue an eligible failed, blocked, interrupted, or returned job. If the reviewer returned multiple jobs, requeue the full return and its dependents. Each job has up to three attempts and two explicit retries. |
 | `--withdraw JOB` | Withdraw an unstarted optional quorum slot (selected request only for gated jobs). Requires exact `--revision`; no process cancellation, refund, or threshold reduction. |
+| `--cancel-slot JOB` | Request cancellation of one admitted ordinary optional quorum attempt at the exact `--revision`. The activation stays charged, capacity stays occupied until verified exit, and the threshold is unchanged. |
 | `--recover` | Verify the interrupted scheduler and work processes have exited. The recovered run pauses for inspection, unless a recorded cancellation settles it as cancelled. |
 
 Recovery retains capacity while process ownership or exit is uncertain. A Windows harness is contained in a named, noninheritable Job Object. Recorded scheduler identity and process containment determine whether recovery can release the lease. On macOS, scheduler identity is reported as unknown, so recovery after a crash can leave the admission and its capacity held even for a built-in check. Elapsed time alone never releases capacity. [Local state boundary](architecture.md#local-state)

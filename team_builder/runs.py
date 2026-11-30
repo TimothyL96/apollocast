@@ -437,9 +437,22 @@ def status_snapshot(db, project, workspace, run, after, limit):
     launch_pending = successor is None and journal.dispatch_intent(db, run, state, revision) is not None
     slots = capacity(db, run, plan)
     queues(jobs, plan, state, slots, launch_pending)
-    if successor is None and not launch_pending and state in ("approved", "paused", "running"):
+    if successor is None and not launch_pending:
         for key in quorum.owners(plan):
             spec = specs[key]
+            if jobs[key]["state"] in scheduler.ACTIVE and len(jobs[key]["attempts"]) == 1:
+                attempt = jobs[key]["attempts"][0]["id"]
+                try:
+                    pin = quorum.cancellation_request(db, run, key, attempt)
+                    if pin:
+                        jobs[key]["cancellation_pending"] = True
+                    elif state == "running" and row["owner"] is not None:
+                        quorum.cancel_active(project, db, run, plan, key)
+                        jobs[key]["cancellable_slot"] = True
+                except (ValueError, KeyError, TypeError, OSError):
+                    pass
+            if state not in ("approved", "paused", "running"):
+                continue
             if jobs[key]["state"] == "pending" and not jobs[key]["attempts"] and (
                     "request_gate" not in spec or jobs[spec["request_gate"]]["state"] == "passed"):
                 if "request_gate" in spec:
@@ -460,6 +473,13 @@ def status_snapshot(db, project, workspace, run, after, limit):
             try:
                 visible["details"]["quorum_withdrawal"] = quorum.withdrawal_proof(project, db, run, plan,
                                                                           specs[event["job"]], event)
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
+        if "slot_cancellation" in event["details"]:
+            try:
+                proof = (quorum.cancellation_proof if event["kind"] == "control-accepted"
+                         else quorum.cancelled_attempt_proof)
+                visible["details"]["slot_cancellation"] = proof(project, db, run, plan, specs[event["job"]], event)
             except (ValueError, KeyError, TypeError, OSError):
                 pass
         events.append(visible)
