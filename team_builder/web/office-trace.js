@@ -306,6 +306,10 @@ const OfficeTrace = (() => {
       }
       if (event.request_gate) item.append(element("p", "Approved request slot " + (event.request_gate.selected ? "selected" : "declined") + " by " + event.request_gate.source + " / " + event.request_gate.attempt + (event.request_gate.format === "addressed-v2" ? " · addressed message" + (event.request_gate.selected ? ` (${event.request_gate.message_bytes} bytes)` : "") : "") + " · recorded metadata", "trace-note"));
       if (event.quorum_closed) item.append(element("p", "Unstarted optional slot closed by " + event.quorum_closed.reader + " / " + event.quorum_closed.timeout_event, "trace-note"));
+      if (event.quorum_withdrawal) {
+        const pin = event.quorum_withdrawal;
+        item.append(element("p", `Operator withdrew unclaimed slot for ${pin.reader}; threshold unchanged. ${pin.request_gate ? "Selected request correlation " + pin.request_gate.correlation + "; " : ""}verified event ${pin.event}.`, "trace-note"));
+      }
       if (event.quorum_timeout) item.append(element("p", "Optional quorum timed out: " + event.quorum_timeout.selected.length + " of " + event.quorum_timeout.minimum + " before " + event.quorum_timeout.deadline.expires_at, "trace-note"));
       if (event.quorum) item.append(element("p", "Optional quorum reached: " + event.quorum.minimum + " · selected " + event.quorum.selected.map(result=>result.job+" / "+result.attempt).join(", ") + " · late results excluded", "trace-note"));
       if (event.fresh_action) item.append(element("p", "Fresh " + event.fresh_action.kind + " · origin " + event.fresh_action.run + " / " + event.fresh_action.job + " · " + event.fresh_action.coverage, "trace-note"));

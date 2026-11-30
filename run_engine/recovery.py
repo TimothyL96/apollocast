@@ -10,7 +10,7 @@ from tool_catalog.checks import HASH, KEY, validate
 from . import claude, journal, process, registration, scheduler
 
 
-ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover")
+ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover", "withdraw")
 DISPATCH = journal.DISPATCH_STATES
 REVISION = re.compile(r"e-[a-f0-9]{32}")
 
@@ -130,6 +130,9 @@ def retry_plan(db, run, plan, job, *, project=None):
     if any(event["job"] in affected and ("quorum_timeout" in event["details"] or "quorum_closed" in event["details"])
            for event in journal.matching_events(db, run, kind="job-blocked")):
         return "rejected", "Expired quorum requires a fresh approved plan", {}
+    if any(event["job"] in affected and "quorum_withdrawal" in event["details"]
+           for event in journal.matching_events(db, run, kind="job-cancelled")):
+        return "rejected", "Withdrawn optional slot requires a fresh approved plan", {}
     if roots.intersection(plan["satisfaction"]):
         affected.update(key for key, value in jobs.items() if value == "skipped")
     for key in sorted(affected):
@@ -163,6 +166,21 @@ def apply(db, project, run, row, admission, action, job, *, project_db):
     state = row["state"]
     if action == "recover":
         return reconcile(db, project, run, row, admission)
+    if action == "withdraw":
+        if state not in ("approved", "paused", "running"):
+            return "rejected", "Withdraw requires an approved, paused or running plan", {}
+        if (journal.dispatch_intent(db, run, state, journal.revision(db, run)) or
+                (state == "running" and (admission is None or admission.owner is None or row["owner"] != admission.owner)) or
+                (state != "running" and not inactive(db, run, row, admission))):
+            return "rejected", "Wait for launch or reconcile ownership before withdrawing", {}
+        from . import quorum
+        try:
+            proof = quorum.withdraw_pending(project, db, run, json.loads(row["plan"]), job)
+        except (ValueError, OSError, KeyError) as error:
+            return "rejected", str(error), {}
+        if admission is not None:
+            registration.save_checkpoint(db, admission)
+        return "accepted", None, {"withdrawal": proof}
     if state in ("running", "pausing") and action in ("pause", "cancel"):
         if admission is None or admission.owner is None or row["owner"] != admission.owner:
             return "unknown", "Reconcile the scheduler's ownership before changing this run", {}
@@ -270,8 +288,8 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
 def control(project, run, action, *, revision, job=None, dispatch=True, allow_attempt_progress=False, policy_proposal=None,
             observer_proposal=None, automatic_policy=None):
     """Apply an observed control revision once. Resume and retry dispatch their queued work."""
-    if action not in ACTIONS or (action == "retry") != (job is not None):
-        raise ValueError("Select a supported run control and specify a job only for retry")
+    if action not in ACTIONS or (action in ("retry", "withdraw")) != (job is not None):
+        raise ValueError("Select a supported run control and specify a job only for retry or withdraw")
     if type(allow_attempt_progress) is not bool or (allow_attempt_progress and action not in ("pause", "cancel")):
         raise ValueError("Only pause or cancel may allow intervening attempt progress")
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):

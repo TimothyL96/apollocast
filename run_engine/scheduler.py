@@ -150,6 +150,10 @@ def claim(workspace, run, plan, job, admission, *, project=None):
                     quorum.close_expired(db, run, reader, timeout)
                     registration.save_checkpoint(db, admission)
                     return None
+        if owner is not None:
+            states = {r["id"]: r["state"] for r in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
+            if quorum.parallel_wait(plan, states, job["id"]):
+                return None
         counts = db.execute("SELECT count(*),count(CASE WHEN e.project=? THEN 1 END),"
                             "count(CASE WHEN e.id=? THEN 1 END) FROM attempts a "
                             "JOIN execution e ON a.run=e.id WHERE a.state IN (?,?)",
@@ -992,7 +996,7 @@ def expire_quorum_waits(workspace, run, plan, jobs, admission):
         registration.save_checkpoint(db, admission)
 
 
-def eligible(workspace, run, jobs, spec, active_seats, readiness):
+def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
     for key in jobs:
         if jobs[key] != "pending":
             continue
@@ -1002,13 +1006,17 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness):
             pass
         elif key in readiness and not readiness[key]["ready"]:
             reason = readiness[key]["reason"]
-        elif job["seat"] not in active_seats and dependency_state == "ready":
+        elif (job["seat"] not in active_seats and dependency_state == "ready" and
+              (plan is None or not quorum.parallel_wait(plan, jobs, key))):
             yield key
             continue
         else:
             continue
         with journal.connection(workspace, write=True) as db:
-            if db.execute("SELECT state FROM execution WHERE id=?", (run,)).fetchone()[0] == "running":
+            if (db.execute("SELECT state FROM execution WHERE id=?", (run,)).fetchone()[0] == "running" and
+                    db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()[0] == "pending"):
+                # A concurrent withdrawal or other terminal transition must not
+                # be overwritten by an earlier readiness snapshot.
                 journal.set_job(db, run, key, "blocked", reason)
 
 
@@ -1082,9 +1090,9 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
             if phase == "jobs" and not in_flight and all(v != "pending" for v in phase_jobs.values()):
                 optional = quorum.owners(plan)
                 states = {state for key, state in phase_jobs.items()
-                          if key not in optional or jobs[optional[key]] != "passed" or state not in ("failed", "blocked", "skipped")}
+                          if key not in optional or jobs[optional[key]] != "passed" or state not in ("failed", "blocked", "skipped", "cancelled")}
                 final = ("failed" if states.intersection(("failed", "interrupted")) or not states else
-                         "blocked" if "blocked" in states else "completed")
+                         "blocked" if states.intersection(("blocked", "cancelled")) else "completed")
                 candidate, reason = None, None
                 if "delivery" in plan and all(jobs[key] == "passed" for key in plan["delivery"]["edits"]):
                     try:
@@ -1098,13 +1106,14 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
                 return close_run(workspace, run, final, admission, reason=reason, candidate=candidate)
             current_notices = gate_notices if phase == "gate" else notices
             active_seats = {spec[key]["seat"] for key in in_flight}
-            for key in eligible(workspace, run, phase_jobs, spec, active_seats, current_notices):
+            for key in eligible(workspace, run, phase_jobs, spec, active_seats, current_notices, plan=plan):
                 job = spec[key]
                 attempt = claim(workspace, run, plan, job, admission, project=project)
                 if attempt is None:
                     break
                 in_flight[key] = pool.submit(worker, project, workspace, run, plan, job, attempt, stopping, admission)
                 active_seats.add(job["seat"])
+                phase_jobs[key] = "running"
         time.sleep(0.05)
 
 

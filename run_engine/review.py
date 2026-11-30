@@ -280,6 +280,10 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
     scope_receipts = {item["job"]: item for item in combined["edits"]} if combined else {}
     candidate_checks = {job["id"] for job in plan["jobs"] if job.get("candidate")}
     quorum_owners = quorum.owners(plan)
+    try:
+        quorum.verify_parallel_limits(db, run, plan)
+    except (ValueError, KeyError, TypeError):
+        issues.append("Approved optional group occupancy could not be verified")
     for job in plan["jobs"]:
         key = job["id"]
         state = states.get(key, "missing")
@@ -313,13 +317,22 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
                     info["quorum_closed"] = quorum.closure_proof(db, run, plan, job, closure)
                 except (ValueError, KeyError, TypeError):
                     issues.append(f"{key}: approved optional slot closure could not be verified")
+        if key in quorum_owners and state == "cancelled":
+            try:
+                withdrawal, = [e for e in journal.matching_events(db, run, kind="job-cancelled")
+                               if e["job"] == key and "quorum_withdrawal" in e["details"]]
+                info["quorum_withdrawal"] = quorum.withdrawal_proof(project, db, run, plan, job, withdrawal)
+            except (ValueError, KeyError, TypeError, OSError):
+                # Whole-run cancellation is not a verified independent withdrawal.
+                if row["state"] != "cancelled":
+                    issues.append(f"{key}: optional withdrawal could not be verified")
         if "request_gate" in job and (attempt or state == "skipped"):
             try:
                 info["request_gate"] = quorum.request_proof(project, db, run, plan, job, attempt["id"] if attempt else None)
             except (ValueError, KeyError, TypeError):
                 issues.append(f"{key}: approved request selection could not be verified")
         if (key in quorum_owners and states.get(quorum_owners[key]) == "passed" and
-                state in ("failed", "blocked", "skipped")):
+                state in ("failed", "blocked", "skipped", "cancelled")):
             info["optional_quorum_member"] = True
             continue
         prior_check = row["state"] == "completed" and state == "failed" and key in gates - review_jobs

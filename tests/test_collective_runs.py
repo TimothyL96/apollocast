@@ -210,3 +210,28 @@ class CandidateComparison(TestCase):
         self.assertEqual(invalid["recommendation"], "none-eligible")
         self.assertFalse(invalid["candidates"][0]["eligible"])
         self.assertFalse(selection.load(self.project, one, saved["id"])["current"])
+
+    def test_verified_conflicting_checks_hold_all_copies_of_same_tree(self):
+        from run_engine import collective, edits, selection
+        one, good = self.run_candidate(export_count=33)
+        two, bad = self.run_candidate(export_count=33, check_exit_override=1)
+        self.assertEqual(good["state"], "completed", good)
+        self.assertEqual(bad["state"], "failed", bad)
+        compared = collective.compare(self.project, [one, two])
+        conflict, = compared["protected_conflicts"]
+        self.assertEqual({c["candidate"]["target"] for c in compared["candidates"]}, {conflict["tree"]})
+        self.assertEqual({(o["run"], o["disposition"]) for o in conflict["observations"]}, {(one,"pass"),(two,"fail")})
+        self.assertEqual(compared["eligible_runs"], [])
+        selected = selection.preview(self.project, [one, two], dict(excluded=[two]))
+        self.assertEqual(selected["outcome"]["reason"], "conflicting-protected-receipts")
+        self.assertIsNone(selected["outcome"]["selected_tree"])
+        preference = selection.preview(self.project, [one, two], dict(method="preference", excluded=[two],
+            ballots=[dict(voter="voter-1", source="1"*64, ranking=[one], veto=[])]))
+        self.assertIsNone(preference["outcome"]["selected_tree"])
+        # Corrupt the failure's exact candidate proof. It cannot manufacture a veto.
+        attempt = bad["jobs"]["edit-table"]["attempts"][0]["id"]
+        path = scheduler.attempt_path(self.project, two, attempt) / edits.PATCH
+        path.write_bytes(path.read_bytes() + b"tampered\n")
+        rechecked = collective.compare(self.project, [one, two])
+        self.assertNotIn("protected_conflicts", rechecked)
+        self.assertEqual(rechecked["eligible_runs"], [one])

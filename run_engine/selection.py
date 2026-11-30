@@ -98,7 +98,8 @@ def tally(comparison, requested):
     elif conflicts:
         reason = "conflicting-reused-source"
     elif not available:
-        reason = "all-eligible-trees-vetoed-or-excluded" if eligible_trees else "none-eligible"
+        reason = ("all-eligible-trees-vetoed-or-excluded" if eligible_trees else
+                  "conflicting-protected-receipts" if comparison.get("protected_conflicts") else "none-eligible")
     elif method == "evidence-only":
         if len(available) == 1:
             selected, = available

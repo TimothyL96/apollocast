@@ -10,7 +10,7 @@ from pathlib import Path
 from harness_discovery import discover
 from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
 from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
-from run_engine import acceptance, amendment, context, graph, review, scheduler
+from run_engine import acceptance, amendment, context, graph, review, scheduler, quorum
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
 
@@ -383,12 +383,16 @@ def queues(jobs, plan, state, slots, launch_pending):
         if job["state"] in scheduler.ACTIVE:
             occupied.setdefault(specs[key]["seat"], []).append(key)
     full_scopes = [scope for scope, slot in slots.items() if slot["active"] >= slot["limit"]]
+    states = {key: job["state"] for key, job in jobs.items()}
     for key, item in jobs.items():
         if item["state"] != "pending":
             item["queue"] = None
             continue
         spec = specs[key]
-        inputs = [job for job in spec["needs"] if jobs[job]["state"] != "passed"]
+        members = spec.get("quorum", {}).get("members", [])
+        inputs = [job for job in spec["needs"] if job not in members and states[job] != "passed"]
+        if members and sum(states[key] == "passed" for key in members) < spec["quorum"]["minimum"]:
+            inputs.extend(key for key in members if states[key] in ("pending", "running"))
         seat = occupied.get(spec["seat"])
         if state != "running":
             reason = {"approved": "launch" if launch_pending else "approval-to-start"}.get(state, state)
@@ -401,6 +405,8 @@ def queues(jobs, plan, state, slots, launch_pending):
             reason, waiting = "dependencies", inputs
         elif seat:
             reason, waiting = "seat", seat
+        elif quorum.parallel_wait(plan, states, key):
+            reason, waiting = "quorum-capacity", quorum.parallel_wait(plan, states, key)
         elif full_scopes:
             reason, waiting = "capacity", full_scopes
         else:
@@ -431,8 +437,32 @@ def status_snapshot(db, project, workspace, run, after, limit):
     launch_pending = successor is None and journal.dispatch_intent(db, run, state, revision) is not None
     slots = capacity(db, run, plan)
     queues(jobs, plan, state, slots, launch_pending)
-    events = [clean_event(decode(item), proofs) for item in db.execute(
-        "SELECT cursor,document FROM events WHERE run=? AND cursor>? ORDER BY cursor LIMIT ?", (run, after, limit + 1))]
+    if successor is None and not launch_pending and state in ("approved", "paused", "running"):
+        for key in quorum.owners(plan):
+            spec = specs[key]
+            if jobs[key]["state"] == "pending" and not jobs[key]["attempts"] and (
+                    "request_gate" not in spec or jobs[spec["request_gate"]]["state"] == "passed"):
+                if "request_gate" in spec:
+                    try:
+                        if not quorum.request_decision(project, db, run, plan, spec)["selected"]:
+                            continue
+                    except (ValueError, KeyError, TypeError, OSError):
+                        continue
+                jobs[key]["withdrawable"] = True  # admission still revalidates the exact revision and claim
+    events = []
+    for item in db.execute("SELECT cursor,document FROM events WHERE run=? AND cursor>? ORDER BY cursor LIMIT ?",
+                           (run, after, limit + 1)):
+        event = decode(item)
+        visible = clean_event(event, proofs)
+        # Unlike the general metadata allowlist, these nested pins must be
+        # reconstructed before display; never forward raw request payloads.
+        if event["kind"] == "job-cancelled" and "quorum_withdrawal" in event["details"]:
+            try:
+                visible["details"]["quorum_withdrawal"] = quorum.withdrawal_proof(project, db, run, plan,
+                                                                          specs[event["job"]], event)
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
+        events.append(visible)
     return dict(id=run, state=state, reason=display(row["reason"]) if "reason" in row.keys() else None,
                 launch_pending=launch_pending,
                 captured_at=captured_at, started_at=started, ended_at=ended,

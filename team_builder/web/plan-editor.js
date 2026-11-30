@@ -114,8 +114,9 @@ window.ApolloPlanning = (() => {
             !stringList(job.quorum.members) || !job.quorum.members.every(key=>idPattern.test(key)) || !job.quorum.members.length || job.quorum.members.length > 32 ||
             new Set(job.quorum.members).size !== job.quorum.members.length || !Number.isInteger(job.quorum.minimum) ||
             job.quorum.minimum < 1 || job.quorum.minimum > job.quorum.members.length ||
-            Object.keys(job.quorum).some(key=>!["members","minimum","timeout_seconds"].includes(key)) ||
+            Object.keys(job.quorum).some(key=>!["members","minimum","timeout_seconds","max_parallel"].includes(key)) ||
             (job.quorum.timeout_seconds !== undefined && (!Number.isInteger(job.quorum.timeout_seconds) || job.quorum.timeout_seconds < 1 || job.quorum.timeout_seconds > 1800)) ||
+            (job.quorum.max_parallel !== undefined && (!Number.isInteger(job.quorum.max_parallel) || job.quorum.max_parallel < 1 || job.quorum.max_parallel > job.quorum.members.length)) ||
             job.mcp || job.acceptance || job.observe_jobs || job.managed_reply || job.fresh_action || job.restart_context)) ||
           (job.routes !== undefined && (!object(job.routes) || Object.values(job.routes).some(route => !object(route) || !["share","request","reply"].includes(route.kind) || (route.kind === "reply" && typeof route.request !== "string")))) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
@@ -618,6 +619,12 @@ window.ApolloPlanning = (() => {
             changed();
           });
           timeout.type = "number"; timeout.min = 1; timeout.max = 1800;
+          const parallel = textField(parent, "Maximum concurrent optional reports (optional)", job.quorum.max_parallel, value => {
+            if (value === "") delete job.quorum.max_parallel; else job.quorum.max_parallel = Number(value);
+            changed();
+          });
+          parallel.type = "number"; parallel.min = 1; parallel.max = Math.max(1, job.quorum.members.length);
+          parent.append(element("p", "This cap is additional to workspace, project, run and seat limits. Uncertain process ownership remains occupied. An operator may withdraw an unstarted optional slot; a withdrawn slot cannot satisfy the quorum.", "hint"));
           parent.append(element("p", "The optional deadline starts when all mandatory prerequisites pass (or first Start if none). Pause time counts. Timely results remain eligible even if capacity delays dispatch. An expired threshold blocks this continuation; late reports stay retained but cannot satisfy it.", "hint"));
           parent.append(element("p", "Use minimum/adaptive participation, explicitly exclude these members from required jobs, reserve one claim for each member and set one attempt per job. Other prerequisites remain mandatory. Only the first passing results at the threshold are selected; late reports never enter this continuation. No native session waits. Server preview validates scope.", "hint"));
         }

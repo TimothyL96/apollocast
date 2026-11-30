@@ -26,7 +26,7 @@ ZONE_NAME = re.compile(r"[A-Za-z0-9_+.-]{1,32}(?:/[A-Za-z0-9_+.-]{1,32}){0,4}")
 RUN_TERMINAL = frozenset({"completed", "satisfied", "failed", "blocked", "cancelled", "paused", "interrupted"})
 JOB_TERMINAL = frozenset({"passed", "failed", "blocked", "cancelled", "skipped", "interrupted"})
 ATTEMPT_TERMINAL = JOB_TERMINAL | {"lease-unconfirmed", "deferred"}
-CONTROL_ACTIONS = frozenset({"start", "pause", "resume", "cancel", "retry", "recover"})
+CONTROL_ACTIONS = frozenset({"start", "pause", "resume", "cancel", "retry", "recover", "withdraw"})
 RECOMMENDATIONS = {
     "approved": "Start the approved run.",
     "pausing": "Wait for dispatched attempts to settle.",
@@ -152,8 +152,8 @@ def reference(run, job, attempt, kind, value):
 
 
 class Projection:
-    def __init__(self, db, run, plan, complete):
-        self.db, self.run, self.plan = db, run, plan
+    def __init__(self, db, run, plan, complete, project=None):
+        self.db, self.run, self.plan, self.project = db, run, plan, project
         self.specs = {job["id"]: job for job in plan["jobs"]}
         self.seats = {seat["id"]: seat for seat in plan["assignment"].get("team", {}).get("nodes", [])}
         self.jobs = {key: dict(state=None, reason=None) for key in self.specs}
@@ -181,6 +181,8 @@ class Projection:
             return None
         item = self.db.execute("SELECT job FROM attempts WHERE id=? AND run=?", (key, self.run)).fetchone()
         if item is None or item["job"] != job:
+            return None
+        if quorum.parallel_wait(self.plan, {name: info["state"] for name, info in self.jobs.items()}, job):
             return None
         self.ordinals[job] = self.ordinals.get(job, 0) + 1
         self.change_job(job, "running", None, event)
@@ -334,7 +336,7 @@ class Projection:
                 return {}
         except (ValueError, TypeError, RecursionError):
             return {}
-        previous = Projection(self.db, origin, plan, False)
+        previous = Projection(self.db, origin, plan, False, self.project)
         identified = {carry["attempt"]: key for key, carry in self.plan["amendment"]["carried"].items()
                       if carry["run"] == origin}
         retained, _ = trace_window(self.db, origin, before - 1)
@@ -624,6 +626,19 @@ class Projection:
         if event["job"] is not None:
             visible["affected_seat"] = self.specs[event["job"]]["seat"]
         if kind == "control-accepted":
+            if action == "withdraw":
+                pin = details.get("withdrawal")
+                if not isinstance(pin, dict) or not bounded_id(pin.get("event")) or not event["job"]:
+                    return False
+                origins = [e for e in journal.matching_events(self.db, self.run, kind="job-cancelled") if e["id"] == pin["event"]]
+                try:
+                    origin, = origins
+                    if quorum.withdrawal_proof(self.project, self.db, self.run, self.plan,
+                                               self.specs[event["job"]], origin) != pin:
+                        return False
+                except (ValueError, KeyError, TypeError, OSError):
+                    return False
+                visible["withdrawal"] = pin
             requeued = details.get("requeued", [])
             if (not isinstance(requeued, list) or len(requeued) > MAX_JOBS or
                     any(not isinstance(job, str) or job not in self.specs for job in requeued)):
@@ -698,6 +713,12 @@ class Projection:
                 except (ValueError, KeyError, TypeError):
                     self.clean = False
                     return None
+            if kind == "job-cancelled" and "quorum_withdrawal" in details:
+                try:
+                    visible["quorum_withdrawal"] = quorum.withdrawal_proof(self.project, self.db, self.run, self.plan, spec, event)
+                except (ValueError, KeyError, TypeError, OSError):
+                    self.clean = False
+                    return None
             if kind == "job-skipped" and "request_gate" in spec:
                 gate = self.request_gate(event, spec, False)
                 if gate is None:
@@ -761,6 +782,8 @@ class Projection:
                     reason = "Waiting for optional quorum or hard prerequisites" if members else "Waiting for prerequisites"
                 elif same_seat:
                     reason, needs = "Seat is busy", same_seat
+                elif quorum.parallel_wait(self.plan, states, key):
+                    reason, needs = "Optional group capacity is in use", quorum.parallel_wait(self.plan, states, key)
                 elif active >= self.plan[scope + "_slots"]:
                     # This run's own attempts can prove the cap was full at the trace cursor.
                     reason = scope.capitalize() + " capacity is in use"
@@ -933,7 +956,7 @@ def read(project, run, *, after=0, through=None, limit=50, timezone_name="UTC", 
         selected = {entry["cursor"] for entry in page[:limit]}
         cursor = page[min(len(page), limit) - 1]["cursor"] if page else min(after, frame)
         retained, complete = trace_window(db, run, frame)
-        view = Projection(db, run, plan, complete)
+        view = Projection(db, run, plan, complete, project)
         events = {}
         for entry in retained:
             visible = view.observe(decode(entry, run, view.specs))
@@ -943,7 +966,7 @@ def read(project, run, *, after=0, through=None, limit=50, timezone_name="UTC", 
         # its own prefix so later state still cannot leak into individual rows.
         if selected and retained and min(selected) < retained[0]["cursor"]:
             older, whole = trace_window(db, run, cursor)
-            prefix = Projection(db, run, plan, whole)
+            prefix = Projection(db, run, plan, whole, project)
             for entry in older:
                 visible = prefix.observe(decode(entry, run, prefix.specs))
                 if entry["cursor"] in selected and visible:

@@ -62,7 +62,8 @@ class DeliveryTests(unittest.TestCase):
         )
 
     def run_candidate(self, *, conflict=False, acceptance_result="complete", pause_after_check=False,
-                      preview=False, export_count=33, restricted=False, legacy=False, optional_setup=False):
+                      preview=False, export_count=33, restricted=False, legacy=False, optional_setup=False,
+                      check_exit_override=None):
         ref = "delivery-fixture@1.0.0"
         ticket = perform(self.project, "create", dict(title="CSV export fixture", criteria="Export all 33 rows",
                                                       profile="Delivery"))
@@ -200,7 +201,9 @@ class DeliveryTests(unittest.TestCase):
                 pause = recovery.control(self.project, active, "pause", revision=journal.status(self.project, active)["revision"])
                 self.assertEqual(pause["control"]["outcome"], "accepted")
             finished = subprocess.run(argv, cwd=cwd, env=options["env"], capture_output=True, timeout=5, check=False)
-            return dict(state="exit", exit_status=finished.returncode,
+            # Inject a contradictory exit only in the explicit comparison fixture.
+            exit_status = finished.returncode if check_exit_override is None else check_exit_override
+            return dict(state="exit", exit_status=exit_status,
                         output_bytes=len(finished.stdout) + len(finished.stderr),
                         stdout=finished.stdout.decode(), stderr=finished.stderr.decode())
 

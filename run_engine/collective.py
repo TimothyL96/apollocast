@@ -7,6 +7,7 @@ import json
 
 from team_builder.store import database
 from tool_catalog.checks import HASH, digest, validate
+from tool_catalog.registry import stored
 from . import graph, journal, review, trace
 
 
@@ -130,6 +131,10 @@ def observation_snapshot(db, run, plan, job):
                 coverage="selected-current-passing-attempt-metadata-only", authority=expected["authority"])
 
 
+def check_identity(job):
+    return digest({k: job[k] for k in ("tool", "tool_sha256", "input_sha256", "check")})
+
+
 def evaluator(plan):
     """Comparable only for the same protected deterministic candidate checks.
 
@@ -145,12 +150,57 @@ def evaluator(plan):
         for key in criterion["evidence"]:
             job = jobs[key]
             if job.get("candidate") and job.get("tool_sha256") and job.get("check"):
-                checks.append(digest({k: job[k] for k in ("tool", "tool_sha256", "input_sha256", "check")}))
+                checks.append(check_identity(job))
         if not checks:
             raise ValueError("Every comparison criterion needs a pinned candidate evaluator")
         criteria.append(dict(id=criterion["id"], requested=criterion["requested"], checks=sorted(set(checks))))
     return digest(dict(base=plan["commit"], goal={key: plan["assignment"][key] for key in ("title", "criteria")},
                        criteria=sorted(criteria, key=lambda item: item["id"])))
+
+
+def protected_observations(project_db, run, plan, report):
+    """Read only current, independently reconstructed, completed check receipts.
+
+    Failed checks may block downstream review jobs; those missing jobs do not
+    erase a verified counterexample. Unavailable processes and stale inputs
+    are not experimental counterexamples. Do not expose tool output text.
+    """
+    handoff = report["handoff"]
+    candidate = handoff.get("delivery")
+    if (candidate is None or report.get("superseded_by") or
+            handoff["state"] not in ("completed", "failed", "blocked", "satisfied") or
+            any(issue in handoff["issues"] for issue in ("stale project HEAD", "stale assignment revision",
+                                                        "The current project inputs could not be verified"))):
+        return
+    protected = {key for criterion in plan["review"]["criteria"] for key in criterion["evidence"]}
+    for job in plan["jobs"]:
+        key = job["id"]
+        if key not in protected or not (job.get("candidate") and job.get("tool_sha256") and job.get("check")):
+            continue
+        item = handoff["jobs"][key]
+        observation = item.get("observation") or {}
+        receipt = observation.get("receipt")
+        if (receipt is None or observation.get("delivery") != candidate["id"] or
+                any(issue.startswith(key + ":") and issue != key + ": job failed" for issue in handoff["issues"])):
+            continue
+        pinned = stored(project_db, "tool_receipts", receipt["id"])
+        if not pinned or digest(pinned) != receipt["id"] or pinned.get("target") != candidate["target"]:
+            continue
+        outputs = pinned["outputs"]
+        if outputs["state"] != "exit" or type(outputs["exit_status"]) is not int:
+            continue
+        # Retained/carry-forward evidence is deduplicated by receipt identity,
+        # not given extra weight for every run in which it appears.
+        yield (candidate["target"], check_identity(job)), dict(run=run, job=key,
+                attempt=item["attempt"], receipt=receipt["id"], disposition=pinned["disposition"])
+
+
+def protected_conflicts(observations):
+    result = []
+    for (tree, check), records in sorted(observations.items()):
+        if {record["disposition"] for record in records.values()} == {"pass", "fail"}:
+            result.append(dict(tree=tree, check=check, observations=[records[key] for key in sorted(records)]))
+    return result
 
 
 def compare(project, runs):
@@ -162,7 +212,7 @@ def compare(project, runs):
     if len(set(runs)) != len(runs):
         raise ValueError("Candidate runs must be distinct")
     workspace = journal.location(project)
-    records, expected = [], None
+    records, expected, observations = [], None, {}
     with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
         db.execute("BEGIN")
         project_db.execute("BEGIN")
@@ -180,17 +230,28 @@ def compare(project, runs):
             eligible = (candidate is not None and not handoff["issues"] and not report.get("superseded_by") and
                         handoff["state"] in ("completed", "satisfied") and all(state == "passed" for state in criteria.values()) and
                         (not report["verdict"] or report["verdict"]["verdict"] == "approved"))
+            for slot, receipt in protected_observations(project_db, run, plan, report):
+                observations.setdefault(slot, {}).setdefault(receipt["receipt"], receipt)
             records.append(dict(run=run, handoff=report["handoff_id"],
                                 candidate=({k: candidate[k] for k in ("id", "base", "target", "sha256")} if candidate else None),
                                 criteria=criteria, issues=handoff["issues"], eligible=eligible,
                                 superseded=bool(report.get("superseded_by")),
                                 human_verdict=report["verdict"]["verdict"] if report["verdict"] else None))
+    conflicts = protected_conflicts(observations)
+    disputed = {item["tree"] for item in conflicts}
+    for item in records:
+        if item["candidate"] and item["candidate"]["target"] in disputed:
+            item["eligible"] = False
+            item["issues"] = sorted(set(item["issues"] + ["Conflicting verified protected check results for this tree in the selected pool"]))
     eligible = [item for item in records if item["eligible"]]
     distinct = {item["candidate"]["target"] for item in eligible}
     # No scoring of confidence or count of duplicate copies. Abstain on distinct
     # passing trees; any final delivery still needs its normal human approval.
     recommendation = ("none-eligible" if not eligible else "one-eligible-tree" if len(distinct) == 1 else
                       "abstain-multiple-eligible-trees")
-    return dict(evaluator=expected, candidates=records, eligible_runs=[item["run"] for item in eligible],
-                distinct_eligible_trees=len(distinct), recommendation=recommendation,
-                authority="inspection-only-human-review-required")
+    result = dict(evaluator=expected, candidates=records, eligible_runs=[item["run"] for item in eligible],
+                  distinct_eligible_trees=len(distinct), recommendation=recommendation,
+                  authority="inspection-only-human-review-required")
+    if conflicts:
+        result["protected_conflicts"] = conflicts
+    return result

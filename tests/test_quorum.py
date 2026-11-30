@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run_engine import adapters, contracts, foundation, journal, planner, process, quorum, review, scheduler, trace
+from run_engine import adapters, contracts, foundation, journal, planner, process, quorum, recovery, review, scheduler, trace
 from team_builder import model, plan_drafts
 from team_builder.store import perform
 from tests import test_run_engine
@@ -22,6 +22,8 @@ class QuorumTests(TestCase):
     new_project = test_run_engine.RunEngineTests.new_project
     assignment = test_run_engine.RunEngineTests.assignment
     approve = test_run_engine.RunEngineTests.approve
+    child = test_run_engine.RunEngineTests.child
+    run_cli = test_run_engine.RunEngineTests.run_cli
 
     def setup_plan(self, minimum=1):
         ticket = self.assignment()
@@ -45,8 +47,10 @@ class QuorumTests(TestCase):
     def plan(self, ticket, spec):
         return planner.make_plan(self.project, ticket['id'], spec, workspace_slots=4, project_slots=4, allow_unready=True)
 
-    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None):
+    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None, on_active=None, before_start=None):
         run = self.approve(plan)
+        if before_start:
+            before_start(run)
         release_late = threading.Event()
         observed = []
         # Drive the durable UTC clock with explicit lifecycle barriers rather
@@ -72,6 +76,8 @@ class QuorumTests(TestCase):
         def execute(invocation, *, output, stdout, started, **options):
             self.assertTrue(started())
             key = invocation.supplied["job"].split("FIXTURE-", 1)[-1]
+            if on_active:
+                on_active(run, key)
             if key in readers:
                 observed.append(invocation.supplied)
                 release_late.set()
@@ -437,3 +443,109 @@ class QuorumTests(TestCase):
         for event in closed:
             self.assertEqual(handoff["jobs"][event["job"]]["quorum_closed"], event["quorum_closed"])
         self.assertTrue(handoff["issues"])
+
+    def test_optional_group_backpressure_does_not_block_independent_work(self):
+        ticket, spec = self.setup_plan()
+        spec['jobs'][-1]['quorum']['max_parallel'] = 1
+        plan = self.plan(ticket, spec)
+        independent = threading.Event()
+        observed_queue = []
+        def active(run, key):
+            if key == 'fast':
+                from team_builder import runs
+                view = runs.read_status(self.project, run)
+                observed_queue.append(view['jobs']['late']['queue'])
+                self.assertTrue(independent.wait(15), 'Unrelated required job must not be blocked by a full optional group')
+            if key == 'required':
+                independent.set()
+        run, result, _ = self.execute(plan, late_wait=False, on_active=active)
+        self.assertEqual(result['state'], 'completed', result)
+        self.assertEqual(observed_queue, [dict(reason='quorum-capacity', waiting_for=['fast'])])
+        events = trace.read(self.project, run, limit=100)['events']
+        start = {e['job']: e['cursor'] for e in events if e['kind'] == 'attempt-started'}
+        terminal = {e['job']: e['cursor'] for e in events if e['kind'] in ('attempt-passed','attempt-failed')}
+        self.assertLess(start['required'], terminal['fast'])
+        order = sorted(('fast','late','bad'), key=start.get)
+        for prior, following in zip(order, order[1:]):
+            self.assertLess(terminal[prior], start[following])
+        self.assertFalse(review.inspect(self.project, run)['handoff']['issues'])
+        with journal.connection(journal.location(self.project), write=True) as db:
+            a = next(e for e in journal.matching_events(db, run, kind='attempt-passed') if e['job']=='fast')
+            b = next(e for e in journal.matching_events(db, run, kind='attempt-started') if e['job']=='late')
+            first, second = [db.execute('SELECT cursor FROM events WHERE id=?',(e['id'],)).fetchone()[0] for e in (a,b)]
+            db.execute('UPDATE events SET cursor=-1 WHERE id=?',(a['id'],))
+            db.execute('UPDATE events SET cursor=? WHERE id=?',(first,b['id']))
+            db.execute('UPDATE events SET cursor=? WHERE id=?',(second,a['id']))
+        self.assertTrue(any('occupancy' in e for e in review.inspect(self.project, run)['handoff']['issues']))
+
+    def test_withdraw_selected_queued_request_and_reconstruct_proof(self):
+        ticket, spec = self.request_plan()
+        ticket['team']['slots'] = 4
+        ticket = perform(self.project, 'update', ticket)
+        spec['jobs'][-1]['quorum']['max_parallel'] = 1
+        for item in spec['jobs'][:3]:
+            item['request_payload'] = 'addressed'
+        plan = self.plan(ticket, spec)
+        controls = []
+        def active(run, key):
+            if key != 'fast':
+                return
+            from team_builder import runs
+            def withdraw(job, revision=None):
+                status = runs.read_status(self.project, run)
+                return runs.perform(self.project, 'control', dict(id=run, action='withdraw', revision=revision or status['revision'], job=job))['control']
+            status = runs.read_status(self.project, run)
+            self.assertTrue(status['jobs']['late']['withdrawable'])
+            self.assertNotIn('withdrawable', status['jobs']['fast'])
+            for denied in ('fast','reader','bad'):
+                self.assertEqual(withdraw(denied)['outcome'], 'rejected')
+            accepted = withdraw('late')
+            self.assertEqual(accepted['outcome'], 'accepted')
+            self.assertEqual(withdraw('late', status['revision']), accepted)
+            self.assertEqual(accepted['withdrawal']['request_gate']['message_sha256'], quorum.message_digest('PRIVATE-LATE')['message_sha256'])
+            # Readiness may have been calculated just before withdrawal. The
+            # scheduler's later write must not overwrite the terminal control.
+            workspace = journal.location(self.project)
+            old_states = {k:v['state'] for k,v in status['jobs'].items()}
+            list(scheduler.eligible(workspace, run, old_states,
+                 {j['id']:j for j in plan['jobs']}, set(),
+                 {'late':{'ready':False,'reason':'stale readiness'}}, plan=plan))
+            self.assertEqual(journal.status(self.project,run)['jobs']['late']['state'],'cancelled')
+            controls.append(accepted)
+        raw = json.dumps(dict(version=2,requests=[dict(job='fast',message='PRIVATE-FAST'),dict(job='late',message='PRIVATE-LATE')],report='PRIVATE-REPORT'))
+        run, result, _ = self.execute(plan, late_wait=False, outputs={'required':raw}, on_active=active)
+        self.assertEqual(result['state'], 'completed', result)
+        self.assertEqual(len(controls), 1)
+        self.assertEqual(result['jobs']['late']['state'], 'cancelled')
+        self.assertFalse(result['jobs']['late']['attempts'])
+        info = review.inspect(self.project, run)['handoff']
+        self.assertFalse(info['issues'], info['issues'])
+        self.assertEqual(info['jobs']['late']['quorum_withdrawal'], controls[0]['withdrawal'])
+        traced = trace.read(self.project, run, limit=100)['events']
+        self.assertTrue(any(event.get('quorum_withdrawal') == controls[0]['withdrawal'] for event in traced))
+        self.assertNotIn('PRIVATE-LATE', json.dumps(traced))
+        self.assertNotIn('PRIVATE-LATE', json.dumps(foundation.scoped(self.project,run,'late',query='PRIVATE',include_archive=True)))
+        with journal.connection(journal.location(self.project), write=True) as db:
+            db.execute("UPDATE controls SET response='{}' WHERE run=? AND action='withdraw' AND job='late' AND expected=?",
+                       (run, next(e['details']['expected'] for e in journal.matching_events(db,run,kind='control-accepted') if e['details']['action']=='withdraw')))
+        self.assertTrue(review.inspect(self.project, run)['handoff']['issues'])
+
+    def test_withdraw_before_start_cannot_waive_required_threshold(self):
+        ticket, spec = self.setup_plan(minimum=3)
+        plan = self.plan(ticket, spec)
+        def before(run):
+            status = journal.status(self.project, run)
+            stale = recovery.control(self.project, run, 'withdraw', revision='e-'+'0'*32,job='late',dispatch=False)
+            self.assertEqual(stale['control']['outcome'],'rejected')
+            result = self.run_cli(run,'--withdraw','late','--revision',status['revision'])
+            self.assertEqual(result['control']['outcome'],'accepted')
+        run, result, observed = self.execute(plan,late_wait=False,before_start=before)
+        self.assertEqual(result['jobs']['reader']['state'],'blocked')
+        self.assertNotEqual(result['state'],'completed')
+        self.assertFalse(observed)
+        self.assertEqual(result['jobs']['late']['state'],'cancelled')
+        for cap in (0,4,True,1.5,'1'):
+            candidate = copy.deepcopy(spec)
+            candidate['jobs'][-1]['quorum']['max_parallel'] = cap
+            with self.subTest(cap=cap), self.assertRaises(ValueError):
+                self.plan(ticket,candidate)

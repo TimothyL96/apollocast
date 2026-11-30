@@ -24,7 +24,7 @@ const labels = {
   "not-assigned": "No assigned job", launch: "Waiting for admission",
 };
 const actions = {start: "Start", pause: "Pause", resume: "Resume", cancel: "Cancel run",
-  retry: "Retry", recover: "Reconcile"};
+  retry: "Retry", recover: "Reconcile", withdraw: "Withdraw optional slot"};
 const localSeat = {id: "local-check", role: "local check", parent: null, name: "Local checks"};
 const mobile = matchMedia("(max-width:680px)");
 const emptyRoom = OfficeRoom.create($("empty-floor"), document.createElement("div"), () => {});
@@ -175,6 +175,7 @@ function queueText(job, run) {
     satisfaction: "Waiting for the prior satisfaction check from " + refs,
     seat: "This seat is occupied by " + dependencies.join(", "),
     capacity: "Waiting for a free slot in " + dependencies.join(", "),
+    "quorum-capacity": "Optional group capacity occupied by " + refs,
     dispatch: "Ready for the scheduler to dispatch",
     launch: "Waiting for scheduler admission",
     "approval-to-start": "Waiting for the operator to start the approved run",
@@ -540,6 +541,11 @@ function jobRow(job, run) {
     links.append(elapsed, button("Inspect attempts ↗", item => openAttempts(run, spec.id, item), "attempts-" + spec.id, "text-button"));
   }
   if (!state.replay && eligibleRetry(job)) links.append(retryButton(spec));
+  if (!state.replay && job.withdrawable) {
+    const withdraw = button("Withdraw optional slot", item => confirmControl("withdraw", spec.id, item), "withdraw-" + spec.id);
+    withdraw.dataset.mutation = "";
+    links.append(withdraw);
+  }
   row.append(links);
   return row;
 }
@@ -578,7 +584,7 @@ function buildInspector(run, events, verdict) {
   const visible = thread.slice(-5).reverse();
   const summary = !seat && runSummary(run, verdict);
   const jobKey = JSON.stringify(seat ? seatsJobs(seat, run).map(job =>
-    [job.spec.id, job.state, job.reason, job.queue, job.attempts.map(attempt => [attempt.id, attempt.state])]) :
+    [job.spec.id, job.state, job.reason, job.queue, job.withdrawable, job.attempts.map(attempt => [attempt.id, attempt.state])]) :
     summary);
   const catchingUp = state.replay === null && state.catchingUp;
   const key = JSON.stringify([run.id, state.replay !== null, run.state, seat?.id, jobKey,
@@ -1451,6 +1457,12 @@ function openCandidateComparison(run, trigger) {
       ["Reviewed report sources",outcome.report_sources?.map(item=>item.voter+" · "+item.run+" / "+item.job+" / "+item.attempt).join("\n")],
       ["Tree scores",Object.entries(outcome.scores).map(([key,value])=>key+": "+value).join("\n")]
     ]));
+    for(const conflict of comparison.protected_conflicts||[]) {
+      result.append(element("h4","Conflicting protected checks"),facts([
+        ["Disputed tree",conflict.tree],["Check identity",conflict.check],
+        ["Verified receipts",conflict.observations.map(item=>item.disposition+" · "+item.run+" / "+item.job+" / "+item.attempt+" / "+item.receipt).join("\n")]
+      ]));
+    }
     for(const candidate of comparison.candidates) {
       const item=element("section",null,"candidate-item");item.append(element("strong",candidate.run),facts([
         ["Eligibility",candidate.eligible?"Eligible":"Ineligible"],["Excluded in this decision",outcome.request.excluded.includes(candidate.run)?"Yes":null],["Tree",candidate.candidate?.target],
@@ -1722,7 +1734,7 @@ function inspectIsCurrent(id, selection, ticket) {
 
 function confirmControl(action, job, trigger) {
   if (!controlsReady() || state.replay || state.run.launch_pending && action === "start") return;
-  if (state.catchingUp && ["launch", "retry"].includes(action)) return;
+  if (state.catchingUp && ["launch", "retry", "withdraw"].includes(action)) return;
   const {id, revision} = state.run;
   let args = job ? {id, action, revision, job} : {id, action, revision};
   if (state.run.state === "running" && ["pause", "cancel"].includes(action)) args.allow_attempt_progress = true;
@@ -1740,6 +1752,7 @@ function confirmControl(action, job, trigger) {
     resume: "Continue pending work using the same approved inputs.",
     cancel: "Cancel pending jobs and stop active work. Earlier evidence stays in the journal.",
     retry: "Requeue the jobs below and restart dispatch using the same frozen plan.",
+    withdraw: "Withdraw " + job + " before it is claimed. This is irreversible for this approval and may make its optional quorum unreachable. No running process is stopped.",
     recover: "Verify the last scheduler has exited and reconcile the recorded process lifecycle before releasing its admission.",
     launch: "Resend the recorded launch request with its original revision.",
   };
@@ -1758,7 +1771,7 @@ function confirmControl(action, job, trigger) {
   result.setAttribute("role", "status");
   const submit = button(label, async () => {
     if (!controlsReady() || !inspectIsCurrent(id, selection, ticket) || state.replay) return;
-    if (state.catchingUp && ["launch", "retry"].includes(action)) return;
+    if (state.catchingUp && ["launch", "retry", "withdraw"].includes(action)) return;
     submit.setAttribute("aria-disabled", "true");
     setText(result, "Sending to the local scheduler…");
     state.busy = true;
@@ -2272,7 +2285,7 @@ function planPreview(result) {
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
       ["Wait for tasks", job.needs.filter(key=>!job.quorum?.members.includes(key)).join(", ")],
       ["Request-gated report slot", job.request_gate ? `Selected only by ${job.request_gate} on the approved request/reply route${job.request_payload === "addressed" ? "; recipient-specific text only" : ""}` : null],
-      ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · first passing journal results only${job.quorum.timeout_seconds ? ` · ${job.quorum.timeout_seconds}s logical deadline` : ""}` : null],
+      ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · first passing journal results only${job.quorum.timeout_seconds ? ` · ${job.quorum.timeout_seconds}s logical deadline` : ""}${job.quorum.max_parallel ? ` · ${job.quorum.max_parallel} concurrent optional reports` : ""}` : null],
       ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null], ["Reviewed managed reply",job.managed_reply?.proposal],["Reply correlation",job.managed_reply?.correlation],
       ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null],
       ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],

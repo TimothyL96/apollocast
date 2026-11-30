@@ -15,7 +15,7 @@ MAX_MEMBERS = 32
 
 
 def normalize(raw):
-    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds"}:
+    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel"}:
         raise ValueError("Quorum needs explicit members and minimum")
     members, minimum = raw["members"], raw["minimum"]
     if (not isinstance(members, list) or not 1 <= len(members) <= MAX_MEMBERS or
@@ -30,6 +30,11 @@ def normalize(raw):
         if type(timeout) is not int or not 1 <= timeout <= 1800:
             raise ValueError("Quorum timeout must be one to 1800 seconds")
         result["timeout_seconds"] = timeout
+    if "max_parallel" in raw:
+        cap = raw["max_parallel"]
+        if type(cap) is not int or not 1 <= cap <= len(members):
+            raise ValueError("Quorum parallel limit must be one to the member count")
+        result["max_parallel"] = cap
     return result
 
 
@@ -40,6 +45,23 @@ def ordinary(job):
 
 def owners(plan):
     return {key: job["id"] for job in plan["jobs"] for key in job.get("quorum", {}).get("members", [])}
+
+
+def parallel_wait(plan, states, key):
+    """Return the occupied optional slots when the approved group cap is full.
+
+    Uncertain process ownership remains occupied. This is an additional cap,
+    never a replacement for workspace, project, run or cumulative limits.
+    """
+    owner = owners(plan).get(key)
+    if owner is None:
+        return []
+    q = next(job["quorum"] for job in plan["jobs"] if job["id"] == owner)
+    cap = q.get("max_parallel")
+    if cap is None:
+        return []
+    active = [member for member in q["members"] if states.get(member) in ("running", "lease-unconfirmed")]
+    return active if len(active) >= cap else []
 
 
 def validate_plan(plan, required):
@@ -375,3 +397,104 @@ def request_proof(project, db, run, plan, job, attempt=None):
     if ordered.index(decision["event"]) >= ordered.index(records[0]["id"]):
         raise ValueError("Request decision precedes its source report")
     return decision
+
+
+def withdraw_pending(project, db, run, plan, key):
+    """Withdraw only an unclaimed, approved optional slot. Caller owns the write transaction.
+
+    A gated request must have been selected by the exact passing source. Never
+    stop an active process, refund a claim, manufacture a reply or change scope.
+    A user may withdraw a necessary optional member; the threshold then blocks.
+    """
+    owner = owners(plan).get(key)
+    row = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()
+    if (owner is None or row is None or row["state"] != "pending" or
+            db.execute("SELECT 1 FROM attempts WHERE run=? AND job=?", (run, key)).fetchone()):
+        raise ValueError("Withdraw only an unstarted optional quorum slot")
+    job = next(item for item in plan["jobs"] if item["id"] == key)
+    pin = dict(reader=owner, policy="operator-withdraw-unclaimed")
+    if "request_gate" in job:
+        decision = request_decision(project, db, run, plan, job)
+        if not decision["selected"]:
+            raise ValueError("Only a selected request may be withdrawn")
+        pin["request_gate"] = decision
+    reason = "Operator withdrew this unstarted optional slot"
+    db.execute("UPDATE jobs SET state='cancelled',reason=? WHERE run=? AND id=?", (reason, run, key))
+    event = journal.event(db, run, "job-cancelled", job=key, reason=reason, quorum_withdrawal=pin)
+    return dict(event=event, **pin)
+
+
+def withdrawal_proof(project, db, run, plan, job, event):
+    """Reconstruct a withdrawal against approval, exact control and request evidence."""
+    pin = event["details"].get("quorum_withdrawal")
+    owner = owners(plan).get(job["id"])
+    expected = dict(reader=owner, policy="operator-withdraw-unclaimed")
+    if owner is None or event["job"] != job["id"] or event["kind"] != "job-cancelled":
+        raise ValueError("Optional withdrawal has no approved owner")
+    if "request_gate" in job:
+        decision = request_decision(project, db, run, plan, job)
+        if not decision["selected"]:
+            raise ValueError("Withdrawn request was not selected")
+        expected["request_gate"] = decision
+    if pin != expected or db.execute("SELECT 1 FROM attempts WHERE run=? AND job=?", (run, job["id"])).fetchone():
+        raise ValueError("Optional withdrawal evidence changed")
+    record = dict(event=event["id"], **expected)
+    matches = [e for e in journal.matching_events(db, run, kind="control-accepted")
+               if e["job"] == job["id"] and e["details"].get("action") == "withdraw" and
+               e["details"].get("withdrawal") == record]
+    cursors = {row["id"]: row["cursor"] for row in db.execute("SELECT id,cursor FROM events WHERE run=?", (run,))}
+    if len(matches) != 1 or cursors[matches[0]["id"]] <= cursors[event["id"]]:
+        raise ValueError("Missing exact optional withdrawal control")
+    control = matches[0]
+    # Revision-bound withdrawal has no intervening mutation or allowed-progress
+    # exception. Reconstruct the exact revision before the cancellation event.
+    previous = next((row["id"] for row in db.execute(
+        "SELECT id,document FROM events WHERE run=? AND cursor<? ORDER BY cursor DESC",
+        (run, cursors[event["id"]])) if json.loads(row["document"])["kind"] not in
+        ("control-stale", "control-rejected", "attempt-progress")), None)
+    if previous != control["details"].get("expected"):
+        raise ValueError("Optional withdrawal revision changed")
+    replay = db.execute("SELECT response FROM controls WHERE run=? AND action='withdraw' AND expected=? AND job=?",
+                        (run, control["details"]["expected"], job["id"])).fetchone()
+    if replay is None or json.loads(replay[0]) != dict(action="withdraw", outcome="accepted", reason=None,
+                                                       event=control["id"], withdrawal=record):
+        raise ValueError("Optional withdrawal control receipt changed")
+    return record
+
+
+def verify_parallel_limits(db, run, plan):
+    """Reconstruct group occupancy from the causal claim/terminal sequence."""
+    groups = {job["id"]: job["quorum"]["max_parallel"] for job in plan["jobs"]
+              if "max_parallel" in job.get("quorum", {})}
+    if not groups:
+        return
+    owner = owners(plan)
+    active = {key: set() for key in groups}
+    attempts = {}
+    terminal = {"attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled",
+                "attempt-interrupted", "attempt-deferred"}
+    for event in journal.matching_events(db, run):
+        reader = owner.get(event["job"])
+        if reader not in groups:
+            continue
+        kind, attempt = event["kind"], event["attempt"]
+        if kind == "attempt-started":
+            if attempt in attempts or len(active[reader]) >= groups[reader]:
+                raise ValueError("Approved optional group concurrency exceeded or claim duplicated")
+            attempts[attempt] = event["job"]
+            active[reader].add(attempt)
+        elif kind in terminal:
+            if attempt not in active[reader] or attempts[attempt] != event["job"]:
+                raise ValueError("Optional group terminal event has no matching claim")
+            active[reader].remove(attempt)
+    # A lost terminal event cannot be used as a reliable occupancy proof.
+    actual = set()
+    for row in db.execute("SELECT id,job,state FROM attempts WHERE run=?", (run,)):
+        reader = owner.get(row["job"])
+        if reader in groups:
+            actual.add(row["id"])
+            if (attempts.get(row["id"]) != row["job"] or
+                    (row["state"] in ("running", "lease-unconfirmed")) != (row["id"] in active[reader])):
+                raise ValueError("Optional group occupancy does not match attempts")
+    if actual != set(attempts):
+        raise ValueError("Optional group occupancy contains an unknown claim")
