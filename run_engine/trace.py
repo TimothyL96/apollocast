@@ -368,6 +368,17 @@ class Projection:
             harness = details.get("harness")
             if harness in ("codex", "claude", "copilot", "cline", "opencode") and harness == self.seats.get(spec["seat"], {}).get("effective", {}).get("harness"):
                 visible["harness"] = harness
+            if "observer_input" in spec:
+                observed = details.get("observer_metadata")
+                if (isinstance(observed, dict) and bounded_id(observed.get("sha256"), SHA256) and
+                        observed.get("jobs") == spec["observer_input"]["jobs"] and
+                        type(observed.get("events")) is int and type(observed.get("total")) is int and
+                        0 <= observed["events"] <= spec["observer_input"]["limit"] and observed["total"] >= observed["events"]):
+                    visible["observer_metadata"] = dict(sha256=observed["sha256"], jobs=observed["jobs"],
+                                                        events=observed["events"], total=observed["total"],
+                                                        authority="metadata-only-dispatched")
+                else:
+                    self.clean = False
             if spec.get("restart_context") == "structured" and "structured_restart" in details:
                 if bounded_id(details["structured_restart"], SHA256):
                     visible["structured_restart"] = dict(checkpoint=details["structured_restart"], lifecycle="fresh-activation")
@@ -507,6 +518,10 @@ class Projection:
         if not isinstance(action, str) or action not in CONTROL_ACTIONS:
             return False
         visible.update(origin=actor("operator"), recipient=actor("scheduler"), action=action)
+        if "policy_proposal" in details:
+            if action != "retry" or not bounded_id(details["policy_proposal"], SHA256):
+                return False
+            visible["policy_proposal"] = details["policy_proposal"]
         if event["job"] is not None:
             visible["affected_seat"] = self.specs[event["job"]]["seat"]
         if kind == "control-accepted":

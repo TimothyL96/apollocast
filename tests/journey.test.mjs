@@ -53,3 +53,14 @@ test("frozen plans use actual effective needs; old seats cannot invent new edges
   assert.deepEqual(plain(row.edges.map(({id,content})=>({id,content}))),[{id:"a1",content:"Order only"},{id:"unknown",content:"Unresolved prerequisite"}]);
   assert.deepEqual(plain(dependencies([{id:"x",seat:"local-check",kind:"tool",needs:[]}],[],true)[0].edges),[]);
 });
+
+test("typed profiles and starter owners respect configured role behavior", () => {
+  const graphProfiles=[{name:"Observer",seats:1,built_in:true,starter_behaviors:[]},
+    {name:"Report",seats:1,built_in:true,starter_behaviors:["report"]},
+    {name:"Edit",seats:2,built_in:true,starter_behaviors:["edit"]}];
+  assert.deepEqual(plain(choices(graphProfiles,"quick","report").map(p=>p.name)),["Report"]);
+  assert.deepEqual(plain(choices(graphProfiles,"recommended","patch").map(p=>p.name)),["Edit"]);
+  const nodes=[{id:"watch",role:"worker",custom_role:{behaviors:["observe"]}},{id:"author",role:"worker",custom_role:{behaviors:["edit"]}}];
+  assert.equal(starter({...input,assignment:{...assignment,team:{nodes}},mode:"custom",outcome:"patch"}).jobs[0].seat,"author");
+  assert.throws(()=>starter({...input,assignment:{...assignment,team:{nodes}},mode:"custom",outcome:"report"}));
+});

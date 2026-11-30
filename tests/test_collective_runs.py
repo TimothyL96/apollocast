@@ -4,6 +4,11 @@ import json
 import os
 import sys
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
+
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from run_engine import adapters, context, graph, journal, planner, process, scheduler, trace
 from team_builder.store import perform
@@ -32,8 +37,9 @@ class CollectiveRuns(TestCase):
     @skipUnless(os.name == "posix" and process.available(), "trusted POSIX lifecycle")
     def test_rootless_private_and_correlated_exchange(self):
         ticket = self.graph_assignment()
-        for node in ticket["team"]["nodes"][:2]:
+        for node in ticket["team"]["nodes"]:
             node["settings"] = dict(harness="codex", provider="chatgpt")
+        ticket["team"]["nodes"][2]["context"] = dict(version=1, mode="standard", inputs=[])
         ticket = perform(self.project, "update", ticket)
         cli = self.workspace / "codex"
         cli.write_text(f"#!{sys.executable}\n" + '''import sys
@@ -47,6 +53,14 @@ else:
  out=Path(sys.argv[sys.argv.index('--output-last-message')+1])
  if 'PRIVATE-JOB' in text:
   out.write_text('PLANTED_PRIVATE')
+ elif 'OBSERVE-JOB' in text:
+  import json
+  supplied=json.loads(text.split('\\n\\n')[-1])
+  assert 'PLANTED_PRIVATE' not in text and 'PLANTED_REQUEST' not in text and 'PLANTED_REPLY' not in text, text
+  assert set(supplied['observer_metadata']['jobs']) == {'ask'}, supplied
+  assert {e['subject'] for e in supplied['observer_metadata']['events']} == {'alpha'}, supplied
+  assert 'source' not in supplied and 'dependencies' not in supplied, supplied
+  out.write_text('Observed selected lifecycle only')
  elif 'ASK-JOB' in text:
   out.write_text('PLANTED_REQUEST')
  elif 'RESPOND-JOB' in text:
@@ -63,15 +77,25 @@ else:
             return dict(id=key, seat=seat, kind="harness", instruction=instruction, paths=[], timeout_seconds=60, **extra)
         jobs = [job("secret", "alpha", "PRIVATE-JOB"), job("ask", "alpha", "ASK-JOB"),
                 job("respond", "beta", "RESPOND-JOB", needs=["secret", "ask"], disclose=["ask"], routes={"ask":{"kind":"request"}}),
-                job("read", "alpha", "Use response", needs=["respond"], disclose=["respond"], retrieval_query="answer", routes={"respond":{"kind":"reply","request":"ask"}})]
-        with patched_environment({"APOLLO_CODEX_EXECUTABLE": str(cli), "CODEX_HOME": str(home)}):
-            spec = dict(jobs=jobs, work_contract=dict(max_activations=4))
+                job("read", "alpha", "Use response", needs=["respond"], disclose=["respond"], retrieval_query="answer", routes={"respond":{"kind":"reply","request":"ask"}}),
+                job("observe", "watch", "OBSERVE-JOB", needs=["ask", "secret", "respond"], observe_jobs=["ask"])]
+        with patched_environment({"APOLLO_CODEX_EXECUTABLE": str(cli), "CODEX_HOME": str(home)}), patch.object(adapters, "PROBE_TIMEOUT", 20):
+            spec = dict(jobs=jobs, work_contract=dict(max_activations=5))
             plan = planner.make_plan(self.project, ticket["id"], spec)
             graph.require_plan(plan)
             denied = copy.deepcopy(spec)
             denied["jobs"][2]["disclose"].append("secret")
             with self.assertRaisesRegex(ValueError, "directional content"):
                 planner.make_plan(self.project, ticket["id"], denied)
+            unbounded = copy.deepcopy(spec)
+            del unbounded["work_contract"]
+            with self.assertRaisesRegex(ValueError, "cumulative work contract"):
+                planner.make_plan(self.project, ticket["id"], unbounded)
+            for key, value in (("observe_jobs", ["respond"]), ("paths", ["source.txt"]), ("disclose", ["ask"])):
+                invalid = copy.deepcopy(spec)
+                invalid["jobs"][-1][key] = value
+                with self.assertRaises(ValueError):
+                    planner.make_plan(self.project, ticket["id"], invalid)
             run = self.approve(plan)
             result = scheduler.execute(self.project, run)
         self.assertEqual(result["state"], "completed", result)
@@ -82,6 +106,10 @@ else:
         self.assertEqual(len({h["approved_route"]["correlation"] for h in records}), 1)
         self.assertEqual({h["origin"]["job"] for h in records}, {"ask", "respond"})
         self.assertNotIn("PLANTED_PRIVATE", json.dumps(view))
+        observed = [e["observer_metadata"] for e in view["events"] if "observer_metadata" in e]
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0]["jobs"], ["ask"])
+        self.assertGreater(observed[0]["events"], 0)
 
     def test_observer_scope_and_final_cadence(self):
         from run_engine import collective
@@ -144,7 +172,7 @@ class CandidateComparison(TestCase):
     verify_previews = Fixture.verify_previews
 
     def test_separate_candidate_runs_verified_selection_and_tamper(self):
-        from run_engine import collective, edits, review
+        from run_engine import collective, edits, review, selection
         from team_builder import runs
         one, status = self.run_candidate(export_count=33)
         self.assertEqual(status["state"], "completed", status)
@@ -158,6 +186,16 @@ class CandidateComparison(TestCase):
         self.assertFalse(compared["candidates"][1]["eligible"])
         self.assertEqual(runs.perform(self.project, "candidate-compare", dict(id=one, alternatives=[two])), compared)
         self.assertIsNone(review.inspect(self.project, one)["verdict"])
+        selected = selection.preview(self.project, [one, two], dict(method="evidence-only"))
+        self.assertEqual(selected["outcome"]["selected_runs"], [one])
+        saved = selection.save(self.project, [one, two], dict(method="evidence-only"), approval=selected["id"])
+        self.assertTrue(selection.load(self.project, one, saved["id"])["current"])
+        self.assertEqual(runs.perform(self.project, "candidate-decision-load", dict(id=one, decision=saved["id"]))["id"], saved["id"])
+        excluded = selection.preview(self.project, [one, two], dict(excluded=[one]), parent=saved["id"])
+        self.assertIsNone(excluded["outcome"]["selected_tree"])
+        excluded = selection.save(self.project, [one, two], dict(excluded=[one]), parent=saved["id"], approval=excluded["id"])
+        restored = selection.preview(self.project, [one, two], {}, parent=excluded["id"])
+        self.assertEqual(restored["outcome"]["selected_runs"], [one])
         self.assertEqual((self.project / "table.txt").read_bytes(), b"page=25\nexport=25\n")
         self.assertFalse((self.project / "extra.txt").exists())
         with self.assertRaises(ValueError):
@@ -168,3 +206,4 @@ class CandidateComparison(TestCase):
         invalid = collective.compare(self.project, [one, two])
         self.assertEqual(invalid["recommendation"], "none-eligible")
         self.assertFalse(invalid["candidates"][0]["eligible"])
+        self.assertFalse(selection.load(self.project, one, saved["id"])["current"])

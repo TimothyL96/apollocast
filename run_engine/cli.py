@@ -30,7 +30,13 @@ def configure(parser, command):
     parser.add_argument("id", help="approved plan digest")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--status", action="store_true", help="read the run, jobs, attempts and event history")
+    actions.add_argument("--policy", action="store_true", help="inspect the approved bounded retry policy")
+    actions.add_argument("--advance-policy", metavar="DIGEST", help="advance one eligible preapproved retry rule")
+    actions.add_argument("--run-policy", metavar="DIGEST", help="advance eligible preapproved retry steps in the foreground until blocked or exhausted")
     actions.add_argument("--collective", action="store_true", help="inspect planned collective topology or scoped observer events")
+    actions.add_argument("--candidate-decision", metavar="FILE", help="preview a candidate preference policy JSON document")
+    actions.add_argument("--decision-id", metavar="DIGEST", help="revalidate a saved candidate decision")
+    parser.add_argument("--save-decision", metavar="DIGEST", help="save the exact candidate decision preview")
     actions.add_argument("--compare-candidate", action="append", metavar="RUN", help="compare approved candidate runs without applying them")
     parser.add_argument("--observer", metavar="SEAT", help="inspect a configured metadata observer with --collective")
     actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
@@ -61,6 +67,8 @@ def configure(parser, command):
 
 def execute(args, project):
     if args.command == "run":
+        if args.save_decision is not None and args.candidate_decision is None:
+            raise ValueError("--save-decision requires --candidate-decision")
         if args.observer is not None and not args.collective:
             raise ValueError("--observer requires --collective")
         if (args.query is not None or args.checkpoint is not None) and args.context_map is None and args.memory is None:
@@ -93,6 +101,35 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.candidate_decision is not None or args.decision_id is not None:
+        from . import selection
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Candidate decisions do not take run controls or trace pagination")
+        if args.decision_id is not None:
+            result = selection.load(project, args.id, args.decision_id)
+        else:
+            document = read_document(args.candidate_decision, limit=256 * 1024)
+            planner.known_fields(document, ("alternatives", "policy"), ("parent",), "candidate decision request")
+            if not isinstance(document["alternatives"], list):
+                raise ValueError("Candidate alternatives must be a list")
+            runs = [args.id, *document["alternatives"]]
+            if args.save_decision is None:
+                result = selection.preview(project, runs, document["policy"], parent=document.get("parent"))
+            else:
+                result = selection.save(project, runs, document["policy"], approval=args.save_decision, parent=document.get("parent"))
+        print(json.dumps(result, indent=2))
+        return 0
+    elif args.policy or args.advance_policy is not None or args.run_policy is not None:
+        from . import policy
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Policy controls use their own exact proposal digest")
+        if args.run_policy is not None:
+            result = policy.drive(project, args.id, args.run_policy)
+            print(json.dumps(result, indent=2))
+            return 0 if result["steps"] and all(step["outcome"] == "accepted" for step in result["steps"]) else 1
+        result = policy.inspect(project, args.id) if args.policy else policy.advance(project, args.id, args.advance_policy)
+        print(json.dumps(result, indent=2))
+        return 0 if args.policy or result["control"]["outcome"] == "accepted" else 1
     elif args.collective or args.compare_candidate is not None:
         from . import collective
         if any(value is not None for value in (args.sha256, args.revision, args.timezone, args.utc_offset_minutes)):

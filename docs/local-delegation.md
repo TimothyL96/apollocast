@@ -1,6 +1,6 @@
 # Local MCP delegation
 
-G05's first implementation checkpoint lets a separately authorized external session request an exact saved Apollo review draft. Apollo, not the calling harness, owns the resulting approved run and its execution and review. The requester, target seat and result recipient are independent; no reporting-parent or native spawning relationship is inferred. This is a narrow external stdio bridge, not the later general managed-agent/peer graph, native observation service or an unrestricted MCP proxy. See [remaining acceptance](../TODO.md#p08--apollo-as-a-local-mcp-server-o11).
+G05's first implementation checkpoint lets a separately authorized external session request an exact saved Apollo review draft. Apollo, not the calling harness, owns the resulting approved run and its execution and review. The requester, target seat and result recipient are independent; no reporting-parent or native spawning relationship is inferred. This is a narrow external stdio bridge, not a general managed-agent/peer graph, native observation service or an unrestricted MCP proxy. See [remaining acceptance](../TODO.md#p08--apollo-as-a-local-mcp-server-o11).
 
 ## Prepare a bounded request
 
@@ -61,6 +61,10 @@ python -I -B orchestrate.py review PLAN_DIGEST --project PROJECT --verdict appro
 ```
 
 The proposal-to-run mapping is unique and recorded with the ordinary approval transaction. The approved run is inspectable in Live Office (run details include requester, target, result recipient, correlation and proposal). The normal scheduler owns admissions, resource reservations, execution, failures and receipts. A successful job is not an approved handoff. Result lookup revalidates the current grant, proposal, run ownership and exact approved handoff; it returns attempt/receipt/report references, criterion IDs/states and handoff identity, not source paths, report text, prompts, verdict notes or arbitrary evidence exports. Pending proposals are currently operator CLI-only; there is no separate pending-proposal browser queue or general conversation mailbox.
+
+## Typed graph routing
+
+For a graph-bound requester seat, an explicitly authorized `delegate` channel must reach the target. The result route is separately checked: a reply to the requester requires a full-authorized `reply` edge from the target; a different recipient seat requires a full-authorized `share` edge (the target itself requires no extra route). This narrow evidence-reference bridge cannot satisfy a targeted or denied result channel. Exact expanded channel identities and architecture digest freeze with the grant and proposal and are revalidated at approval. Reporting parent, group membership and channel configuration do not themselves grant the bearer credential or approve work. Legacy external operator-assigned identities keep their prior contract; reissue older unpinned graph-seat grants before new approval. Existing approved work is not silently rewritten. The route remains a single fixed saved task, not an arbitrary live request, child activation or general mailbox.
 
 ## Lifecycle and trust boundary
 

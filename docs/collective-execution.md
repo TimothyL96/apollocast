@@ -1,6 +1,6 @@
 # Typed collective execution (G08 checkpoint)
 
-This guide describes the implemented static, manually configured collective path. The [complete architecture target](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [Custom builder design](design-research.md#custom-architecture-builder) are broader. [TODO](../TODO.md) retains their acceptance gates. No additional model, paid service or intelligent picker is required to configure these primitives. Native dispatch still needs its existing qualified account, executable, source and tool permissions; a group is not an OS sandbox.
+This guide describes the implemented manually configured collective path and bounded follow-up mechanisms. The [complete architecture target](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [Custom builder design](design-research.md#custom-architecture-builder) are broader. [TODO](../TODO.md) retains their acceptance gates. No additional model, paid service or intelligent picker is required to configure these primitives. Native dispatch still needs its existing qualified account, executable, source and tool permissions; a group is not an OS sandbox.
 
 ## Configure an architecture
 
@@ -39,7 +39,7 @@ The optional `team.architecture` object is independent from `nodes[].parent`, `n
 | `share` | Selected approved prerequisite content from origin to recipient. A reverse channel must be configured separately. |
 | `request` | A completed ordinary requester report is selected by a preapproved responder job. No live native RPC or session suspension. |
 | `reply` | A later ordinary requester job selects the responder's output and identifies the original request job. No independent reverse initiation. |
-| `delegate` | Valid configuration edge and potential reverse-reply relationship; no dynamic managed delegation dispatch yet. The G05 external proposal route remains separate. |
+| `delegate` | An explicit allowed request direction for the existing fixed-draft external proposal route in graph mode; no arbitrary managed delegation dispatch yet. See [local delegation](local-delegation.md). |
 | `observe` | Subject-to-observer metadata subscription. No raw source, report content or implicit global visibility. |
 
 `none` denies content; `full-authorized` allows explicitly selected existing authorized output, subject to the seat context and artifact checks; `targeted` additionally requires an ordinary report job's `retrieval_query`. Neither an edge nor a role label changes tool or file grants. Expanded channels are bounded to 2,000 and group nesting to 16. No automatic forwarding, information-flow noninterference claim, or native host sandbox is implied.
@@ -60,7 +60,7 @@ This plan excerpt assumes the graph above, eligible ordinary report seats, and a
 }
 ```
 
-The planner resolves exact routes, validates a real prior request and unique correlated reply, and freezes `graph_routes` with the ordinary job manifest. Approval and execution recompute these records and verify seat context. Both Setup and Office plan previews expose the selected exchanges. Trace annotates validated prepared/dispatched handoffs with channel policy and correlation; it does not infer actual model attention or native data exposure. All messages in this checkpoint are predeclared DAG handoffs. Communication configuration may contain cycles; mandatory execution prerequisites may not. No live mailbox, dynamic request, native suspend/steer, quorum or late-response lifecycle is implemented here.
+The planner resolves exact routes, validates a real prior request and unique correlated reply, and freezes `graph_routes` with the ordinary job manifest. Approval and execution recompute these records and verify seat context. Both Setup and Office plan previews expose the selected exchanges. Trace annotates validated prepared/dispatched handoffs with channel policy and correlation; it does not infer actual model attention or native data exposure. Internal report exchanges in this checkpoint are predeclared DAG handoffs; a separately approved external fixed-draft request is also supported. Communication configuration may contain cycles; mandatory execution prerequisites may not. No live mailbox, dynamic request, native suspend/steer, quorum or late-response lifecycle is implemented here.
 
 ## Inspect observers and candidates
 
@@ -72,7 +72,7 @@ python -I orchestrate.py run RUN_ID --project PROJECT --collective --observer wa
 python -I orchestrate.py run RUN_ID --project PROJECT --collective --observer watch --after CURSOR --through WATERMARK --limit 25
 ```
 
-The first command shows configured relationships only. Observer pages are derived from the recorded trace at the specified cursor/watermark. Final cadence returns no observations until a terminal state at that watermark; pages may contain no matching events. Advisory mode may emit deterministic inspection proposals on failure/interruption/blocker events. It never invokes a model, changes another seat's instructions, admits an action, accesses raw artifacts or automatically intervenes. Observation of a seat with no jobs does not create fictional activity. The operator-only view is not delivery to a native observer session.
+The first command shows configured relationships only. Observer pages are derived from the recorded trace at the specified cursor/watermark. Final cadence returns no observations until a terminal state at that watermark; pages may contain no matching events. Advisory mode may emit deterministic inspection proposals on failure/interruption/blocker events. The operator projection itself never invokes a model, changes another seat's instructions, admits an action, accesses raw artifacts or automatically intervenes. Observation of a seat with no jobs does not create fictional activity. The operator-only view is not delivery to a native observer session. A separate explicitly scheduled observer job is described below.
 
 For independently approved combined-candidate runs with the same project, base, goal, criterion definitions and protected deterministic evaluator, compare the verified handoffs:
 
@@ -82,8 +82,52 @@ python -I orchestrate.py run RUN_A --project PROJECT --compare-candidate RUN_B
 
 Repeat `--compare-candidate` for up to eight total runs. The Office also offers a comparison form on reviewed candidate runs. The existing review engine reconstructs the candidate and validates evidence, eligibility, criterion states, supersession and any recorded human verdict. Duplicate eligible trees count once. No eligible tree produces no recommendation; one eligible tree can be identified; multiple distinct eligible trees cause abstention. Changed evaluator contracts are rejected. This comparison is read-only: no selection verdict, patch application, candidate fork, merge, prune or automatic promotion is performed. Human review and exact verified export still own final delivery.
 
+## Follow-up: topology starters and bounded execution
+
+The built-in Profile library now includes eight `Graph / ...` starters: Focused solo, Fresh refinement, Independent challenge, Discovery, Maker-checker, Hierarchical handoff, Competing populations and Bounded hybrid. They are editable topology/role templates, not executable plans, model recommendations or grants. Save a custom version, select exact tasks and permissions, and review its effective plan. Legacy built-ins and existing user-defined names retain their selection precedence. A configured population is not evidence of independent native sessions or an isolated candidate workspace.
+
+### Schedule a metadata-only observer
+
+The existing restricted report route supports a static observer activation with custom `observe` behavior and explicit `observe_jobs`. Its exact passing ordinary prerequisites must match live observer channels and subscriptions; its cumulative work contract reserves an ordinary activation. For example, with a configured `watch` observer and a live channel from `alpha` to `watch`, a job can select `ask-job`:
+
+```json
+{"id":"inspect-ask","seat":"watch","kind":"harness","instruction":"Assess the selected lifecycle events only.","paths":[],"needs":["ask-job"],"disclose":[],"observe_jobs":["ask-job"]}
+```
+
+Configure the observer seat without optional context, source, tools or guidance. It receives only allowlisted bounded lifecycle metadata for selected passing attempts, not their raw events, reports or source. No candidate/edit, native MCP, source-blind check, retry/restart context or amendment carry-forward is permitted by this narrow path. Prepared/dispatched evidence records the observation digest, selected jobs and event counts. The existing restricted adapter must be qualified before actual native use; the fixture uses local synthetic subprocesses. This is not live interruption, failed-subject dispatch, an intervention grant or a claim of native sandboxing.
+
+### Compare and preserve explicit candidate decisions
+
+Use the Office comparison inspector or a JSON decision document with `alternatives` (other reviewed run IDs), `policy` and optional `parent` (prior saved decision digest). `policy.method` is `evidence-only`, `preference` (plurality) or `ranked`. The latter two take operator-declared ballots with `voter`, `source` (a 64-character cited digest), `ranking` and `veto` (ordered candidate run IDs); `required_voters`, `veto_voters`, `minimum_sources` and `excluded` are optional controls. Exclusion affects the recommendation view only; restoring an alternative in a successor decision retains all canonical evidence. For the evidence-only method, a document can be as simple as `{"alternatives":["OTHER_RUN_ID"],"policy":{"method":"evidence-only"}}` with the real run ID substituted.
+
+```sh
+python -I orchestrate.py run RUN_A --project PROJECT --candidate-decision decision.json
+python -I orchestrate.py run RUN_A --project PROJECT --candidate-decision decision.json --save-decision PREVIEW_DIGEST
+python -I orchestrate.py run RUN_A --project PROJECT --decision-id SAVED_DIGEST
+```
+
+Eligibility comes from the same protected reviewed candidate reconstruction before preferences. Duplicate eligible trees cannot increase preference weight; repeated identical cited preferences count once, conflicting reuse or insufficient distinct cited preferences abstains, required voters must be present, and authorized vetoes apply across copies of a tree. Claimed source digests are **operator declarations**, not independently authenticated model votes or proof of statistical independence. Saved records are immutable project-local advice with optional parent lineage and revalidation; stale advice remains historical. No recommendation approves, exports, prunes or merges source.
+
+### Advance a bounded retry rule
+
+An ordinary plan with a cumulative `work_contract` can optionally pin `retry_policy`:
+
+```json
+{"mode":"rule","jobs":["check-job"],"max_retries":2,"cooldown_seconds":0,"repeat_failure_limit":2}
+```
+
+`jobs` is an ordered list of ordinary report/check leaves; edits, observers, protected candidate/acceptance and native-tool jobs are excluded. `propose` mode only previews. `rule` mode permits an explicitly advanced, exact preview-bound retry using the existing admission path. No pending launch, supersession or human verdict may exist; current inputs, protected capacity and revision are checked again. Accepted manual retries count toward the same step bound, even if launch is uncertain. The repeat circuit breaker compares observed failure/receipt fingerprints, not semantic progress. A positive cooldown stops the foreground controller; it does not poll or schedule future work.
+
+```sh
+python -I orchestrate.py run RUN_ID --project PROJECT --policy
+python -I orchestrate.py run RUN_ID --project PROJECT --advance-policy PREVIEW_DIGEST
+python -I orchestrate.py run RUN_ID --project PROJECT --run-policy PREVIEW_DIGEST
+```
+
+Use one of the last two commands, not both against the same preview. `--run-policy` is an explicitly invoked bounded foreground sequence using the same scheduler, not a background controller. A successful control invocation means the step was admitted, not that the task passed. Office exposes inspection and one-step advance. There is no automatic expansion, intervention, budget grant, native continuation or rollback of source changes.
+
 ## Evidence and remaining scope
 
 [Graph contract tests](../tests/test_collective_graph.py) exercise rootless/forest and nested graphs, compatibility, version round trips, cycles, behavior and directional/correlation restrictions. [Collective runtime tests](../tests/test_collective_runs.py) execute actual local fixture report handoffs with a planted private fact, two distinct scoped observer projections over real local check attempts, and independently reviewed candidate runs including a failing and tampered candidate. The [HTTP tests](../tests/test_run_api.py) and [editor tests](../tests/graph-editor.test.mjs) exercise the existing authenticated API, channel presets and history; [browser scenario](../tests/builder-browser.mjs) requires actual save/reload on a reachable local browser. Verification results belong in the [audit ledger](project-history/apollo-audit-ledger.md).
 
-This is not full G08 acceptance. Remaining work includes reusable complete architecture/policy preset catalogue and richer behavior bindings; true independent population/session and native isolation qualification; candidate fork/restore/prune/merge; runtime durable requests, progressive disclosure, waits, quorum/backpressure and managed delegation; actual observer activation, independent voting and scoped intervention; typed manual action admission and bounded rule controller with protected budgets, rollback and circuit breakers; full visual layout/group/room/evidence UX, accessibility and end-to-end browser/native slices. Existing G01–G07 blockers remain. The ordinary scheduler and reviewed delivery are still the authoritative execution path. G09/G10 do not replace these missing mechanisms.
+This is not full G08 acceptance. Remaining work includes executable workflow/policy presets and richer behavior bindings; true independent population/session and native isolation qualification; candidate workspace fork/restore/prune/merge; runtime durable peer/managed requests, progressive disclosure, waits, quorum/backpressure and richer results; observer activation on further routes/states, independent model votes, evidence acquisition and scoped intervention; wider typed manual/rule action admission, resource envelopes and rollback/circuit breakers beyond retries; full visual layout/group/room/evidence UX, accessibility and end-to-end browser/native slices. The [follow-up contract and policy tests](../tests/test_collective_followup.py) and [delegation fixture](../tests/test_delegation_mcp.py) cover the additional mechanisms. Existing G01–G07 blockers remain. The ordinary scheduler and reviewed delivery are still the authoritative execution path. G09/G10 do not replace these missing mechanisms.

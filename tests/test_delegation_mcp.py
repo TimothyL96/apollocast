@@ -122,6 +122,39 @@ class DelegationTests(unittest.TestCase):
             receiver.connection.result(proposal["id"])
         self.assertEqual(journal.status(self.project, run)["state"], "completed")
 
+    def test_graph_delegation_requires_explicit_request_and_result_directions(self):
+        from team_builder.model import new_seat
+        ticket, spec = self.saved()
+        requester = new_seat("worker", "requester", None)
+        target = new_seat("worker", "target", None)
+        target["tools"] = [spec["jobs"][0]["tool"]]
+        consumer = new_seat("worker", "consumer", None)
+        ticket["team"].update(nodes=[requester, target, consumer], next_id=4,
+                              architecture=dict(version=1, groups=[], edges=[
+                                  dict(id="delegate", kind="delegate", source="requester", target="target", pass_on="none"),
+                                  dict(id="reply", kind="reply", source="target", target="requester", pass_on="full-authorized")]))
+        ticket = perform(self.project, "update", ticket)
+        spec["jobs"][0]["seat"] = "target"
+        plan_drafts.save(self.project, ticket["id"], ticket["revision"], 1, spec)
+        with self.assertRaisesRegex(ValueError, "result channel"):
+            delegation.issue(self.project, ticket["id"], requester="requester", target="target", recipient="consumer", ttl=300)
+        with self.assertRaisesRegex(ValueError, "delegation channel"):
+            delegation.issue(self.project, ticket["id"], requester="consumer", target="target", recipient="consumer", ttl=300)
+        params = dict(requester="requester", target="target", recipient="requester", ttl=300)
+        preview = delegation.issue(self.project, ticket["id"], **params)
+        grant = delegation.issue(self.project, ticket["id"], **params, approval=preview["digest"])
+        requester = self.connect(grant)
+        proposal = self.propose(requester)
+        self.assertEqual(proposal["graph_route"]["request"], "delegate")
+        self.assertEqual(proposal["graph_route"]["result"], "reply")
+        plan = delegation.preview(self.project, proposal["id"])
+        run = plan["id"]
+        delegation.preview(self.project, proposal["id"], approval=run)
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+        handoff = review.inspect(self.project, run)
+        review.decide(self.project, run, handoff=handoff["handoff_id"], verdict="approved", by="Operator", note="Reviewed graph fixture")
+        self.assertEqual(requester.connection.result(proposal["id"])["state"], "reviewed")
+
     def test_revision_bound_grant_revocation_and_stale_preview(self):
         ticket, spec = self.saved()
         grant = self.grant(ticket)

@@ -122,7 +122,7 @@ function facts(fields) {
 }
 
 async function api(action, values = {}, signal) {
-  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job"].includes(action) ? 120000 : 12000);
+  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-decision", "candidate-decision-load", "policy-preview", "policy-apply"].includes(action) ? 120000 : 12000);
   const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     background: action === "status" || action === "trace",
@@ -470,6 +470,7 @@ function renderOverview(run, summary) {
     if (summary.retry && !run.launch_pending) controls.append(retryButton(summary.retry, summary.retryLabel));
     if (summary.review) controls.append(button(summary.review + " ↗", item => openReview(run.id, item, run.launch_pending),
       "review", summary.retry || summary.successor || run.launch_pending ? "text-button" : "primary"));
+    if (run.plan.retry_policy) controls.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
     if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool"))
       controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
   }
@@ -1295,29 +1296,97 @@ function openDialog(title, content, trigger) {
   $("dialog-title").focus();
 }
 
+async function openRetryPolicy(id, trigger) {
+  const ticket = ++dialogTicket, selection = runSelection;
+  openDialog("Bounded retry policy", element("p", "Checking current evidence and protected capacity…"), trigger);
+  try {
+    const view = await api("policy-preview", {id});
+    if (!inspectIsCurrent(id, selection, ticket)) return;
+    const body = element("div");
+    body.append(element("p", view.reason), facts([
+      ["Policy", view.policy?.mode], ["Used retry steps", view.used_steps],
+      ["Selected job", view.action?.job], ["Repeated observable failures", view.action?.repeated_failures],
+      ["Exact proposal digest", view.digest], ["Blocked jobs", view.blocked?.map(item=>item.job+": "+item.reason).join("\n")]
+    ]));
+    if (view.action && view.policy.mode === "rule") {
+      body.append(element("p", "Advance one approved retry step using the existing scheduler. No other work is admitted. Repeated failure and capacity guards remain active."));
+      const status = element("p"); status.setAttribute("role", "status");
+      const submit = button("Advance this exact retry step", async () => {
+        if (!controlsReady() || state.catchingUp || state.replay || !inspectIsCurrent(id, selection, ticket)) return;
+        submit.disabled = true; state.busy = true; setText(status, "Revalidating and admitting…");
+        try {
+          const response = await api("policy-apply", {id, digest:view.digest});
+          if (!inspectIsCurrent(id, selection, ticket)) return;
+          if (response.control.outcome === "accepted") { $("inspect-dialog").close(); notice("Approved retry step accepted."); }
+          else setText(status, response.control.reason || response.control.outcome);
+        } catch (error) { if (inspectIsCurrent(id, selection, ticket)) setText(status,error.message); }
+        finally { state.busy = false; if (state.id === id && runSelection === selection) await restartPoll(); else render(); }
+      }, null, "primary");
+      body.append(submit,status);
+    } else if (view.action) body.append(element("p", "Propose-only: use the ordinary manual retry control if you choose to proceed."));
+    replaceDialog("Bounded retry policy",body);
+  } catch(error) { if(inspectIsCurrent(id,selection,ticket)) replaceDialog("Bounded retry policy",element("p",error.message)); }
+}
+
 function openCandidateComparison(run, trigger) {
-  const ticket=++dialogTicket;
+  const ticket=++dialogTicket, selection=runSelection;
   const body=element("div");
-  body.append(element("p","Compare this run with one to seven other same-project run IDs. Their protected evaluator contracts must match. Comparison never accepts or merges a candidate."));
-  const label=element("label","Alternative run IDs (one per line)");const ids=element("textarea");ids.rows=4;label.append(ids);body.append(label);
-  const result=element("section");
-  const compare=button("Verify and compare",async()=>{
+  body.append(element("p","Compare this run with one to seven other same-project run IDs. Protected evaluator contracts must match. A decision is advice only; it cannot accept, merge or delete a candidate."));
+  const field=(parent,label,tag="input")=>{const wrap=element("label",label);const input=element(tag);wrap.append(input);parent.append(wrap);return input;};
+  const ids=field(body,"Alternative run IDs (one per line)","textarea");ids.rows=3;
+  const excluded=field(body,"Exclude candidate run IDs from this decision (optional)","textarea");excluded.rows=2;
+  const method=field(body,"Decision method","select");
+  for(const [value,label] of [["evidence-only","Protected evidence only"],["preference","Plurality preference"],["ranked","Ranked preference"]]) {const option=element("option",label);option.value=value;method.append(option);}
+  const advanced=element("fieldset");advanced.append(element("legend","Operator-declared ballots"),element("p","Cited source digests are declared by you, not independently verified voter identities. Reused sources are not extra votes."));
+  const required=field(advanced,"Required voter IDs (space separated)");
+  const veto=field(advanced,"Veto voter IDs (subset of required voters)");
+  const minimum=field(advanced,"Minimum distinct cited preference sources");minimum.type="number";minimum.min=1;minimum.max=32;minimum.value=1;
+  const ballots=element("div");advanced.append(ballots);
+  const rows=[];
+  function addBallot(){
+    if(rows.length>=32)return;
+    const row=element("fieldset");row.append(element("legend","Ballot"));
+    const item={voter:field(row,"Voter ID"),source:field(row,"Cited source SHA-256"),ranking:field(row,"Ranked run IDs (best first)","textarea"),veto:field(row,"Vetoed run IDs","textarea")};
+    rows.push(item);row.append(button("Remove ballot",()=>{rows.splice(rows.indexOf(item),1);row.remove();}));ballots.append(row);
+  }
+  advanced.append(button("Add ballot",addBallot));advanced.hidden=true;method.onchange=()=>{advanced.hidden=method.value==="evidence-only";};body.append(advanced);
+  const parent=field(body,"Parent decision digest (optional, same ordered candidate pool)");
+  const result=element("section");const current=()=>inspectIsCurrent(run,selection,ticket);const split=input=>input.value.trim().split(/\s+/).filter(Boolean);
+  function show(data,args){
+    const outcome=data.outcome, comparison=data.comparison;
+    result.replaceChildren(element("h3",outcome.reason),element("p",data.current===false?"Historical decision; no longer current.":"Advice only; human review is still required."),facts([
+      ["Decision digest",data.id],["Saved",data.saved?"Yes":null],["Parent",data.parent],["Distinct eligible trees",comparison.distinct_eligible_trees],
+      ["Recommended tree",outcome.selected_tree||"Abstain"],["Recommended run IDs",outcome.selected_runs.join("\n")],
+      ["Distinct contributing sources",outcome.distinct_contributing_sources],["Missing required voters",outcome.missing_voters.join(", ")],
+      ["Conflicting sources",outcome.conflicting_sources.join("\n")],["Vetoed trees",outcome.vetoed_trees.join("\n")],
+      ["Tree scores",Object.entries(outcome.scores).map(([key,value])=>key+": "+value).join("\n")]
+    ]));
+    for(const candidate of comparison.candidates) {
+      const item=element("section",null,"candidate-item");item.append(element("strong",candidate.run),facts([
+        ["Eligibility",candidate.eligible?"Eligible":"Ineligible"],["Excluded in this decision",outcome.request.excluded.includes(candidate.run)?"Yes":null],["Tree",candidate.candidate?.target],
+        ["Criteria",Object.entries(candidate.criteria).map(([key,value])=>key+": "+value).join("\n")],
+        ["Review",candidate.human_verdict||"No human verdict"],["Issues",candidate.issues.join("\n")]]));result.append(item);
+    }
+    if(args){const status=element("p");status.setAttribute("role","status");const save=button("Save exact decision preview",async()=>{
+      if(!current()||!controlsReady())return;save.disabled=true;
+      try{const saved=await api("candidate-decision",{...args,approval:data.id});if(current())show(saved);}
+      catch(error){if(current()){setText(status,error.message);save.disabled=false;}}
+    });result.append(element("p","Save records this exact preview, not subsequent edits to the form."),save,status);}
+  }
+  const compare=button("Verify and preview decision",async()=>{
     compare.disabled=true;result.replaceChildren(element("p","Revalidating recorded evidence…"));
     try {
-      const alternatives=ids.value.split(/\s+/).filter(Boolean);
-      const data=await api("candidate-compare",{id:run,alternatives});
-      if(ticket!==dialogTicket)return;
-      result.replaceChildren(element("h3",data.recommendation),element("p","Distinct eligible trees: "+data.distinct_eligible_trees+". Human review is still required."));
-      for(const candidate of data.candidates) {
-        const item=element("section",null,"candidate-item");item.append(element("strong",candidate.run),facts([
-          ["Eligibility",candidate.eligible?"Eligible":"Ineligible"],["Tree",candidate.candidate?.target],
-          ["Criteria",Object.entries(candidate.criteria).map(([key,value])=>key+": "+value).join("\n")],
-          ["Review",candidate.human_verdict||"No human verdict"],["Issues",candidate.issues.join("\n")]]));
-        result.append(item);
-      }
-    }catch(error){if(ticket===dialogTicket)result.replaceChildren(element("p",error.message));}
+      const policy={method:method.value,excluded:split(excluded)};
+      if(method.value!=="evidence-only")Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value),ballots:rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),ranking:split(row.ranking),veto:split(row.veto)}))});
+      const args={id:run,alternatives:split(ids),policy,...(parent.value.trim()?{parent:parent.value.trim()}:{})};
+      const data=await api("candidate-decision",args);if(current())show(data,args);
+    }catch(error){if(current())result.replaceChildren(element("p",error.message));}
     finally{compare.disabled=false;}
-  });body.append(compare,result);openDialog("Compare candidates",body,trigger);
+  });body.append(compare);
+  const loadId=field(body,"Saved decision digest");const load=button("Reopen saved decision",async()=>{
+    load.disabled=true;try{const data=await api("candidate-decision-load",{id:run,decision:loadId.value.trim()});if(current())show(data);}
+    catch(error){if(current())result.replaceChildren(element("p",error.message));}finally{load.disabled=false;}
+  });body.append(load,result);openDialog("Compare candidates",body,trigger);
 }
 
 async function openObserver(run, seat, trigger) {
@@ -1996,6 +2065,7 @@ function planPreview(result) {
     ["Planned jobs", plan.jobs.length],
     ["Digest", result.id], ["Satisfaction checks", plan.satisfaction.join(", ")],
     ["Review", plan.review ? "Independent review checkpoint" : "No review checkpoint"],
+    ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
   ]));
   const largePlan = plan.jobs.length > 20;
   const jobDetails = largePlan ? element("details", null, "preview-details") : node;
@@ -2013,6 +2083,7 @@ function planPreview(result) {
       ["Permission profile", job.acceptance_profile],
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
       ["Wait for tasks", job.needs.join(", ")],
+      ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
       ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
       ["Permissions", job.permissions.join("\n")],
       ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],

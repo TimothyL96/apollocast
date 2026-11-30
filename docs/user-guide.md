@@ -171,3 +171,5 @@ python -I orchestrate.py profile --project OTHER_PROJECT import --name "Export t
 5. Choose **Open Live Office**. Check readiness there and choose **Approve this plan** to freeze the preview's exact digest as an **approved plan**. **Start** dispatches work separately. [Watch and steer the run](live-office.md)
 
 Use **Import JSON specification** to start a draft from a file. The [CLI](run-engine.md#preview-approve-and-start) can also preview and approve a specification directly.
+
+For advanced Custom work, the eight editable graph starters, directed external delegation, selected observer jobs, candidate preference inspector and optional bounded retry controls are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). These remain opt-in, with the same exact plan and reviewed-delivery safeguards; browser and native qualification remain open.

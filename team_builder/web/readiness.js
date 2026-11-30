@@ -40,7 +40,7 @@
   const contextLabels = {
     assignment_intent: "Assignment intent", job_instruction: "Job instruction",
     seat_identity: "Seat identity", commit: "Plan commit", acceptance_observations: "Approved check observations",
-    edit_contract: "Edit protocol and approved destinations",
+    edit_contract: "Edit protocol and approved destinations", observer_metadata: "Selected lifecycle metadata",
     role_instructions: "Reusable role instructions", shared_guidance: "Selected shared guidance text", assignment_note: "Assignment notes",
     written_scope: "Written assignment scope", source: "Committed job files",
     dependency_outputs: "Dependency receipts and outputs", native_tool: "Approved native tool call",

@@ -132,8 +132,67 @@ def preset(roles):
     return dict(slots=2, next_id=len(nodes) + 1, nodes=nodes, defaults={}, role_defaults={})
 
 
-PRESETS = {"Delivery": preset(("coordinator", "worker", "worker", "reviewer")),
-           "Checks only": preset(()), "Custom": preset(("coordinator",))}
+LEGACY_PRESETS = {"Delivery": preset(("coordinator", "worker", "worker", "reviewer")),
+                  "Checks only": preset(()), "Custom": preset(("coordinator",))}
+
+
+def architecture_preset(seats, *, edges=(), groups=(), observers=()):
+    """Editable topology only: no jobs, grants, paid routes or automatic actions."""
+    nodes = []
+    for key, title, behaviors, parent, guidance in seats:
+        node = new_seat("reviewer" if key == "checker" else "worker", key, parent)
+        node.update(custom_role=graph.role(dict(label=title, behaviors=list(behaviors))),
+                    instructions=guidance,
+                    context=dict(version=CONTEXT_VERSION, mode=STANDARD_CONTEXT, inputs=["role_instructions"] if set(behaviors) == {"observe"} else list(CONTEXT_INPUTS)))
+        nodes.append(node)
+    architecture = dict(version=1, groups=list(groups), edges=[dict(id="channel-" + str(i), kind=kind,
+        source=origin, target=target, pass_on=policy) for i, (kind, origin, target, policy) in enumerate(edges, 1)])
+    if observers:
+        architecture["observers"] = list(observers)
+    return dict(slots=min(2, len(nodes)), next_id=len(nodes) + 1, nodes=nodes, defaults={},
+                role_defaults={}, architecture=architecture)
+
+
+# All entries are optional starting configurations; profiles remain editable and
+# jobs/explicit permissions must be supplied separately. No hidden coordinator.
+SOLO = ("specialist", "Specialist", ("report", "edit", "check"), None,
+        "Work on the approved task and distinguish evidence from assumptions.")
+FIRST = ("first", "Initial investigator", ("report",), None, "Investigate the task independently.")
+SECOND = ("second", "Independent challenger", ("report",), None, "Seek alternative explanations and counterexamples.")
+JUDGE = ("compare", "Evidence comparator", ("report", "check"), None,
+         "Compare selected findings; distinguish independent evidence and unresolved disagreement.")
+LEAD = ("lead", "Branch lead", ("report",), None, "Prepare specific questions and reconcile selected results.")
+WORKER = ("worker", "Specialist", ("report", "edit"), "lead", "Perform the approved branch task.")
+WATCH = ("watch", "Optional observer", ("observe",), None, "Observe only explicitly subscribed metadata.")
+GRAPH_PRESETS = {
+    "Graph / Focused solo": architecture_preset([SOLO]),
+    "Graph / Fresh refinement": architecture_preset([FIRST,
+        ("refine", "Fresh refiner", ("report",), None, "Reassess selected evidence in a fresh activation.")],
+        edges=[("share", "first", "refine", "targeted")]),
+    "Graph / Independent challenge": architecture_preset([FIRST, SECOND, JUDGE],
+        edges=[("share", "first", "compare", "full-authorized"), ("share", "second", "compare", "full-authorized")]),
+    "Graph / Discovery": architecture_preset([FIRST, SECOND, JUDGE],
+        edges=[("request", "compare", "first", "full-authorized"), ("reply", "first", "compare", "targeted"),
+               ("request", "compare", "second", "full-authorized"), ("reply", "second", "compare", "targeted")]),
+    "Graph / Maker-checker": architecture_preset([
+        ("maker", "Implementer", ("edit", "report"), None, "Implement the approved scoped change."),
+        ("checker", "Independent checker", ("check", "report"), None, "Check evidence against protected acceptance criteria.")],
+        edges=[("share", "maker", "checker", "full-authorized")]),
+    "Graph / Hierarchical handoff": architecture_preset([LEAD, WORKER],
+        edges=[("request", "lead", "worker", "full-authorized"), ("reply", "worker", "lead", "full-authorized"),
+               ("delegate", "lead", "worker", "none")]),
+    "Graph / Competing populations": architecture_preset([FIRST, SECOND, JUDGE],
+        groups=[dict(id="population-a", label="Population A", parent=None, members=["first"]),
+                dict(id="population-b", label="Population B", parent=None, members=["second"])],
+        edges=[("share", "population-a", "compare", "full-authorized"),
+               ("share", "population-b", "compare", "full-authorized")]),
+    "Graph / Bounded hybrid": architecture_preset([LEAD, WORKER, SECOND, WATCH],
+        groups=[dict(id="branch", label="Delivery branch", parent=None, members=["lead", "worker"])],
+        edges=[("request", "lead", "worker", "full-authorized"), ("reply", "worker", "lead", "targeted"),
+               ("share", "second", "lead", "targeted"), ("observe", "branch", "watch", "none")],
+        observers=[dict(seat="watch", mode="advisory", cadence="final", events=["attempt-failed", "job-blocked"], limit=25)]),
+}
+PRESETS = dict(LEGACY_PRESETS, **GRAPH_PRESETS)
 
 
 def integer(value, label, upper):

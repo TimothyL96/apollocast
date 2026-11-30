@@ -169,8 +169,37 @@ def observers(team):
 
 def require_behavior(seat, job):
     custom = seat.get("custom_role")
-    if custom is not None and {"tool": "check", "harness": "report", "edit": "edit"}[job["kind"]] not in custom["behaviors"]:
+    behavior = "observe" if "observe_jobs" in job else {"tool": "check", "harness": "report", "edit": "edit"}[job["kind"]]
+    if (behavior == "observe" and custom is None) or (custom is not None and behavior not in custom["behaviors"]):
         raise ValueError("Job kind is excluded by the custom role behavior")
+
+
+def observer_inputs(team, jobs, job):
+    """Authorize one static, metadata-only observer activation over passing prerequisites."""
+    if "observe_jobs" not in job:
+        return None
+    selected = job["observe_jobs"]
+    seat = next((s for s in team["nodes"] if s["id"] == job["seat"]), None)
+    if (not seat or job["kind"] != "harness" or seat["effective"].get("harness") != "codex" or
+            any(key in job for key in ("mcp", "acceptance", "guidance", "retrieval_query", "restart_context")) or
+            job.get("paths") or job.get("files") or job.get("disclose") or
+            set(seat["effective_context"]["inputs"]) - {"role_instructions"}):
+        raise ValueError("Observer activation requires the restricted isolated report route, metadata-only seat context and no source, tools or shared guidance")
+    if (not isinstance(selected, list) or not 1 <= len(selected) <= 32 or
+            any(not isinstance(key, str) for key in selected) or len(set(selected)) != len(selected) or
+            not set(selected) <= set(job["needs"])):
+        raise ValueError("Select one to 32 exact observed prerequisite jobs")
+    policy = next((p for p in observers(team) if p["seat"] == seat["id"]), None)
+    if policy is None or policy["cadence"] != "live":
+        raise ValueError("Observer activation requires an explicit live metadata subscription")
+    index = {item["id"]: item for item in jobs}
+    for key in selected:
+        origin = index.get(key)
+        if (not origin or origin["seat"] not in policy["subjects"] or origin.get("candidate") or
+                origin["kind"] == "edit" or "acceptance" in origin or "mcp" in origin):
+            raise ValueError("Observed prerequisite is outside the approved ordinary subject scope")
+    return dict(jobs=list(selected), subjects=policy["subjects"], events=policy["events"], limit=policy["limit"],
+                mode=policy["mode"], authority="metadata-only-no-intervention")
 
 
 def projection(team):
@@ -272,8 +301,10 @@ def routes(team, jobs, choices):
 
 def require_plan(plan):
     team = plan["assignment"].get("team", {})
+    if any("observe_jobs" in job for job in plan["jobs"]) and ("work_contract" not in plan or "amendment" in plan):
+        raise ValueError("Observer activation requires an ordinary cumulative work contract")
     if "architecture" not in team:
-        if any("graph_routes" in job for job in plan["jobs"]):
+        if any("graph_routes" in job or "observe_jobs" in job or "observer_input" in job for job in plan["jobs"]):
             raise ValueError("Graph routes require explicit graph mode")
         return
     choices = {}
@@ -286,6 +317,10 @@ def require_plan(plan):
         choices[job["id"]] = {
             key: dict(kind=record["kind"], **({"request": record["request_job"]} if record["kind"] == "reply" else {}))
             for key, record in job["graph_routes"].items() if record["kind"] in ("request", "reply")}
+    for job in plan["jobs"]:
+        observed = observer_inputs(team, plan["jobs"], job)
+        if observed != job.get("observer_input"):
+            raise ValueError("Frozen observer input changed")
     expected = routes(team, plan["jobs"], choices)
     if any(job["graph_routes"] != expected[job["id"]] for job in plan["jobs"]):
         raise ValueError("Frozen graph routing changed")

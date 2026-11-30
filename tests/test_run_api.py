@@ -161,6 +161,35 @@ class RunApiTests(unittest.TestCase):
         self.assertEqual(observed["native_exposure"], "not-performed")
         self.post("collective", dict(args, observer="beta"), 400)
 
+    def test_bounded_policy_http_uses_existing_detached_admission(self):
+        self.job["input"]["expected"] = ["m01"]
+        self.spec = dict(jobs=[self.job], work_contract=dict(max_activations=2),
+                         retry_policy=dict(mode="rule", jobs=["check"], max_retries=1))
+        preview = self.post("plan", self.plan_args())
+        self.assertEqual(preview["plan"]["retry_policy"]["jobs"], ["check"])
+        run = self.post("approve", dict(self.plan_args(), digest=preview["id"]))["id"]
+        self.assertIsNone(self.post("policy-preview", dict(id=run))["action"])
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "failed")
+        proposal = self.post("policy-preview", dict(id=run))
+        args = dict(id=run, digest=proposal["digest"])
+        self.post("policy-apply", args, 403, token="wrong")
+        self.post("policy-apply", dict(args, digest="0" * 64), (400, 409))
+        self.release_start.unlink()
+        admitted = self.post("policy-apply", args)
+        self.assertTrue(admitted["launch_pending"])
+        self.assertEqual(admitted["control"]["outcome"], "accepted")
+        self.assertEqual(admitted["control"]["policy_proposal"], proposal["digest"])
+        self.post("policy-apply", args, (400, 409))
+        self.release.touch()
+        self.release_start.touch()
+        settled = self.wait_for(lambda: self.post("status", dict(id=run)),
+                                lambda data: data["state"] == "failed" and not data["launch_pending"]
+                                and len(data["jobs"]["check"]["attempts"]) == 2)
+        self.assertEqual(len(settled["jobs"]["check"]["attempts"]), 2)
+        stopped = self.post("policy-preview", dict(id=run))
+        self.assertIsNone(stopped["action"])
+        self.assertIn("step limit", stopped["reason"])
+
     def test_mcp_inventory_is_project_bound_and_requires_separate_approvals(self):
         from team_builder import mcp_check
         fixture = {"mcpServers": {"export-docs": {"type": "http", "url": "https://docs.example.org/mcp",

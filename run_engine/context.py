@@ -44,6 +44,8 @@ def manifest(seat, job):
         effective.append("role_instructions")
     if job.get("guidance"):
         effective.append("shared_guidance")
+    if "observe_jobs" in job:
+        effective.append("observer_metadata")
     if "retrieval_query" in job:
         effective.append("targeted_retrieval")
     if job.get("restart_context") == "structured":

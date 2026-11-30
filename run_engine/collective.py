@@ -52,6 +52,36 @@ def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
                 native_exposure="not-performed")
 
 
+def observation_snapshot(db, run, plan, job):
+    """Materialize only the selected passing attempts' bounded lifecycle metadata."""
+    expected = graph.observer_inputs(plan["assignment"]["team"], plan["jobs"], job)
+    if expected is None or expected != job.get("observer_input"):
+        raise ValueError("Observer input changed")
+    owners = {item["id"]: item["seat"] for item in plan["jobs"]}
+    attempts = {}
+    for key in expected["jobs"]:
+        state = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()
+        attempt = db.execute("SELECT id,state FROM attempts WHERE run=? AND job=? ORDER BY rowid DESC LIMIT 1", (run, key)).fetchone()
+        if state is None or state["state"] != "passed" or attempt is None or attempt["state"] != "passed":
+            raise ValueError("Observed prerequisite must have a current local passing attempt")
+        events = list(journal.matching_events(db, run, attempt=attempt["id"], kind="attempt-passed"))
+        if len(events) != 1 or events[0]["job"] != key:
+            raise ValueError("Observed prerequisite lifecycle evidence changed")
+        attempts[key] = attempt["id"]
+    visible = []
+    count = 0
+    for event in journal.matching_events(db, run):
+        key = event["job"]
+        if key not in attempts or event["attempt"] != attempts[key] or event["kind"] not in expected["events"]:
+            continue
+        count += 1
+        if len(visible) < expected["limit"]:
+            visible.append(dict(id=event["id"], at=event["at"], kind=event["kind"], job=key,
+                                attempt=event["attempt"], subject=owners[key]))
+    return dict(run=run, jobs=expected["jobs"], events=visible, total=count, truncated=count > len(visible),
+                coverage="selected-current-passing-attempt-metadata-only", authority=expected["authority"])
+
+
 def evaluator(plan):
     """Comparable only for the same protected deterministic candidate checks.
 

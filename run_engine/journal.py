@@ -342,8 +342,9 @@ def attempt_metrics(state, events, result, captured_at):
 
 
 def save_approval(project, plan, expected, *, draft_revision=None):
-    from . import delegation, preparation
+    from . import delegation, policy, preparation
 
+    policy.require(plan)
     validate(HASH, expected, "plan digest")
     if digest(plan) != expected:
         raise ValueError("Plan inputs changed. Preview the plan before approving this revision.")

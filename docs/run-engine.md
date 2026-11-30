@@ -86,3 +86,5 @@ Read `run PLAN_DIGEST --status` and include `--revision REVISION` from the respo
 Recovery retains capacity while process ownership or exit is uncertain. A Windows harness is contained in a named, noninheritable Job Object. Recorded scheduler identity and process containment determine whether recovery can release the lease. On macOS, scheduler identity is reported as unknown, so recovery after a crash can leave the admission and its capacity held even for a built-in check. Elapsed time alone never releases capacity. [Local state boundary](architecture.md#local-state)
 
 For different approved inputs, open an [amendment](run-review.md#amend-a-reviewed-candidate) against the closed review handoff. The successor has a new plan digest and collects evidence against its own candidate.
+
+The optional graph-mode metadata observer job, immutable candidate advice and bounded foreground retry policy are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). They use the existing approval, journal, review and retry paths; they confer no new authority.

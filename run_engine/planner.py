@@ -131,7 +131,7 @@ def acceptance_evidence(raw, seat):
 def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None, project_slots=None,
               allow_unready=False):
     validate(KEY, assignment, "assignment ID")
-    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version"), "execution specification")
+    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version", "retry_policy"), "execution specification")
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError(f"Plan needs one to {MAX_JOBS} useful jobs")
     workspace, workspace_slots, project_slots = journal.workspace_policy(
@@ -170,6 +170,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 optional += ("guidance", "disclose")
                 if typed:
                     optional += ("routes",)
+                    if raw["kind"] == "harness":
+                        optional += ("observe_jobs",)
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths") if raw["kind"] == "edit" else ()
@@ -260,6 +262,11 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 job["permissions"].append("on an explicitly approved retry, deliver validated metadata of this job's own retained attempts")
             if "disclose" in raw:
                 job["disclose"] = keys(raw["disclose"], "disclosed dependencies")
+            if "observe_jobs" in raw:
+                job["observe_jobs"] = keys(raw["observe_jobs"], "observed prerequisite")
+                if raw.get("paths"):
+                    raise ValueError("Observer activation cannot select source paths")
+                job["permissions"].append("read only approved lifecycle metadata for selected observed prerequisites; no intervention")
             if typed:
                 graph.require_behavior(seats.get(seat, {}), job)
                 route_choices[job_id] = raw.get("routes", {})
@@ -304,6 +311,9 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         compiled_routes = graph.routes(ticket["team"], list(specs.values()), route_choices)
         for job in specs.values():
             job["graph_routes"] = compiled_routes[job["id"]]
+            observed = graph.observer_inputs(ticket["team"], list(specs.values()), job)
+            if observed is not None:
+                job["observer_input"] = observed
     combined = delivery_plan(specs)
     satisfied = keys(spec.get("satisfaction", []), "satisfaction job ID")
     if satisfied and not ticket["criteria"]:
@@ -326,12 +336,17 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["review"] = freeze(project, entries, plan, spec["review"])
     elif any("acceptance" in job for job in specs.values()):
         raise ValueError("A source-blind acceptance job requires a human review checkpoint")
+    if any("observe_jobs" in job for job in plan["jobs"]) and "work_contract" not in spec:
+        raise ValueError("Observer activation requires an ordinary cumulative work contract")
     if any(job.get("restart_context") == "structured" for job in plan["jobs"]) and "work_contract" not in spec:
         raise ValueError("Structured restart requires a cumulative work contract")
     if configuration_lineage is not None:
         plan["configuration_lineage"] = configuration_lineage
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
+    if "retry_policy" in spec:
+        from . import policy
+        plan["retry_policy"] = policy.freeze(plan, spec["retry_policy"])
     return plan
 
 

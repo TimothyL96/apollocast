@@ -300,6 +300,11 @@ const OfficeTrace = (() => {
       if (event.kind === "attempt-dispatched" && event.tool) {
         item.append(element("p", (party(event.recipient) || "Registered check") + " → " + event.tool, "trace-note"));
       }
+      if (event.observer_metadata) {
+        const observed = event.observer_metadata;
+        item.append(element("p", `Scoped observer metadata: ${observed.events}/${observed.total} lifecycle events from ${observed.jobs.join(", ")}. No intervention authority. Digest ${observed.sha256}`, "trace-note"));
+      }
+      if (event.policy_proposal) item.append(element("p", "Approved retry policy proposal " + event.policy_proposal, "trace-note"));
       if (event.guidance_delivery) {
         const guidance = event.guidance_delivery;
         item.append(element("p", `${guidance.resources} shared guidance resources / ${guidance.files} files bound to dispatch as user-turn text. Native activation and model attention unverified.`, "trace-note"));

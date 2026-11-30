@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "collective", "candidate-compare", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-decision", "candidate-decision-load", "policy-preview", "policy-apply", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -244,7 +244,7 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input"):
             if field in job:
                 item[field] = job[field]
         if "guidance" in job:
@@ -265,6 +265,7 @@ def plan_view(plan, *, full_text=False):
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
                 **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
+                **({"retry_policy": plan["retry_policy"]} if "retry_policy" in plan else {}),
                 **({"delegation": plan["delegation"]} if "delegation" in plan else {}),
                 **({"collective": graph.projection(team)} if "architecture" in team else {}))
 
@@ -296,7 +297,7 @@ def clean_event(event, proofs):
     visible = {key: details[key] for key in ("assignment", "assignment_revision", "seat", "active", "receipt",
                                              "candidate", "patch", "mcp", "action", "expected", "attempts", "requeued", "limit",
                                              "job", "affected_job", "handoff", "verdict", "jobs", "evidence_revision",
-                                             "parent", "successor", "digest", "origin", "pending_admission")
+                                             "parent", "successor", "digest", "origin", "pending_admission", "policy_proposal")
                if key in details}
     if event["kind"] == "dependency-handoff":
         visible["inputs"] = inputs(details)
@@ -458,10 +459,11 @@ def read_status(project, run, after=0, limit=100):
     return result
 
 
-def apply_control(project, args):
+def apply_control(project, args, *, policy_proposal=None):
     run, action = args["id"], args["action"]
     result = recovery.control(project, run, action, revision=args["revision"], job=args.get("job"), dispatch=False,
-                              allow_attempt_progress=args.get("allow_attempt_progress", False))
+                              allow_attempt_progress=args.get("allow_attempt_progress", False),
+                              **({"policy_proposal": policy_proposal} if policy_proposal is not None else {}))
     accepted = result["control"]
     if (action in recovery.DISPATCH and accepted["outcome"] == "accepted" and result["launch_pending"] and
             result["revision"] == accepted["event"]):
@@ -672,6 +674,9 @@ def perform(project, action, args, *, expected_identity=None):
         "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
         "collective": (("id",), ("observer", "after", "through", "limit")),
         "candidate-compare": (("id", "alternatives"), ()),
+        "candidate-decision": (("id", "alternatives", "policy"), ("parent", "approval")),
+        "candidate-decision-load": (("id", "decision"), ()),
+        "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
@@ -712,6 +717,23 @@ def perform(project, action, args, *, expected_identity=None):
         if not isinstance(args["alternatives"], list):
             raise ValueError("Candidate alternatives must be a list")
         return collective.compare(project, [args["id"], *args["alternatives"]])
+    if action in ("candidate-decision", "candidate-decision-load"):
+        from run_engine import selection
+        if action == "candidate-decision-load":
+            return selection.load(project, args["id"], args["decision"])
+        if not isinstance(args["alternatives"], list):
+            raise ValueError("Candidate alternatives must be a list")
+        pool = [args["id"], *args["alternatives"]]
+        if "approval" in args:
+            return selection.save(project, pool, args["policy"], approval=args["approval"], parent=args.get("parent"))
+        return selection.preview(project, pool, args["policy"], parent=args.get("parent"))
+    if action in ("policy-preview", "policy-apply"):
+        from run_engine import policy
+        if action == "policy-preview":
+            return policy.inspect(project, args["id"])
+        admitted = policy.admission(project, args["id"], args["digest"])
+        return apply_control(project, dict(id=args["id"], action="retry", job=admitted["job"], revision=admitted["revision"]),
+                             policy_proposal=args["digest"])
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
     if action in ("memory", "memory-save", "memory-load", "memory-remove"):

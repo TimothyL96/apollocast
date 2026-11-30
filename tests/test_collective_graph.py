@@ -4,6 +4,11 @@ import sqlite3
 from contextlib import closing
 from unittest import TestCase
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from run_engine import graph
 from team_builder import configurations, model, store
 

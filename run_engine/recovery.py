@@ -198,7 +198,7 @@ def only_attempt_progress_since(db, run, expected):
     return all(json.loads(row[0])["kind"] in progress for row in later)
 
 
-def record_control(project, workspace, run, action, expected, job, *, allow_attempt_progress=False):
+def record_control(project, workspace, run, action, expected, job, *, allow_attempt_progress=False, policy_proposal=None):
     with journal.transaction(workspace) as db, ExitStack() as locks:
         _, _, admissions = registration.inspect(db, workspace)
         row = journal.get_run(db, project, workspace, run)
@@ -212,7 +212,10 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
         previous = db.execute("SELECT response FROM controls WHERE run=? AND action=? AND expected=? AND job=?",
                               args).fetchone()
         if previous is not None:
-            return json.loads(previous["response"])
+            response = json.loads(previous["response"])
+            if policy_proposal is not None and response.get("policy_proposal") != policy_proposal:
+                raise ValueError("An existing control cannot be relabeled as this policy proposal")
+            return response
         current = journal.revision(db, run)
         project_db = None
         stale = current != expected
@@ -229,6 +232,11 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
                 project_db = locks.enter_context(database(project))
                 project_db.execute("BEGIN IMMEDIATE")
             outcome, reason, details = apply(db, project, run, row, admission, action, job, project_db=project_db)
+            if policy_proposal is not None and outcome == "accepted":
+                if details.get("requeued") != [job] or details.get("retry_jobs") != [job]:
+                    outcome, reason, details = "rejected", "Policy retry exceeds the approved leaf", {}
+                else:
+                    details["policy_proposal"] = policy_proposal
             if outcome == "accepted" and action in DISPATCH:
                 details["pending_admission"] = True
         if stale:
@@ -245,7 +253,7 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
     return response
 
 
-def control(project, run, action, *, revision, job=None, dispatch=True, allow_attempt_progress=False):
+def control(project, run, action, *, revision, job=None, dispatch=True, allow_attempt_progress=False, policy_proposal=None):
     """Apply an observed control revision once. Resume and retry dispatch their queued work."""
     if action not in ACTIONS or (action == "retry") != (job is not None):
         raise ValueError("Select a supported run control and specify a job only for retry")
@@ -256,10 +264,15 @@ def control(project, run, action, *, revision, job=None, dispatch=True, allow_at
     validate(HASH, run, "run ID")
     if job is not None:
         validate(KEY, job, "job ID")
+    if policy_proposal is not None:
+        validate(HASH, policy_proposal, "policy proposal digest")
+        if action != "retry" or allow_attempt_progress:
+            raise ValueError("A policy proposal supports only an exact retry")
     workspace = journal.location(project)
     try:
         response = record_control(project, workspace, run, action, revision, job,
-                                  allow_attempt_progress=allow_attempt_progress)
+                                  allow_attempt_progress=allow_attempt_progress,
+                                  **({"policy_proposal": policy_proposal} if policy_proposal is not None else {}))
     except ValueError as error:
         if str(error) == registration.JOURNAL_MISMATCH:
             registration.record_issue(workspace, run, str(error))

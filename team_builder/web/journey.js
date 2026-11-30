@@ -6,7 +6,8 @@ window.ApolloJourney = (() => {
   const byName = (a, b) => a.name.localeCompare(b.name);
   function choices(profiles, mode, outcome) {
     return profiles.filter(p => outcome === "check" ? p.seats === 0 :
-      mode === "quick" ? p.seats === 1 : p.seats > 0)
+      (mode === "quick" ? p.seats === 1 : p.seats > 0) &&
+      (!p.starter_behaviors || p.starter_behaviors.includes(outcome === "patch" ? "edit" : "report")))
       .sort((a, b) => Number(a.built_in) - Number(b.built_in) || byName(a,b));
   }
   function recommend(mode, outcome, profiles) {
@@ -23,7 +24,10 @@ window.ApolloJourney = (() => {
         tool:"csv-rows@1.0.0", input:{commit, path:path.trim(), column:column.trim(), expected}}]};
     }
     if (!seats.length || (mode === "quick" && seats.length !== 1)) throw Error("Choose a compatible agent profile.");
-    const owner = seats.find(n => n.role === "worker") || seats[0];
+    const behavior = outcome === "patch" ? "edit" : "report";
+    const eligible = seats.filter(n => !n.custom_role || n.custom_role.behaviors.includes(behavior));
+    const owner = eligible.find(n => n.role === "worker") || eligible[0];
+    if (!owner) throw Error("Choose a profile with a seat supporting this outcome.");
     const job = {id:"task-1", seat:owner.id, kind:outcome === "patch" ? "edit" : "harness",
       instruction:assignment.title, paths:[]};
     if (job.kind === "edit") Object.assign(job, {write_paths:[], new_paths:[]});

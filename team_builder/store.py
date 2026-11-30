@@ -10,7 +10,7 @@ from weakref import WeakValueDictionary
 
 from orchestrate import RUNS, STATE, exists_as
 from run_engine.limits import planning_limits
-from .model import (PRESETS, SEAT_PREVIEW_FIELDS, describe, display_names, mapping, profile_template, seat_defaults,
+from .model import (PRESETS, LEGACY_PRESETS, SEAT_PREVIEW_FIELDS, describe, display_names, mapping, profile_template, seat_defaults,
                     string, template, ticket_fields)
 
 
@@ -86,13 +86,21 @@ def matches_ticket(db, approved):
 
 def profile(db, name):
     name = string(name, "profile name", required=True, limit=80)
+    for key in LEGACY_PRESETS:
+        if key.casefold() == name.casefold():
+            return LEGACY_PRESETS[key]
+    # A name added to the built-in catalogue must not shadow a pre-existing
+    # user profile. Existing saved profiles keep their exact-name semantics.
+    row = db.execute("SELECT team FROM profiles WHERE name = ?", (name,)).fetchone()
+    if row is not None:
+        return template(json.loads(row[0]))
     for key in PRESETS:
         if key.casefold() == name.casefold():
+            # Do not expose a hidden built-in through a differently cased alias.
+            if any(saved[0].casefold() == key.casefold() for saved in db.execute("SELECT name FROM profiles")):
+                break
             return PRESETS[key]
-    row = db.execute("SELECT team FROM profiles WHERE name = ?", (name,)).fetchone()
-    if row is None:
-        raise Missing("Unknown profile")
-    return template(json.loads(row[0]))
+    raise Missing("Unknown profile")
 
 
 def needs_extended_instructions(team):
@@ -139,6 +147,9 @@ def profile_summary(name, team, built_in):
         "built_in": built_in,
         "seats": len(nodes),
         "slots": team["slots"],
+        **({"starter_behaviors": sorted({behavior for node in nodes for behavior in
+           node.get("custom_role", {}).get("behaviors", ["report", "edit"]) if behavior in ("report", "edit")})}
+           if "architecture" in team else {}),
         "cast": [{k: node[k] for k in ("id", "role", "name_mode", "name")} for node in nodes[:5]],
     }
 
@@ -149,7 +160,9 @@ def perform(project, action, args):
         if action == "list":
             tickets = [{"id": key, "title": json.loads(draft)["title"]}
                        for key, draft in db.execute("SELECT id, draft FROM tickets ORDER BY rowid DESC")]
-            profiles = list(PRESETS) + [row[0] for row in db.execute("SELECT name FROM profiles ORDER BY name")]
+            saved = [row[0] for row in db.execute("SELECT name FROM profiles ORDER BY name")]
+            occupied = {name.casefold() for name in saved}
+            profiles = [name for name in PRESETS if name.casefold() not in occupied] + saved
             from . import shared_guidance
             return dict(project=project.name, tickets=tickets, profiles=profiles, seat_defaults=seat_defaults(),
                         shared_guidance=[shared_guidance.public(item) for item in shared_guidance.documents(db).values()],
@@ -182,9 +195,11 @@ def perform(project, action, args):
             result = save_profile(db, args.get("name"), team)
             return dict(**result, version_id=args["version_id"], work_contract_defaults=workflow)
         if action == "profile-library":
-            built_ins = [profile_summary(name, team, True) for name, team in PRESETS.items()]
             saved = [profile_summary(name, template(json.loads(team)), False)
                      for name, team in db.execute("SELECT name, team FROM profiles ORDER BY name")]
+            occupied = {item["name"].casefold() for item in saved}
+            built_ins = [profile_summary(name, team, True) for name, team in PRESETS.items()
+                         if name.casefold() not in occupied]
             return built_ins + saved
         if action == "create":
             db.execute("BEGIN IMMEDIATE")

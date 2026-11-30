@@ -119,8 +119,11 @@ class BaselineJourneyTests(unittest.TestCase):
 
     def test_recorded_release_patch_is_reproduced_and_independently_checked(self):
         example = ROOT / "examples" / "0006-release-notes"
-        for entry in (example / "fixture").iterdir():
-            shutil.copyfile(entry, self.project / entry.name)
+        # CI runs compileall first; copy the recorded source fixture, not generated
+        # bytecode, editor artifacts, or arbitrary new directory entries.
+        for name in (".gitignore", "check_release.py", "publication.py", "release-contract.txt",
+                     "release_notes.py", "rendering.py", "unapproved.txt"):
+            shutil.copyfile(example / "fixture" / name, self.project / name)
         base = self.commit_fixture("Release notes baseline", recorded=True)
         self.assertEqual(base, "be7dff4fd5eaae271a6ed2a96c8397405dc17eee")
         patch = example / "reviewed.patch"

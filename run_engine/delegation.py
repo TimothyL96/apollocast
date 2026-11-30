@@ -15,7 +15,7 @@ from team_builder import plan_drafts
 from team_builder.projects import identity
 from team_builder.store import database, Conflict
 from tool_catalog.checks import HASH, KEY, CSV_ROWS, SCOPE, digest, validate
-from . import contracts, journal, planner, review, source
+from . import contracts, graph, journal, planner, review, source
 
 VERSION = 1
 MAX_GRANTS = 32
@@ -79,7 +79,7 @@ def bounded_plan(project, assignment, draft):
     plan = planner.make_plan(project, assignment, draft["spec"], allow_unready=True)
     # First route: a single ordinary read-only report or deterministic built-in
     # check, with a real human review checkpoint and no nested delegation.
-    if (len(plan["jobs"]) != 1 or "review" not in plan or plan["satisfaction"] or
+    if (len(plan["jobs"]) != 1 or "review" not in plan or plan["satisfaction"] or "retry_policy" in plan or
             plan["assignment"]["revision"] != draft["assignment_revision"]):
         raise ValueError("Delegation requires one saved report/check job and a review checkpoint")
     job = plan["jobs"][0]
@@ -109,6 +109,31 @@ def grant_view(grant):
     return {k: v for k, v in grant.items() if k not in ("root", "workspace", "draft_sha256")}
 
 
+def graph_route(plan, requester, target, recipient):
+    """Graph-mode fixed-task delegation must respect both explicit directions.
+
+    No request content is transported by this route. A result is a reviewed
+    reference, not a raw report; targeted result filtering is not yet supported.
+    Legacy external grants retain their original operator-selected actor model.
+    """
+    team = plan["assignment"]["team"]
+    if "architecture" not in team:
+        return None
+    edges = graph.channels(team)
+    request = edges.get(("delegate", requester, target))
+    if request is None:
+        raise ValueError("No authorized directed delegation channel")
+    if recipient == target:
+        result = None
+    else:
+        kind = "reply" if recipient == requester else "share"
+        result = edges.get((kind, target, recipient))
+        if result is None or result["pass_on"] != "full-authorized":
+            raise ValueError("No authorized full-reference result channel")
+    return dict(request=request["id"], result=result["id"] if result else None,
+                architecture_sha256=digest(team["architecture"]))
+
+
 def issue(project, assignment, *, requester, target, recipient, ttl, approval=None):
     for label, key in (("requester", requester), ("target", target), ("recipient", recipient)):
         validate(KEY, key, label)
@@ -128,6 +153,9 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
                  recipient=recipient, job=job["id"], kind=job["kind"], ttl_seconds=ttl,
                  max_proposals=MAX_PROPOSALS, max_depth=1, max_activations=1, max_attempts_per_job=1,
                  authority="external-operator-issued", result_policy="reviewed-evidence-references-only")
+    route = graph_route(plan, requester, target, recipient)
+    if route is not None:
+        scope["graph_route"] = route
     pin = digest(scope)
     if approval is None:
         return dict(digest=pin, scope=grant_view(scope), plan=plan, readiness=planner.readiness(plan, project),
@@ -183,7 +211,8 @@ def proposal_metadata(grant, correlation, kind):
                 requester=grant["requester"], target=grant["target"], recipient=grant["recipient"],
                 assignment=grant["assignment"], assignment_revision=grant["assignment_revision"],
                 draft_revision=grant["draft_revision"], base_plan=grant["plan_sha256"],
-                job=grant["job"], depth=1, authority="fresh-human-approval", result_policy=grant["result_policy"])
+                job=grant["job"], depth=1, authority="fresh-human-approval", result_policy=grant["result_policy"],
+                **({"graph_route": grant["graph_route"]} if "graph_route" in grant else {}))
 
 
 def approved_run(project, grant, proposal):
@@ -254,7 +283,9 @@ def require_approval(db, plan, *, project):
     grant, revoked, actual = load_proposal(db, proposal["id"])
     require_live(grant, revoked, project)
     require_draft(db, grant)
-    if (proposal != actual or digest({k: v for k, v in plan.items() if k != "delegation"}) != grant["plan_sha256"]):
+    route = graph_route(plan, grant["requester"], grant["target"], grant["recipient"])
+    if (proposal != actual or grant.get("graph_route") != route or
+            digest({k: v for k, v in plan.items() if k != "delegation"}) != grant["plan_sha256"]):
         raise ValueError("Delegated plan is outside the issued scope")
 
 

@@ -95,11 +95,12 @@ window.ApolloPlanning = (() => {
         (raw.work_contract !== undefined && (!object(raw.work_contract) ||
           !optionalList(raw.work_contract.required_jobs) ||
           (raw.work_contract.verification_reserve !== undefined && !object(raw.work_contract.verification_reserve)))) ||
+        (raw.retry_policy !== undefined && (!object(raw.retry_policy) || !stringList(raw.retry_policy.jobs))) ||
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
           typeof job.instruction !== "string" ||
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
-          (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) ||
+          (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) || !optionalList(job.observe_jobs) ||
           (job.routes !== undefined && (!object(job.routes) || Object.values(job.routes).some(route => !object(route) || !["share","request","reply"].includes(route.kind) || (route.kind === "reply" && typeof route.request !== "string")))) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
             ("input_file" in job && typeof job.input_file !== "string"))) ||
@@ -327,6 +328,7 @@ window.ApolloPlanning = (() => {
       for (const job of spec.jobs) {
         if (job.needs) job.needs = revise(job.needs);
         if (job.disclose) job.disclose = revise(job.disclose);
+        if (job.observe_jobs) job.observe_jobs = revise(job.observe_jobs);
         if (job.routes) {
           const revised = {};
           for (const [key, route] of Object.entries(job.routes)) {
@@ -345,6 +347,7 @@ window.ApolloPlanning = (() => {
         delete spec.work_contract.verification_reserve[previous];
       }
       if (spec.work_contract?.required_jobs) spec.work_contract.required_jobs = revise(spec.work_contract.required_jobs);
+      if (spec.retry_policy) spec.retry_policy.jobs = revise(spec.retry_policy.jobs);
       if (spec.satisfaction) spec.satisfaction = revise(spec.satisfaction);
       if (spec.review) {
         spec.review.authors = revise(spec.review.authors);
@@ -384,7 +387,7 @@ window.ApolloPlanning = (() => {
       const kind = selectField(parent, "Job type", types, job.kind, value => {
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -517,6 +520,20 @@ window.ApolloPlanning = (() => {
           }
         }
       }
+      if (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && seatFor(job.seat)?.custom_role?.behaviors.includes("observe")) {
+        selectField(parent, "Observer activation", [["off", "Ordinary report"], ["on", "Scoped lifecycle metadata report"]],
+          job.observe_jobs ? "on" : "off", value => {
+            if (value === "off") delete job.observe_jobs;
+            else job.observe_jobs ??= [];
+            changed(true);
+          });
+        if (job.observe_jobs) {
+          pickList(parent, "Observed prerequisite jobs", spec.jobs.filter(item => item !== job && (job.needs?.includes(item.id) || seatFor(job.seat)?.needs?.includes(item.seat))), job.observe_jobs, values => {
+            job.observe_jobs = values; changed();
+          });
+          parent.append(element("p", "Requires a cumulative work contract, an explicit live observe channel and metadata-only seat context. Do not select source, shared guidance, prerequisite content, native tools, retrieval or structured retry. Only passing ordinary prerequisite lifecycle events are delivered; the backend validates scope. Advice does not authorize actions.", "hint"));
+        }
+      }
       if (job.kind === "harness" && !job.acceptance && !job.mcp) {
         const retrieval = textField(parent, "Targeted lexical context query (optional)", job.retrieval_query, value => {
           if (!value.trim()) delete job.retrieval_query;
@@ -558,6 +575,7 @@ window.ApolloPlanning = (() => {
           delete job.routes;
           delete job.restart_context;
           delete job.retrieval_query;
+          delete job.observe_jobs;
         } else {
           delete job.acceptance;
           if (spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
@@ -591,6 +609,7 @@ window.ApolloPlanning = (() => {
           job.mcp = {tool: nativeCsvTool, input: head ? {commit: head} : {}};
           delete job.restart_context;
           delete job.retrieval_query;
+          delete job.observe_jobs;
         }
         else delete job.mcp;
         jobChanged();
@@ -770,6 +789,32 @@ window.ApolloPlanning = (() => {
           input.max = 3;
         }
         parent.append(element("p", "Reserves an initial claim for every required job. Extra check claims are earmarked until used; unused claims are not reallocated. Not a token or cost limit. Conditional satisfaction and cumulative amendments are not supported.", "hint"));
+      }
+      const policyMode = selectField(parent, "Bounded retry policy", [["off", "Off"],
+        ["propose", "Propose only"], ["rule", "Approved rule; explicitly advance one step"]],
+        spec.retry_policy?.mode || "off", value => {
+          if (value === "off") delete spec.retry_policy;
+          else spec.retry_policy = {...(spec.retry_policy || {jobs: [], max_retries: 1, cooldown_seconds: 0, repeat_failure_limit: 2}), mode: value};
+          changed(true);
+          parent.querySelector("[data-retry-policy-mode]")?.focus();
+        });
+      policyMode.dataset.retryPolicyMode = "";
+      if (spec.retry_policy) {
+        if (!spec.work_contract) parent.append(element("p", "Enable a cumulative work contract before approval.", "hint"));
+        const prerequisites = new Set(spec.jobs.flatMap(job => job.needs || []));
+        const eligible = spec.jobs.filter(job => ["tool", "harness"].includes(job.kind) &&
+          !prerequisites.has(job.id) && !job.candidate && !job.acceptance && !job.mcp && !job.observe_jobs);
+        pickList(parent, "Retry eligible leaves in selection order", eligible, spec.retry_policy.jobs, values => {
+          spec.retry_policy.jobs = values; changed();
+        });
+        for (const [key, label, min, max] of [["max_retries", "Maximum retry steps (including manual retries)", 1, 16],
+          ["cooldown_seconds", "Cooldown seconds", 0, 3600], ["repeat_failure_limit", "Stop after identical observed failures", 1, 3]]) {
+          const input = textField(parent, label, spec.retry_policy[key], value => {
+            spec.retry_policy[key] = value === "" ? null : Number(value); changed();
+          });
+          input.type = "number"; input.min = min; input.max = max;
+        }
+        parent.append(element("p", "Only settled failed ordinary leaves qualify. Existing admission and cumulative reserves still apply. Rule advancement requires an explicit operator action, not continuous automatic retries. The server checks effective dependencies and exact input revisions.", "hint"));
       }
       const version = textField(parent, "Pinned reusable profile version (optional)", spec.configuration_version, value => {
         if (!value.trim()) delete spec.configuration_version;
@@ -961,6 +1006,7 @@ window.ApolloPlanning = (() => {
         ["Slots", Object.entries(plan.limits).map(([scope, value]) => scope + " " + value).join(" · ")],
         ["Satisfaction checks", plan.satisfaction.join(", ")],
         ["Pinned profile", plan.configuration_lineage?.profile],
+        ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
       ]));
       for (const job of plan.jobs) {
@@ -977,6 +1023,7 @@ window.ApolloPlanning = (() => {
             [ApolloReadiness.contextLabels.assignment_note, guidance("assignment_note") ? owner?.note : null],
             ["Seat scope", guidance("written_scope") ? owner?.scope : null],
             ["Effective dependencies", job.needs.join(", ")],
+            ["Observed metadata", job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
             ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
             ["Permission profile", job.acceptance_profile],
             ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance), "readiness-paths"],
