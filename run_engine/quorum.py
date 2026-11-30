@@ -5,6 +5,8 @@ order. The waiting continuation holds no process or claim. Its attempt-started
 record pins the exact selection; later results cannot enter its context.
 """
 import json
+import hashlib
+from datetime import datetime, timedelta
 
 from tool_catalog.checks import HASH, KEY, validate
 from . import journal
@@ -13,7 +15,7 @@ MAX_MEMBERS = 32
 
 
 def normalize(raw):
-    if not isinstance(raw, dict) or set(raw) != {"members", "minimum"}:
+    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds"}:
         raise ValueError("Quorum needs explicit members and minimum")
     members, minimum = raw["members"], raw["minimum"]
     if (not isinstance(members, list) or not 1 <= len(members) <= MAX_MEMBERS or
@@ -22,7 +24,13 @@ def normalize(raw):
         raise ValueError("Invalid quorum members or threshold")
     for key in members:
         validate(KEY, key, "quorum member job ID")
-    return dict(members=list(members), minimum=minimum)
+    result = dict(members=list(members), minimum=minimum)
+    if "timeout_seconds" in raw:
+        timeout = raw["timeout_seconds"]
+        if type(timeout) is not int or not 1 <= timeout <= 1800:
+            raise ValueError("Quorum timeout must be one to 1800 seconds")
+        result["timeout_seconds"] = timeout
+    return result
 
 
 def ordinary(job):
@@ -59,7 +67,10 @@ def validate_plan(plan, required):
                 raise ValueError("A quorum member cannot also be a hard dependency or another quorum member")
         members.update(selected)
     owner = owners(plan)
+    formats = {}
     for job in jobs.values():
+        if "request_payload" in job and (job["request_payload"] != "addressed" or "request_gate" not in job):
+            raise ValueError("Addressed payload needs an approved request gate")
         if "request_gate" not in job:
             continue
         source = job["request_gate"]
@@ -67,12 +78,18 @@ def validate_plan(plan, required):
         route = job.get("graph_routes", {}).get(source, {})
         reply = reader.get("graph_routes", {}).get(job["id"], {}) if reader else {}
         if (job["id"] not in members or source not in required or source not in job["needs"] or
-                not ordinary(jobs[source]) or "quorum" in jobs[source] or "request_gate" in jobs[source] or
+                not ordinary(jobs[source]) or "request_gate" in jobs[source] or
                 reader is None or jobs[source]["seat"] != reader["seat"] or
                 source not in reader["needs"] or route.get("kind") != "request" or
                 reply.get("kind") != "reply" or reply.get("request_job") != source or
                 route.get("correlation") != reply.get("correlation")):
             raise ValueError("Request gate needs an optional quorum member, required requester and exact correlated reply to its continuation")
+        addressed_format = job.get("request_payload") == "addressed"
+        if formats.setdefault(source, addressed_format) != addressed_format:
+            raise ValueError("All slots from one requester must use the same request format")
+        if addressed_format and (route.get("pass_on") != "full-authorized" or
+                                  "retrieval_query" in job):
+            raise ValueError("Addressed payload requires an untransformed authorized request route")
     return members
 
 
@@ -95,14 +112,58 @@ def state(job, states):
     return "ready", None
 
 
-def _selection(db, run, job, *, before=None):
+def _events_before(db, run, before):
+    for event in journal.matching_events(db, run):
+        if event["id"] == before:
+            return
+        yield event
+    if before is not None:
+        raise ValueError("Missing journal boundary for quorum")
+
+
+def deadline(db, run, job, *, before=None):
+    """Anchor a bounded logical wait to durable prerequisite completion.
+
+    Time is elapsed wall-clock UTC, including pause/recovery. A delayed
+    dispatch does not invalidate results that arrived within the window.
+    No hard dependency or native process timeout is weakened by this limit.
+    """
+    q = job["quorum"]
+    if "timeout_seconds" not in q:
+        return None
+    hard = set(job["needs"]) - set(q["members"])
+    seen = set()
+    anchor = None
+    for event in _events_before(db, run, before):
+        if event["kind"] == "run-started" and not hard and anchor is None:
+            anchor = event
+        elif event["kind"] == "attempt-passed" and event["job"] in hard:
+            if event["job"] in seen:
+                raise ValueError("Duplicate hard prerequisite result for quorum deadline")
+            seen.add(event["job"])
+            if seen == hard:
+                anchor = event
+    if anchor is None:
+        return None
+    opened = datetime.fromisoformat(anchor["at"])
+    if opened.utcoffset() != timedelta(0):
+        raise ValueError("Invalid quorum wait timestamp")
+    return dict(anchor=anchor["id"], opened_at=anchor["at"],
+                expires_at=(opened + timedelta(seconds=q["timeout_seconds"])).isoformat(timespec="milliseconds"))
+
+
+def _selection(db, run, job, *, before=None, incomplete=False):
     """Use journal order, not timestamps, model confidence, or completion guesses."""
     q = normalize(job["quorum"])
     members = set(q["members"])
     starts, passed, seen = {}, [], set()
-    for event in journal.matching_events(db, run):
-        if event["id"] == before:
-            break
+    window = deadline(db, run, job, before=before)
+    if "timeout_seconds" in q and window is None:
+        if incomplete:
+            return None
+        raise ValueError("Quorum wait has not opened")
+    cutoff = datetime.fromisoformat(window["expires_at"]) if window else None
+    for event in _events_before(db, run, before):
         key, attempt = event.get("job"), event.get("attempt")
         if key not in members:
             continue
@@ -113,6 +174,9 @@ def _selection(db, run, job, *, before=None):
         elif event["kind"] == "attempt-passed":
             if key in seen or attempt not in starts or starts[attempt]["job"] != key:
                 raise ValueError("Duplicate or unowned quorum member result")
+            seen.add(key)
+            if cutoff is not None and datetime.fromisoformat(event["at"]) > cutoff:
+                continue  # Retained late report, not an eligible reply.
             candidate = event["details"].get("candidate")
             validate(HASH, candidate, "quorum candidate digest")
             row = db.execute("SELECT job,state,result FROM attempts WHERE run=? AND id=?", (run, attempt)).fetchone()
@@ -122,11 +186,69 @@ def _selection(db, run, job, *, before=None):
                     raise ValueError("Quorum result no longer matches its attempt")
             except (KeyError, TypeError, ValueError, RecursionError) as error:
                 raise ValueError("Quorum result no longer matches its attempt") from error
-            seen.add(key)
             passed.append(dict(job=key, attempt=attempt, event=event["id"], candidate=candidate))
-    if len(passed) < q["minimum"]:
+    if len(passed) < q["minimum"] and not incomplete:
         raise ValueError("Approved optional quorum has not been reached")
-    return dict(minimum=q["minimum"], selected=passed[:q["minimum"]], policy="first-passing-journal-order")
+    result = dict(minimum=q["minimum"], selected=passed[:q["minimum"]], policy="first-passing-journal-order")
+    if window is not None:
+        result["deadline"] = window
+    return result
+
+
+def expired(db, run, job, *, before=None, now=None):
+    if "timeout_seconds" not in job.get("quorum", {}):
+        return None
+    selection = _selection(db, run, job, before=before, incomplete=True)
+    if selection is None or len(selection["selected"]) >= selection["minimum"]:
+        return None
+    if datetime.fromisoformat(now or journal.timestamp()) <= datetime.fromisoformat(selection["deadline"]["expires_at"]):
+        return None
+    return selection
+
+
+def timeout_proof(db, run, job, event):
+    expected = expired(db, run, job, before=event["id"], now=event["at"])
+    if expected is None or event["details"].get("quorum_timeout") != expected:
+        raise ValueError("Quorum timeout proof changed")
+    return expected
+
+
+def close_expired(db, run, job, proof):
+    """Block the reader and unclaimed optional slots atomically; never kill a
+    process or turn an already dispatched late report into a skipped job."""
+    reason = "Approved optional quorum deadline expired"
+    db.execute("UPDATE jobs SET state='blocked',reason=? WHERE run=? AND id=?", (reason, run, job["id"]))
+    event = journal.event(db, run, "job-blocked", job=job["id"], reason=reason, quorum_timeout=proof)
+    closed = [job["id"]]
+    for key in job["quorum"]["members"]:
+        row = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()
+        if row["state"] != "pending":
+            continue
+        if db.execute("SELECT 1 FROM attempts WHERE run=? AND job=?", (run, key)).fetchone():
+            continue  # A prior deferred/uncertain reservation remains charged.
+        reason = "Optional quorum expired before this slot was admitted"
+        db.execute("UPDATE jobs SET state='blocked',reason=? WHERE run=? AND id=?", (reason, run, key))
+        journal.event(db, run, "job-blocked", job=key, reason=reason,
+                      quorum_closed=dict(reader=job["id"], timeout_event=event))
+        closed.append(key)
+    return closed
+
+
+def closure_proof(db, run, plan, job, event):
+    record = event["details"].get("quorum_closed")
+    if not isinstance(record, dict) or set(record) != {"reader", "timeout_event"}:
+        raise ValueError("Optional slot closure proof changed")
+    owner = owners(plan).get(job["id"])
+    if owner is None or owner != record["reader"]:
+        raise ValueError("Optional slot closure has no approved quorum owner")
+    reader = next(item for item in plan["jobs"] if item["id"] == owner)
+    matches = [e for e in _events_before(db, run, event["id"]) if e["id"] == record["timeout_event"]]
+    if len(matches) != 1 or matches[0]["job"] != owner or matches[0]["kind"] != "job-blocked":
+        raise ValueError("Optional slot closure has no preceding timeout")
+    timeout_proof(db, run, reader, matches[0])
+    if db.execute("SELECT 1 FROM attempts WHERE run=? AND job=?", (run, job["id"])).fetchone():
+        raise ValueError("Closed optional slot has an unexpected activation")
+    return record
 
 
 def verify_reports(project, db, run, selection):
@@ -172,14 +294,41 @@ def targets(plan, job):
     return [item["id"] for item in plan["jobs"] if item.get("request_gate") == job["id"]]
 
 
-def request_selection(raw, allowed):
+def addressed(plan, job):
+    return any(item.get("request_gate") == job["id"] and item.get("request_payload") == "addressed"
+               for item in plan["jobs"])
+
+
+def message_digest(message):
+    try:
+        raw = message.encode("utf-8")
+    except UnicodeError as error:
+        raise ValueError("Invalid addressed request text") from error
+    if not 1 <= len(raw) <= 1024 or not message.strip() or any(ord(c) < 32 and c not in "\n\t" for c in message):
+        raise ValueError("Addressed request needs one to 1024 bytes of text")
+    return dict(message_sha256=hashlib.sha256(raw).hexdigest(), message_bytes=len(raw))
+
+
+def request_selection(raw, allowed, *, addressed=False):
     """Only select already approved report slots; never interpret free text as an action."""
     from .structured_reports import strict_object
     value = strict_object(raw)
     selected = value.get("requests")
     if (set(value) != {"version", "requests", "report"} or type(value["version"]) is not int or
-            value["version"] != 1 or not isinstance(value["report"], str) or not value["report"].strip() or
-            not isinstance(selected, list) or any(not isinstance(key, str) for key in selected) or
+            value["version"] != (2 if addressed else 1) or not isinstance(value["report"], str) or
+            not value["report"].strip() or not isinstance(selected, list)):
+        raise ValueError("Invalid approved request selection report")
+    if addressed:
+        requests = {}
+        for item in selected:
+            if (not isinstance(item, dict) or set(item) != {"job", "message"} or
+                    not isinstance(item["job"], str) or item["job"] not in allowed or
+                    item["job"] in requests or not isinstance(item["message"], str)):
+                raise ValueError("Invalid addressed request target")
+            message_digest(item["message"])
+            requests[item["job"]] = item["message"]
+        return requests
+    if (any(not isinstance(key, str) for key in selected) or
             len(set(selected)) != len(selected) or not set(selected) <= set(allowed)):
         raise ValueError("Invalid approved request selection report")
     return selected
@@ -201,11 +350,18 @@ def request_decision(project, db, run, plan, job):
                 started["details"]["seat"] != source_spec["seat"] or
                 finished["details"]["candidate"] != candidate["sha256"]):
             raise ValueError("Request report ownership changed")
-        selected = request_selection(candidate_report_bytes(project, run, attempt, candidate), targets(plan, source_spec))
+        addressed_format = addressed(plan, source_spec)
+        selected = request_selection(candidate_report_bytes(project, run, attempt, candidate), targets(plan, source_spec),
+                                     addressed=addressed_format)
     except (OSError, ValueError, KeyError, TypeError, StopIteration, RecursionError) as error:
         raise ValueError("Approved request report could not be verified") from error
-    return dict(source=source, attempt=attempt, event=finished["id"], report=candidate["sha256"],
-                correlation=job["graph_routes"][source]["correlation"], selected=job["id"] in selected)
+    decision = dict(source=source, attempt=attempt, event=finished["id"], report=candidate["sha256"],
+                    correlation=job["graph_routes"][source]["correlation"], selected=job["id"] in selected)
+    if addressed_format:
+        decision["format"] = "addressed-v2"
+        if decision["selected"]:
+            decision.update(message_digest(selected[job["id"]]))
+    return decision
 
 
 def request_proof(project, db, run, plan, job, attempt=None):

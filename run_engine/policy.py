@@ -1,8 +1,8 @@
 """Bounded, preapproved retry rules over the ordinary run control path.
 
 No second scheduler, implicit native session continuation or generated code.
-A step is an explicit operator operation; preview is read-only. Rule decisions
-are advisory until the operator asks Apollo to advance the pinned policy.
+Preview is read-only. Rule decisions require explicit advance unless the
+exact plan opted into automatic settled-leaf retries at approval.
 """
 import json
 from datetime import datetime, timezone
@@ -27,8 +27,8 @@ def freeze(plan, requested):
     if "work_contract" not in plan or "amendment" in plan or "delegation" in plan:
         raise ValueError("Retry policy requires an ordinary cumulative work contract")
     mode = requested.get("mode", "propose")
-    if mode not in ("propose", "rule"):
-        raise ValueError("Retry policy must be propose or rule")
+    if mode not in ("propose", "rule", "automatic"):
+        raise ValueError("Retry policy must be propose, rule or automatic")
     jobs = requested.get("jobs")
     if (not isinstance(jobs, list) or not 1 <= len(jobs) <= MAX_RULES or
             any(not isinstance(key, str) for key in jobs) or len(set(jobs)) != len(jobs)):
@@ -39,13 +39,18 @@ def freeze(plan, requested):
                 "mcp" not in item and "observe_jobs" not in item}
     if not set(jobs) <= eligible:
         raise ValueError("Retry rules support only ordinary report/check leaves, not edits, protected candidate or native-tool work")
+    # Preserve historical rule/propose contracts, but a new automatically
+    # dispatched retry may not replay a correlated wait or external action.
+    if mode == "automatic" and any(item["id"] in jobs and any(key in item for key in
+            ("quorum", "request_gate", "managed_reply", "fresh_action", "restart_context")) for item in plan["jobs"]):
+        raise ValueError("Automatic retry requires an ordinary leaf without a correlated wait or external action")
     max_retries = integer(requested.get("max_retries", 1), 1, MAX_RULES, "retry step limit")
     cooldown = integer(requested.get("cooldown_seconds", 0), 0, 3600, "retry cooldown")
     repeated = integer(requested.get("repeat_failure_limit", 2), 1, 3, "repeated failure limit")
     return dict(version=VERSION, mode=mode, jobs=list(jobs), max_retries=max_retries,
                 cooldown_seconds=cooldown, repeat_failure_limit=repeated,
                 work_contract_sha256=digest(plan["work_contract"]), trigger="settled-failed-leaf",
-                action="retry", dispatch="explicit-advance-existing-control")
+                action="retry", dispatch="automatic-settled-existing-control" if mode == "automatic" else "explicit-advance-existing-control")
 
 
 def require(plan):
@@ -87,6 +92,8 @@ def inspect(project, run):
                       action=None, digest=None, authority="operator-only")
         if rule is None:
             return dict(result, reason="No approved retry policy")
+        if rule["mode"] == "automatic":
+            result["authority"] = "approved-automatic-settled-leaf-retry"
         if journal.superseded_by(db, run) or review.recorded_verdict(db, run):
             return dict(result, reason="Run is superseded or already has a human verdict")
         if row["state"] != "failed" or row["owner"] is not None or journal.dispatch_intent(db, run, row["state"], revision):
@@ -138,7 +145,7 @@ def inspect(project, run):
                           repeated_failures=repeated, policy_sha256=digest(rule), run=run, revision=revision,
                           used_steps=used, resources=result["resources"])
             return dict(result, action=action, digest=digest(action), blocked=blocked,
-                        reason="Approved retry rule eligible" if rule["mode"] == "rule" else "Manual retry proposal only")
+                        reason="Approved retry rule eligible" if rule["mode"] in ("rule", "automatic") else "Manual retry proposal only")
         return dict(result, blocked=blocked, reason="No eligible failed leaf; retain current evidence")
 
 
@@ -147,7 +154,7 @@ def admission(project, run, approval):
     view = inspect(project, run)
     if view["digest"] != approval or view["action"] is None:
         raise ValueError("Retry policy proposal changed or is no longer eligible")
-    if view["policy"]["mode"] != "rule":
+    if view["policy"]["mode"] not in ("rule", "automatic"):
         raise ValueError("Propose-only policy does not authorize a rule step; use the ordinary manual control")
     return view["action"]
 
@@ -157,6 +164,22 @@ def advance(project, run, approval):
     # Exact run revision is checked again under the ordinary journal reservation.
     return recovery.control(project, run, "retry", revision=action["revision"], job=action["job"],
                             policy_proposal=approval)
+
+
+def automatic_step(project, run, settlement):
+    """Called only after this scheduler has settled its own execution.
+
+    No polling through a cooldown, no new plan, no unapproved retry. A
+    concurrent operator change invalidates the exact revision rather than
+    causing an automatic re-proposal.
+    """
+    view = inspect(project, run)
+    if (view["revision"] != settlement or not view["policy"] or
+            view["policy"]["mode"] != "automatic" or view["action"] is None):
+        return None
+    action = view["action"]
+    return recovery.control(project, run, "retry", revision=action["revision"], job=action["job"],
+                            policy_proposal=view["digest"], automatic_policy=action, dispatch=False)["control"]
 
 
 def drive(project, run, approval):

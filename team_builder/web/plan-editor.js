@@ -109,11 +109,13 @@ window.ApolloPlanning = (() => {
           (job.request_gate !== undefined && (job.kind !== "harness" || typeof job.request_gate !== "string" ||
             !idPattern.test(job.request_gate) || job.quorum || job.mcp || job.acceptance || job.observe_jobs ||
             job.managed_reply || job.fresh_action || job.restart_context)) ||
+          (job.request_payload !== undefined && (job.request_payload !== "addressed" || !job.request_gate || job.retrieval_query)) ||
           (job.quorum !== undefined && (job.kind !== "harness" || !object(job.quorum) ||
             !stringList(job.quorum.members) || !job.quorum.members.every(key=>idPattern.test(key)) || !job.quorum.members.length || job.quorum.members.length > 32 ||
             new Set(job.quorum.members).size !== job.quorum.members.length || !Number.isInteger(job.quorum.minimum) ||
             job.quorum.minimum < 1 || job.quorum.minimum > job.quorum.members.length ||
-            Object.keys(job.quorum).some(key=>!["members","minimum"].includes(key)) ||
+            Object.keys(job.quorum).some(key=>!["members","minimum","timeout_seconds"].includes(key)) ||
+            (job.quorum.timeout_seconds !== undefined && (!Number.isInteger(job.quorum.timeout_seconds) || job.quorum.timeout_seconds < 1 || job.quorum.timeout_seconds > 1800)) ||
             job.mcp || job.acceptance || job.observe_jobs || job.managed_reply || job.fresh_action || job.restart_context)) ||
           (job.routes !== undefined && (!object(job.routes) || Object.values(job.routes).some(route => !object(route) || !["share","request","reply"].includes(route.kind) || (route.kind === "reply" && typeof route.request !== "string")))) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
@@ -436,7 +438,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -580,9 +582,20 @@ window.ApolloPlanning = (() => {
         if (job.request_gate !== undefined && job.request_gate && !sources.some(([key])=>key===job.request_gate)) sources.push([job.request_gate,job.request_gate+" (unresolved)"]);
         if (sources.length || job.request_gate !== undefined) {
           selectField(parent, "Request-gated report slot", [["", "Run normally"], ...sources], job.request_gate || "", value=>{
-            if (value) job.request_gate = value; else delete job.request_gate;
+            if (value) {
+              job.request_gate = value;
+              if (spec.jobs.some(other=>other !== job && other.request_gate === value && other.request_payload === "addressed")) job.request_payload = "addressed";
+              else delete job.request_payload;
+            } else { delete job.request_gate; delete job.request_payload; }
             changed(true);
           });
+          if (job.request_gate) selectField(parent, "Request content for all slots from this source", [["report", "Full authorized report (v1)"], ["addressed", "Recipient-specific request (v2)"]],
+            job.request_payload || "report", value => {
+              for (const other of spec.jobs.filter(other=>other.request_gate === job.request_gate)) {
+                if (value === "addressed") other.request_payload = value; else delete other.request_payload;
+              }
+              changed(true);
+            });
           parent.append(element("p", "Use only an explicitly optional quorum member with an approved request edge and correlated reply to the requester seat. The source chooses from frozen slots; no task, tool or budget can be created. Server preview validates the complete exchange.", "hint"));
         }
       }
@@ -600,6 +613,12 @@ window.ApolloPlanning = (() => {
           });
           const input = textField(parent, "Minimum passing reports", job.quorum.minimum, value => { job.quorum.minimum = Number(value); changed(); });
           input.type = "number"; input.min = 1; input.max = 32;
+          const timeout = textField(parent, "Logical wait timeout (seconds, optional)", job.quorum.timeout_seconds, value => {
+            if (value === "") delete job.quorum.timeout_seconds; else job.quorum.timeout_seconds = Number(value);
+            changed();
+          });
+          timeout.type = "number"; timeout.min = 1; timeout.max = 1800;
+          parent.append(element("p", "The optional deadline starts when all mandatory prerequisites pass (or first Start if none). Pause time counts. Timely results remain eligible even if capacity delays dispatch. An expired threshold blocks this continuation; late reports stay retained but cannot satisfy it.", "hint"));
           parent.append(element("p", "Use minimum/adaptive participation, explicitly exclude these members from required jobs, reserve one claim for each member and set one attempt per job. Other prerequisites remain mandatory. Only the first passing results at the threshold are selected; late reports never enter this continuation. No native session waits. Server preview validates scope.", "hint"));
         }
       }
@@ -675,6 +694,7 @@ window.ApolloPlanning = (() => {
           delete job.fresh_action;
           delete job.quorum;
           delete job.request_gate;
+          delete job.request_payload;
         } else {
           delete job.acceptance;
           if (spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
@@ -713,6 +733,7 @@ window.ApolloPlanning = (() => {
           delete job.fresh_action;
           delete job.quorum;
           delete job.request_gate;
+          delete job.request_payload;
         }
         else delete job.mcp;
         jobChanged();
@@ -894,7 +915,8 @@ window.ApolloPlanning = (() => {
         parent.append(element("p", "Reserves an initial claim for every required job. Extra check claims are earmarked until used; unused claims are not reallocated. Not a token or cost limit. Conditional satisfaction and cumulative amendments are not supported.", "hint"));
       }
       const policyMode = selectField(parent, "Bounded retry policy", [["off", "Off"],
-        ["propose", "Propose only"], ["rule", "Approved rule; explicitly advance one step"]],
+        ["propose", "Propose only"], ["rule", "Approved rule; explicitly advance one step"],
+        ["automatic", "Automatically retry eligible settled leaves"]],
         spec.retry_policy?.mode || "off", value => {
           if (value === "off") delete spec.retry_policy;
           else spec.retry_policy = {...(spec.retry_policy || {jobs: [], max_retries: 1, cooldown_seconds: 0, repeat_failure_limit: 2}), mode: value};
@@ -917,7 +939,7 @@ window.ApolloPlanning = (() => {
           });
           input.type = "number"; input.min = min; input.max = max;
         }
-        parent.append(element("p", "Only settled failed ordinary leaves qualify. Existing admission and cumulative reserves still apply. Rule advancement requires an explicit operator action, not continuous automatic retries. The server checks effective dependencies and exact input revisions.", "hint"));
+        parent.append(element("p", "Only settled failed ordinary leaves qualify. Existing admission and cumulative reserves still apply. Automatic mode is an explicit plan authorization: it re-admits eligible settled failures within the same approved limits, stopping rather than waiting out cooldown or changing scope. Other modes require an explicit operator action. The server checks effective dependencies and exact input revisions.", "hint"));
       }
       const version = textField(parent, "Pinned reusable profile version (optional)", spec.configuration_version, value => {
         if (!value.trim()) delete spec.configuration_version;

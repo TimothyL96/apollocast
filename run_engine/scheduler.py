@@ -137,6 +137,19 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             return None
         if db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, job["id"])).fetchone()[0] != "pending":
             return None
+        # Deadline may cross between the periodic sweep and this claim. Check
+        # the owner of an optional slot under the same write reservation as
+        # the claim; never dispatch a new optional slot after its wait expires.
+        owner = quorum.owners(plan).get(job["id"])
+        if owner is not None:
+            reader = next(item for item in plan["jobs"] if item["id"] == owner)
+            reader_state = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, owner)).fetchone()[0]
+            if reader_state == "pending" and "timeout_seconds" in reader["quorum"]:
+                timeout = quorum.expired(db, run, reader)
+                if timeout is not None:
+                    quorum.close_expired(db, run, reader, timeout)
+                    registration.save_checkpoint(db, admission)
+                    return None
         counts = db.execute("SELECT count(*),count(CASE WHEN e.project=? THEN 1 END),"
                             "count(CASE WHEN e.id=? THEN 1 END) FROM attempts a "
                             "JOIN execution e ON a.run=e.id WHERE a.state IN (?,?)",
@@ -181,6 +194,11 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             if quorum.state(job, states)[0] != "ready":
                 return None
             try:
+                timeout = quorum.expired(db, run, job)
+                if timeout is not None:
+                    quorum.close_expired(db, run, job, timeout)
+                    registration.save_checkpoint(db, admission)
+                    return None
                 selection = quorum.claim(db, run, job)
                 if project is None:
                     raise ValueError("Quorum requires the registered project")
@@ -320,7 +338,7 @@ def validated_receipt(project, plan, run, owner, item, *, candidate=None):
     return receipt
 
 
-def dependency_content(project, plan, run, items, *, acceptance=None, combined=None):
+def dependency_content(project, plan, run, items, *, acceptance=None, combined=None, request_target=None):
     payload = []
     budget = PROMPT_RECEIPTS_LIMIT
     owners = {job["id"]: job for job in plan["jobs"]}
@@ -365,6 +383,16 @@ def dependency_content(project, plan, run, items, *, acceptance=None, combined=N
             candidate = item["candidate"]
             body = review.candidate_report_bytes(project, origin_run, item["attempt"], candidate).decode("utf-8")
             reference = dict(candidate=candidate["sha256"])
+        addressed = (request_target is not None and request_target.get("request_payload") == "addressed" and
+                     request_target.get("request_gate") == item["job"])
+        if addressed:
+            requests = quorum.request_selection(body.encode("utf-8"), quorum.targets(plan, owner), addressed=True)
+            if request_target["id"] not in requests:
+                raise ValueError("Addressed request was not selected")
+            body = requests[request_target["id"]]
+            if len(body.encode("utf-8")) > budget:
+                raise ValueError("Addressed request exceeds remaining approved input budget")
+            reference["selection"] = "addressed-request"
         raw = body.encode("utf-8")
         text = raw[:budget].decode("utf-8", errors="ignore")
         payload.append(dict(job=item["job"], attempt=item["attempt"], **reference,
@@ -376,7 +404,7 @@ def dependency_content(project, plan, run, items, *, acceptance=None, combined=N
 def context_inputs(project, plan, run, job, items, combined):
     disclosed = set(context.content_dependencies(job))
     return dependency_content(project, plan, run, (item for item in items if item["job"] in disclosed),
-                              acceptance=job.get("acceptance"), combined=combined)
+                              acceptance=job.get("acceptance"), combined=combined, request_target=job)
 
 
 def dispatch_communications(plan, run, deps, items):
@@ -395,6 +423,8 @@ def dispatch_communications(plan, run, deps, items):
                     else "patch-receipt" if "patch" in references else "candidate-report")
             if dep.get("selection") == "redacted-lexical":
                 kind = "targeted-receipt" if "receipt" in references else "targeted-report"
+            elif dep.get("selection") == "addressed-request":
+                kind = "addressed-request"
             body = dep["content"]
         content = body.encode("utf-8")
         if not content:
@@ -453,7 +483,10 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
         supplied["quorum_minimum"] = job["quorum"]["minimum"]
     request_targets = quorum.targets(plan, job)
     if request_targets:
-        parts.append('Return exactly one JSON object with version:1, requests (a unique list of zero or more approved_request_targets), and report (nonempty text). Select only already approved slots needed for the task. Requests cannot grant tools, change tasks or add jobs.')
+        if quorum.addressed(plan, job):
+            parts.append('Return exactly one JSON object with version:2, requests (a list of objects each containing job from approved_request_targets and message, nonempty text up to 1024 UTF-8 bytes), and report (nonempty text). Use each target at most once. Each responder receives only its own message as data. Requests cannot grant tools, change tasks or add jobs.')
+        else:
+            parts.append('Return exactly one JSON object with version:1, requests (a unique list of zero or more approved_request_targets), and report (nonempty text). Select only already approved slots needed for the task. Requests cannot grant tools, change tasks or add jobs.')
         supplied["approved_request_targets"] = request_targets
     if observation is not None:
         parts.append("Assess only the selected lifecycle metadata. Do not infer model reasoning, private output or authority from a passed event. Report observations as advice only; do not intervene.")
@@ -793,7 +826,7 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             request_targets = quorum.targets(plan, job)
             if request_targets:
                 try:
-                    quorum.request_selection(data, request_targets)
+                    quorum.request_selection(data, request_targets, addressed=quorum.addressed(plan, job))
                 except ValueError:
                     output.unlink(missing_ok=True)
                     return "failed", details, "Invalid approved request selection report"
@@ -932,11 +965,31 @@ def close_run(workspace, run, state, admission, *, reason=None, candidate=None):
         db.execute("UPDATE execution SET state=?,owner=?,reason=? WHERE id=?", (durable_state, owner, reason, run))
         if candidate and state in ("completed", "failed", "blocked"):
             delivery.seal(db, run, candidate)
-        journal.event(db, run, "run-" + state, reason=reason)
+        terminal = journal.event(db, run, "run-" + state, reason=reason)
         if owner is None:
             registration.release(db, admission)
         else:
             registration.save_checkpoint(db, admission)
+        return terminal
+
+
+def expire_quorum_waits(workspace, run, plan, jobs, admission):
+    timed = [job for job in plan["jobs"] if jobs[job["id"]] == "pending" and
+             "timeout_seconds" in job.get("quorum", {}) and all(jobs[key] == "passed" for key in job["needs"]
+                 if key not in job["quorum"]["members"])]
+    if not timed:
+        return
+    with journal.transaction(workspace) as db:
+        if owned_run(db, workspace, admission) != "running":
+            return
+        for job in timed:
+            if db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, job["id"])).fetchone()[0] != "pending":
+                continue
+            proof = quorum.expired(db, run, job)
+            if proof is not None:
+                for key in quorum.close_expired(db, run, job, proof):
+                    jobs[key] = "blocked"
+        registration.save_checkpoint(db, admission)
 
 
 def eligible(workspace, run, jobs, spec, active_seats, readiness):
@@ -998,24 +1051,20 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
         if state == "cancelling" or "lease-unconfirmed" in jobs.values():
             stopping.set()
             if not in_flight:
-                close_run(workspace, run, "interrupted" if "lease-unconfirmed" in jobs.values() else "cancelled", admission,
+                return close_run(workspace, run, "interrupted" if "lease-unconfirmed" in jobs.values() else "cancelled", admission,
                           reason="Process-tree reconciliation required" if "lease-unconfirmed" in jobs.values() else None)
-                return
         elif state == "pausing":
             if not in_flight:
-                close_run(workspace, run, "paused", admission)
-                return
+                return close_run(workspace, run, "paused", admission)
         else:
             phase, terminal = mode(plan, jobs, phase)
             if terminal:
-                close_run(workspace, run, terminal[0], admission, reason=terminal[1])
-                return
+                return close_run(workspace, run, terminal[0], admission, reason=terminal[1])
             if phase == "gate" and gate_notices is None:
                 gate_notices = preparation.readiness(project, plan, only=gates)
             elif phase == "jobs" and notices is None:
                 if gates and gate_failed_on_error(workspace, run, gates):
-                    close_run(workspace, run, "blocked", admission, reason="A committed-input check failed to run")
-                    return
+                    return close_run(workspace, run, "blocked", admission, reason="A committed-input check failed to run")
                 # Do not probe a static optional leaf that has no admissible
                 # claim. Protected capacity cannot become discretionary later.
                 optional = plan.get("work_contract", {}).get("optional_jobs", [])
@@ -1027,6 +1076,8 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
                     notices = preparation.readiness(project, plan, only=set(spec) - excluded)
                 else:
                     notices = planner.readiness(plan, project)
+            if phase == "jobs":
+                expire_quorum_waits(workspace, run, plan, jobs, admission)
             phase_jobs = {k: v for k, v in jobs.items() if (k in gates) == (phase == "gate")}
             if phase == "jobs" and not in_flight and all(v != "pending" for v in phase_jobs.values()):
                 optional = quorum.owners(plan)
@@ -1044,8 +1095,7 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
                     except (OSError, ValueError) as error:
                         final = "failed"
                         reason = str(error) if isinstance(error, delivery.DeliveryError) else "Candidate integration failed"
-                close_run(workspace, run, final, admission, reason=reason, candidate=candidate)
-                return
+                return close_run(workspace, run, final, admission, reason=reason, candidate=candidate)
             current_notices = gate_notices if phase == "gate" else notices
             active_seats = {spec[key]["seat"] for key in in_flight}
             for key in eligible(workspace, run, phase_jobs, spec, active_seats, current_notices):
@@ -1058,15 +1108,15 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
         time.sleep(0.05)
 
 
-def execute(project, run, *, expected=None):
+def _execute_once(project, run, *, expected=None):
     workspace = journal.location(project)
     plan, admission = start_run(project, workspace, run, expected=expected)
     if not admission:
-        return journal.status(project, run)
+        return journal.status(project, run), None, plan
     stopping = threading.Event()
     with ThreadPoolExecutor(max_workers=min(plan["run_slots"], plan["project_slots"])) as pool:
         try:
-            run_loop(project, workspace, run, plan, pool, stopping, admission)
+            settlement = run_loop(project, workspace, run, plan, pool, stopping, admission)
         except KeyboardInterrupt:
             stopping.set()
             with journal.transaction(workspace) as db:
@@ -1075,11 +1125,35 @@ def execute(project, run, *, expected=None):
                 journal.event(db, run, "run-cancel-requested", reason="Scheduler interrupted")
                 registration.save_checkpoint(db, admission)
             pool.shutdown(wait=True)
-            close_run(workspace, run, "cancelled", admission)
+            settlement = close_run(workspace, run, "cancelled", admission)
         except BaseException:
             stopping.set()
             pool.shutdown(wait=True)
             close_run(workspace, run, "interrupted", admission,
                       reason="The scheduler stopped before all work was reconciled")
             raise
-    return journal.status(project, run)
+    return journal.status(project, run), settlement, plan
+
+
+def execute(project, run, *, expected=None):
+    """Run ordinary admission; optionally advance the frozen automatic rule.
+
+    Each iteration must settle and release ownership before the next control
+    can reserve a retry. The existing cumulative contract and policy count
+    bound iterations even across scheduler restarts. No idle cooldown wait.
+    """
+    while True:
+        result, settlement, plan = _execute_once(project, run, expected=expected)
+        if (not settlement or result["state"] != "failed" or result["revision"] != settlement or
+                plan.get("retry_policy", {}).get("mode") != "automatic"):
+            return result
+        from . import policy
+        try:
+            step = policy.automatic_step(project, run, settlement)
+        except ValueError:
+            # A changed revision/approval or unavailable eligibility is a hold,
+            # not permission to create a fresh proposal or repeat admission.
+            return journal.status(project, run)
+        if not step or step["outcome"] != "accepted":
+            return journal.status(project, run)
+        expected = step["event"]

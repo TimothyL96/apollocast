@@ -171,7 +171,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if typed:
                     optional += ("routes",)
                     if raw["kind"] == "harness":
-                        optional += ("observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate")
+                        optional += ("observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload")
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
@@ -272,6 +272,11 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 validate(KEY, raw["request_gate"], "request source job ID")
                 job["request_gate"] = raw["request_gate"]
                 job["permissions"].append("activate only when the exact approved request source selects this report slot")
+            if "request_payload" in raw:
+                if raw["request_payload"] != "addressed" or "request_gate" not in job:
+                    raise ValueError("Addressed payload needs an approved request gate")
+                job["request_payload"] = "addressed"
+                job["permissions"].append("receive only the exact addressed request text, not the requester report or other messages")
             if "quorum" in raw:
                 from . import quorum
                 job["quorum"] = quorum.normalize(raw["quorum"])

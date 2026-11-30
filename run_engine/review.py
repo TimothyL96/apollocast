@@ -295,6 +295,24 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
             info["attempt"] = attempt["id"]
         if row["state"] == "satisfied" and state == "skipped" and key not in gates and not attempt:
             continue
+        if "timeout_seconds" in job.get("quorum", {}) and state == "blocked":
+            timeouts = [e for e in journal.matching_events(db, run, kind="job-blocked")
+                        if e["job"] == key and "quorum_timeout" in e["details"]]
+            if timeouts:
+                try:
+                    timeout, = timeouts
+                    info["quorum_timeout"] = quorum.timeout_proof(db, run, job, timeout)
+                except (ValueError, KeyError, TypeError):
+                    issues.append(f"{key}: approved quorum timeout could not be verified")
+        if key in quorum_owners and state == "blocked":
+            closures = [e for e in journal.matching_events(db, run, kind="job-blocked")
+                        if e["job"] == key and "quorum_closed" in e["details"]]
+            if closures:
+                try:
+                    closure, = closures
+                    info["quorum_closed"] = quorum.closure_proof(db, run, plan, job, closure)
+                except (ValueError, KeyError, TypeError):
+                    issues.append(f"{key}: approved optional slot closure could not be verified")
         if "request_gate" in job and (attempt or state == "skipped"):
             try:
                 info["request_gate"] = quorum.request_proof(project, db, run, plan, job, attempt["id"] if attempt else None)

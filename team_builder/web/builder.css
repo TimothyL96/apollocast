@@ -277,7 +277,7 @@ h2 { margin: 0; font-size: 22px; font-weight: 740; letter-spacing: -.045em; }
 .empty { padding: 50px 24px; text-align: center; }
 .empty p { color: var(--muted); }
 summary { font-weight: 680; }
-.layout { display: grid; gap: clamp(14px,2vw,28px); align-items: start; }
+.layout { display: grid; grid-template-columns: minmax(0,1fr); gap: clamp(14px,2vw,28px); align-items: start; }
 .planning,.seat-inspector { min-width: 0; }
 .sectionhead { justify-content: space-between; min-height: 64px; padding: 12px 18px; }
 .team-bar { justify-content: space-between; flex-wrap: wrap; margin: 16px 0 10px; gap: 7px 15px; }
@@ -304,8 +304,8 @@ summary { font-weight: 680; }
 .palette button { text-align: left; }
 .find-controls { width: min(260px,80vw); }
 .find-controls .field { margin-top: 0; }
-.view-selector { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--edge); background: var(--panel); border-radius: 9px; }
-.view-selector button { min-height: 30px; border: 0; background: transparent; padding: 4px 9px; border-radius: 6px; }
+.view-selector { display: inline-flex; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 3px; padding: 3px; border: 1px solid var(--edge); background: var(--panel); border-radius: 9px; }
+.view-selector button { min-width: 0; overflow-wrap: anywhere; min-height: 30px; border: 0; background: transparent; padding: 4px 9px; border-radius: 6px; }
 .view-selector button:hover { background: var(--accent-wash); }
 .view-selector [aria-pressed=true],.view-selector [aria-pressed=true]:hover { background: var(--accent); color: #fff9ee; }
 
@@ -907,9 +907,26 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
   .profile-heading h3 { font-size: 22px; }
   .profile-roster { grid-template-columns: repeat(auto-fit,minmax(min(138px,100%),1fr)); }
   .team-bar { align-items: flex-start; }
-  .team-actions { justify-content: space-between; width: 100%; gap: 3px; }
-  .palette { left: 0; right: auto; }
-  .find-controls { left: max(-70px, -12vw); right: auto; width: min(250px,74vw); }
+  /* The four view labels plus both menu triggers cannot fit in one
+     narrow row. Let the view selector own a second row instead of relying
+     on platform font metrics or the width of native select options. */
+  .team-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; gap: 6px; }
+  .team-actions .view-selector { grid-column: 1/-1; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .team-actions .team-menu { min-width: 0; }
+  .team-menu summary { overflow-wrap: anywhere; }
+  /* Menus remain anchored inside their respective half of the toolbar. */
+  .palette { left: 0; right: auto; width: min(250px,calc(100vw - 42px)); }
+  .find-controls { left: auto; right: 0; width: min(250px,calc(100vw - 42px)); }
+  .find-controls select { width: 100%; min-width: 0; }
+  #status { white-space: normal; overflow-wrap: anywhere; }
+  .picker { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .picker select { min-width: 0; }
+  .cast-header,.stage-footer { flex-wrap: wrap; }
+  .cast-header > div,.seat-identity { min-width: 0; overflow-wrap: anywhere; }
+  #inspector :is(input,select,textarea), .seat-context-column :is(input,select,textarea) { min-width: 0; width: 100%; }
+  #inspector :is(input[type=checkbox],input[type=radio]), .seat-context-column :is(input[type=checkbox],input[type=radio]) { width: auto; }
+  .seat-inspector>.sectionhead { flex-wrap: nowrap; }
+  #close-seat { flex: none; }
   .crew.ensemble:not([data-size="1"]) .crew-seats {
     grid-template-columns: repeat(2,minmax(0,1fr));
     gap: 8px;

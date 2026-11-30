@@ -139,6 +139,38 @@ class RetryPolicyTests(TestCase):
         with self.assertRaises(ValueError):
             policy.drive(self.project, run, proposal["digest"])
 
+    def test_automatic_rule_retries_within_same_approval_and_stops(self):
+        from run_engine import journal, planner, policy, scheduler, trace
+        ticket, spec = self.spec(mode="automatic", repeated=3)
+        run = self.approve(planner.make_plan(self.project, ticket["id"], spec))
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "failed")
+        stopped = policy.inspect(self.project, run)
+        self.assertEqual(stopped["used_steps"], 2)
+        self.assertIsNone(stopped["action"])
+        status = journal.status(self.project, run)
+        self.assertEqual(len(status["jobs"]["scope"]["attempts"]), 3)
+        auto = [e for e in trace.read(self.project, run, limit=100)["events"] if "automatic_policy" in e]
+        self.assertEqual(len(auto), 2)
+        self.assertTrue(all(e["automatic_policy"]["job"] == "scope" for e in auto))
+        # Repeated Start cannot advance a settled run or charge more claims.
+        self.assertIsNone(policy.automatic_step(self.project, run, "stale"))
+        scheduler.execute(self.project, run)
+        self.assertEqual(len(journal.status(self.project, run)["jobs"]["scope"]["attempts"]), 3)
+
+    def test_automatic_rule_holds_on_cooldown_and_protected_capacity(self):
+        from run_engine import journal, planner, policy, scheduler
+        ticket, spec = self.spec(mode="automatic", cooldown=3600)
+        first = self.approve(planner.make_plan(self.project, ticket["id"], spec))
+        self.assertEqual(scheduler.execute(self.project, first)["state"], "failed")
+        self.assertIn("cooldown", policy.inspect(self.project, first)["blocked"][0]["reason"])
+        spec["retry_policy"]["cooldown_seconds"] = 0
+        spec["work_contract"]["max_activations"] = 1
+        second = self.approve(planner.make_plan(self.project, ticket["id"], spec))
+        self.assertEqual(scheduler.execute(self.project, second)["state"], "failed")
+        self.assertIn("limit", policy.inspect(self.project, second)["blocked"][0]["reason"])
+        for run in (first, second):
+            self.assertEqual(len(journal.status(self.project, run)["jobs"]["scope"]["attempts"]), 1)
+
     def test_policy_is_frozen_and_cannot_retry_nonleaf_or_without_contract(self):
         from run_engine import planner, policy
         ticket, spec = self.spec()

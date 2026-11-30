@@ -219,7 +219,7 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 item, = scheduler.read_dependency_results(db, run, plan, scoped_job, candidate_checks=(),
                                                           attempt=attempt["id"] if attempt else None)
                 event = verify_origin(db, run, owner, item)
-                data, = scheduler.dependency_content(project, plan, run, [item])
+                data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
                 hits = matches(data["content"], query, MAX_MATCHES - found) if found < MAX_MATCHES else []
                 found += len(hits)
                 record.update(status="verified-retained", event=event, attempt=item["attempt"],

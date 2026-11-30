@@ -41,7 +41,7 @@ OUTPUT_KEYS = {"candidate": "sha256", "receipt": "id", "patch": "id"}
 COMMUNICATION_KEYS = {
     "candidate-report": {"candidate"}, "native-mcp-report": {"candidate", "mcp", "receipt"},
     "tool-receipt": {"receipt"}, "patch-receipt": {"patch"}, "approved-observations": {"receipt"},
-    "targeted-report": {"candidate"}, "targeted-receipt": {"receipt"},
+    "targeted-report": {"candidate"}, "targeted-receipt": {"receipt"}, "addressed-request": {"candidate"},
 }
 
 
@@ -282,6 +282,16 @@ class Projection:
                 origin_run = self.carried.get(source, {}).get("run", self.run) if isinstance(source, str) else self.run
                 refs = {key: item[key] for key in (*OUTPUT_KEYS, "mcp") if key in item}
                 kind = "dependency-evidence"
+            if dispatched and (kind == "addressed-request" or
+                               (spec.get("request_payload") == "addressed" and source == spec.get("request_gate"))):
+                gate = self.attempts.get(recipient["attempt"], {}).get("request_gate", {})
+                if (kind != "addressed-request" or spec.get("request_payload") != "addressed" or
+                        source != spec.get("request_gate") or origin_run != self.run or
+                        attempt != gate.get("attempt") or refs.get("candidate") != gate.get("report") or
+                        item["sha256"] != gate.get("message_sha256") or item["bytes"] != gate.get("message_bytes") or
+                        item["truncated"]):
+                    self.handoff_coverage = False
+                    continue
             if not refs or not all(bounded_id(value, SHA256) for value in refs.values()):
                 continue
             if "quorum" in spec and source in spec["quorum"]["members"]:
@@ -364,6 +374,13 @@ class Projection:
         expected = dict(source=source, attempt=proof["attempt"], event=facts.get("terminal_event"),
                         report=facts["references"].get("candidate"),
                         correlation=spec["graph_routes"][source]["correlation"], selected=selected)
+        if spec.get("request_payload") == "addressed":
+            expected["format"] = "addressed-v2"
+            if selected:
+                if (not bounded_id(proof.get("message_sha256"), SHA256) or
+                        type(proof.get("message_bytes")) is not int or not 1 <= proof["message_bytes"] <= 1024):
+                    return None
+                expected.update(message_sha256=proof["message_sha256"], message_bytes=proof["message_bytes"])
         if (not bounded_id(expected["event"]) or not bounded_id(expected["report"], SHA256) or
                 proof != expected or type(proof.get("selected")) is not bool):
             return None
@@ -384,7 +401,7 @@ class Projection:
                 if gate is None:
                     self.clean = False
                     return False
-                visible["request_gate"] = gate
+                facts["request_gate"] = visible["request_gate"] = gate
             if "quorum" in spec:
                 try:
                     facts["quorum"] = visible["quorum"] = quorum.proof(self.db, self.run, spec, key)
@@ -579,6 +596,16 @@ class Projection:
             if action != "retry" or not bounded_id(details["policy_proposal"], SHA256):
                 return False
             visible["policy_proposal"] = details["policy_proposal"]
+        if "automatic_policy" in details:
+            action_pin = details["automatic_policy"]
+            rule = self.plan.get("retry_policy", {})
+            if (kind != "control-accepted" or action != "retry" or rule.get("mode") != "automatic" or
+                    not isinstance(action_pin, dict) or digest(action_pin) != details.get("policy_proposal") or
+                    action_pin.get("policy_sha256") != digest(rule) or action_pin.get("run") != self.run or
+                    action_pin.get("job") != event["job"] or action_pin.get("revision") != details.get("expected") or
+                    action_pin.get("action") != "retry" or "observer_proposal" in details):
+                return False
+            visible.update(origin=actor("scheduler"), automatic_policy=action_pin)
         if "observer_proposal" in details:
             proposal = details["observer_proposal"]
             if (kind != "control-accepted" or not isinstance(proposal, dict) or
@@ -659,6 +686,18 @@ class Projection:
         elif kind.startswith("job-") and (kind[4:] in JOB_TERMINAL or kind == "job-pending"):
             self.change_job(key, kind[4:], visible["reason"], event)
             visible.update(state=kind[4:], next_action=RECOMMENDATIONS.get(kind[4:]))
+            if kind == "job-blocked" and "quorum_timeout" in details:
+                try:
+                    visible["quorum_timeout"] = quorum.timeout_proof(self.db, self.run, spec, event)
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return None
+            if kind == "job-blocked" and "quorum_closed" in details:
+                try:
+                    visible["quorum_closed"] = quorum.closure_proof(self.db, self.run, self.plan, spec, event)
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return None
             if kind == "job-skipped" and "request_gate" in spec:
                 gate = self.request_gate(event, spec, False)
                 if gate is None:

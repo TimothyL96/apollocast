@@ -244,7 +244,7 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "merge", "fresh_action"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "merge", "fresh_action", "quorum", "request_gate", "request_payload"):
             if field in job:
                 item[field] = job[field]
         if "managed_reply" in job:
@@ -299,7 +299,7 @@ def clean_event(event, proofs):
     visible = {key: details[key] for key in ("assignment", "assignment_revision", "seat", "active", "receipt",
                                              "candidate", "patch", "mcp", "action", "expected", "attempts", "requeued", "limit",
                                              "job", "affected_job", "handoff", "verdict", "jobs", "evidence_revision",
-                                             "parent", "successor", "digest", "origin", "pending_admission", "policy_proposal", "merge", "observer_proposal")
+                                             "parent", "successor", "digest", "origin", "pending_admission", "policy_proposal", "merge", "observer_proposal", "automatic_policy")
                if key in details}
     if event["kind"] == "dependency-handoff":
         visible["inputs"] = inputs(details)

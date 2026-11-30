@@ -145,7 +145,34 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     return response.result.value;
   }
   const click = selector => js("document.querySelector(" + JSON.stringify(selector) + ").click()");
-  const wait = expr => until(() => js(expr), expr);
+  async function wait(expr) {
+    try { return await until(() => js(expr), expr); }
+    catch (error) {
+      const page = await js(`({url:location.href,title:document.title,ready:document.readyState,
+        notice:document.querySelector("#notice")?.textContent, body:document.body?.innerText.slice(0,500)})`).catch(() => null);
+      throw Error(`${error.message}; page=${JSON.stringify(page)}; browser errors=${JSON.stringify(errors)}`, {cause:error});
+    }
+  }
+  async function assertNoDocumentOverflow() {
+    // Wait for emulated viewport and responsive layout to settle. Keep the exact
+    // no-page-scroll assertion; report rendered offenders on a real failure.
+    await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    const layout = await js(`(() => {
+      const width = document.documentElement.clientWidth;
+      return {width, scrollWidth:document.documentElement.scrollWidth,
+        offenders:[...document.querySelectorAll("body *")].filter(el => {
+          const r=el.getBoundingClientRect();
+          if (!r.width || !r.height || (r.right <= width + 0.5 && r.left >= -0.5) ||
+              el.closest("[hidden],dialog:not([open])")) return false;
+          for (let parent=el.parentElement; parent; parent=parent.parentElement) {
+            if (["hidden","clip","auto","scroll"].includes(getComputedStyle(parent).overflowX)) return false;
+          }
+          return true;
+        }).slice(0,20).map(el => ({tag:el.tagName,id:el.id,cls:typeof el.className === "string" ? el.className : "",
+          right:Math.round(el.getBoundingClientRect().right),width:Math.round(el.getBoundingClientRect().width)}))};
+    })()`);
+    assert.equal(layout.scrollWidth, layout.width, `Unexpected document overflow: ${JSON.stringify(layout)}`);
+  }
   async function reload() {
     const loader = async () => (await send("Page.getFrameTree")).frameTree.frame.loaderId;
     const previous = await loader();
@@ -282,7 +309,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion",value:"reduce"}]});
   await pointerClick('.seat[data-id="worker-2"]');
   assert.equal(await js("document.activeElement.id"), "seat-heading");
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   await pointerClick("#close-seat");
   await send("Emulation.clearDeviceMetricsOverride");
   await send("Emulation.setEmulatedMedia", {features:[]});
@@ -311,7 +338,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.match(await js("document.querySelector('#integration-openchamber').textContent"), /\bnot (?:been )?paired\b/);
   await assertUncheckedIntegrations();
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   await send("Emulation.clearDeviceMetricsOverride");
   await pointerClick("#integrations-refresh");
   await wait("!document.querySelector('#integrations-refresh').disabled");
@@ -418,7 +445,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   }
   await send("Emulation.setTimezoneOverride", {timezoneId:""});
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:915,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   assert.equal(await js('document.querySelector(".inventory-harnesses").getClientRects().length'), 1);
   await send("Emulation.clearDeviceMetricsOverride");
   await pointerClick(inspectButton);
@@ -454,7 +481,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js('document.querySelector("#provider-content").querySelectorAll("button").length'), 1);
   assert.equal(await js(`document.querySelector(${literal(manageKey)}).textContent`), "Add key…");
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:820,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   await pointerClick(manageKey);
   assert.equal(await js('document.activeElement.id'), "provider-key");
   assert.equal(await js('document.activeElement.type'), "password");
@@ -618,7 +645,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await type("#seat-instructions", "Check the export contract");
   assert.equal(await effectiveInstructions(), "Check the export contract");
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:820,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   assert.equal(await js('document.querySelector("#seat-context-apply").getBoundingClientRect().bottom <= innerHeight'), true);
   await pointerClick("#seat-context-apply");
   await send("Emulation.clearDeviceMetricsOverride");
@@ -758,7 +785,17 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await pointerClick("#close-seat");
   assert.equal(await js('document.activeElement.parentElement.id'), "find-seat");
   await send("Emulation.setDeviceMetricsOverride", {width:320,height:800,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
+  // The menu and each view remain operable, not merely clipped to fit.
+  await pointerClick("#find-seat summary");
+  await wait('document.querySelector("#find-seat").open');
+  await assertNoDocumentOverflow();
+  assert.equal(await js('document.querySelector("#seat-picker").options.length'), 32);
+  await js('document.querySelector("#seat-picker").value = "worker-32"');
+  await pointerClick("#edit-picked-seat");
+  assert.equal(await js('document.querySelector("#seat-label code").textContent'), "worker-32");
+  await assertNoDocumentOverflow();
+  await pointerClick("#close-seat");
   await send("Emulation.clearDeviceMetricsOverride");
   const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")));
   gitEnv.GIT_CONFIG_NOSYSTEM = "1";
@@ -978,10 +1015,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js(`[...document.querySelectorAll("#execution-job textarea")].at(-1).value`), "m01\nm02\nm03");
   assert.equal(await js('document.querySelector(\'.execution-criterion input[value="row-identities"]\').checked'), true);
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:915,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"),
-    JSON.stringify(await js(`[...document.querySelectorAll("#execution-editor *")].map(node =>
-      [node.tagName, node.id || node.className, Math.round(node.getBoundingClientRect().right)])
-      .filter(item => item[2] > document.documentElement.clientWidth)`)));
+  await assertNoDocumentOverflow();
   await send("Emulation.clearDeviceMetricsOverride");
   if (output) {
     await send("Emulation.setDeviceMetricsOverride", {width:1440,height:1200,deviceScaleFactor:1,mobile:false});
@@ -1090,7 +1124,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     await capture("new-files-draft");
   }
   await send("Emulation.setDeviceMetricsOverride", {width:412,height:970,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   if (output) {
     await js('document.querySelector("#execution-job").scrollIntoView()');
     await capture("new-files-mobile");
@@ -1321,7 +1355,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait("document.activeElement.id === 'project-picker'");
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:820,deviceScaleFactor:1,mobile:false});
   await openProject();
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   await key("Escape", 27);
   await send("Emulation.clearDeviceMetricsOverride");
 
@@ -1510,7 +1544,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js("document.querySelector('#guided-title').value"), "Check the member export");
   await capture("guided-goal");
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
-  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await assertNoDocumentOverflow();
   await capture("guided-goal-mobile");
   await send("Emulation.clearDeviceMetricsOverride");
   await pointerClick("#guided-create");

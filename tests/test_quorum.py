@@ -3,6 +3,7 @@ import copy
 import json
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, mock
@@ -44,10 +45,26 @@ class QuorumTests(TestCase):
     def plan(self, ticket, spec):
         return planner.make_plan(self.project, ticket['id'], spec, workspace_slots=4, project_slots=4, allow_unready=True)
 
-    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None):
+    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None):
         run = self.approve(plan)
         release_late = threading.Event()
         observed = []
+        # Drive the durable UTC clock with explicit lifecycle barriers rather
+        # than races against slow CI hosts. The actual scheduler and journal
+        # still admit and finish every attempt normally.
+        hard_passed, optional_started, expired_recorded = (threading.Event() for _ in range(3))
+        baseline = datetime.now(timezone.utc)
+        def clock():
+            return (baseline + timedelta(seconds=2 if hard_passed.is_set() and optional_started.is_set() else 0)).isoformat(timespec="milliseconds")
+        original_finish, original_close = scheduler.finish, quorum.close_expired
+        def finish(workspace, run, job, attempt, state, result, reason, admission):
+            original_finish(workspace, run, job, attempt, state, result, reason, admission)
+            if job == "required" and state == "passed":
+                hard_passed.set()
+        def close(*args):
+            closed = original_close(*args)
+            expired_recorded.set()
+            return closed
         def adapter(seat, *, prompt, cwd, output_path, **kwargs):
             supplied = json.loads(prompt.split('\n\n')[-1])
             return SimpleNamespace(kind='codex', version='fixture', requested={}, confirmed={},
@@ -55,20 +72,30 @@ class QuorumTests(TestCase):
         def execute(invocation, *, output, stdout, started, **options):
             self.assertTrue(started())
             key = invocation.supplied["job"].split("FIXTURE-", 1)[-1]
-            if key == 'reader':
+            if key in readers:
                 observed.append(invocation.supplied)
                 release_late.set()
             if key == 'late' and late_wait:
                 self.assertTrue(release_late.wait(8), 'Continuation must be dispatched before the late worker settles')
+            if expire_after is not None and key in ("fast", "late", "bad"):
+                if expire_after == "any" or expire_after == key:
+                    optional_started.set()
+                self.assertTrue(expired_recorded.wait(20), "Logical deadline must close before a late result returns")
             if key == 'bad' or (key == 'fast' and fail_fast) or (key == 'required' and fail_required):
                 return 'failed', 'fixture failed'
             output.write_text((outputs or {}).get(key, 'RESULT-'+key), encoding='utf-8')
             return 'passed', None
         notices = {j['id']: {'ready': True} for j in plan['jobs']}
-        with mock.patch.object(planner, 'readiness', return_value=notices), \
-                mock.patch('run_engine.preparation.readiness', return_value=notices), \
-                mock.patch.object(adapters, 'prepare_adapter', side_effect=adapter), \
-                mock.patch.object(process, 'execute', side_effect=execute):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            if expire_after is not None:
+                stack.enter_context(mock.patch.object(journal, "timestamp", side_effect=clock))
+                stack.enter_context(mock.patch.object(scheduler, "finish", side_effect=finish))
+                stack.enter_context(mock.patch.object(quorum, "close_expired", side_effect=close))
+            stack.enter_context(mock.patch.object(planner, 'readiness', return_value=notices))
+            stack.enter_context(mock.patch('run_engine.preparation.readiness', return_value=notices))
+            stack.enter_context(mock.patch.object(adapters, 'prepare_adapter', side_effect=adapter))
+            stack.enter_context(mock.patch.object(process, 'execute', side_effect=execute))
             status = scheduler.execute(self.project, run)
         return run, status, observed
 
@@ -174,6 +201,134 @@ class QuorumTests(TestCase):
             db.execute('UPDATE events SET document=? WHERE id=?', (journal.encoded(event), event['id']))
         self.assertTrue(review.inspect(self.project, run)['handoff']['issues'])
 
+    def test_addressed_requests_are_private_and_exact(self):
+        ticket, spec = self.request_plan()
+        for job in spec['jobs'][:3]:
+            job['request_payload'] = 'addressed'
+        invalid = copy.deepcopy(spec)
+        del invalid['jobs'][0]['request_payload']
+        with self.assertRaises(ValueError):
+            self.plan(ticket, invalid)
+        invalid = copy.deepcopy(spec)
+        invalid['jobs'][0]['retrieval_query'] = 'question'
+        with self.assertRaises(ValueError):
+            self.plan(ticket, invalid)
+        plan = self.plan(ticket, spec)
+        from team_builder import runs
+        preview = {job['id']: job for job in runs.plan_view(plan, full_text=True)['jobs']}
+        self.assertEqual(preview['fast']['request_payload'], 'addressed')
+        self.assertEqual(preview['fast']['request_gate'], 'required')
+        self.assertEqual(preview['reader']['quorum'], spec['jobs'][-1]['quorum'])
+        raw = json.dumps(dict(version=2, requests=[dict(job='fast', message='QUESTION-FAST'),
+                                                     dict(job='late', message='QUESTION-LATE')],
+                              report='PRIVATE GENERAL REPORT'))
+        run, result, observed = self.execute(plan, late_wait=False, readers=('fast', 'late', 'reader'),
+                                             outputs={'required': raw})
+        self.assertEqual(result['state'], 'completed', result)
+        self.assertEqual(result['jobs']['bad']['state'], 'skipped')
+        by_job = {value['job']:value for value in observed}
+        for key in ('fast', 'late'):
+            entry, = by_job['FIXTURE-'+key]['dependencies']
+            message = 'QUESTION-'+key.upper()
+            self.assertEqual(entry['content'], message)
+            self.assertEqual(entry['selection'], 'addressed-request')
+            scoped = foundation.scoped(self.project, run, key, query='QUESTION', include_archive=True)
+            self.assertIn(message, json.dumps(scoped))
+            self.assertNotIn('PRIVATE GENERAL REPORT', json.dumps(scoped))
+            self.assertNotIn('QUESTION-'+('late' if key=='fast' else 'fast').upper(), json.dumps(scoped))
+        self.assertFalse(review.inspect(self.project, run)['handoff']['issues'])
+        events = trace.read(self.project, run, limit=100)['events']
+        for key in ('fast','late'):
+            gate, = [event['request_gate'] for event in events if event['job']==key and 'request_gate' in event]
+            self.assertEqual(gate['format'], 'addressed-v2')
+            self.assertEqual(gate['message_sha256'], quorum.message_digest('QUESTION-'+key.upper())['message_sha256'])
+            handoff, = [item for event in events if event['job']==key for item in event.get('handoffs',[])
+                        if item['phase']=='dispatched' and item['kind']=='addressed-request']
+            self.assertEqual(handoff['sha256'], gate['message_sha256'])
+            self.assertEqual(handoff['bytes'], gate['message_bytes'])
+        for invalid in ([dict(job='unknown', message='x')], [dict(job='fast', message='x')]*2,
+                        [dict(job='fast', message='x'*1025)], [dict(job='fast', message=' ')],
+                        [dict(job='fast', message='x', extra=True)]):
+            with self.assertRaises(ValueError):
+                quorum.request_selection(json.dumps(dict(version=2, requests=invalid, report='x')).encode(),
+                                         ['fast','late'], addressed=True)
+        with self.assertRaises(ValueError):
+            quorum.request_selection(b'{"version":2,"requests":[{"job":"fast","message":"\\ud800"}],"report":"x"}',
+                                     ['fast'], addressed=True)
+        with journal.connection(journal.location(self.project), write=True) as db:
+            event = next(e for e in journal.matching_events(db, run, kind='attempt-started') if e['job']=='fast')
+            event['details']['request_gate']['message_sha256'] = '0'*64
+            db.execute('UPDATE events SET document=? WHERE id=?', (journal.encoded(event), event['id']))
+        self.assertTrue(review.inspect(self.project, run)['handoff']['issues'])
+        with self.assertRaises(ValueError):
+            foundation.scoped(self.project, run, 'fast', query='QUESTION')
+
+    def test_nested_private_populations_delayed_sharing_and_two_observers(self):
+        ticket = self.assignment()
+        seats = [model.new_seat('worker', key, parent) for key, parent in (
+            ('left-lead', None), ('left-worker', 'left-lead'), ('right-lead', None),
+            ('right-worker', 'right-lead'), ('local-watch', None), ('global-watch', None))]
+        for seat in seats:
+            seat['settings'] = dict(harness='codex', provider='chatgpt')
+            observing = seat['id'].endswith('watch')
+            seat['context'] = dict(version=1, mode='standard', inputs=[] if observing else ['role_instructions','dependency_outputs'])
+            seat['custom_role'] = dict(label='Observer' if observing else 'Investigator', behaviors=['observe' if observing else 'report'])
+        groups = [dict(id='population', label='Population', parent=None, members=[]),
+                  dict(id='left-team', label='Private left team', parent='population', members=['left-lead','left-worker']),
+                  dict(id='right-team', label='Private right team', parent='population', members=['right-lead','right-worker'])]
+        edges = [dict(id=key, kind='share', source=source, target=target, pass_on='full-authorized')
+                 for key,source,target in [('left-local','left-worker','left-lead'),
+                     ('right-local','right-worker','right-lead'),('cross-branch','right-lead','left-lead')]]
+        edges += [dict(id='watch-'+key, kind='observe', source=group, target=key+'-watch', pass_on='none')
+                  for key,group in [('local','left-team'),('global','population')]]
+        observers = [dict(seat=key+'-watch', mode='advisory', cadence='live', events=['attempt-passed'],limit=20)
+                     for key in ('local','global')]
+        ticket['team'].update(nodes=seats, slots=3, next_id=7,
+                              architecture=dict(version=1, groups=groups, edges=edges, observers=observers))
+        ticket = perform(self.project, 'update', ticket)
+        def job(key, seat, **extra):
+            return dict(id=key,seat=seat,kind='harness',instruction='FIXTURE-'+key,paths=[],**extra)
+        jobs = [job('left-private','left-worker'),job('right-private','right-worker'),
+                job('left-summary','left-lead',needs=['left-private'],disclose=['left-private']),
+                job('right-summary','right-lead',needs=['right-private'],disclose=['right-private']),
+                job('combine','left-lead',needs=['left-summary','right-summary'],disclose=['left-summary','right-summary']),
+                job('local-observe','local-watch',needs=['left-summary'],observe_jobs=['left-summary']),
+                job('global-observe','global-watch',needs=['left-summary','right-summary'],observe_jobs=['left-summary','right-summary'])]
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=len(jobs), max_attempts_per_job=1),
+                    review=dict(authors=['combine'],criteria=[dict(id='consolidation',requested='Share only summaries',evidence=['combine'])]))
+        invalid = copy.deepcopy(spec)
+        invalid['jobs'][3]['needs'].append('left-private')
+        invalid['jobs'][3]['disclose'].append('left-private')
+        with self.assertRaises(ValueError):
+            self.plan(ticket, invalid)
+        invalid = copy.deepcopy(spec)
+        invalid['jobs'][-2]['needs'].append('right-summary')
+        invalid['jobs'][-2]['observe_jobs'].append('right-summary')
+        with self.assertRaises(ValueError):
+            self.plan(ticket, invalid)
+        plan = self.plan(ticket, spec)
+        run, result, prompts = self.execute(plan, late_wait=False, readers=tuple(job['id'] for job in jobs), outputs={
+            'left-private':'LEFT PRIVATE','right-private':'RIGHT PRIVATE',
+            'left-summary':'LEFT SHARED','right-summary':'RIGHT SHARED'})
+        self.assertEqual(result['state'],'completed',result)
+        prompts = {entry['job'].replace('FIXTURE-',''):entry for entry in prompts}
+        self.assertNotIn('dependencies',prompts['left-private'])
+        self.assertNotIn('dependencies',prompts['right-private'])
+        self.assertEqual([d['content'] for d in prompts['left-summary']['dependencies']],['LEFT PRIVATE'])
+        self.assertEqual([d['content'] for d in prompts['right-summary']['dependencies']],['RIGHT PRIVATE'])
+        self.assertEqual({d['content'] for d in prompts['combine']['dependencies']},{'LEFT SHARED','RIGHT SHARED'})
+        for name,expected in [('local-observe',{'left-summary'}),('global-observe',{'left-summary','right-summary'})]:
+            self.assertEqual(set(prompts[name]['observer_metadata']['jobs']),expected)
+            self.assertNotIn('dependencies',prompts[name])
+            self.assertNotIn(' PRIVATE',json.dumps(prompts[name]))
+            self.assertNotIn(' SHARED',json.dumps(prompts[name]))
+        self.assertFalse(review.inspect(self.project,run)['handoff']['issues'])
+        records = trace.read(self.project,run,limit=100)['events']
+        self.assertEqual(len({event['attempt'] for event in records if event['kind']=='attempt-started'}),len(jobs))
+        scoped = foundation.scoped(self.project,run,'combine',query='PRIVATE',include_archive=True)
+        self.assertNotIn('LEFT PRIVATE',json.dumps(scoped))
+        self.assertNotIn('RIGHT PRIVATE',json.dumps(scoped))
+
     def test_invalid_request_or_declined_quorum_fails_closed(self):
         ticket, spec = self.request_plan()
         plan = self.plan(ticket, spec)
@@ -190,3 +345,95 @@ class QuorumTests(TestCase):
         del invalid['jobs'][0]['routes']
         with self.assertRaises(ValueError):
             self.plan(ticket, invalid)
+
+    def test_two_round_requests_share_one_bounded_run(self):
+        ticket, spec = self.request_plan()
+        second = []
+        for key in ("fast", "late"):
+            second.append(dict(id=key+"2", seat=key, kind="harness", instruction="FIXTURE-"+key+"2", paths=[],
+                               needs=["reader"], disclose=["reader"], request_gate="reader", routes={"reader":dict(kind="request")}))
+        second.append(dict(id="reader2", seat="reader", kind="harness", instruction="FIXTURE-reader2", paths=[],
+                           needs=["reader", "fast2", "late2"], disclose=["fast2", "late2"],
+                           quorum=dict(members=["fast2", "late2"], minimum=1),
+                           routes={key+"2":dict(kind="reply", request="reader") for key in ("fast", "late")}))
+        spec["jobs"].extend(second)
+        spec["work_contract"].update(required_jobs=["required", "reader", "reader2"], max_activations=8)
+        spec["review"] = dict(authors=["reader2"], criteria=[dict(id="outcome", requested="Two exact replies", evidence=["reader2"])])
+        plan = self.plan(ticket, spec)
+        run, result, observed = self.execute(plan, late_wait=False, readers=("reader", "reader2"), outputs={
+            "required":json.dumps(dict(version=1, requests=["fast"], report="Round one")),
+            "reader":json.dumps(dict(version=1, requests=["late2"], report="Round two"))})
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(result["jobs"]["fast2"]["state"], "skipped")
+        self.assertEqual([[dep["job"] for dep in value["dependencies"]] for value in observed], [["fast"], ["late2"]])
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+        with journal.connection(journal.location(self.project)) as db:
+            self.assertEqual(sum(contracts.counts(db, run).values()), 5)
+            first_job = next(job for job in plan["jobs"] if job["id"] == "fast")
+            second_job = next(job for job in plan["jobs"] if job["id"] == "late2")
+            self.assertNotEqual(first_job["graph_routes"]["required"]["correlation"], second_job["graph_routes"]["reader"]["correlation"])
+
+    def test_durable_deadline_excludes_late_replies_and_preserves_mandatory_jobs(self):
+        ticket, spec = self.setup_plan()
+        spec["jobs"][-1]["quorum"]["timeout_seconds"] = 1
+        plan = self.plan(ticket, spec)
+        run, result, observed = self.execute(plan, late_wait=False, expire_after="fast")
+        self.assertFalse(observed)
+        self.assertEqual(result["jobs"]["required"]["state"], "passed")
+        self.assertEqual(result["jobs"]["fast"]["state"], "passed")
+        self.assertEqual(result["jobs"]["reader"]["state"], "blocked")
+        self.assertNotEqual(result["state"], "completed")
+        events = trace.read(self.project, run, limit=100)["events"]
+        event, = [entry for entry in events if "quorum_timeout" in entry]
+        self.assertEqual(event["quorum_timeout"]["selected"], [])
+        self.assertLess(event["cursor"], next(entry["cursor"] for entry in events if entry["kind"] == "attempt-passed" and entry["job"] == "fast"))
+        handoff = review.inspect(self.project, run)["handoff"]
+        self.assertEqual(handoff["jobs"]["reader"]["quorum_timeout"], event["quorum_timeout"])
+        self.assertTrue(handoff["issues"])
+        from run_engine import recovery
+        refused = recovery.control(self.project, run, "retry", revision=journal.status(self.project, run)["revision"], job="reader", dispatch=False)
+        self.assertEqual(refused["control"]["outcome"], "rejected")
+        self.assertIn("fresh approved plan", refused["control"]["reason"])
+        scoped = foundation.scoped(self.project, run, "reader", query="RESULT", include_archive=True)
+        self.assertNotIn("RESULT-fast", json.dumps(scoped))
+        with journal.connection(journal.location(self.project), write=True) as db:
+            raw = next(e for e in journal.matching_events(db, run, kind="job-blocked") if e["job"] == "reader")
+            raw["details"]["quorum_timeout"]["deadline"]["expires_at"] = raw["at"]
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(raw), raw["id"]))
+        self.assertIn("reader: approved quorum timeout could not be verified", review.inspect(self.project, run)["handoff"]["issues"])
+
+    def test_deadline_validates_bounds_and_preserves_old_contract(self):
+        ticket, spec = self.setup_plan()
+        for invalid in (0, True, 1801, 1.5, "2"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                candidate = copy.deepcopy(spec)
+                candidate["jobs"][-1]["quorum"]["timeout_seconds"] = invalid
+                self.plan(ticket, candidate)
+        spec["jobs"][-1]["quorum"]["timeout_seconds"] = 60
+        run, result, observed = self.execute(self.plan(ticket, spec))
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(len(observed), 1)
+        claim, = [e for e in trace.read(self.project, run, limit=100)["events"] if "quorum" in e]
+        window = claim["quorum"]["deadline"]
+        self.assertEqual((datetime.fromisoformat(window["expires_at"]) - datetime.fromisoformat(window["opened_at"])).total_seconds(), 60)
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+
+    def test_expired_request_does_not_admit_other_pending_slots(self):
+        ticket, spec = self.request_plan()
+        spec["jobs"][-1]["quorum"]["timeout_seconds"] = 1
+        plan = self.plan(ticket, spec)
+        run, result, observed = self.execute(plan, late_wait=False, expire_after="any", outputs={
+            "required":json.dumps(dict(version=1, requests=["fast", "late", "bad"], report="Bounded window"))})
+        self.assertFalse(observed)
+        members = {"fast", "late", "bad"}
+        admitted = {key for key in members if result["jobs"][key]["attempts"]}
+        self.assertEqual(len(admitted), 1, result)
+        for key in members - admitted:
+            self.assertEqual(result["jobs"][key]["state"], "blocked")
+        traced = trace.read(self.project, run, limit=100)["events"]
+        closed = [event for event in traced if "quorum_closed" in event]
+        self.assertEqual({event["job"] for event in closed}, members - admitted)
+        handoff = review.inspect(self.project, run)["handoff"]
+        for event in closed:
+            self.assertEqual(handoff["jobs"][event["job"]]["quorum_closed"], event["quorum_closed"])
+        self.assertTrue(handoff["issues"])

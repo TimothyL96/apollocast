@@ -1312,7 +1312,7 @@ async function openRetryPolicy(id, trigger) {
       ["Selected job", view.action?.job], ["Repeated observable failures", view.action?.repeated_failures],
       ["Exact proposal digest", view.digest], ["Blocked jobs", view.blocked?.map(item=>item.job+": "+item.reason).join("\n")]
     ]));
-    if (view.action && view.policy.mode === "rule") {
+    if (view.action && ["rule", "automatic"].includes(view.policy.mode)) {
       body.append(element("p", "Advance one approved retry step using the existing scheduler. No other work is admitted. Repeated failure and capacity guards remain active."));
       const status = element("p"); status.setAttribute("role", "status");
       const submit = button("Advance this exact retry step", async () => {
@@ -2271,8 +2271,8 @@ function planPreview(result) {
       ["Permission profile", job.acceptance_profile],
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
       ["Wait for tasks", job.needs.filter(key=>!job.quorum?.members.includes(key)).join(", ")],
-      ["Request-gated report slot", job.request_gate ? `Selected only by ${job.request_gate} on the approved request/reply route` : null],
-      ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · first passing journal results only` : null],
+      ["Request-gated report slot", job.request_gate ? `Selected only by ${job.request_gate} on the approved request/reply route${job.request_payload === "addressed" ? "; recipient-specific text only" : ""}` : null],
+      ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · first passing journal results only${job.quorum.timeout_seconds ? ` · ${job.quorum.timeout_seconds}s logical deadline` : ""}` : null],
       ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null], ["Reviewed managed reply",job.managed_reply?.proposal],["Reply correlation",job.managed_reply?.correlation],
       ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null],
       ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],

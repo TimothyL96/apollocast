@@ -76,12 +76,12 @@ test("optional quorum and request-gated jobs preserve exact approval inputs",()=
   const window={};
   runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
   const base={id:"reader",kind:"harness",seat:"requester",instruction:"Read",paths:[],needs:["fast","late"]};
-  const quorum={members:["fast","late"],minimum:1};
-  const member={...base,id:"fast",seat:"worker",needs:["request"],request_gate:"request"};
+  const quorum={members:["fast","late"],minimum:1,timeout_seconds:30};
+  const member={...base,id:"fast",seat:"worker",needs:["request"],request_gate:"request",request_payload:"addressed"};
   const spec={jobs:[{...base,quorum},member]};
   assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
-  for(const value of [{...quorum,minimum:0},{...quorum,minimum:3},{...quorum,members:["fast","fast"]},{...quorum,unknown:true}])
+  for(const value of [{...quorum,minimum:0},{...quorum,minimum:3},{...quorum,members:["fast","fast"]},{...quorum,unknown:true},{...quorum,timeout_seconds:0},{...quorum,timeout_seconds:1801}])
     assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,quorum:value}]},16),/Import a specification/);
-  for(const job of [{...member,request_gate:"bad key"},{...member,quorum},{...member,kind:"edit"}])
+  for(const job of [{...member,request_gate:"bad key"},{...member,quorum},{...member,kind:"edit"},{...member,request_payload:"unknown"},{...member,request_gate:undefined},{...member,retrieval_query:"question"}])
     assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
 });
