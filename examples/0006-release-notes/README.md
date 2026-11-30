@@ -53,6 +53,14 @@ exercised the normal CLI entry point against the exact candidate tree.
 
 ## Verify the recorded export
 
+For a portable no-account reproduction of the recorded patch (not a repeat of the historical live trial), run from the Apollo Cast checkout:
+
+```sh
+python -I -B -m unittest discover -s tests -p test_baseline_journey.py -v
+```
+
+The test creates and cleans up its own fixture, checks the exact base and target tree, independently applies the patch, validates all five observations and rejects a different base. It also runs the first CSV check. The documented manual procedure follows for inspecting the fixture yourself. Use `python3` or `py -3` if appropriate.
+
 Copy the files inside `fixture/`, including `.gitignore`, into an empty directory.
 Run these PowerShell commands there to recreate the recorded base. The dates and
 author fields reproduce the Git identity of the disposable fixture. [Fixture files](fixture/)

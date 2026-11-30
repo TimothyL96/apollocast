@@ -27,6 +27,14 @@ To see which MCP servers a harness declares, open **Setup → MCP inventory** an
 
 To manage a project’s Anthropic Console API key, open **Setup → Provider access**. [Save, replace or remove a project key](harness-qualification.md#provider-access)
 
+## Choose a local or native route
+
+For a straightforward interactive task in a native harness, working directly in that harness may be the simplest option. Use Apollo when you want a saved goal, reproducible scoped inputs, one or more scheduled jobs, independent checks, trace/replay or reviewed delivery. Quick mode is a convenient starting profile, not a new model-access route. The local CSV check needs neither a native runtime nor an account.
+
+For native work, start in **Integrations** and inspect detected executables, requested provider/model settings and the separately approved capability observations. Install and authenticate the chosen native CLI using its own instructions, then configure the supported seat route. [Current routes and account prerequisites](harness-qualification.md) distinguish existing sign-in, project-bound key and experimental native-configured access. A shared gateway grouping is descriptive; different native connections keep their own accounts, permissions and billing. There is no independent inference gateway, automatic fallback or native desktop-app pairing.
+
+Inspect MCP and shared guidance with explicit source consent. Configured servers, observed tools and registered skill text are different from model-visible tools, native skill activation or an authorized call. Preview exact guidance and grants before Start; unknown native precedence and permission enforcement stay unknown. [Tool and extension inventory](tools.md) · [Platform limits](platform-support.md). The [local MCP interface](local-delegation.md) permits a deliberately issued external capability to propose one saved task, not arbitrary agent spawning.
+
 ## Switch between prepared projects
 
 Prepare each checkout first. Pass one `--include-project` per additional checkout. The first command also saves this group as an editor workspace. The second reopens it.
@@ -62,6 +70,25 @@ A **profile** is a reusable starting team. Choose **Start from profile** when yo
 | **Delivery** | Coordinator, two workers, and a reviewer. |
 | **Checks only** | An empty cast. Assign deterministic jobs to `local-check`. |
 | **Custom** | A coordinator. Use **Add seat** to build the rest of the team. |
+
+## A small vocabulary
+
+The labels below describe the same objects in Setup, Live Office and the CLI; you do not need to learn their backend identifiers to run the first check.
+
+| Term | Meaning in the member CSV example |
+| --- | --- |
+| Goal / assignment | What you want to accomplish and how you will judge success. |
+| Role / agent / seat | A responsibility and its configured participant; the sample instead uses the built-in local-check seat. |
+| Task / job | One piece of scheduled work, here the check of the three member IDs. |
+| Plan | Frozen owners, inputs, permissions, ordering and source revision for that work. |
+| Run / attempt | Execution of an approved plan; an attempt is one activation of a job. |
+| Profile | A reusable starting configuration, not permission to execute. |
+| Harness / provider | A native agent runtime and its model-access/billing route; neither is needed for this local check. |
+| MCP / tool permission | A protocol for exposing a capability and the separately approved access to a particular tool/input. Configuration is not a grant. |
+| Receipt | Verifiable recorded observation tied to the exact check inputs and plan, such as the observed IDs. |
+| Review / handoff | Inspect the recorded outcome and, for reviewed delivery, explicitly approve or return the exact candidate and evidence. |
+
+[First check walkthrough](../examples/README.md#run-your-first-check) · [Current feature map](feature-map.md).
 
 ## Configure seats in Crew Portrait
 

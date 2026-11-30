@@ -1,0 +1,28 @@
+# Contributing and verifying a change
+
+Apollo Cast is a local Python (3.8+) and browser application. Git is required for committed-source checks and delivery. Node 24+ and an installed Chromium-family browser are needed for the browser verification suites, not the ordinary local-check workflow. No additional service or package installation is required for the basic Python suite. Use the [feature map](feature-map.md) to locate relevant code and verification.
+
+## Repository boundaries
+
+| Path | Responsibility |
+| --- | --- |
+| `orchestrate.py`, `harness_discovery.py` | CLI entry points, preparation and discovery. |
+| `team_builder/` | Project-scoped assignments, profiles, guidance, inventory, drafts and loopback API. |
+| `team_builder/web/` | Setup, guided configuration, Live Office, trace, evidence and review presentation. |
+| `run_engine/` | Frozen plan, authority, native adapters, local admission, scheduling, process lifecycle, evidence, context and reviewed delivery. |
+| `tool_catalog/` | Versioned deterministic checks, grants and receipts. |
+| `issue_intake/` | Reviewed issue-source snapshots. |
+| `examples/`, `tests/` | Reproducible public fixtures, local tests and explicit historical qualification. |
+| `docs/`, `TODO.md` | Current guides, scientific design references, decisions, audit and one acceptance backlog. |
+
+## Safe extension
+
+Start from the existing [architecture](architecture.md) and [platform constraints](platform-support.md). A new harness or connector must describe its observed capabilities, version/route pin, identity and configuration source, exact scope and readiness, explicit approval and lifecycle, evidence and unknowns. Do not infer permission from discovery, credential availability, tool advertisement or an instruction. Extend the existing admission and evidence path; do not build an independent scheduler. Begin with inert local fixtures, negative/timeout tests and non-secret example configuration. Native process and live inference tests need separate deliberate authorization and route-specific qualification. A configured source or successful protocol advertisement does not prove effective model visibility or isolation.
+
+Keep model/provider choices user-configured, example profiles generic and actual provider/model identifiers only in necessary attributed integration or observed evidence. Avoid weakening approval, scope, cancellation, evidence integrity or source-blind evaluation to get a test to pass. Check existing API mocks and browser selectors when changing a function signature or shared contract. See [native qualification](harness-qualification.md) and [graph design](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels).
+
+## Review and deliver
+
+Run the [verification recipe](verification/SKILL.md) for the changed paths, then the full feasible regression. Inspect the final diff including test fixtures and guides, compare acceptance IDs/check states, and retain any failures, skips and unverified native/browser conditions. For screenshots, capture only fictional fixture data, use the suite's existing capture settings, review each capture for private data and distinguish observed product screens from concept art. Do not publish a screenshot from a blocked or failed journey as proof of functionality.
+
+Record actual commands, counts, platform, base and remaining blockers in the [audit ledger](project-history/apollo-audit-ledger.md) and decisions in the [decision log](project-history/apollo-decisions.md); update [TODO](../TODO.md) without deleting open acceptance requirements. For an approved implementation batch, commit locally and verify the incremental patch against a clean copy of its exact base. Reproduce the target Git tree and check a milestone archive separately. An unrelated remote commit ID is not a patch-base guarantee. No push, live trial, native mutation or publication is implied by a local verification pass.

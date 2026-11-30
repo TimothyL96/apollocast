@@ -1,6 +1,6 @@
 # Apollo Cast documentation
 
-New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbench. [Run your first check](../examples/README.md#run-your-first-check) to see how an assignment becomes a plan, a run, and a verified receipt.
+New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbench. [Run your first check](../examples/README.md#run-your-first-check) to see how an assignment becomes a plan, a run, and a verified receipt. [Concepts](user-guide.md#a-small-vocabulary) explain the shared UI and CLI terminology.
 
 ## 🧭 Work through an assignment
 
@@ -21,6 +21,9 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Download a reviewed summary or patch and verify it in a second checkout | [Export an approved handoff](issue-intake.md#export-an-approved-handoff) |
 
 ## 🧱 Current implementation and evidence
+
+- [Feature and verification map](feature-map.md) links the actual user entry points, implementation boundaries, checks and known limits.
+- [Contributor and regression guide](contributing.md) describes local verification, safe extension and handoff. The [repository-local runtime verification recipe](verification/SKILL.md) is executable guidance for humans and coding agents, not an automatically installed native skill.
 
 - [Optional environment settings](../.env.example) lists the settings read from the process environment.
 - [Cognitive foundation](cognitive-foundation.md) documents the optional bounded work contracts, version lineage, scoped retrieval and derived evidence, structured fresh retry and paired no-paid fixture.

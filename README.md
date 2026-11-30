@@ -83,20 +83,22 @@ Collective intelligence, swarm behavior and organizational principles guide how 
 
 ## 🚀 Quick start
 
-**Try the current checkout.** Requires Git and Python 3.8+ (`py -3` or `python3` if needed).
+**Try the current checkout.** Requires Git and Python 3.8+; no AI account is needed for the first local check. Use `python3` on macOS/Linux or `py -3` on Windows (or `python` if it resolves to a supported Python).
 
 ```sh
 git clone https://github.com/TimothyL96/apollocast.git apollo-cast
 cd apollo-cast
-python -I orchestrate.py doctor
-python -I orchestrate.py prepare --select workspace
-python -I orchestrate.py prepare --select workspace --apply
-python -I orchestrate.py ui --open
+python3 -I orchestrate.py doctor
+python3 -I orchestrate.py prepare --select workspace
+python3 -I orchestrate.py prepare --select workspace --apply
+python3 -I orchestrate.py ui --open
 ```
 
-Review the setup preview before `--apply`. Keep the terminal open, choose **Setup → Team builder**, and [run your first verified check](examples/README.md#run-your-first-check).
+Review the setup preview before `--apply`. Keep the terminal open, choose **Setup → Team builder → Start guided goal**, select **Local CSV check**, and use **Fill Apollo sample inputs**. [Follow the browser-first walkthrough](examples/README.md#run-your-first-check) through preview, approval, Start and the verified receipt. The same workflow works [headlessly](examples/README.md#run-the-first-check-headlessly).
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
+
+**Available now:** guided local checks, saved teams and scoped native report/edit routes, frozen plans, Live Office trace/replay, reviewed patch export and a bounded local MCP delegation interface. Native routes have specific prerequisites and qualification limits. The full Custom graph, adaptive strategy selection and Research Lab described above are the intended product, not shipped features. [Current capability map](docs/feature-map.md) · [Native qualification](docs/harness-qualification.md).
 
 <br>
 

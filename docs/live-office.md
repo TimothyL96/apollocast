@@ -55,4 +55,4 @@ A historical 500-seat scheduler run used local catalog checks, not 500 simultane
 
 Run `node tests/office-browser.mjs` for runs, replay, and review, and `node tests/builder-browser.mjs` for project switching, profile replacement, and planning. To run both, use Node 24+, Python, Git, and a Chromium browser. See the [browser environment settings](../.env.example) for the executable and optional capture directories.
 
-[Local API](live-office-api.md)
+[Runtime verification recipe](verification/SKILL.md) · [Current feature map](feature-map.md) · [Local API](live-office-api.md)

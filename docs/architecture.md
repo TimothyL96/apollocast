@@ -2,7 +2,7 @@
 
 The Python CLI and loopback UI share local assignment, planning, and review code. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
 
-**Scope of this page:** the current implementation. The target [custom architecture and channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [graph builder design](design-research.md#custom-architecture-builder) generalize the current reporting tree during G08; they are not available runtime capabilities yet. The [G05 local delegation checkpoint](local-delegation.md) uses explicit requester/target/result routing over the same admission engine for one exact saved draft; general graph communication and native qualification remain open. See [TODO](../TODO.md) for acceptance and sequence.
+**Scope of this page:** the current implementation. The target [custom architecture and channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [graph builder design](design-research.md#custom-architecture-builder) generalize the current reporting tree during G08; they are not available runtime capabilities yet. The [G05 local delegation checkpoint](local-delegation.md) uses explicit requester/target/result routing over the same admission engine for one exact saved draft; general graph communication and native qualification remain open. See [TODO](../TODO.md) for acceptance and sequence, and the [current feature map](feature-map.md) for entry points, code and verification.
 
 ## From assignment to handoff
 

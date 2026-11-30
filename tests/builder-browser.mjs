@@ -1486,20 +1486,35 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await click("#execution-reload");
   await wait("!document.querySelector('#execution-reload').disabled && document.querySelectorAll('#execution-jobs button').length === 1");
   assert.equal(await js("document.querySelector('[data-job=\"catalog-check-500\"]').getAttribute('aria-pressed')"), "true");
-  // New guided journey: use the committed fixture, not a paid native route.
+  // Exercise the actual published first-run sample and its fill action.
+  const samplePath = "examples/check-only/members.csv";
+  await fs.mkdir(path.dirname(path.join(project, samplePath)), {recursive:true});
+  await fs.copyFile(path.join(path.dirname(script), samplePath), path.join(project, samplePath));
+  git("add", "--", samplePath); git("commit", "-qm", "Commit public first-check sample");
   await pointerClick("#guided-new");
   await wait("!document.querySelector('#guided-create').disabled");
   await js(`(() => {
-    const set = (id,value,event="input") => {
+    const set = (id,value) => {
       const field = document.getElementById(id); field.value=value;
-      field.dispatchEvent(new Event(event,{bubbles:true}));
+      field.dispatchEvent(new Event("change",{bubbles:true}));
     };
-    set("guided-mode","quick","change"); set("guided-outcome","check","change");
-    set("guided-title","Guided member check"); set("guided-criteria","Match all three IDs.");
-    set("guided-path","export.csv"); set("guided-column","member"); set("guided-expected","m01\\nm02\\nm03");
+    set("guided-mode","quick"); set("guided-outcome","check");
   })()`);
+  await wait("!document.querySelector('#guided-check').hidden");
+  assert.equal(await js("document.querySelector('#guided-profile').value"), "Checks only");
+  await js("document.querySelector('#guided-example').focus()");
+  await key("Enter", 13);
+  assert.equal(await js("document.querySelector('#guided-path').value"), samplePath);
+  assert.equal(await js("document.querySelector('#guided-column').value"), "id");
+  assert.equal(await js("document.querySelector('#guided-expected').value"), "m01\nm02\nm03");
+  assert.equal(await js("document.querySelector('#guided-title').value"), "Check the member export");
+  await capture("guided-goal");
+  await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
+  assert.equal(await js("document.documentElement.scrollWidth"), await js("document.documentElement.clientWidth"));
+  await capture("guided-goal-mobile");
+  await send("Emulation.clearDeviceMetricsOverride");
   await pointerClick("#guided-create");
-  await wait("document.querySelector('#subtitle')?.textContent === 'Guided member check' && !document.querySelector('#execution-preview').disabled");
+  await wait("document.querySelector('#subtitle')?.textContent === 'Check the member export' && !document.querySelector('#execution-preview').disabled");
   assert.match(await js("document.querySelector('#guided-steps [aria-current=step]').textContent"), /Team & work/);
   const guidedAssignment = await js("document.querySelector('#tickets').value");
   await pointerClick("#work-view");
@@ -1517,9 +1532,23 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait("document.querySelector('#inspect-dialog')?.open");
   await pointerClick("#dialog-body button.primary");
   await wait("document.querySelector('#run-state')?.textContent === 'Completed'");
+  // Open the actual verified receipt from the current run activity.
+  const receiptButton = '#inspector .activity-row button[data-focus-key*="receipt"]';
+  await wait(`!!document.querySelector(${literal(receiptButton)})`);
+  await pointerClick(receiptButton);
+  await wait("document.querySelector('#dialog-title')?.textContent === 'Tool receipt' && !!document.querySelector('#dialog-body pre')");
+  const receipt = JSON.parse(await js("document.querySelector('#dialog-body pre').textContent"));
+  assert.deepEqual(receipt.observed, ["m01","m02","m03"]);
+  assert.deepEqual(receipt.missing, []);
+  assert.deepEqual(receipt.unexpected, []);
+  assert.deepEqual(receipt.duplicates, []);
+  await capture("guided-check-receipt");
+  await key("Escape", 27);
+  await wait("!document.querySelector('#inspect-dialog').open");
   await pointerClick("#view-dependencies");
   await wait("document.querySelector('#office-dependencies').textContent.includes('check-1')");
   assert.match(await js("document.querySelector('#office-dependencies').textContent"), /Passed/);
+  await capture("guided-check-completed");
   await send("Target.closeTarget", {targetId});
   assert.deepEqual(errors, []);
   await Promise.race([send("Browser.close"), closingBrowser]);

@@ -88,7 +88,7 @@ Consult the [Cline ACP documentation](https://github.com/cline/cline/blob/main/d
 
 ## Next managed implementation boundary
 
-G02-C is the last planned G02 implementation batch. Proceed to G03 native extension inventory, shared resources and custom instructions/skills using these shared integration contracts. Native qualification, true account/model readiness, permission enforcement, Windows/macOS execution and cross-harness concurrency remain open in P01.5/P02/P07. Do not treat synthetic protocol fixtures as native evidence or add another inference engine. External session observation stays optional.
+G02-C was the final planned G02 implementation checkpoint. Later G03 checkpoints add native extension inventory, shared resources and approved user-turn guidance using these shared integration contracts; see the [current feature map](feature-map.md) and [TODO](../TODO.md) for present status. Native qualification, true account/model readiness, permission enforcement, Windows/macOS execution and cross-harness concurrency remain open in P01.5/P02/P07. Do not treat synthetic protocol fixtures as native evidence or add another inference engine. External session observation stays optional.
 
 ## Local verification handoff
 
