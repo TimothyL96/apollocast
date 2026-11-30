@@ -30,6 +30,9 @@ def configure(parser, command):
     parser.add_argument("id", help="approved plan digest")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--status", action="store_true", help="read the run, jobs, attempts and event history")
+    actions.add_argument("--collective", action="store_true", help="inspect planned collective topology or scoped observer events")
+    actions.add_argument("--compare-candidate", action="append", metavar="RUN", help="compare approved candidate runs without applying them")
+    parser.add_argument("--observer", metavar="SEAT", help="inspect a configured metadata observer with --collective")
     actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
     actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
     actions.add_argument("--memory", metavar="JOB", help="inspect or maintain scoped derived evidence views")
@@ -58,6 +61,8 @@ def configure(parser, command):
 
 def execute(args, project):
     if args.command == "run":
+        if args.observer is not None and not args.collective:
+            raise ValueError("--observer requires --collective")
         if (args.query is not None or args.checkpoint is not None) and args.context_map is None and args.memory is None:
             raise ValueError("--query and --checkpoint require --context-map or --memory")
         if args.memory is None and any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.claims)):
@@ -88,6 +93,19 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.collective or args.compare_candidate is not None:
+        from . import collective
+        if any(value is not None for value in (args.sha256, args.revision, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Collective inspection does not take run controls")
+        if args.compare_candidate is not None:
+            if args.after or args.through is not None or args.limit is not None:
+                raise ValueError("Candidate comparison does not take trace pagination")
+            result = collective.compare(project, [args.id, *args.compare_candidate])
+        else:
+            result = collective.inspect(project, args.id, observer=args.observer, after=args.after,
+                                        through=args.through, limit=args.limit if args.limit is not None else 50)
+        print(json.dumps(result, indent=2))
+        return 0
     elif args.memory is not None:
         from . import memory
         if any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)) or args.after:

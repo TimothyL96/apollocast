@@ -4,7 +4,7 @@ import copy
 import hashlib
 import re
 
-from run_engine import acceptance
+from run_engine import acceptance, graph
 from run_engine.limits import MAX_SEATS, MAX_SLOTS
 
 
@@ -225,13 +225,22 @@ def validate_team(raw):
             selected = refs(node["guidance"])
             if selected:
                 seat["guidance"] = selected
+        if "custom_role" in node:
+            if "architecture" not in raw:
+                raise ValueError("Custom role behavior needs explicit graph mode")
+            seat["custom_role"] = graph.role(node["custom_role"])
         clean[key] = seat
     roots = [s for s in clean.values() if s["role"] == "coordinator"]
-    if clean and (len(roots) != 1 or roots[0]["parent"] is not None):
-        raise ValueError("Choose one coordinator at the root")
-    for seat in clean.values():
-        if seat["role"] != "coordinator" and clean.get(seat["parent"], {}).get("role") not in MANAGERS:
-            raise ValueError("A seat must report to a coordinator or sub-orchestrator")
+    if "architecture" not in raw:
+        if clean and (len(roots) != 1 or roots[0]["parent"] is not None):
+            raise ValueError("Choose one coordinator at the root")
+        for seat in clean.values():
+            if seat["role"] != "coordinator" and clean.get(seat["parent"], {}).get("role") not in MANAGERS:
+                raise ValueError("A seat must report to a coordinator or sub-orchestrator")
+    else:
+        for seat in clean.values():
+            if seat["parent"] is not None and seat["parent"] not in clean:
+                raise ValueError("Unknown graph reporting parent")
     check_graph({k: [s["parent"]] if s["parent"] else [] for k, s in clean.items()}, "reporting tree")
     check_graph({k: s["needs"] for k, s in clean.items()}, "job dependencies")
     roles = mapping(raw.get("role_defaults", {}), "role defaults")
@@ -240,6 +249,8 @@ def validate_team(raw):
     next_id = integer(raw.get("next_id", len(clean) + 1), "Next seat number", 2 ** 31 - 1)
     result = dict(slots=slots, next_id=next_id, nodes=list(clean.values()), defaults=options(raw.get("defaults", {})),
                   role_defaults={role: options(settings) for role, settings in roles.items()})
+    if "architecture" in raw:
+        result["architecture"] = graph.validate(raw["architecture"], clean)
     if "guidance" in raw:
         from .shared_guidance import refs
         selected = refs(raw["guidance"])
@@ -274,7 +285,9 @@ def display_names(team, ticket_id):
 def template(team):
     result = validate_team(team)
     for node in result["nodes"]:
-        node.update(note="", scope="", needs=[])
+        node.update(note="", scope="")
+        if "architecture" not in result:
+            node["needs"] = []
         if node["name_mode"] == "generated":
             node["name"] = ""
     return result

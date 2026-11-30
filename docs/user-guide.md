@@ -100,6 +100,10 @@ Open **Seat options → Naming** to display the **Role ID**, enter a **Custom na
 
 Runtime settings inherit one field at a time. **Team runtime defaults** apply first, defaults for the role can override them, and **Runtime overrides** on the seat take precedence. Clear an override to inherit again. **Effective runtime** shows the requested values and where they came from. Set the harness, provider, model, and reasoning for the supported route. [Harness qualification](harness-qualification.md)
 
+## Design a custom architecture
+
+Open **Architecture** in the existing Team & work view to explicitly enable typed graphs. Keep a legacy hierarchy, or use independent seats, multiple reporting roots, nested groups and separately directed channels. Edit a custom role and optional observer subscriptions, use drag-to-prefill or the endpoint form, then save the validated draft. Select exact job disclosure and correlation in Plan jobs and review the frozen routes in Office before approval. The [collective execution guide](collective-execution.md) explains the available controls and limits. Static exchanges are implemented; dynamic native communication and intervention are not.
+
 ## Choose what each seat receives
 
 You can plan a job without editing the team tree. An ordinary agent receives the assignment goal, its job, and the working instructions and context inherited from its profile or role. For example, a reviewer already has guidance for checking work against the acceptance criteria.

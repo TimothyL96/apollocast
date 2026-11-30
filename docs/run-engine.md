@@ -33,6 +33,10 @@ The [first check example](../examples/README.md#run-your-first-check) supplies a
 
 See [cognitive foundation](cognitive-foundation.md) for cumulative journal-claim bounds, required/optional static participation, protected verification capacity, component lineage, selected prerequisite disclosure, bounded lexical retrieval, derived evidence views and structured fresh retry. These are opt-in additions to the existing plan and scheduler. Bounded work contracts cannot use conditional satisfaction skipping or cumulative amendments. The structured retry path does not restore native session state.
 
+### Typed graph exchanges
+
+Graph-mode assignments use explicit `disclose` plus optional per-prerequisite `routes` (share, request, or reply with original request ID). Unselected prerequisites are order-only; matching directed channel and seat context are required. The frozen graph route is revalidated at approval and execution. See the [collective plan example](collective-execution.md#request-and-reply-in-a-plan) for exact fields and the static DAG boundary.
+
 ### Skip work when the criteria already pass
 
 When a deterministic check fully covers the saved criteria, add its job ID to top-level `satisfaction`, for example `"satisfaction": ["check-flags"]`. The scheduler runs those checks first on committed inputs. If all pass, the run is `satisfied` and skips ordinary jobs without probing their harnesses. A failed criterion lets ordinary work proceed. An unavailable check holds the gated work. A change-scope check alone is ineligible for this gate. [Observed satisfaction run](../examples/0006-release-notes/README.md)

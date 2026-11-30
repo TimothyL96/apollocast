@@ -101,6 +101,8 @@ def scratch_parent(project):
 
 
 def content_dependencies(job):
+    if "graph_routes" in job and job["kind"] == "tool":
+        return []
     order_only = job.get("context", {}).get("order_only_dependencies", ())
     return [key for key in job["needs"] if key not in order_only]
 

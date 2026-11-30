@@ -1,0 +1,118 @@
+"""Operator-only collective projections and evidence-directed candidate comparison.
+
+No observer output grants authority, dispatches a model, or bypasses review.
+The same project journal and verified candidate reconstruction remain authoritative.
+"""
+import json
+
+from team_builder.store import database
+from tool_catalog.checks import HASH, digest, validate
+from . import graph, journal, review, trace
+
+
+ADVICE = {"attempt-failed": "inspect-failed-attempt", "attempt-interrupted": "reconcile-ownership",
+          "attempt-lease-unconfirmed": "reconcile-ownership", "job-blocked": "inspect-blocker"}
+FINAL = {"completed", "satisfied", "failed", "blocked", "cancelled"}
+
+
+def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db:
+        row = journal.get_run(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+    team = plan["assignment"]["team"]
+    graph.require_plan(plan)
+    if observer is None:
+        if after or through is not None or limit != 50:
+            raise ValueError("Select an observer to page observed events")
+        return dict(run=run, graph=graph.projection(team), authority="operator-only")
+    policies = {item["seat"]: item for item in graph.observers(team)}
+    if not isinstance(observer, str) or observer not in policies:
+        raise ValueError("No configured metadata observer with that ID")
+    policy = policies[observer]
+    trace.number(limit, "limit", 1, trace.PAGE_LIMIT)
+    view = trace.read(project, run, after=after, through=through, limit=min(limit, policy["limit"]))
+    visible = []
+    owners = {item["id"]: item["seat"] for item in plan["jobs"]}
+    ready = policy["cadence"] == "live" or view["summary"]["state"] in FINAL
+    if ready:
+        for event in view["events"]:
+            subject = owners.get(event["job"])
+            if subject not in policy["subjects"] or event["kind"] not in policy["events"]:
+                continue
+            item = {key: event[key] for key in ("cursor", "id", "at", "kind", "job", "attempt", "state")}
+            item["subject"] = subject
+            if policy["mode"] == "advisory" and event["kind"] in ADVICE:
+                item["advice"] = dict(action=ADVICE[event["kind"]], authority="operator-proposal-only")
+            visible.append(item)
+    return dict(run=run, observer=policy, through=view["through"], cursor=view["cursor"],
+                next_after=view["next_after"] if ready else None,
+                status="observed-metadata" if ready else "waiting-for-final-state",
+                coverage=view["summary"]["coverage"], observations=visible, authority="operator-only",
+                native_exposure="not-performed")
+
+
+def evaluator(plan):
+    """Comparable only for the same protected deterministic candidate checks.
+
+    Include check source/tool identity and exact requested criteria, not provider
+    or author identity. Additional report judgments never substitute for checks.
+    """
+    if not plan.get("delivery") or not plan.get("review", {}).get("delivery"):
+        raise ValueError("Comparison requires approved combined-candidate review plans")
+    jobs = {job["id"]: job for job in plan["jobs"]}
+    criteria = []
+    for criterion in plan["review"]["criteria"]:
+        checks = []
+        for key in criterion["evidence"]:
+            job = jobs[key]
+            if job.get("candidate") and job.get("tool_sha256") and job.get("check"):
+                checks.append(digest({k: job[k] for k in ("tool", "tool_sha256", "input_sha256", "check")}))
+        if not checks:
+            raise ValueError("Every comparison criterion needs a pinned candidate evaluator")
+        criteria.append(dict(id=criterion["id"], requested=criterion["requested"], checks=sorted(set(checks))))
+    return digest(dict(base=plan["commit"], goal={key: plan["assignment"][key] for key in ("title", "criteria")},
+                       criteria=sorted(criteria, key=lambda item: item["id"])))
+
+
+def compare(project, runs):
+    """Inspect independent run candidates; never apply, merge or approve a result."""
+    if not isinstance(runs, list) or not 2 <= len(runs) <= 8:
+        raise ValueError("Compare two to eight distinct approved runs")
+    for run in runs:
+        validate(HASH, run, "candidate run")
+    if len(set(runs)) != len(runs):
+        raise ValueError("Candidate runs must be distinct")
+    workspace = journal.location(project)
+    records, expected = [], None
+    with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
+        db.execute("BEGIN")
+        project_db.execute("BEGIN")
+        for run in runs:
+            row = journal.get_run(db, project, workspace, run)
+            plan = json.loads(row["plan"])
+            identity = evaluator(plan)
+            if expected is not None and identity != expected:
+                raise ValueError("Candidates do not have the same protected evaluation contract")
+            expected = identity
+            report = review.build_handoff(project, db, project_db, run, row)
+            handoff = report["handoff"]
+            criteria = {item["id"]: item["state"] for item in handoff["criteria"]}
+            candidate = handoff.get("delivery")
+            eligible = (candidate is not None and not handoff["issues"] and not report.get("superseded_by") and
+                        handoff["state"] in ("completed", "satisfied") and all(state == "passed" for state in criteria.values()) and
+                        (not report["verdict"] or report["verdict"]["verdict"] == "approved"))
+            records.append(dict(run=run, handoff=report["handoff_id"],
+                                candidate=({k: candidate[k] for k in ("id", "base", "target", "sha256")} if candidate else None),
+                                criteria=criteria, issues=handoff["issues"], eligible=eligible,
+                                superseded=bool(report.get("superseded_by")),
+                                human_verdict=report["verdict"]["verdict"] if report["verdict"] else None))
+    eligible = [item for item in records if item["eligible"]]
+    distinct = {item["candidate"]["target"] for item in eligible}
+    # No scoring of confidence or count of duplicate copies. Abstain on distinct
+    # passing trees; any final delivery still needs its normal human approval.
+    recommendation = ("none-eligible" if not eligible else "one-eligible-tree" if len(distinct) == 1 else
+                      "abstain-multiple-eligible-trees")
+    return dict(evaluator=expected, candidates=records, eligible_runs=[item["run"] for item in eligible],
+                distinct_eligible_trees=len(distinct), recommendation=recommendation,
+                authority="inspection-only-human-review-required")

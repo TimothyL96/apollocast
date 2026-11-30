@@ -254,6 +254,11 @@ const OfficeTrace = (() => {
         const contents = [];
         if (handoff.bytes != null) contents.push(number(handoff.bytes) + " bytes" + (handoff.truncated ? " · truncated excerpt" : ""));
         if (handoff.observation_keys?.length) contents.push("Approved fields " + handoff.observation_keys.join(", "));
+        if (handoff.approved_route) {
+          const graph = handoff.approved_route;
+          contents.push("Planned channel: " + graph.kind + " · " + graph.pass_on);
+          if (graph.correlation) contents.push("Correlation " + graph.correlation.slice(0,12));
+        }
         if (contents.length) exchange.append(element("p", contents.join(" · "), "trace-note"));
         refs(exchange, handoff.references, true);
         list.append(exchange);

@@ -152,6 +152,9 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         if "configuration_version" in spec:
             from team_builder import configurations
             configuration_lineage = configurations.lineage(db, spec["configuration_version"], ticket["team"])
+        from . import graph
+        typed = "architecture" in ticket["team"]
+        route_choices = {}
         seats = {s["id"]: s for s in ticket["team"]["nodes"]}
         specs = {}
         for raw in spec["jobs"]:
@@ -165,6 +168,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 known_fields(raw, common + ("acceptance",), optional + ("timeout_seconds",), "source-blind acceptance job")
             else:
                 optional += ("guidance", "disclose")
+                if typed:
+                    optional += ("routes",)
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths") if raw["kind"] == "edit" else ()
@@ -255,6 +260,11 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 job["permissions"].append("on an explicitly approved retry, deliver validated metadata of this job's own retained attempts")
             if "disclose" in raw:
                 job["disclose"] = keys(raw["disclose"], "disclosed dependencies")
+            if typed:
+                graph.require_behavior(seats.get(seat, {}), job)
+                route_choices[job_id] = raw.get("routes", {})
+                if raw["kind"] != "tool" and "acceptance" not in job:
+                    job.setdefault("disclose", [])
             specs[job_id] = job
 
     by_seat = {}
@@ -290,6 +300,10 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 job["permissions"].append("read approved prerequisite outputs")
     check_graph({key: [need for need in job["needs"] if need in specs] for key, job in specs.items()},
                 "execution job dependencies")
+    if typed:
+        compiled_routes = graph.routes(ticket["team"], list(specs.values()), route_choices)
+        for job in specs.values():
+            job["graph_routes"] = compiled_routes[job["id"]]
     combined = delivery_plan(specs)
     satisfied = keys(spec.get("satisfaction", []), "satisfaction job ID")
     if satisfied and not ticket["criteria"]:

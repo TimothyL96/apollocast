@@ -51,7 +51,7 @@ jobs:
         with:
           node-version: '24'
       - name: Test guided journey projections
-        run: node --test tests/journey.test.mjs
+        run: node --test tests/journey.test.mjs tests/graph-editor.test.mjs
       - name: Locate Microsoft Edge
         shell: pwsh
         run: |

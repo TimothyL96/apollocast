@@ -138,6 +138,29 @@ class RunApiTests(unittest.TestCase):
         return dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=self.spec,
                     workspace_slots=1)
 
+    def test_graph_projection_and_observer_http_contract(self):
+        from tests.test_collective_graph import team
+        from team_builder.model import validate_team
+        raw = team()
+        raw["nodes"][0]["tools"] = [CSV_ROWS]
+        raw["nodes"][1]["needs"] = []
+        raw["architecture"]["observers"] = [dict(seat="watch", mode="passive", cadence="live",
+                                                        events=["attempt-passed"], limit=3)]
+        self.ticket = perform(self.project, "update", dict(self.ticket, team=validate_team(raw)))
+        self.spec = dict(jobs=[dict(self.job, seat="alpha")])
+        plan = self.post("plan", self.plan_args())
+        self.assertEqual(plan["plan"]["collective"]["coverage"], "planned-only")
+        self.assertEqual(plan["plan"]["assignment"]["seats"][0]["custom_role"]["label"], "Investigator")
+        self.assertEqual(plan["plan"]["jobs"][0]["graph_routes"], {})
+        approved = self.post("approve", dict(self.plan_args(), digest=plan["id"]))
+        run = approved["id"]
+        args = dict(id=run, observer="watch")
+        self.post("collective", args, 403, token="wrong")
+        observed = self.post("collective", args)
+        self.assertEqual(observed["observations"], [])
+        self.assertEqual(observed["native_exposure"], "not-performed")
+        self.post("collective", dict(args, observer="beta"), 400)
+
     def test_mcp_inventory_is_project_bound_and_requires_separate_approvals(self):
         from team_builder import mcp_check
         fixture = {"mcpServers": {"export-docs": {"type": "http", "url": "https://docs.example.org/mcp",

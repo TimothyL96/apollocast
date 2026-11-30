@@ -9,6 +9,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Prepare a project, create an assignment, set up its crew, or reuse a team | [Project and Team Builder guide](user-guide.md) |
 | Start an assignment from a tracker issue | [Import an issue](issue-intake.md#preview-and-import-one-issue) |
 | Try the optional example crew voices | [Example crew voices](personas.md) |
+| Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
 | Understand why a job is held or grant an exact tool input | [Job readiness and scoped grants](readiness.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |

@@ -36,6 +36,8 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/readiness.css": ("readiness.css", "text/css; charset=utf-8"),
          "/issue-workflow.js": ("issue-workflow.js", "text/javascript; charset=utf-8"),
          "/issue-workflow.css": ("issue-workflow.css", "text/css; charset=utf-8"),
+         "/graph-editor.js": ("graph-editor.js", "text/javascript; charset=utf-8"),
+         "/graph-editor.css": ("graph-editor.css", "text/css; charset=utf-8"),
          "/builder.js": ("builder.js", "text/javascript; charset=utf-8"),
          "/builder.css": ("builder.css", "text/css; charset=utf-8")}
 LIMIT = 32 * 1024 * 1024

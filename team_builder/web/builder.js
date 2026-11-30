@@ -42,6 +42,10 @@ let catalog, draft, selected, dirty = false, busy = false;
 let submitDialog, dialogTrigger;
 let profileChoice = "Delivery", profileRequest = 0, profilePreview;
 let boardView = "crew";
+let graphState = {};
+const graphHistory = ApolloGraph.history();
+const typedGraph = () => Boolean(draft?.team.architecture);
+const roleLabel = node => node.custom_role?.label || labels[node.role];
 let reportObserver, selectionTrigger;
 const portraitArt = new WeakMap();
 const nodes = () => draft.team.nodes;
@@ -146,7 +150,7 @@ function accept(value) {
     selected = null;
     selectionTrigger = null;
     $("add-seat").open = $("find-seat").open = false;
-    boardView = "crew";
+    boardView = "crew"; graphState = {};
   }
   const changedAssignment = draft?.id !== value.id;
   draft = value; dirty = false;
@@ -256,7 +260,7 @@ $("criteria").oninput = () => { draft.criteria = $("criteria").value; renderBrie
 $("templates").onclick = () => {
   let name;
   modal("Save team as profile", "Save profile", area => {
-    area.append(element("p", "Uses the saved team’s context, instructions, runtime and tool pins as profile defaults. Criteria, notes, scope and dependencies stay with this assignment.", "hint"));
+    area.append(element("p", "Uses the saved team’s context, instructions, runtime and tool pins as profile defaults. Typed architecture retains seat dependencies and channels; criteria, notes, scope and job-specific exchanges stay with this assignment.", "hint"));
     name = input(area, "Profile name", "", () => {}); name.required = true; name.maxLength = 80;
   }, async () => {
     if (dirty) throw Error("Save the draft before saving a profile.");
@@ -309,6 +313,7 @@ function profileComparison(before, after, label = "Compare with draft") {
   const totals = [];
   addDifference(totals, "Seats", String(before.nodes.length), String(after.nodes.length));
   addDifference(totals, "Parallel slots", String(before.slots), String(after.slots));
+  addDifference(totals, "Typed architecture", JSON.stringify(before.architecture || null), JSON.stringify(after.architecture || null));
   runtimeDifferences(totals, before.defaults, after.defaults, "Default ");
   group("Team", totals);
   for (const role of roles) {
@@ -325,7 +330,8 @@ function profileComparison(before, after, label = "Compare with draft") {
       const naming = {id:"Role ID", custom:"Custom name", generated:"Generated name"};
       addDifference(rows, "Name", display(old), display(next));
       addDifference(rows, "Naming", naming[old.name_mode], naming[next.name_mode]);
-      addDifference(rows, "Role", labels[old.role], labels[next.role]);
+      addDifference(rows, "Role", roleLabel(old), roleLabel(next));
+      addDifference(rows, "Custom behaviors", (old.custom_role?.behaviors || []).join(", "), (next.custom_role?.behaviors || []).join(", "));
       label = display(old) + " · " + labels[old.role];
     } else {
       addDifference(rows, "Seat", old ? labels[old.role] : "", next ? labels[next.role] : "");
@@ -379,13 +385,14 @@ function renderProfile(name, team) {
   heading.append(element("h3", name),
     element("p", counted(team.nodes.length, "seat") + " · " + counted(team.slots, "parallel slot"), "hint"));
   area.append(heading);
+  if (team.architecture) area.append(element("p", "Typed architecture · " + counted(team.architecture.groups.length,"group") + " · " + counted(team.architecture.edges.length,"channel"), "hint"));
   if (team.nodes.length) {
     const names = new Map(team.nodes.map(n => [n.id,display(n)]));
     const roster = element("ul", undefined, "profile-roster");
     for (const node of team.nodes) {
       const card = element("li");
       const text = element("div");
-      text.append(element("small", labels[node.role]), element("strong", display(node)));
+      text.append(element("small", roleLabel(node)), element("strong", display(node)));
       if (node.parent) text.append(element("small", "Reports to " + names.get(node.parent)));
       const {harness} = runtimeFor(team, node);
       if (harness) text.append(element("small", "Harness · " + harness));
@@ -570,13 +577,14 @@ function reachableSeats(id, linked) {
 }
 function parentChoices(id) {
   const exclude = reachableSeats(id, (node, parent) => node.parent === parent);
-  return nodes().filter(n => manager(n) && !exclude.has(n.id)).map(n => [n.id, display(n)]);
+  const choices = nodes().filter(n => (typedGraph() || manager(n)) && !exclude.has(n.id)).map(n => [n.id, display(n)]);
+  return typedGraph() ? [["", "No reporting parent"], ...choices] : choices;
 }
 function add(role, parent) {
   const maxSeats = catalog.planning_limits.seats;
   if (nodes().length >= maxSeats) { say("This team already has " + maxSeats + " seats."); return; }
   let id;
-  do { id = role + "-" + draft.team.next_id++; } while (seat(id));
+  do { id = role + "-" + draft.team.next_id++; } while (seat(id) || draft.team.architecture?.groups.some(g => g.id === id));
   nodes().push({id, role, parent, name_mode:"id", name:"", instructions:"", note:"", scope:"", needs:[], tools:[], settings:{}});
   $("add-seat").open = false;
   selected = id; selectionTrigger = null; changed(); render(); focusSeat();
@@ -584,13 +592,14 @@ function add(role, parent) {
 function addAtSelection(role) {
   const current = seat(selected);
   const parent = manager(current) ? current.id : current && current.parent;
-  add(role, role === "coordinator" ? null : parent || coordinator().id);
+  add(role, typedGraph() || role === "coordinator" ? null : parent || coordinator().id);
 }
 function reparent(id, parent, fromInspector = false) {
   const node = seat(id);
-  if (!node || node.role === "coordinator" || !parentChoices(id).some(([key]) => key === parent)) {
+  if (!node || (!typedGraph() && node.role === "coordinator") || !parentChoices(id).some(([key]) => key === parent)) {
     say("Choose a manager outside this seat's own branch."); return;
   }
+  parent = parent || null;
   if (node.parent === parent && selected === id) return;
   if (selected !== id) selectionTrigger = null;
   node.parent = parent; selected = id; changed(); tree(); inspect();
@@ -608,7 +617,7 @@ function removeRole(role, initial) {
       const node = seat(choose.value);
       const children = nodes().filter(n => n.parent === node.id);
       replacement.replaceChildren(...parentChoices(node.id).map(([k,v]) => new Option(v,k)));
-      replacement.value = node.parent; replacement.disabled = !children.length;
+      replacement.value = node.parent || ""; replacement.disabled = !children.length;
       const dependents = nodes().filter(n => n.needs.includes(node.id));
       info.textContent = "Direct reports: " + (children.map(display).join(", ") || "none") +
         ". Dependency removed from: " + (dependents.map(display).join(", ") || "none") + ".";
@@ -616,8 +625,9 @@ function removeRole(role, initial) {
     choose.onchange = sync; sync();
   }, () => {
     const removed = seat(choose.value);
+    if (ApolloGraph.references(draft.team, removed.id)) throw Error("Remove the seat’s explicit group, channel and observer references in Architecture first.");
     for (const n of nodes()) {
-      if (n.parent === removed.id) n.parent = replacement.value;
+      if (n.parent === removed.id) n.parent = replacement.value || null;
       n.needs = n.needs.filter(id => id !== removed.id);
     }
     draft.team.nodes = nodes().filter(n => n.id !== removed.id);
@@ -663,7 +673,7 @@ function seatCard(node) {
   card.setAttribute("aria-pressed", String(selected === node.id));
   card.setAttribute("aria-controls", "seat-inspector");
   const content = element("span", undefined, "seat-content");
-  content.append(element("strong", display(node)), element("small", labels[node.role], "seat-role"));
+  content.append(element("strong", display(node)), element("small", roleLabel(node), "seat-role"));
   if (!portrait) {
     if (node.parent) content.append(element("small", "Reports to " + display(seat(node.parent)), "deep-parent"));
     if (node.scope) content.append(element("small", node.scope, "seat-scope"));
@@ -675,8 +685,8 @@ function seatCard(node) {
     if (harness) content.append(element("small", harness, "seat-harness"));
   }
   card.append(portrait ? fullPortrait(node) : identity(node), content);
-  if (node.role !== "coordinator") drag(card, "seat", node.id);
-  if (manager(node)) {
+  if (!typedGraph() && node.role !== "coordinator") drag(card, "seat", node.id);
+  if (!typedGraph() && manager(node)) {
     card.ondragover = e => { e.preventDefault(); card.classList.add("over"); };
     card.ondragleave = () => card.classList.remove("over");
     card.ondrop = e => {
@@ -783,20 +793,22 @@ function tree() {
   reportObserver = null;
   const root = coordinator();
   const hierarchy = boardView === "hierarchy";
+  const architecture = boardView === "architecture";
+  const occupied = nodes().length > 0;
   const area = $("tree");
   const current = seat(selected);
   if (current) $("seat-picker").value = current.id;
   $("canvas").dataset.view = boardView;
-  $("board-title").textContent = hierarchy ? "Reporting hierarchy" : "The cast";
-  $("stage-instruction").textContent = hierarchy ? "Select a seat to edit it. Drag it to a manager to change who it reports to." :
+  $("board-title").textContent = architecture ? "Custom architecture" : hierarchy ? "Reporting hierarchy" : "The cast";
+  $("stage-instruction").textContent = architecture ? "Edit directed connections, roles, groups and observer subscriptions." : hierarchy ? (typedGraph() ? "Select a seat and use its inspector to change reporting." : "Select a seat to edit it. Drag it to a manager to change who it reports to.") :
     "Select a seat to edit its assignment.";
-  $("stage-instruction").hidden = !root;
+  $("stage-instruction").hidden = !occupied && !architecture;
   $("reviewer-count").textContent = counted(nodes().filter(node => node.role === "reviewer").length, "reviewer");
-  $("reviewer-count").hidden = !root || hierarchy;
-  $("reporting").hidden = hierarchy || !root;
+  $("reviewer-count").hidden = !occupied || hierarchy || architecture;
+  $("reporting").hidden = hierarchy || architecture || !occupied;
   $("reporting-caption").textContent = current?.parent ?
     display(current) + " reports to " + display(seat(current.parent)) :
-    current ? display(current) + " coordinates the team." : "";
+    current ? display(current) + (typedGraph() ? " has no reporting parent." : " coordinates the team.") : "";
   $("reporting-caption").classList.toggle("has-line", Boolean(current?.parent) && nodes().length <= 4);
   $("quick-reviewer").disabled = nodes().length >= catalog.planning_limits.seats;
   $("crew-view").setAttribute("aria-pressed", String(boardView === "crew"));
@@ -804,7 +816,30 @@ function tree() {
   $("canvas").hidden = boardView === "work";
   $("work-dependencies").hidden = boardView !== "work";
   $("hierarchy-view").setAttribute("aria-pressed", String(hierarchy));
-  area.replaceChildren(root ? (hierarchy ? branch(root) : crewPortrait()) :
+  $("architecture-view").setAttribute("aria-pressed", String(architecture));
+  if (architecture) {
+    graphHistory.sync(draft.id + ":" + draft.revision, draft.team);
+    const editor = element("div", undefined, "graph-editor");
+    area.replaceChildren(editor);
+    const previewTeam = async team => {
+      const result = await api("preview", {...draft, team});
+      draft.team = result.team;
+      if (!seat(selected)) selected = null;
+      return draft.team;
+    };
+    const apply = team => work(async () => {
+      const before = draft.team;
+      graphHistory.record(before, await previewTeam(team));
+      changed(); render(); say("Architecture validated. Save the assignment to retain it.");
+    });
+    const move = direction => work(async () => {
+      if (await graphHistory.move(direction, draft.team, previewTeam)) { changed(); render(); }
+    });
+    ApolloGraph.render(editor, draft.team, {state:graphState, name:display, selected, choose:id=>selectSeat(id,true),
+      apply, report:say, undo:()=>move("undo"), redo:()=>move("redo"), canUndo:graphHistory.canUndo(), canRedo:graphHistory.canRedo()});
+  } else if (typedGraph() && hierarchy && occupied) {
+    area.replaceChildren(...nodes().filter(n => n.parent === null).map(branch));
+  } else area.replaceChildren(occupied ? (hierarchy ? branch(root) : crewPortrait()) :
     element("p", "Checks only · no agent seats", "crew-empty"));
   showHandoffs();
   $("handoffs").hidden = boardView === "work";
@@ -835,6 +870,7 @@ function showBoard(view) {
 }
 $("crew-view").onclick = () => showBoard("crew");
 $("hierarchy-view").onclick = () => showBoard("hierarchy");
+$("architecture-view").onclick = () => showBoard("architecture");
 $("work-view").onclick = async () => { showBoard("work"); if (!dirty && !planning.snapshot().loaded) await planning.openForWork(); };
 $("quick-reviewer").onclick = () => addAtSelection("reviewer");
 $("edit-picked-seat").onclick = () => {
@@ -877,7 +913,7 @@ function renderCounts() {
     const minus = button("−", () => removeRole(role)), plus = button("+", () => addAtSelection(role));
     minus.setAttribute("aria-label", "Fewer " + label.toLowerCase());
     plus.setAttribute("aria-label", "More " + label.toLowerCase());
-    minus.disabled = !n; plus.disabled = !nodes().length || nodes().length >= catalog.planning_limits.seats;
+    minus.disabled = !n; plus.disabled = (!typedGraph() && !nodes().length) || nodes().length >= catalog.planning_limits.seats;
     step.append(element("span", label), minus, element("strong", n), plus); area.append(step);
   }
   const maxSlots = catalog.planning_limits.slots;
@@ -1034,7 +1070,7 @@ function updateInspectorIdentity(node) {
   const name = display(node);
   $("seat-heading").textContent = name;
   const role = $("seat-label");
-  role.textContent = labels[node.role];
+  role.textContent = roleLabel(node);
   if (name !== node.id) role.append(" · Seat ID ", element("code", node.id));
 }
 const contextDialog = $("seat-context-dialog");
@@ -1266,8 +1302,8 @@ function inspect() {
     node.scope = v; changed();
     if (boardView === "hierarchy") tree();
   }, true).maxLength = 4000;
-  if (node.role !== "coordinator") {
-    const parent = field(area, "Reports to", select(parentChoices(node.id), node.parent));
+  if (typedGraph() || node.role !== "coordinator") {
+    const parent = field(area, "Reports to", select(parentChoices(node.id), node.parent || ""));
     parent.id = "reports-to";
     parent.onchange = () => reparent(node.id, parent.value, true);
   }
@@ -1358,7 +1394,7 @@ function render() {
   renderBrief();
   $("title").value = draft.title; $("criteria").value = draft.criteria;
   $("palette").replaceChildren();
-  for (const role of nodes().length ? roles.slice(1) : ["coordinator"]) {
+  for (const role of typedGraph() ? roles : nodes().length ? roles.slice(1) : ["coordinator"]) {
     const addButton = button("+ " + labels[role], () => addAtSelection(role));
     addButton.setAttribute("aria-label", "Add " + labels[role]);
     if (role !== "coordinator") drag(addButton, "role", role);
@@ -1598,16 +1634,23 @@ function renderVersions(selected = "") {
   function authorFields() {
     form.replaceChildren(); let build;
     if (kind.value === "role") {
-      const role = field(form,"Supported behavior",select(roles.map(role=>[role,labels[role]]),"worker"));
+      const role = field(form,"Compatibility base role",select(roles.map(role=>[role,labels[role]]),"worker"));
       const text = input(form,"Instructions","",()=>{},true);
-      build = () => ({base_role:role.value,instructions:text.value});
+      const label = input(form,"Custom role label (optional)","",()=>{}); label.maxLength=80;
+      const capabilities = element("fieldset",undefined,"graph-checks");capabilities.append(element("legend","Custom role behaviors (no grants)"));
+      const picks = ["report","edit","check","observe"].map(key=>{
+        const row=element("label");const check=element("input");check.type="checkbox";check.value=key;check.checked=key==="report";
+        row.append(check,key);capabilities.append(row);return check;
+      });form.append(capabilities);
+      build = () => ({base_role:role.value,instructions:text.value,...(label.value.trim()?{custom_role:{label:label.value,behaviors:picks.filter(p=>p.checked).map(p=>p.value)}}:{})});
     } else if (kind.value === "agent") {
       const role = refs(form,"Role version","role");
       const settings = {};
       for (const key of runtime) settings[key] = input(form,key[0].toUpperCase()+key.slice(1),"",()=>{});
       build = () => ({role:role.value,settings:Object.fromEntries(runtime.filter(key=>settings[key].value.trim()).map(key=>[key,settings[key].value.trim()]))});
     } else if (kind.value === "team") {
-      form.append(element("p","Create a reusable reporting tree from active agent versions. Use unique seat IDs and exactly one coordinator at the root, or leave the roster empty for local checks. Task dependencies and grants are configured separately."));
+      form.append(element("p","Compose active agent versions. Legacy trees require one coordinator; typed architecture permits rootless/forest teams and custom roles. Add directed channels and groups in Architecture after restoring a named copy."));
+      const topology=field(form,"Topology mode",select([["legacy","Legacy reporting tree"],["typed","Typed architecture"]],"legacy"));
       const slots = input(form,"Parallel slots","1",()=>{}); slots.type="number"; slots.min="1"; slots.max=String(catalog.planning_limits.slots);
       const roster = element("div"); form.append(roster);
       const members = [];
@@ -1623,7 +1666,8 @@ function renderVersions(selected = "") {
       });
       form.append(add);
       build = () => ({slots:Number(slots.value),nodes:members.map(member => ({id:member.id.value.trim(),parent:member.parent.value.trim() || null,
-        agent:member.agent.value,name:member.name.value.trim(),name_mode:member.name.value.trim()?"custom":"id"}))});
+        agent:member.agent.value,name:member.name.value.trim(),name_mode:member.name.value.trim()?"custom":"id"})),
+        ...(topology.value==="typed"?{architecture:ApolloGraph.initial()}: {})});
     } else if (kind.value === "workflow") {
       form.append(element("p","Exact static participation. Other participation choices remain editable in the plan, not part of this reusable workflow contract."));
       const attempts = field(form,"Maximum attempts per task",select([["1","1"],["2","2"],["3","3"]],"3"));

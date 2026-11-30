@@ -1,0 +1,10 @@
+.graph-tools,.graph-endpoints{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end}
+.graph-tools .field{min-width:9rem;flex:1;margin:0}
+.graph-editor{display:grid;gap:.75rem;min-width:0;width:100%;padding:.4rem}
+.graph-editor svg{width:100%;height:auto;max-height:36rem;border:1px solid var(--line,#8993a1);border-radius:.5rem}
+.graph-node{fill:var(--surface,#f5f6f8);stroke:#8290a3;stroke-width:1.3}
+.graph-editor svg text{font:11px system-ui;fill:#29384c}
+.graph-line{fill:none;stroke:#64748b;stroke-width:1.5}
+.graph-organization{stroke:#68788b}.graph-dependencies{stroke:#b36d32;stroke-dasharray:3 3}.graph-share{stroke:#207f86}.graph-request,.graph-delegate{stroke:#3467b7}.graph-reply{stroke:#207f86;stroke-dasharray:5 3}.graph-observe{stroke:#9065a6;stroke-dasharray:2 3}
+.graph-panel{border:1px solid var(--line,#8993a1);border-radius:.6rem;padding:.7rem;min-width:0}
+.graph-panel h4{margin:0 0 .6rem}.graph-panel button{margin:.25rem .25rem .15rem 0;white-space:normal;overflow-wrap:anywhere}.graph-connections{list-style:none;padding:0;margin:0}.graph-connections button{text-align:left}.graph-checks{display:flex;flex-wrap:wrap;gap:.4rem .8rem;border:0;padding:.4rem 0}.graph-checks label{display:flex;gap:.25rem;align-items:center;overflow-wrap:anywhere}.graph-checks legend{font-size:.85rem;font-weight:600}.graph-endpoints button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:2px}

@@ -37,6 +37,8 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `prepare-job` | Planning fields, `job`, `plan_id`, optional `digest` and `selection` together | Previews a scoped grant or applies the selected change against its exact preview digest. [Job readiness](readiness.md) |
 | `status` | Run `id`, `after` and `limit` optional | Current journal snapshot and recorded events. |
 | `trace` | Run `id` with optional `after`, `through`, `limit`, `timezone`, `utc_offset_minutes` | A page of trace events with the selected run's progress and usage. `after` is exclusive and `through` is an inclusive journal cursor. |
+| `collective` | Run `id`; optional `observer`, `after`, `through`, `limit` | Planned topology or scope-filtered recorded lifecycle metadata and advisory inspection proposals. Operator-only, no native dispatch. |
+| `candidate-compare` | Run `id`, `alternatives` (1–7 distinct other run IDs) | Revalidates same-project compatible protected evaluator and reviewed candidate evidence, reports eligibility/abstention. No approval, merge or export. |
 | `control` | Run `id`, `action`, observed run `revision`, `job` for retry, optional `allow_attempt_progress` for pause or cancel | Current status and `control` with outcome, reason, and journal event ID. Actions are `start`, `pause`, `resume`, `cancel`, `retry`, and `recover`. |
 | `review` | Run `id` | Revalidates the frozen handoff and returns criteria, evidence references, issues, current `handoff_id`, and any verdict. In run status, `plan.review` indicates a checkpoint and `plan.reviewer` gives the evidence seat ID when configured. |
 | `verdict` | Run `id`, exact `handoff` digest, `verdict`, `by`, `note`, optional `jobs` and `dispositions` | Records an independent human `approved` or `changes-requested` decision. `jobs` lists jobs returned for retry. `dispositions` maps finding IDs to review notes for approval. |
@@ -45,6 +47,8 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `export-handoff` | Run `id`, exact approved `handoff` digest | Revalidates the current approval and returns the shareable Markdown record as UTF-8 in `summary`. |
 | `export-patch` | Run `id`, exact approved `handoff` digest | Returns the exact reviewed combined patch as UTF-8 in `patch`, with base and target tree identities in its header. |
 | `evidence` | Run `id`, `kind`, `sha256`, and `attempt` or `path` | Verifies and previews the exact recorded evidence reference. |
+
+Graph-mode plan previews/status include `collective` (planned-only topology), `custom_role` per configured seat and frozen `graph_routes` per job. Validated trace handoffs may include `approved_route`. These are distinct from observed execution or native exposure. [Typed collective execution](collective-execution.md).
 
 Capability manifests are descriptive evidence only; they do not admit work or grant permissions. ACP attempt details may contain `native_capabilities` (selected sanitized advertisements, executable revision and timestamp). Legacy MCP inspections without a file locator/revision must be re-inspected before endpoint checks.
 

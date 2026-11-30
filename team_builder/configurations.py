@@ -8,6 +8,7 @@ import json
 
 from tool_catalog.checks import HASH, digest, validate
 from . import model
+from run_engine import graph
 
 VERSION = 1
 KINDS = ("role", "agent", "team", "workflow", "profile")
@@ -37,12 +38,12 @@ def body(db, key, kind):
 
 
 def materialize_team(db, value):
-    fields(value, ("slots", "nodes"), ("next_id",))
+    fields(value, ("slots", "nodes"), ("next_id", "architecture"))
     if not isinstance(value["nodes"], list) or len(value["nodes"]) > model.MAX_SEATS:
         raise ValueError("Invalid reusable team size")
     nodes = []
     for member in value["nodes"]:
-        fields(member, ("id", "parent", "agent"), ("name", "name_mode"))
+        fields(member, ("id", "parent", "agent"), ("name", "name_mode", "needs"))
         agent = body(db, member["agent"], "agent")
         role = body(db, agent["role"], "role")
         # The behavior capability remains the existing validated runtime role.
@@ -51,18 +52,26 @@ def materialize_team(db, value):
                     name=member.get("name", ""), name_mode=member.get("name_mode", "id"))
         if "context" in agent:
             seat["context"] = agent["context"]
+        if "needs" in member:
+            if "architecture" not in value:
+                raise ValueError("Reusable dependencies require graph mode")
+            seat["needs"] = member["needs"]
+        if "custom_role" in role:
+            seat["custom_role"] = role["custom_role"]
         nodes.append(seat)
     return model.profile_template(dict(slots=value["slots"], next_id=value.get("next_id", len(nodes) + 1),
-                                       nodes=nodes, defaults={}, role_defaults={}))
+                                       nodes=nodes, defaults={}, role_defaults={},
+                                       **({"architecture": value["architecture"]} if "architecture" in value else {})))
 
 
 def normalize(db, kind, value):
     if kind == "role":
-        fields(value, ("base_role", "instructions"))
+        fields(value, ("base_role", "instructions"), ("custom_role",))
         if value["base_role"] not in model.ROLES:
             raise ValueError("Unknown supported role behavior")
         return dict(base_role=value["base_role"], instructions=model.string(
-            value["instructions"], "reusable role instructions", limit=model.MAX_INSTRUCTIONS))
+            value["instructions"], "reusable role instructions", limit=model.MAX_INSTRUCTIONS),
+            **({"custom_role": graph.role(value["custom_role"])} if "custom_role" in value else {}))
     if kind == "agent":
         fields(value, ("role", "settings"), ("context",))
         role = body(db, value["role"], "role")
@@ -73,8 +82,10 @@ def normalize(db, kind, value):
     if kind == "team":
         normalized = materialize_team(db, value)
         return dict(slots=normalized["slots"], next_id=normalized["next_id"], nodes=[dict(id=seat["id"], parent=seat["parent"],
-                    agent=member["agent"], name_mode=seat["name_mode"], name=seat["name"])
-                    for member, seat in zip(value["nodes"], normalized["nodes"])])
+                    agent=member["agent"], name_mode=seat["name_mode"], name=seat["name"],
+                    **({"needs": seat["needs"]} if "architecture" in normalized else {}))
+                    for member, seat in zip(value["nodes"], normalized["nodes"])],
+                    **({"architecture": normalized["architecture"]} if "architecture" in normalized else {}))
     if kind == "workflow":
         fields(value, ("participation", "max_attempts_per_job"))
         if value["participation"] != "exact" or type(value["max_attempts_per_job"]) is not int or not 1 <= value["max_attempts_per_job"] <= 3:
@@ -102,13 +113,16 @@ def pin(db, team):
     portable = model.profile_template(team)
     members = []
     for seat in portable["nodes"]:
-        role = put(db, "role", dict(base_role=seat["role"], instructions=seat["instructions"]))
+        role = put(db, "role", dict(base_role=seat["role"], instructions=seat["instructions"],
+                        **({"custom_role": seat["custom_role"]} if "custom_role" in seat else {})))
         settings = {**portable["defaults"], **portable["role_defaults"].get(seat["role"], {}), **seat["settings"]}
         agent = put(db, "agent", dict(role=role["id"], settings=settings,
                     **({"context": seat["context"]} if "context" in seat else {})))
         members.append(dict(id=seat["id"], parent=seat["parent"], agent=agent["id"],
-                            name_mode=seat["name_mode"], name=seat["name"]))
-    roster = put(db, "team", dict(slots=portable["slots"], next_id=portable["next_id"], nodes=members))
+                            name_mode=seat["name_mode"], name=seat["name"],
+                            **({"needs": seat["needs"]} if "architecture" in portable else {})))
+    roster = put(db, "team", dict(slots=portable["slots"], next_id=portable["next_id"], nodes=members,
+                    **({"architecture": portable["architecture"]} if "architecture" in portable else {})))
     workflow = put(db, "workflow", dict(participation="exact", max_attempts_per_job=3))
     result = put(db, "profile", dict(team=roster["id"], workflow=workflow["id"]))
     return dict(**result, exclusions=["tool grants", "local guidance references", "assignment scope and notes", "credentials"],
@@ -167,7 +181,10 @@ def signature(team):
         id=seat["id"], parent=seat["parent"], role=seat["role"], name=seat["name"], name_mode=seat["name_mode"],
         instructions=seat["instructions"], settings={**portable["defaults"],
             **portable["role_defaults"].get(seat["role"], {}), **seat["settings"]},
-        **({"context": seat["context"]} if "context" in seat else {})) for seat in portable["nodes"]])
+        **({"context": seat["context"]} if "context" in seat else {}),
+        **({"custom_role": seat["custom_role"]} if "custom_role" in seat else {}),
+        **({"needs": seat["needs"]} if "architecture" in portable else {})) for seat in portable["nodes"]],
+        **({"architecture": portable["architecture"]} if "architecture" in portable else {}))
 
 
 def lineage(db, key, team, *, new=True):

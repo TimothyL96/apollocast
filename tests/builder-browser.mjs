@@ -1549,6 +1549,43 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait("document.querySelector('#office-dependencies').textContent.includes('check-1')");
   assert.match(await js("document.querySelector('#office-dependencies').textContent"), /Passed/);
   await capture("guided-check-completed");
+  // Independent typed architecture: no implicit root, no-drag channel authoring, exact save/reload.
+  await send("Page.navigate", {url});
+  await wait("document.querySelector('#editor')?.hidden === false && !document.querySelector('.assignment-bar').inert");
+  await click("#new");
+  await type("#fields input", "Typed graph fixture");
+  await js("document.querySelector('#fields select').value='Checks only'");
+  await click("#confirm");
+  await wait("!document.querySelector('#dialog').open && document.querySelector('#title').value === 'Typed graph fixture'");
+  await pointerClick("#architecture-view");
+  const graphButton = text => js(`Array.from(document.querySelectorAll('.graph-editor button')).find(b=>b.textContent===${literal(text)}).click()`);
+  await graphButton("Enable typed architecture");
+  await wait("!!document.querySelector('.graph-editor svg') && !document.querySelector('#editor').inert");
+  for (let n=0;n<2;n++) {
+    await click("#add-seat summary");
+    await click('#palette button[aria-label="Add Worker"]');
+  }
+  await wait("document.querySelectorAll('.graph-endpoints button').length===2");
+  await js(`(() => {
+    const controls=Array.from(document.querySelectorAll('.graph-panel label.field'));
+    const control=label=>controls.find(e=>e.firstChild.textContent===label).querySelector('select');
+    const source=control('Source'),target=control('Target');
+    source.value=source.options[1].value;target.value=target.options[2].value;
+    control('Channel type').value='exchange';
+  })()`);
+  await graphButton("Add connection");
+  await wait("document.querySelectorAll('.graph-connections li').length===2 && !document.querySelector('#editor').inert");
+  await graphButton("Undo graph edit");
+  await wait("document.querySelectorAll('.graph-connections li').length===0 && !document.querySelector('#editor').inert");
+  await graphButton("Redo graph edit");
+  await wait("document.querySelectorAll('.graph-connections li').length===2 && !document.querySelector('#editor').inert");
+  await click("#save");
+  await wait("document.querySelector('#status').textContent.includes('revision 2') && !document.querySelector('#editor').inert");
+  await click("#reload");
+  await wait("!document.querySelector('#editor').inert && document.querySelectorAll('.graph-connections li').length===2");
+  assert.equal(await js("draft.team.nodes.every(n=>n.parent===null)"),true);
+  assert.deepEqual(await js("draft.team.architecture.edges.map(e=>e.kind)"),["request","reply"]);
+  await capture("typed-architecture");
   await send("Target.closeTarget", {targetId});
   assert.deepEqual(errors, []);
   await Promise.race([send("Browser.close"), closingBrowser]);

@@ -159,7 +159,7 @@ function specById(id, run = state.run) {
 
 function seatRole(seat) {
   if (seat === localSeat) return "Deterministic tools";
-  return seat.role[0].toUpperCase() + seat.role.slice(1) + " · " + seat.id;
+  return (seat.custom_role?.label || seat.role[0].toUpperCase() + seat.role.slice(1)) + " · " + seat.id;
 }
 
 function queueText(job, run) {
@@ -470,8 +470,22 @@ function renderOverview(run, summary) {
     if (summary.retry && !run.launch_pending) controls.append(retryButton(summary.retry, summary.retryLabel));
     if (summary.review) controls.append(button(summary.review + " ↗", item => openReview(run.id, item, run.launch_pending),
       "review", summary.retry || summary.successor || run.launch_pending ? "text-button" : "primary"));
+    if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool"))
+      controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
   }
   if (controls.childElementCount) section.append(controls);
+  if (run.plan.collective) {
+    const topology = element("details");topology.append(element("summary","Planned collective architecture"));
+    const channels = element("ul");
+    for (const edge of run.plan.collective.channels) channels.append(element("li",edge.source+" → "+edge.target+" · "+edge.kind+" · "+edge.pass_on));
+    topology.append(element("p","Configured routes only. Actual prepared and dispatched exchanges appear in Trace."),channels);
+    if (!run.plan.collective.channels.length) topology.append(element("p","No configured communication channels."));
+    for (const observer of run.plan.collective.observers) {
+      if (state.replay === null) topology.append(button("Inspect observer "+observer.seat, trigger=>openObserver(run.id,observer.seat,trigger), "observer-"+observer.seat));
+      else topology.append(element("p",observer.seat+" · "+observer.mode+" · "+observer.cadence+" (live inspection not available in replay)"));
+    }
+    section.append(topology);
+  }
   return section;
 }
 
@@ -1281,6 +1295,51 @@ function openDialog(title, content, trigger) {
   $("dialog-title").focus();
 }
 
+function openCandidateComparison(run, trigger) {
+  const ticket=++dialogTicket;
+  const body=element("div");
+  body.append(element("p","Compare this run with one to seven other same-project run IDs. Their protected evaluator contracts must match. Comparison never accepts or merges a candidate."));
+  const label=element("label","Alternative run IDs (one per line)");const ids=element("textarea");ids.rows=4;label.append(ids);body.append(label);
+  const result=element("section");
+  const compare=button("Verify and compare",async()=>{
+    compare.disabled=true;result.replaceChildren(element("p","Revalidating recorded evidence…"));
+    try {
+      const alternatives=ids.value.split(/\s+/).filter(Boolean);
+      const data=await api("candidate-compare",{id:run,alternatives});
+      if(ticket!==dialogTicket)return;
+      result.replaceChildren(element("h3",data.recommendation),element("p","Distinct eligible trees: "+data.distinct_eligible_trees+". Human review is still required."));
+      for(const candidate of data.candidates) {
+        const item=element("section",null,"candidate-item");item.append(element("strong",candidate.run),facts([
+          ["Eligibility",candidate.eligible?"Eligible":"Ineligible"],["Tree",candidate.candidate?.target],
+          ["Criteria",Object.entries(candidate.criteria).map(([key,value])=>key+": "+value).join("\n")],
+          ["Review",candidate.human_verdict||"No human verdict"],["Issues",candidate.issues.join("\n")]]));
+        result.append(item);
+      }
+    }catch(error){if(ticket===dialogTicket)result.replaceChildren(element("p",error.message));}
+    finally{compare.disabled=false;}
+  });body.append(compare,result);openDialog("Compare candidates",body,trigger);
+}
+
+async function openObserver(run, seat, trigger) {
+  const ticket = ++dialogTicket;
+  openDialog("Observer · " + seat, element("p","Reading recorded lifecycle metadata…"), trigger);
+  async function load(after=0, through) {
+    try {
+      const result = await api("collective", {id:run, observer:seat, after, ...(through===undefined?{}:{through})});
+      if(ticket!==dialogTicket)return;
+      const body=element("div");
+      body.append(element("p",result.status+" · operator-only metadata; no native exposure or steering."));
+      const list=element("ul");
+      for(const item of result.observations) list.append(element("li",item.kind+" · "+item.job+" · "+item.subject+(item.advice?" · proposed "+item.advice.action:"")));
+      body.append(list);
+      if(!result.observations.length)body.append(element("p","No matching events in this page."));
+      if(result.next_after!==null&&result.next_after!==undefined)body.append(button("Next observed event page",()=>load(result.next_after,result.through),"observer-next"));
+      replaceDialog("Observer · "+seat,body);
+    } catch(error) {if(ticket===dialogTicket)replaceDialog("Observer · "+seat,element("p",error.message));}
+  }
+  await load();
+}
+
 async function openEvidence(id, reference, trigger) {
   const ticket = ++dialogTicket;
   const title = reference.kind === "combined" ? "Combined patch" : reference.kind === "committed" ? "Committed candidate" :
@@ -1946,13 +2005,16 @@ function planPreview(result) {
     const item = element("div", null, "candidate-item");
     item.append(element("strong", job.id), facts([
       ["Owner", who ? who.name + " · " + who.id : job.seat],
+      ["Custom role",who?.custom_role?.label],
       ["Job instruction", job.instruction],
       ["Effective seat instructions", ApolloReadiness.seatInstructions(job, who)],
       ["Fixed acceptance instructions", job.acceptance_instructions],
       ...ApolloReadiness.contextFacts(job.context),
       ["Permission profile", job.acceptance_profile],
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
-      ["Wait for tasks", job.needs.join(", ")], ["Permissions", job.permissions.join("\n")],
+      ["Wait for tasks", job.needs.join(", ")],
+      ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
+      ["Permissions", job.permissions.join("\n")],
       ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],
       ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));

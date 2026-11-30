@@ -298,6 +298,11 @@ class Projection:
                     if allowed is None or item.get("observation_keys") != sorted(allowed):
                         continue
                     entry["observation_keys"] = allowed
+            if "graph_routes" in spec:
+                route = spec["graph_routes"].get(source)
+                if route is None:
+                    continue
+                entry["approved_route"] = route
             entries.append(entry)
         return entries
 

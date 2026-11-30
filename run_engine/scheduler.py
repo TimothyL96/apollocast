@@ -47,6 +47,8 @@ def current_inputs(project, plan, db):
     from team_builder import configurations
     configurations.require_lineage(db, plan)
     contracts.require(plan)
+    from . import graph
+    graph.require_plan(plan)
     if source.head(project, timeout=3) != plan["commit"]:
         raise ValueError("The project HEAD changed. Preview and approve a new plan.")
     if not matches_ticket(db, plan["assignment"]):

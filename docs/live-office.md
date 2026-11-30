@@ -21,6 +21,10 @@ Use **Pause** to settle active attempts and stop dispatch, **Resume** to continu
 
 For an admitted [external delegation request](local-delegation.md), open run details to see the requester, target, result recipient, correlation and proposal. Ordinary approval, start, scheduler and review remain separate. Pending proposals are currently managed through the operator CLI, not this view.
 
+## Inspect a collective architecture
+
+For a typed graph run, the overview exposes its planned channels, observer inspection and (for reviewed candidate runs) read-only candidate comparison. Trace displays actual validated prepared/dispatched handoffs and their correlated route metadata. Planned arrows are not evidence of communication. Observer inspection reads only configured lifecycle metadata; live inspection and candidate comparison are not offered during replay. No steering, new authority or human verdict is produced by inspection. See [collective execution](collective-execution.md#inspect-observers-and-candidates).
+
 ## Replay from the journal
 
 Choose **Replay run** to step, scrub, or play the recorded event sequence. The office reconstructs the run and attempts at the selected event. Evidence links point to the original attempts, including the progress and usage recorded by that point. Replay and evidence inspection are read-only. Select **Return to current run** to use the live controls again.

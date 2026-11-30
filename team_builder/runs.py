@@ -10,7 +10,7 @@ from pathlib import Path
 from harness_discovery import discover
 from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
 from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
-from run_engine import acceptance, amendment, context, review, scheduler
+from run_engine import acceptance, amendment, context, graph, review, scheduler
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
 
@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -229,6 +229,7 @@ def plan_view(plan, *, full_text=False):
                   instructions=instruction_text(seat["instructions"]), note=instruction_text(seat["note"]),
                   settings=settings(seat["effective"]),
                   **({"context": seat["context"]} if "context" in seat else {}),
+                  **({"custom_role": dict(label=display(seat["custom_role"]["label"]), behaviors=seat["custom_role"]["behaviors"])} if "custom_role" in seat else {}),
                   settings_source={key: next((label for values, label in (
                       (seat["settings"], "Seat"), (team["role_defaults"].get(seat["role"], {}), "Role"),
                       (team["defaults"], "Team")) if key in values), None) for key in SETTING_FIELDS})
@@ -243,7 +244,7 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes"):
             if field in job:
                 item[field] = job[field]
         if "guidance" in job:
@@ -264,7 +265,8 @@ def plan_view(plan, *, full_text=False):
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
                 **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
-                **({"delegation": plan["delegation"]} if "delegation" in plan else {}))
+                **({"delegation": plan["delegation"]} if "delegation" in plan else {}),
+                **({"collective": graph.projection(team)} if "architecture" in team else {}))
 
 
 def controls(state):
@@ -668,6 +670,8 @@ def perform(project, action, args, *, expected_identity=None):
         "approve": (("assignment", "revision", "digest"), PLAN_OPTIONS),
         "prepare-job": (("assignment", "revision", "job", "plan_id"), (*PLAN_OPTIONS, "digest", "selection")),
         "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
+        "collective": (("id",), ("observer", "after", "through", "limit")),
+        "candidate-compare": (("id", "alternatives"), ()),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
@@ -699,6 +703,15 @@ def perform(project, action, args, *, expected_identity=None):
     if action == "prepare-job":
         return prepare_job(project, args)
     validate(HASH, args["id"], "run ID")
+    if action == "collective":
+        from run_engine import collective
+        return collective.inspect(project, args["id"], observer=args.get("observer"), after=args.get("after", 0),
+                                  through=args.get("through"), limit=args.get("limit", 50))
+    if action == "candidate-compare":
+        from run_engine import collective
+        if not isinstance(args["alternatives"], list):
+            raise ValueError("Candidate alternatives must be a list")
+        return collective.compare(project, [args["id"], *args["alternatives"]])
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
     if action in ("memory", "memory-save", "memory-load", "memory-remove"):

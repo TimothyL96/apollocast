@@ -1,0 +1,291 @@
+"""Opt-in collective topology. Relationships are constraints, never grants.
+
+Legacy assignments keep their existing tree and implicit prerequisite semantics.
+Graph assignments distinguish organization, membership and directional channels.
+"""
+import re
+
+from .limits import MAX_SEATS
+
+VERSION = 1
+KINDS = ("share", "request", "reply", "delegate", "observe")
+BEHAVIORS = ("report", "edit", "check", "observe")
+MAX_EDGES = 2000
+MAX_GROUP_DEPTH = 16
+OBSERVABLE = ("attempt-started", "attempt-dispatched", "attempt-passed", "attempt-failed",
+              "attempt-cancelled", "attempt-interrupted", "attempt-lease-unconfirmed",
+              "attempt-deferred", "job-blocked", "job-skipped")
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", value):
+        raise ValueError("Invalid graph identifier")
+    return value
+
+
+def fields(value, required, optional=()):
+    if not isinstance(value, dict) or not set(required) <= value.keys() or value.keys() - set(required) - set(optional):
+        raise ValueError("Invalid graph fields")
+
+
+def label(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 80:
+        raise ValueError("Invalid graph label")
+    return value.strip()
+
+
+def sequence(value, maximum):
+    if not isinstance(value, list) or len(value) > maximum:
+        raise ValueError("Graph collection exceeds its bound")
+    return value
+
+
+def role(value):
+    fields(value, ("label", "behaviors"))
+    selected = sequence(value["behaviors"], len(BEHAVIORS))
+    if any(not isinstance(item, str) or item not in BEHAVIORS for item in selected) or len(set(selected)) != len(selected):
+        raise ValueError("Unknown or duplicate role behavior")
+    if not selected:
+        raise ValueError("Select at least one role behavior")
+    return dict(label=label(value["label"]), behaviors=[item for item in BEHAVIORS if item in selected])
+
+
+def validate(raw, seats):
+    fields(raw, ("version", "groups", "edges"), ("observers",))
+    if type(raw["version"]) is not int or raw["version"] != VERSION:
+        raise ValueError("Unsupported graph version")
+    groups, members = {}, set()
+    for item in sequence(raw["groups"], MAX_SEATS):
+        fields(item, ("id", "label", "parent", "members"))
+        key = identifier(item["id"])
+        if key in groups or key in seats:
+            raise ValueError("Duplicate graph endpoint")
+        parent = None if item["parent"] is None else identifier(item["parent"])
+        direct = [identifier(s) for s in sequence(item["members"], MAX_SEATS)]
+        if len(set(direct)) != len(direct) or not set(direct) <= seats.keys() or members.intersection(direct):
+            raise ValueError("Group membership must reference unique seats with one direct group")
+        members.update(direct)
+        groups[key] = dict(id=key, label=label(item["label"]), parent=parent, members=direct)
+    for key in groups:
+        seen = {key}
+        parent = groups[key]["parent"]
+        while parent is not None:
+            if parent in seen or parent not in groups or len(seen) >= MAX_GROUP_DEPTH:
+                raise ValueError("Invalid group parent, cycle or depth")
+            seen.add(parent)
+            parent = groups[parent]["parent"]
+    expanded = {key: set(item["members"]) for key, item in groups.items()}
+    for key, item in groups.items():
+        parent = item["parent"]
+        while parent is not None:
+            expanded[parent].update(item["members"])
+            parent = groups[parent]["parent"]
+    edges, ids, channels = [], set(), set()
+    for item in sequence(raw["edges"], MAX_EDGES):
+        fields(item, ("id", "kind", "source", "target", "pass_on"))
+        key, origin, target = (identifier(item[name]) for name in ("id", "source", "target"))
+        kind, policy = item["kind"], item["pass_on"]
+        if key in ids or kind not in KINDS or policy not in ("none", "full-authorized", "targeted"):
+            raise ValueError("Invalid or duplicate graph edge")
+        if kind == "observe" and policy != "none":
+            raise ValueError("Only metadata observation is supported")
+        def resolve(endpoint):
+            if endpoint in seats:
+                return {endpoint}
+            if endpoint in expanded and expanded[endpoint]:
+                return expanded[endpoint]
+            raise ValueError("Unknown or empty graph endpoint")
+        origins, targets = resolve(origin), resolve(target)
+        if origins.intersection(targets):
+            raise ValueError("Graph channel cannot include its own endpoint")
+        if len(origins) * len(targets) + len(channels) > MAX_EDGES:
+            raise ValueError("Expanded graph channels exceed their bound")
+        for a in origins:
+            for b in targets:
+                channel = (kind, a, b)
+                if channel in channels:
+                    raise ValueError("Ambiguous overlapping graph channels")
+                channels.add(channel)
+                if kind == "observe" and "observe" not in seats[b].get("custom_role", {}).get("behaviors", []):
+                    raise ValueError("Observation target requires an explicit observe behavior")
+        ids.add(key)
+        edges.append(dict(id=key, kind=kind, source=origin, target=target, pass_on=policy))
+    # Reply-only is a separate permission, never an independent initiating channel.
+    if any(kind == "reply" and ("request", b, a) not in channels and ("delegate", b, a) not in channels
+           for kind, a, b in channels):
+        raise ValueError("Reply channel needs a reverse request or delegation channel")
+    result = dict(version=VERSION, groups=list(groups.values()), edges=edges)
+    if "observers" in raw:
+        observers = []
+        eligible = {target for kind, _, target in channels if kind == "observe"}
+        seen = set()
+        for item in sequence(raw["observers"], MAX_SEATS):
+            fields(item, ("seat", "mode", "cadence", "events", "limit"))
+            seat = identifier(item["seat"])
+            events = sequence(item["events"], len(OBSERVABLE))
+            if (seat not in eligible or seat in seen or item["mode"] not in ("passive", "advisory") or
+                    item["cadence"] not in ("live", "final") or type(item["limit"]) is not int or
+                    not 1 <= item["limit"] <= 100 or not events or
+                    any(not isinstance(event, str) or event not in OBSERVABLE for event in events) or
+                    len(set(events)) != len(events)):
+                raise ValueError("Invalid observer subscription or unsupported authority")
+            seen.add(seat)
+            observers.append(dict(seat=seat, mode=item["mode"], cadence=item["cadence"],
+                                  events=[event for event in OBSERVABLE if event in events], limit=item["limit"]))
+        result["observers"] = observers
+    return result
+
+
+def channels(team):
+    seats = {item["id"]: item for item in team["nodes"]}
+    architecture = validate(team["architecture"], seats)
+    groups = {item["id"]: item for item in architecture["groups"]}
+    expanded = {key: set(item["members"]) for key, item in groups.items()}
+    for item in groups.values():
+        parent = item["parent"]
+        while parent is not None:
+            expanded[parent].update(item["members"])
+            parent = groups[parent]["parent"]
+    return {(edge["kind"], a, b): edge for edge in architecture["edges"]
+            for a in expanded.get(edge["source"], {edge["source"]})
+            for b in expanded.get(edge["target"], {edge["target"]})}
+
+
+def observers(team):
+    """Explicit metadata subscriptions, independent from reporting or role names."""
+    if "architecture" not in team:
+        return []
+    routes = channels(team)
+    configured = {item["seat"]: item for item in team["architecture"].get("observers", [])}
+    result = {}
+    for kind, subject, observer in routes:
+        if kind == "observe":
+            result.setdefault(observer, []).append(subject)
+    return [dict(configured.get(key, dict(seat=key, mode="passive", cadence="live",
+                                         events=list(OBSERVABLE), limit=50)),
+                 subjects=sorted(subjects), authority="metadata-only-operator-view")
+            for key, subjects in sorted(result.items())]
+
+
+def require_behavior(seat, job):
+    custom = seat.get("custom_role")
+    if custom is not None and {"tool": "check", "harness": "report", "edit": "edit"}[job["kind"]] not in custom["behaviors"]:
+        raise ValueError("Job kind is excluded by the custom role behavior")
+
+
+def projection(team):
+    return dict(mode="typed" if "architecture" in team else "legacy", nodes=[
+        dict(id=seat["id"], role=seat.get("custom_role", {}).get("label", seat["role"])) for seat in team["nodes"]],
+        organization=[dict(source=seat["parent"], target=seat["id"]) for seat in team["nodes"] if seat["parent"]],
+        dependencies=[dict(source=need, target=seat["id"]) for seat in team["nodes"] for need in seat["needs"]],
+        groups=team.get("architecture", {}).get("groups", []),
+        channels=team.get("architecture", {}).get("edges", []), observers=observers(team), coverage="planned-only")
+
+
+def routes(team, jobs, choices):
+    """Compile explicitly selected static report exchanges. No native live messaging.
+
+    A request is a completed requester report consumed by a preapproved responder.
+    A reply is a later job of that requester consuming that responder's output.
+    Both are ordinary DAG handoffs, not permission to spawn or steer sessions.
+    """
+    from tool_catalog.checks import KEY, digest, validate as validate_value
+    seats = {item["id"]: item for item in team["nodes"]}
+    edges = channels(team)
+    index = {job["id"]: job for job in jobs}
+    # Validate choices before looking across jobs for correlation partners.
+    if not isinstance(choices, dict) or not set(choices) <= index.keys():
+        raise ValueError("Unknown graph route owner")
+    for selected in choices.values():
+        if not isinstance(selected, dict):
+            raise ValueError("Graph route choices must be an object")
+        for dep, choice in selected.items():
+            validate_value(KEY, dep, "disclosed prerequisite job ID")
+            fields(choice, ("kind",), ("request",))
+            if choice["kind"] not in ("share", "request", "reply") or ("request" in choice) != (choice["kind"] == "reply"):
+                raise ValueError("Unsupported static graph exchange")
+            if "request" in choice:
+                validate_value(KEY, choice["request"], "correlated request job ID")
+    result = {}
+    replies = set()
+    for job in jobs:
+        key, target = job["id"], job["seat"]
+        require_behavior(seats.get(target, {}), job)
+        chosen = choices.get(key, {})
+        if not isinstance(chosen, dict):
+            raise ValueError("Graph route choices must be an object")
+        disclosed = job.get("disclose", [])
+        if job["kind"] == "tool":
+            if disclosed or chosen:
+                raise ValueError("Tool jobs do not consume graph message content")
+            result[key] = {}
+            continue
+        if "acceptance" in job:
+            disclosed = list(job["acceptance"])
+            if chosen or job.get("disclose", disclosed) != disclosed:
+                raise ValueError("Source-blind acceptance uses only its fixed evidence channels")
+        if not isinstance(disclosed, list) or len(set(disclosed)) != len(disclosed) or not set(disclosed) <= set(job["needs"]) or not set(chosen) <= set(disclosed):
+            raise ValueError("Graph routes must select exact disclosed prerequisite jobs")
+        compiled = {}
+        for dep in disclosed:
+            if dep not in index:
+                raise ValueError("Unknown graph disclosure prerequisite")
+            owner = index[dep]
+            origin = owner["seat"]
+            choice = chosen.get(dep, {"kind": "share"})
+            fields(choice, ("kind",), ("request",))
+            kind = choice["kind"]
+            if kind not in ("share", "request", "reply") or ("request" in choice) != (kind == "reply"):
+                raise ValueError("Unsupported static graph exchange")
+            if origin == target and kind == "share":
+                compiled[dep] = dict(kind="self", pass_on="full-authorized")
+                continue
+            edge = edges.get((kind, origin, target))
+            if not edge or edge["pass_on"] == "none":
+                raise ValueError("No authorized directional content channel for " + dep + " -> " + key)
+            if edge["pass_on"] == "targeted" and (not job.get("retrieval_query") or "acceptance" in job):
+                raise ValueError("Targeted graph channel requires an ordinary targeted retrieval job")
+            record = dict(kind=kind, edge=edge["id"], pass_on=edge["pass_on"])
+            if kind != "share":
+                def ordinary(item):
+                    return item["kind"] == "harness" and "acceptance" not in item and "mcp" not in item
+                if not ordinary(owner) or not ordinary(job):
+                    raise ValueError("Correlated graph exchanges require ordinary report jobs")
+                if kind == "request":
+                    req, responder = dep, key
+                else:
+                    req, responder = choice["request"], dep
+                    original = index.get(req)
+                    if (not original or not ordinary(original) or original["seat"] != target or
+                            req not in owner["needs"] or req not in owner.get("disclose", []) or
+                            choices.get(dep, {}).get(req, {}).get("kind") != "request"):
+                        raise ValueError("Reply has no matching prior request from the recipient")
+                    if (req, responder) in replies:
+                        raise ValueError("Duplicate static reply to the same request")
+                    replies.add((req, responder))
+                record.update(request_job=req, responder_job=responder,
+                              correlation=digest(dict(request=req, responder=responder)))
+            compiled[dep] = record
+        result[key] = compiled
+    return result
+
+
+def require_plan(plan):
+    team = plan["assignment"].get("team", {})
+    if "architecture" not in team:
+        if any("graph_routes" in job for job in plan["jobs"]):
+            raise ValueError("Graph routes require explicit graph mode")
+        return
+    choices = {}
+    for job in plan["jobs"]:
+        if "graph_routes" not in job or not isinstance(job["graph_routes"], dict):
+            raise ValueError("Missing frozen graph routing")
+        for record in job["graph_routes"].values():
+            if not isinstance(record, dict) or record.get("kind") not in ("self", "share", "request", "reply") or (record.get("kind") == "reply" and "request_job" not in record):
+                raise ValueError("Invalid frozen graph routing")
+        choices[job["id"]] = {
+            key: dict(kind=record["kind"], **({"request": record["request_job"]} if record["kind"] == "reply" else {}))
+            for key, record in job["graph_routes"].items() if record["kind"] in ("request", "reply")}
+    expected = routes(team, plan["jobs"], choices)
+    if any(job["graph_routes"] != expected[job["id"]] for job in plan["jobs"]):
+        raise ValueError("Frozen graph routing changed")

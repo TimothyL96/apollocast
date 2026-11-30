@@ -100,6 +100,7 @@ window.ApolloPlanning = (() => {
           typeof job.instruction !== "string" ||
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
           (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) ||
+          (job.routes !== undefined && (!object(job.routes) || Object.values(job.routes).some(route => !object(route) || !["share","request","reply"].includes(route.kind) || (route.kind === "reply" && typeof route.request !== "string")))) ||
           (job.kind === "tool" && (typeof job.tool !== "string" ||
             ("input_file" in job && typeof job.input_file !== "string"))) ||
           (job.kind !== "tool" && !job.acceptance && !stringList(job.paths)) ||
@@ -326,6 +327,14 @@ window.ApolloPlanning = (() => {
       for (const job of spec.jobs) {
         if (job.needs) job.needs = revise(job.needs);
         if (job.disclose) job.disclose = revise(job.disclose);
+        if (job.routes) {
+          const revised = {};
+          for (const [key, route] of Object.entries(job.routes)) {
+            if (next === undefined && (key === previous || route.request === previous)) continue;
+            revised[key === previous ? next : key] = route.request === previous ? {...route,request:next} : route;
+          }
+          job.routes = revised;
+        }
         if (job.acceptance && Object.hasOwn(job.acceptance, previous)) {
           if (next !== undefined) job.acceptance[next] = job.acceptance[previous];
           delete job.acceptance[previous];
@@ -375,7 +384,7 @@ window.ApolloPlanning = (() => {
       const kind = selectField(parent, "Job type", types, job.kind, value => {
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "restart_context", "retrieval_query"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -464,27 +473,48 @@ window.ApolloPlanning = (() => {
         }
         job.needs = values;
         if (job.disclose) job.disclose = job.disclose.filter(key => edges.get(job.id).includes(key));
+        if (job.routes) job.routes = Object.fromEntries(Object.entries(job.routes).filter(([key]) => job.disclose?.includes(key)));
         jobChanged();
         [...$("execution-job").querySelectorAll("[data-job-dependencies] input")]
           .find(input => input.value === id)?.focus();
       }).dataset.jobDependencies = "";
       if (job.kind !== "tool" && !job.acceptance) {
-        const mode = selectField(parent, "Prerequisite content", [["default", "Use saved seat context policy"],
-          ["selected", "Disclose only selected prerequisite outputs"]], job.disclose === undefined ? "default" : "selected", value => {
-          if (value === "default") delete job.disclose;
-          else job.disclose = [];
-          changed(true);
-          parent.querySelector("[data-disclosure-mode]")?.focus();
-        });
-        mode.dataset.disclosureMode = "";
-        if (job.disclose !== undefined) {
+        const typed = Boolean(assignment.team.architecture);
+        if (!typed) {
+          const mode = selectField(parent, "Prerequisite content", [["default", "Use saved seat context policy"],
+            ["selected", "Disclose only selected prerequisite outputs"]], job.disclose === undefined ? "default" : "selected", value => {
+            if (value === "default") { delete job.disclose; delete job.routes; }
+            else job.disclose = [];
+            changed(true);
+            parent.querySelector("[data-disclosure-mode]")?.focus();
+          });
+          mode.dataset.disclosureMode = "";
+        }
+        if (typed || job.disclose !== undefined) {
           const eligible = spec.jobs.filter(item => item !== job && (job.needs?.includes(item.id) ||
             seatFor(job.seat)?.needs?.includes(item.seat)));
-          pickList(parent, "Disclosed prerequisite outputs", eligible, job.disclose, values => {
+          pickList(parent, "Disclosed prerequisite outputs", eligible, job.disclose || [], values => {
             job.disclose = values;
-            changed();
+            if (job.routes) job.routes = Object.fromEntries(Object.entries(job.routes).filter(([key]) => values.includes(key)));
+            changed(typed);
           });
-          parent.append(element("p", "Unselected prerequisites remain order-only. The saved seat policy must allow dependency content. This does not prove native host isolation.", "hint"));
+          parent.append(element("p", typed ? "All unselected prerequisites are order-only. Select a matching directional channel for each disclosed output; server preview validates exact authority and correlation." : "Unselected prerequisites remain order-only. The saved seat policy must allow dependency content. This does not prove native host isolation.", "hint"));
+          if (typed) for (const dep of job.disclose || []) {
+            const route = job.routes?.[dep] || {kind:"share"};
+            const owner = spec.jobs.find(item => item.id === dep);
+            const matches = spec.jobs.filter(item => item.seat === job.seat && item.kind === "harness" &&
+              !item.acceptance && !item.mcp && owner?.disclose?.includes(item.id) && owner.routes?.[item.id]?.kind === "request");
+            const options = [["share","Share evidence"], ["request","Request"], ["reply","Reply to prior request"]];
+            selectField(parent, "Exchange from " + dep, options, route.kind, value => {
+              job.routes ||= {};
+              job.routes[dep] = value === "reply" ? {kind:value,request:matches[0]?.id || ""} : {kind:value};
+              changed(true);
+            });
+            if (route.kind === "reply") selectField(parent, "Correlated request for " + dep,
+              [["","Choose the original request"],...matches.map(item=>[item.id,item.id])], route.request, value => {
+              job.routes[dep] = {kind:"reply",request:value};changed();
+            });
+          }
         }
       }
       if (job.kind === "harness" && !job.acceptance && !job.mcp) {
@@ -525,6 +555,7 @@ window.ApolloPlanning = (() => {
           delete job.mcp;
           delete job.guidance;
           delete job.disclose;
+          delete job.routes;
           delete job.restart_context;
           delete job.retrieval_query;
         } else {
@@ -940,12 +971,13 @@ window.ApolloPlanning = (() => {
         card.append(element("summary", job.id + " · " + (owner?.name || job.seat)),
           facts([
             ["Job type", kinds[job.kind]], ["Job instruction", job.instruction],
-            ["Owner role", owner?.role], ...ApolloReadiness.contextFacts(job.context),
+            ["Owner role", owner?.custom_role?.label || owner?.role], ...ApolloReadiness.contextFacts(job.context),
             ["Effective seat instructions", ApolloReadiness.seatInstructions(job, owner), "readiness-paths"],
             ["Fixed acceptance instructions", job.acceptance_instructions],
             [ApolloReadiness.contextLabels.assignment_note, guidance("assignment_note") ? owner?.note : null],
             ["Seat scope", guidance("written_scope") ? owner?.scope : null],
             ["Effective dependencies", job.needs.join(", ")],
+            ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
             ["Permission profile", job.acceptance_profile],
             ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance), "readiness-paths"],
             ["Requested read paths", ApolloReadiness.pathLines(job.paths), "readiness-paths"],

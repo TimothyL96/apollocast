@@ -100,6 +100,8 @@ def needs_extended_instructions(team):
 
 
 def profile_version(team):
+    if "architecture" in team:
+        return 5
     if team.get("guidance") or any(seat.get("guidance") for seat in team["nodes"]):
         return 4  # Opaque local resource references, never personal paths or contents.
     if needs_extended_instructions(team):
@@ -111,6 +113,8 @@ def save_profile(db, name, team, *, version=None):
     name = string(name, "profile name", required=True, limit=80)
     data = profile_template(team)
     minimum = profile_version(data)
+    if version in (1, 2, 3, 4) and minimum == 5:
+        raise ValueError("Graph profiles require profile version 5")
     if version in (1, 2, 3) and minimum == 4:
         raise ValueError("Profiles with shared guidance references require profile version 4")
     if version in (1, 2) and (minimum == 3 or needs_extended_instructions(team)):
@@ -203,7 +207,7 @@ def perform(project, action, args):
                 return {"version": profile_version(team), "team": team}
             portable = mapping(args.get("profile"), "profile document")
             version = portable.get("version")
-            if type(version) is not int or version not in (1, 2, 3, 4):
+            if type(version) is not int or version not in (1, 2, 3, 4, 5):
                 raise ValueError("Unsupported profile version")
             return save_profile(db, args.get("name"), portable.get("team"), version=version)
         key = string(args.get("id"), "assignment ID", required=True, limit=64)
