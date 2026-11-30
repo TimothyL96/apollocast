@@ -122,7 +122,7 @@ function facts(fields) {
 }
 
 async function api(action, values = {}, signal) {
-  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
+  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
   const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     background: action === "status" || action === "trace",
@@ -470,6 +470,8 @@ function renderOverview(run, summary) {
     if (summary.retry && !run.launch_pending) controls.append(retryButton(summary.retry, summary.retryLabel));
     if (summary.review) controls.append(button(summary.review + " ↗", item => openReview(run.id, item, run.launch_pending),
       "review", summary.retry || summary.successor || run.launch_pending ? "text-button" : "primary"));
+    if (run.plan.collective && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Managed request inbox",trigger=>openManagedInbox(run.id,trigger),"managed-inbox"));
+    if (run.plan.collective && reviewStates.has(run.state) && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Prepare fresh action",trigger=>openFreshAction(run,trigger),"fresh-action"));
     if (run.plan.retry_policy) controls.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
     if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool")) {
       controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
@@ -1330,6 +1332,82 @@ async function openRetryPolicy(id, trigger) {
   } catch(error) { if(inspectIsCurrent(id,selection,ticket)) replaceDialog("Bounded retry policy",element("p",error.message)); }
 }
 
+function openFreshAction(run, trigger) {
+  const ticket=++dialogTicket, selection=runSelection;
+  const current=()=>inspectIsCurrent(run.id,selection,ticket);
+  const body=element("div"), output=element("div"), status=element("p");status.setAttribute("role","status");
+  body.append(element("p","Prepare a separate report plan. This cannot steer or cancel the origin, copy its report, or start work. Import the exact specification in Setup, preview and approve it separately."));
+  function field(label,tag="input"){const wrap=element("label",label),input=element(tag);wrap.append(input);body.append(wrap);return input;}
+  function option(select,value,label){const opt=element("option",label||value);opt.value=value;select.append(opt);}
+  const kind=field("Action","select");
+  for(const name of ["replicate","investigate","reassign-settled","escalate-fresh"])option(kind,name);
+  const origin=field("Settled origin report","select");
+  for(const job of run.plan.jobs.filter(job=>job.kind==="harness"&&!job.acceptance&&!job.mcp&&!job.observe_jobs&&!job.managed_reply&&!job.fresh_action))option(origin,job.id,job.id+" · "+job.seat);
+  const target=field("Different configured seat","select"), instruction=field("Explicit task (leave blank to replicate)","textarea"), paths=field("Approved source paths (one per line; leave blank to replicate)","textarea"), query=field("Optional lexical query");
+  const refreshTargets=()=>{
+    const previous=target.value,owner=run.plan.jobs.find(job=>job.id===origin.value)?.seat;
+    target.replaceChildren();for(const seat of run.plan.assignment.seats.filter(seat=>seat.id!==owner))option(target,seat.id,seat.display_name||seat.name||seat.id);
+    if(Array.from(target.options).some(item=>item.value===previous))target.value=previous;
+    output.replaceChildren();setText(status,"");
+  };
+  origin.onchange=refreshTargets;refreshTargets();
+  for(const input of [kind,target,instruction,paths,query])input.addEventListener("input",()=>{output.replaceChildren();setText(status,"");});
+  const prepare=button("Preview fresh action specification",async()=>{
+    if(!current()||!controlsReady())return;prepare.disabled=true;output.replaceChildren();
+    try{
+      const options={kind:kind.value,job:origin.value,target:target.value.trim()};
+      if(instruction.value.trim()||kind.value!=="replicate")options.instruction=instruction.value;
+      if(paths.value.trim()||kind.value!=="replicate")options.paths=paths.value.split("\n").map(value=>value.trim()).filter(Boolean);
+      if(query.value.trim())options.query=query.value.trim();
+      const data=await api("fresh-action",{id:run.id,options});if(!current())return;
+      const spec=element("textarea");spec.rows=10;spec.readOnly=true;spec.value=JSON.stringify(data.spec,null,2);spec.setAttribute("aria-label","Fresh action import specification");
+      const download=button("Download specification JSON",()=>{
+        if(!current())return;const url=URL.createObjectURL(new Blob([spec.value],{type:"application/json"}));
+        const link=element("a");link.href=url;link.download="apollo-fresh-action-"+data.id.slice(0,12)+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      });
+      output.append(facts([["Exact preview",data.id],["Origin attempt",data.origin.attempt],["Target",data.origin.target],["Coverage",data.origin.coverage]]),element("p","Download the JSON, then use Setup's specification import. Nothing is saved, approved or started."),spec,download);
+      setText(status,"Preview ready.");
+    }catch(error){if(current())setText(status,error.message);}finally{prepare.disabled=false;}
+  });
+  body.append(prepare,status,output);openDialog("Prepare fresh action",body,trigger);
+}
+
+async function openManagedInbox(run, trigger) {
+  const ticket=++dialogTicket, selection=runSelection;
+  const current=()=>inspectIsCurrent(run,selection,ticket);
+  const body=element("div");
+  body.append(element("p","Only operator-issued grants bound to this managed report are listed. Use the CLI to issue and protect credentials. Collect a reviewed request, then separately preview and approve its exact child plan; execution is another action."));
+  const entries=element("section");body.append(entries);openDialog("Managed requests",body,trigger);
+  async function load(){
+    entries.replaceChildren(element("p","Checking scoped requests…"));
+    try{
+      const view=await api("managed-inbox",{id:run});if(!current())return;
+      entries.replaceChildren();if(!view.entries.length)entries.append(element("p","No bound grants in the most recent 100. Issue a grant using the managed source run and job in the CLI."));
+      for(const entry of view.entries){
+        const g=entry.grant, item=element("section",null,"candidate-item"),status=element("p"),preview=element("div");status.setAttribute("role","status");
+        item.append(element("h3",g.requester+" → "+g.target),facts([["Grant",g.id],["Source job",g.managed_source.job],["Recipient",g.recipient],["Request channel",g.request_kind||"delegate"],["Proposal",entry.proposal?.id],["Correlation",entry.proposal?.correlation],["Status",entry.admitted?entry.admitted.state:entry.current?(entry.proposal?"Awaiting approval":"Not collected"):"Historical or stale"]]));
+        if(entry.admitted)item.append(button("Open child run",()=>openRelatedRun(entry.admitted.id)));
+        if(entry.current&&!entry.admitted){
+          const action=entry.proposal?"managed-child":"managed-collect";
+          const prepare=button(entry.proposal?"Preview child plan":"Preview reviewed request",async()=>{
+            if(!current()||!controlsReady())return;prepare.disabled=true;
+            try{
+              const args={id:run,grant:g.id},data=await api(action,args);if(!current())return;
+              preview.replaceChildren(element("pre",JSON.stringify(data,null,2),"readiness-paths"));
+              const confirm=button(entry.proposal?"Approve exact child plan (do not start)":"Collect exact reviewed request",async()=>{
+                if(!current()||!controlsReady())return;confirm.disabled=true;
+                try{await api(action,{...args,approval:data.id});if(current())await load();}catch(error){if(current()){setText(status,error.message);confirm.disabled=false;}}
+              });preview.append(confirm);
+            }catch(error){if(current())setText(status,error.message);}finally{prepare.disabled=false;}
+          });item.append(prepare,preview);
+        }
+        item.append(status);entries.append(item);
+      }
+    }catch(error){if(current())entries.replaceChildren(element("p",error.message));}
+  }
+  await load();
+}
+
 function openCandidateComparison(run, trigger) {
   const ticket=++dialogTicket, selection=runSelection;
   const body=element("div");
@@ -1339,7 +1417,9 @@ function openCandidateComparison(run, trigger) {
   const excluded=field(body,"Exclude candidate run IDs from this decision (optional)","textarea");excluded.rows=2;
   const method=field(body,"Decision method","select");
   for(const [value,label] of [["evidence-only","Protected evidence only"],["preference","Plurality preference"],["ranked","Ranked preference"]]) {const option=element("option",label);option.value=value;method.append(option);}
-  const advanced=element("fieldset");advanced.append(element("legend","Operator-declared ballots"),element("p","Cited source digests are declared by you, not independently verified voter identities. Reused sources are not extra votes."));
+  const advanced=element("fieldset");advanced.append(element("legend","Preference sources"),element("p","Use declared preferences or exact reviewed report activations. Matching effective preferences do not create extra independent evidence."));
+  const mode=field(advanced,"Ballot source","select");
+  for(const [value,label] of [["declared","Operator-declared"],["reports","Reviewed report jobs"]]){const option=element("option",label);option.value=value;mode.append(option);}
   const required=field(advanced,"Required voter IDs (space separated)");
   const veto=field(advanced,"Veto voter IDs (subset of required voters)");
   const minimum=field(advanced,"Minimum distinct cited preference sources");minimum.type="number";minimum.min=1;minimum.max=32;minimum.value=1;
@@ -1351,7 +1431,14 @@ function openCandidateComparison(run, trigger) {
     const item={voter:field(row,"Voter ID"),source:field(row,"Cited source SHA-256"),ranking:field(row,"Ranked run IDs (best first)","textarea"),veto:field(row,"Vetoed run IDs","textarea")};
     rows.push(item);row.append(button("Remove ballot",()=>{rows.splice(rows.indexOf(item),1);row.remove();}));ballots.append(row);
   }
-  advanced.append(button("Add ballot",addBallot));advanced.hidden=true;method.onchange=()=>{advanced.hidden=method.value==="evidence-only";};body.append(advanced);
+  const add=button("Add ballot",addBallot);advanced.append(add);
+  const reportFields=element("div");const reportRefs=field(reportFields,"Reviewed source run and job (RUN JOB, one per line)","textarea");
+  const ballotInstruction=field(reportFields,"Exact metadata-only ballot instruction","textarea");ballotInstruction.readOnly=true;ballotInstruction.rows=5;
+  reportFields.append(button("Prepare pinned ballot input",async()=>{
+    try{const data=await api("candidate-ballot-input",{id:run,alternatives:split(ids)});if(current())ballotInstruction.value=data.instruction;}
+    catch(error){if(current())ballotInstruction.value=error.message;}
+  }),element("p","Paste the exact instruction into separately approved isolated report jobs with role-only context and one attempt each. Review the resulting JSON before citing the run and job. No votes are automatically generated."));
+  advanced.append(reportFields);const syncMode=()=>{reportFields.hidden=mode.value!=="reports";ballots.hidden=mode.value==="reports";add.hidden=mode.value==="reports";};mode.onchange=syncMode;syncMode();advanced.hidden=true;method.onchange=()=>{advanced.hidden=method.value==="evidence-only";};body.append(advanced);
   const parent=field(body,"Parent decision digest (optional, same ordered candidate pool)");
   const result=element("section");const current=()=>inspectIsCurrent(run,selection,ticket);const split=input=>input.value.trim().split(/\s+/).filter(Boolean);
   function show(data,args){
@@ -1361,6 +1448,7 @@ function openCandidateComparison(run, trigger) {
       ["Recommended tree",outcome.selected_tree||"Abstain"],["Recommended run IDs",outcome.selected_runs.join("\n")],
       ["Distinct contributing sources",outcome.distinct_contributing_sources],["Missing required voters",outcome.missing_voters.join(", ")],
       ["Conflicting sources",outcome.conflicting_sources.join("\n")],["Vetoed trees",outcome.vetoed_trees.join("\n")],
+      ["Reviewed report sources",outcome.report_sources?.map(item=>item.voter+" · "+item.run+" / "+item.job+" / "+item.attempt).join("\n")],
       ["Tree scores",Object.entries(outcome.scores).map(([key,value])=>key+": "+value).join("\n")]
     ]));
     for(const candidate of comparison.candidates) {
@@ -1379,7 +1467,11 @@ function openCandidateComparison(run, trigger) {
     compare.disabled=true;result.replaceChildren(element("p","Revalidating recorded evidence…"));
     try {
       const policy={method:method.value,excluded:split(excluded)};
-      if(method.value!=="evidence-only")Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value),ballots:rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),ranking:split(row.ranking),veto:split(row.veto)}))});
+      if(method.value!=="evidence-only"){
+        Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value)});
+        if(mode.value==="reports")policy.report_ballots=reportRefs.value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{const parts=line.trim().split(/\s+/);if(parts.length!==2)throw Error("Enter RUN JOB for each reviewed report ballot");return {run:parts[0],job:parts[1]};});
+        else policy.ballots=rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),ranking:split(row.ranking),veto:split(row.veto)}));
+      }
       const args={id:run,alternatives:split(ids),policy,...(parent.value.trim()?{parent:parent.value.trim()}:{})};
       const data=await api("candidate-decision",args);if(current())show(data,args);
     }catch(error){if(current())result.replaceChildren(element("p",error.message));}
@@ -2179,6 +2271,8 @@ function planPreview(result) {
       ["Permission profile", job.acceptance_profile],
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
       ["Wait for tasks", job.needs.join(", ")],
+      ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null], ["Reviewed managed reply",job.managed_reply?.proposal],["Reply correlation",job.managed_reply?.correlation],
+      ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null],
       ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
       ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
       ["Permissions", job.permissions.join("\n")],

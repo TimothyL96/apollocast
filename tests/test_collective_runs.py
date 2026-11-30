@@ -80,7 +80,8 @@ else:
                 job("read", "alpha", "Use response", needs=["respond"], disclose=["respond"], retrieval_query="answer", routes={"respond":{"kind":"reply","request":"ask"}}),
                 job("observe", "watch", "OBSERVE-JOB", needs=["ask", "secret", "respond"], observe_jobs=["ask"])]
         with patched_environment({"APOLLO_CODEX_EXECUTABLE": str(cli), "CODEX_HOME": str(home)}), patch.object(adapters, "PROBE_TIMEOUT", 20):
-            spec = dict(jobs=jobs, work_contract=dict(max_activations=5))
+            spec = dict(jobs=jobs, work_contract=dict(max_activations=5),
+                        review=dict(authors=[job["id"] for job in jobs], criteria=[dict(id="all", requested="Verify selected reports", evidence=[job["id"] for job in jobs])]))
             plan = planner.make_plan(self.project, ticket["id"], spec)
             graph.require_plan(plan)
             denied = copy.deepcopy(spec)
@@ -110,6 +111,8 @@ else:
         self.assertEqual(len(observed), 1)
         self.assertEqual(observed[0]["jobs"], ["ask"])
         self.assertGreater(observed[0]["events"], 0)
+        from run_engine import review
+        self.assertEqual(review.inspect(self.project, run)["handoff"]["issues"], [])
 
     def test_observer_scope_and_final_cadence(self):
         from run_engine import collective

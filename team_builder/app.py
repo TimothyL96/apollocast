@@ -45,7 +45,7 @@ ACTIONS = {"projects", "list", "get", "create", "update", "preview", "save-profi
            "profile-library", "profile-pin", "profile-version", "profile-put", "profile-restore",
            "profile-versions", "profile-default", "profile-retire"}
 CATALOG_ACTIONS = {"list", "show", "test", "propose", "prepare", "candidate", "approve"}
-PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save"}
+PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save", "plan-draft-workflow"}
 
 
 class LoopbackHTTPServer(ThreadingHTTPServer):

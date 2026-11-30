@@ -102,7 +102,7 @@ Runtime settings inherit one field at a time. **Team runtime defaults** apply fi
 
 ## Design a custom architecture
 
-Open **Architecture** in the existing Team & work view to explicitly enable typed graphs. Keep a legacy hierarchy, or use independent seats, multiple reporting roots, nested groups and separately directed channels. Edit a custom role and optional observer subscriptions, use drag-to-prefill or the endpoint form, then save the validated draft. Select exact job disclosure and correlation in Plan jobs and review the frozen routes in Office before approval. The [collective execution guide](collective-execution.md) explains the available controls and limits. Static exchanges are implemented; dynamic native communication and intervention are not.
+Open **Architecture** in the existing Team & work view to explicitly enable typed graphs. Keep a legacy hierarchy, or use independent seats, multiple reporting roots, nested groups and separately directed channels. Edit a custom role and optional observer subscriptions, use drag-to-prefill or the endpoint form, then save the validated draft. Select exact job disclosure and correlation in Plan jobs and review the frozen routes in Office before approval. The [collective execution guide](collective-execution.md) explains the available controls and limits. Static exchanges and the bounded deferred managed-report request/reply path are implemented; arbitrary live native communication and intervention are not.
 
 ## Choose what each seat receives
 
@@ -173,3 +173,5 @@ python -I orchestrate.py profile --project OTHER_PROJECT import --name "Export t
 Use **Import JSON specification** to start a draft from a file. The [CLI](run-engine.md#preview-approve-and-start) can also preview and approve a specification directly.
 
 For advanced Custom work, the eight editable graph starters, directed external delegation, selected observer jobs, candidate preference inspector and optional bounded retry controls are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). These remain opt-in, with the same exact plan and reviewed-delivery safeguards; browser and native qualification remain open.
+
+In Plan jobs, the graph workflow starter generates the eight editable workflow specifications from compatible saved graph profiles; the normal draft, preview, approval and Start steps still apply. Office also exposes the managed request inbox, report-backed candidate ballot input, and separate fresh action previews. [Collective execution](collective-execution.md#executable-workflow-starters) describes exact scope and limitations.

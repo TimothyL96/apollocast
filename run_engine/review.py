@@ -250,7 +250,16 @@ def context_observation(project, db, plan, run, job, attempt, combined):
     checks = {item["id"] for item in plan["jobs"] if item.get("candidate")}
     items = scheduler.read_dependency_results(db, run, plan, job, candidate_checks=checks)
     deps = scheduler.context_inputs(project, plan, run, job, items, combined)
-    prompt = scheduler.instruction(project, plan, job, seat, deps)
+    if "retrieval_query" in job:
+        from . import retrieval
+        deps, _ = retrieval.dependencies(job, deps)
+    from . import continuation
+    restart = continuation.for_attempt(project, db, run, plan, job, attempt, historical=True)
+    observation = None
+    if "observe_jobs" in job:
+        from . import collective
+        observation = collective.observation_snapshot(db, run, plan, job)
+    prompt = scheduler.instruction(project, plan, job, seat, deps, restart=restart, observation=observation)
     return context.proof(run, job, attempt, hashlib.sha256(prompt.encode("utf-8")).hexdigest())
 
 

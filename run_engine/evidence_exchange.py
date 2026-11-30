@@ -67,6 +67,7 @@ def request(connection, proposal_id, correlation, query):
     validate(KEY, correlation, "evidence correlation")
     query = clean_query(query)
     project = connection.project
+    connection.lookup(proposal_id)
     with database(project) as db:
         db.execute("BEGIN IMMEDIATE")
         grant = connection.authorized(db)
@@ -138,6 +139,8 @@ def preview(project, key, *, approval=None):
         db.execute("BEGIN")
         doc, grant, revoked, proposal = require_request(db, key)
         delegation.current(project, db, grant, revoked)
+        from . import managed_requests
+        managed_requests.require_origin(project, grant, proposal, project_db=db)
     evidence = selection(project, doc, grant, proposal)
     release = release_document(key, doc, evidence)
     pin = digest(release)

@@ -92,7 +92,7 @@ def inspect(project, run):
         if row["state"] != "failed" or row["owner"] is not None or journal.dispatch_intent(db, run, row["state"], revision):
             return dict(result, reason="Wait for a settled failed run without a pending launch")
         try:
-            scheduler.current_inputs(project, plan, project_db)
+            scheduler.current_inputs(project, plan, project_db, workspace_db=db)
         except (ValueError, OSError) as error:
             return dict(result, reason=str(error))
         # Count even accepted but not yet admitted retries: no refund for an

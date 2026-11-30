@@ -15,7 +15,9 @@ from .limits import MAX_SLOTS
 def configure(parser, command):
     if command == "plan":
         parser.add_argument("assignment", help="saved assignment ID")
-        parser.add_argument("--file", help="execution specification JSON or - for stdin (default: saved plan draft)")
+        inputs = parser.add_mutually_exclusive_group()
+        inputs.add_argument("--file", help="execution specification JSON or - for stdin (default: saved plan draft)")
+        inputs.add_argument("--workflow", metavar="FILE", help="generate editable starter specification from workflow options JSON; no approval or save")
         parser.add_argument("--workspace", type=Path, help="existing workspace root containing the project")
         parser.add_argument("--workspace-slots", type=int,
                             help=f"initial limit shared by workspace projects (1–{MAX_SLOTS}, default: 2)")
@@ -36,6 +38,8 @@ def configure(parser, command):
     actions.add_argument("--collective", action="store_true", help="inspect planned collective topology or scoped observer events")
     actions.add_argument("--observer-retry", metavar="SEAT", help="preview a scoped advisory observer retry proposal")
     parser.add_argument("--observer-approve", metavar="DIGEST", help="apply an exact observer-linked retry proposal")
+    actions.add_argument("--fresh-action", metavar="FILE", help="prepare an editable separately approved action specification")
+    actions.add_argument("--ballot-input", action="append", metavar="RUN", help="prepare exact candidate metadata for separately approved report voters")
     actions.add_argument("--candidate-decision", metavar="FILE", help="preview a candidate preference policy JSON document")
     actions.add_argument("--decision-id", metavar="DIGEST", help="revalidate a saved candidate decision")
     parser.add_argument("--save-decision", metavar="DIGEST", help="save the exact candidate decision preview")
@@ -90,6 +94,15 @@ def execute(args, project):
         if args.memory is None and any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.claims)):
             raise ValueError("Memory controls require --memory JOB")
     if args.command == "plan":
+        if args.workflow is not None:
+            from . import workflows
+            from team_builder.store import database, get_ticket
+            if any(x is not None for x in (args.approve, args.prepare_job, args.apply_grant, args.grant, args.workspace, args.workspace_slots, args.project_slots)):
+                raise ValueError("Workflow generation is a read-only operation; save or import the returned spec separately")
+            with database(project, read_only=True) as db:
+                revision = get_ticket(db, args.assignment)["revision"]
+            print(json.dumps(workflows.generate(project, args.assignment, revision, read_document(args.workflow)), indent=2))
+            return 0
         if ((args.apply_grant is None) != (args.grant is None) or
                 (args.apply_grant is not None and args.prepare_job is None)):
             raise ValueError("Use --prepare-job with both --apply-grant and --grant to apply a grant")
@@ -141,6 +154,16 @@ def execute(args, project):
             else:
                 result = lifecycle.save(project, args.id, document["action"], parent=document.get("parent"), approval=args.save_checkpoint)
         print(json.dumps(result, indent=2))
+        return 0
+    elif args.fresh_action is not None:
+        from . import fresh_actions
+        print(json.dumps(fresh_actions.propose(project, args.id, read_document(args.fresh_action)), indent=2))
+        return 0
+    elif args.ballot_input is not None:
+        from . import ballots
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Ballot preparation does not take run controls or pagination")
+        print(json.dumps(ballots.prepare(project, [args.id, *args.ballot_input]), indent=2))
         return 0
     elif args.candidate_decision is not None or args.decision_id is not None:
         from . import selection

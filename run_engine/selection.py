@@ -143,8 +143,22 @@ def preview(project, runs, requested, *, parent=None):
             earlier = stored(db, runs[0], parent)
         if earlier["runs"] != runs or earlier["comparison"]["evaluator"] != comparison["evaluator"]:
             raise ValueError("Decision parent must use the same ordered candidate pool and evaluator")
+    if isinstance(requested, dict) and "report_ballots" in requested:
+        from . import ballots
+        if "ballots" in requested or requested.get("method") not in ("preference", "ranked"):
+            raise ValueError("Use report ballots instead of operator declarations, with a preference or ranked policy")
+        references = requested["report_ballots"]
+        derived, proofs = ballots.acquire(project, comparison, references)
+        effective = {key: value for key, value in requested.items() if key != "report_ballots"}
+        outcome = tally(comparison, dict(effective, ballots=derived))
+        outcome["request"].pop("ballots")
+        outcome["request"]["report_ballots"] = references
+        outcome["report_sources"] = proofs
+        outcome["authority"] = "reviewed-report-preferences; distinct-activations-not-independent-verification; human-review-required"
+    else:
+        outcome = tally(comparison, requested)
     doc = dict(version=VERSION, runs=runs, comparison=comparison, parent=parent,
-               outcome=tally(comparison, requested), retention="all-canonical-evidence-retained")
+               outcome=outcome, retention="all-canonical-evidence-retained")
     return dict(id=digest(doc), **doc)
 
 

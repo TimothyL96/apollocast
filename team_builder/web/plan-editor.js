@@ -114,6 +114,13 @@ window.ApolloPlanning = (() => {
             Object.values(job.acceptance).some(fields => !stringList(fields)))) ||
           ("mcp" in job && (job.kind !== "harness" || !object(job.mcp) ||
             job.mcp.tool !== nativeCsvTool || !object(job.mcp.input))) ||
+          (job.managed_reply !== undefined && (job.kind !== "harness" || !object(job.managed_reply) ||
+            !digest(job.managed_reply.proposal) || Object.keys(job.managed_reply).some(key=>!["proposal","query"].includes(key)) ||
+            ("query" in job.managed_reply && !digest(job.managed_reply.query)) || job.mcp || job.acceptance || job.observe_jobs || job.fresh_action)) ||
+          (job.fresh_action !== undefined && (job.kind !== "harness" || !object(job.fresh_action) ||
+            !["replicate","investigate","reassign-settled","escalate-fresh"].includes(job.fresh_action.kind) || !digest(job.fresh_action.run) ||
+            typeof job.fresh_action.job !== "string" || !idPattern.test(job.fresh_action.job) || Object.keys(job.fresh_action).some(key=>!["kind","run","job"].includes(key)) ||
+            job.mcp || job.acceptance || job.observe_jobs || job.managed_reply)) ||
           (job.merge !== undefined && (job.kind !== "edit" || !merge(job.merge))) ||
           (job.kind === "edit" && (!optionalList(job.write_paths) || !optionalList(job.new_paths))))) {
       throw Error("Import a specification with named jobs, supported job types and list fields.");
@@ -283,6 +290,27 @@ window.ApolloPlanning = (() => {
       }
     };
     $("execution-preview").onclick = () => preview();
+    const workflowNames=["Focused solo","Fresh refinement","Independent challenge","Discovery","Maker-checker","Hierarchical handoff","Competing populations","Bounded hybrid"];
+    const starter=$("execution-workflow");
+    const workflowSelect=$("execution-workflow-name");
+    for(const name of workflowNames) workflowSelect.add(new Option(name,"Graph / "+name));
+    const refreshStarter=()=>{
+      $("execution-workflow-maker").hidden=workflowSelect.value!=="Graph / Maker-checker";
+      $("execution-workflow-hybrid").hidden=workflowSelect.value!=="Graph / Bounded hybrid";
+    };
+    workflowSelect.onchange=refreshStarter;refreshStarter();
+    $("execution-workflow-generate").onclick=()=>request(async current=>{
+      const selected=workflowSelect.value;
+      const fields=id=>lines($(id).value).map(value=>value.trim()).filter(Boolean);
+      const options={preset:selected,goal:$("execution-workflow-goal").value,paths:fields("execution-workflow-paths"),query:$("execution-workflow-query").value};
+      if(selected==="Graph / Maker-checker")Object.assign(options,{write_paths:fields("execution-workflow-writes"),new_paths:fields("execution-workflow-new"),check:$("execution-workflow-check").value.trim()});
+      if(selected==="Graph / Bounded hybrid")options.retry=$("execution-workflow-retry").checked;
+      const response=await api("plan-draft-workflow",{assignment:assignment.id,revision:assignment.revision,options});
+      if(!current()||response.assignment_revision!==assignment.revision)return;
+      if(spec.jobs.length&&!window.confirm("Replace the jobs and criteria in this editable draft?"))return;
+      spec=basicImport(response.spec,planningLimits().jobs);active=spec.jobs[0]?.id;jobFilter.value="";
+      changed(true);message("Workflow generated. Review and edit the jobs; save and preview separately.");
+    });
     $("execution-import").onchange = async event => {
       const input = event.currentTarget;
       const file = input.files[0];
@@ -394,7 +422,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "managed_reply", "fresh_action"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -546,6 +574,18 @@ window.ApolloPlanning = (() => {
           parent.append(element("p", "Requires a cumulative work contract, an explicit live observe channel and metadata-only seat context. Do not select source, shared guidance, prerequisite content, native tools, retrieval or structured retry. Only passing ordinary prerequisite lifecycle events are delivered; the backend validates scope. Advice does not authorize actions.", "hint"));
         }
       }
+      if (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture) {
+        selectField(parent, "Reviewed managed reply", [["off","No deferred reply"],["on","Continue in a fresh activation"]],
+          job.managed_reply ? "on" : "off", value=>{
+            if(value==="off")delete job.managed_reply;else {delete job.fresh_action;job.managed_reply??={proposal:""};}changed(true);
+          });
+        if(job.fresh_action) parent.append(element("p", "Pinned fresh action: " + job.fresh_action.kind + " · " + job.fresh_action.run + " / " + job.fresh_action.job + ". A separate approved one-activation plan is required; no origin report or authority is copied.", "hint"));
+        if(job.managed_reply){
+          textField(parent,"Managed proposal digest",job.managed_reply.proposal,value=>{job.managed_reply.proposal=value.trim();changed();});
+          textField(parent,"Released evidence query digest (optional)",job.managed_reply.query,value=>{if(value.trim())job.managed_reply.query=value.trim();else delete job.managed_reply.query;changed();});
+          parent.append(element("p","Requires the original requester, a current reviewed child, isolated role-only context, no sources/tools/dependencies, and one exact single-activation review plan. The old target draft may be replaced, but the child evidence and grant must still be valid. No native session is restored.","hint"));
+        }
+      }
       if (job.kind === "harness" && !job.acceptance && !job.mcp) {
         const retrieval = textField(parent, "Targeted lexical context query (optional)", job.retrieval_query, value => {
           if (!value.trim()) delete job.retrieval_query;
@@ -588,6 +628,8 @@ window.ApolloPlanning = (() => {
           delete job.restart_context;
           delete job.retrieval_query;
           delete job.observe_jobs;
+          delete job.managed_reply;
+          delete job.fresh_action;
         } else {
           delete job.acceptance;
           if (spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
@@ -622,6 +664,8 @@ window.ApolloPlanning = (() => {
           delete job.restart_context;
           delete job.retrieval_query;
           delete job.observe_jobs;
+          delete job.managed_reply;
+          delete job.fresh_action;
         }
         else delete job.mcp;
         jobChanged();
@@ -815,7 +859,7 @@ window.ApolloPlanning = (() => {
         if (!spec.work_contract) parent.append(element("p", "Enable a cumulative work contract before approval.", "hint"));
         const prerequisites = new Set(spec.jobs.flatMap(job => job.needs || []));
         const eligible = spec.jobs.filter(job => ["tool", "harness"].includes(job.kind) &&
-          !prerequisites.has(job.id) && !job.candidate && !job.acceptance && !job.mcp && !job.observe_jobs);
+          !prerequisites.has(job.id) && !job.candidate && !job.acceptance && !job.mcp && !job.observe_jobs && !job.managed_reply && !job.fresh_action);
         pickList(parent, "Retry eligible leaves in selection order", eligible, spec.retry_policy.jobs, values => {
           spec.retry_policy.jobs = values; changed();
         });
@@ -944,6 +988,7 @@ window.ApolloPlanning = (() => {
       const current = spec.jobs.find(job => job.id === active);
       $("execution-job").replaceChildren();
       renderRoster();
+      starter.hidden = !assignment.team.architecture;
       if (current) editJob($("execution-job"), current);
       else $("execution-job").append(element("p", "Add a job to set its owner, instructions and inputs.", "hint"));
       editReview();
@@ -1037,6 +1082,8 @@ window.ApolloPlanning = (() => {
             [ApolloReadiness.contextLabels.assignment_note, guidance("assignment_note") ? owner?.note : null],
             ["Seat scope", guidance("written_scope") ? owner?.scope : null],
             ["Effective dependencies", job.needs.join(", ")],
+            ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null,"readiness-paths"], ["Reviewed managed reply",job.managed_reply?.proposal], ["Reply correlation",job.managed_reply?.correlation],
+            ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null,"readiness-paths"],
             ["Observed metadata", job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
             ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
             ["Permission profile", job.acceptance_profile],

@@ -80,6 +80,10 @@ def perform(project, action, args):
 
     if project.resolve(strict=True) != project:
         raise ValueError("The selected project path now points to a different directory")
+    if action == "plan-draft-workflow":
+        from run_engine import workflows
+        planner.known_fields(args, ("assignment", "revision", "options"), (), "workflow request")
+        return workflows.generate(project, args["assignment"], args["revision"], args["options"])
     if action == "plan-draft-save":
         planner.known_fields(args, ("assignment", "revision", "draft_revision", "spec"), (), "plan draft request")
         return save(project, args["assignment"], args["revision"], args["draft_revision"], args["spec"])

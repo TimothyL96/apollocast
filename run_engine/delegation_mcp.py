@@ -44,6 +44,7 @@ class Session:
         actor = self.connection.actor
         return {name: entry for name, entry in TOOLS.items()
                 if (name not in PROPOSAL_TOOLS or actor == grant["requester"])
+                and ("managed_source" not in grant or name not in {"apollo_propose_task", "apollo_request_review"})
                 and (name != "apollo_get_result" or actor == grant["recipient"])
                 and (name not in QUERY_TOOLS or (grant.get("evidence_queries") is True and actor == grant["recipient"]))}
 
@@ -179,6 +180,9 @@ def configure(parser, _command):
     grant.add_argument("--recipient", required=True)
     grant.add_argument("--ttl", type=int, default=3600)
     grant.add_argument("--approve", metavar="DIGEST")
+    grant.add_argument("--request-kind", choices=("delegate", "request"), default="delegate", help="managed peer report request or delegation")
+    grant.add_argument("--source-run", help="bind collection to an exact managed source run")
+    grant.add_argument("--source-job", help="bind collection to an exact managed report job")
     grant.add_argument("--evidence-queries", action="store_true", help="allow bounded operator-reviewed report excerpt requests")
     actions.add_parser("serve", help="serve the scoped stdio session (credential from environment)", allow_abbrev=False)
     actions.add_parser("list", help="operator-only list of grants and proposals", allow_abbrev=False)
@@ -192,6 +196,9 @@ def configure(parser, _command):
     release = actions.add_parser("evidence-release", help="preview or approve the exact redacted excerpt", allow_abbrev=False)
     release.add_argument("query")
     release.add_argument("--approve", metavar="DIGEST")
+    collect = actions.add_parser("collect-managed", help="preview/collect an exact reviewed managed request", allow_abbrev=False)
+    collect.add_argument("grant")
+    collect.add_argument("--approve", metavar="DIGEST")
     registration = actions.add_parser("registration", help="print local stdio registration preview; no changes", allow_abbrev=False)
     registration.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode", "other"))
 
@@ -200,8 +207,14 @@ def execute(args, project):
     if args.mcp_action == "serve":
         return serve(project)
     if args.mcp_action == "grant":
+        if (args.source_run is None) != (args.source_job is None):
+            raise ValueError("Use both --source-run and --source-job")
+        managed_source = dict(run=args.source_run, job=args.source_job) if args.source_run else None
         result = delegation.issue(project, args.assignment, requester=args.requester, target=args.target,
-                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve, evidence_queries=args.evidence_queries)
+                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve, evidence_queries=args.evidence_queries, managed_source=managed_source, request_kind=args.request_kind)
+    elif args.mcp_action == "collect-managed":
+        from . import managed_requests
+        result = managed_requests.collect(project, args.grant, approval=args.approve)
     elif args.mcp_action == "list":
         result = delegation.list_proposals(project)
     elif args.mcp_action == "revoke":

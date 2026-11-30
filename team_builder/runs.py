@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -244,9 +244,11 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "merge"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "merge", "fresh_action"):
             if field in job:
                 item[field] = job[field]
+        if "managed_reply" in job:
+            item["managed_reply"] = {key: value for key, value in job["managed_reply"].items() if full_text or key != "selection"}
         if "guidance" in job:
             item["guidance"] = shared_guidance.projection(job["guidance"])
             if full_text:
@@ -677,6 +679,11 @@ def perform(project, action, args, *, expected_identity=None):
         "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
         "collective": (("id",), ("observer", "after", "through", "limit")),
         "candidate-compare": (("id", "alternatives"), ()),
+        "candidate-ballot-input": (("id", "alternatives"), ()),
+        "managed-inbox": (("id",), ()),
+        "managed-collect": (("id", "grant"), ("approval",)),
+        "managed-child": (("id", "grant"), ("approval",)),
+        "fresh-action": (("id", "options"), ()),
         "candidate-decision": (("id", "alternatives", "policy"), ("parent", "approval")),
         "candidate-decision-load": (("id", "decision"), ()),
         "candidate-history": (("id",), ()),
@@ -716,15 +723,28 @@ def perform(project, action, args, *, expected_identity=None):
     if action == "prepare-job":
         return prepare_job(project, args)
     validate(HASH, args["id"], "run ID")
+    if action in ("managed-inbox", "managed-collect", "managed-child"):
+        from run_engine import managed_requests
+        if action == "managed-inbox":
+            return managed_requests.inbox(project, args["id"])
+        result = managed_requests.operator(project, args["id"], args["grant"], child=action == "managed-child", approval=args.get("approval"))
+        if action == "managed-child":
+            result["plan"] = plan_view(result["plan"], full_text=True)
+            result["readiness"] = readiness_text(result["readiness"])
+        return result
+    if action == "fresh-action":
+        from run_engine import fresh_actions
+        return fresh_actions.propose(project, args["id"], args["options"])
     if action == "collective":
         from run_engine import collective
         return collective.inspect(project, args["id"], observer=args.get("observer"), after=args.get("after", 0),
                                   through=args.get("through"), limit=args.get("limit", 50))
-    if action == "candidate-compare":
-        from run_engine import collective
+    if action in ("candidate-compare", "candidate-ballot-input"):
+        from run_engine import ballots, collective
         if not isinstance(args["alternatives"], list):
             raise ValueError("Candidate alternatives must be a list")
-        return collective.compare(project, [args["id"], *args["alternatives"]])
+        pool = [args["id"], *args["alternatives"]]
+        return ballots.prepare(project, pool) if action == "candidate-ballot-input" else collective.compare(project, pool)
     if action in ("candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge"):
         from run_engine import candidate_lifecycle as lifecycle
         if action == "candidate-history":

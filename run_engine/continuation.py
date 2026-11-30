@@ -17,13 +17,14 @@ def enabled(job):
     return job.get("restart_context") == "structured"
 
 
-def history(project, db, run, job, *, before=None):
+def history(project, db, run, job, *, before=None, historical=False):
     rows = db.execute("SELECT id,state,result FROM attempts WHERE run=? AND job=? ORDER BY rowid", (run, job["id"])).fetchall()
     if len(rows) > MAX_HISTORY:
         raise ValueError("Structured restart history exceeds its bounded coverage")
     if before is not None:
         indices = [i for i, row in enumerate(rows) if row["id"] == before]
-        if len(indices) != 1 or rows[indices[0]]["state"] != "running":
+        expected_states = ("passed", "failed") if historical else ("running",)
+        if len(indices) != 1 or rows[indices[0]]["state"] not in expected_states:
             raise ValueError("Structured restart needs the current admitted attempt")
         rows = rows[:indices[0]]
     result = []
@@ -75,7 +76,7 @@ def capture(project, db, run, plan, job, *, revision, requeued):
     return dict(id=digest(manifest), manifest=manifest)
 
 
-def require_checkpoint(project, db, run, plan, job, record, *, attempt=None):
+def require_checkpoint(project, db, run, plan, job, record, *, attempt=None, historical=False):
     manifest = record["manifest"]
     if (record.get("id") != digest(manifest) or manifest["version"] != VERSION or manifest["run"] != run or
             manifest["job"] != job["id"] or manifest["input_sha256"] != digest(job) or
@@ -83,7 +84,7 @@ def require_checkpoint(project, db, run, plan, job, record, *, attempt=None):
             manifest["contract_sha256"] != digest(plan.get("work_contract")) or
             manifest["goal_sha256"] != digest({k: plan["assignment"][k] for k in ("title", "criteria")})):
         raise ValueError("Structured restart checkpoint changed")
-    observed = history(project, db, run, job, before=attempt)
+    observed = history(project, db, run, job, before=attempt, historical=historical)
     prior = manifest["previous"]
     if observed[:len(prior)] != prior or any(item["state"] != "deferred" for item in observed[len(prior):]):
         raise ValueError("Structured restart attempt history changed")
@@ -96,15 +97,24 @@ def require_checkpoint(project, db, run, plan, job, record, *, attempt=None):
         raise ValueError("Structured restart changed before admission")
 
 
-def for_attempt(project, db, run, plan, job, attempt):
+def for_attempt(project, db, run, plan, job, attempt, *, historical=False):
     if not enabled(job):
         return None
     # Find the last actually admitted retry for this job. An initial activation
     # stays cold. A pause/resume after a deferred retry retains its checkpoint.
-    controls = {event["id"]: event for event in journal.matching_events(db, run, kind="control-accepted")
-                if event["details"].get("action") == "retry" and job["id"] in event["details"].get("requeued", [])}
-    admitted = [controls[e["details"]["intent"]] for e in journal.matching_events(db, run, kind="run-started")
-                if e["details"].get("intent") in controls]
+    # Reconstruct only the admission preceding this attempt, never a later
+    # retry control. For review the current attempt is already settled.
+    events = []
+    for event in journal.matching_events(db, run):
+        if event["kind"] == "attempt-started" and event["attempt"] == attempt:
+            break
+        events.append(event)
+    else:
+        raise ValueError("Structured restart attempt start is unavailable")
+    controls = {event["id"]: event for event in events if event["kind"] == "control-accepted"
+                and event["details"].get("action") == "retry" and job["id"] in event["details"].get("requeued", [])}
+    admitted = [controls[e["details"]["intent"]] for e in events if e["kind"] == "run-started"
+                and e["details"].get("intent") in controls]
     if not admitted:
         return None
     control = admitted[-1]
@@ -117,7 +127,7 @@ def for_attempt(project, db, run, plan, job, attempt):
     if (record["manifest"]["revision"] != control["details"]["expected"] or
             record["manifest"]["requeued"] != control["details"]["requeued"]):
         raise ValueError("Structured restart approval changed")
-    require_checkpoint(project, db, run, plan, job, record, attempt=attempt)
+    require_checkpoint(project, db, run, plan, job, record, attempt=attempt, historical=historical)
     manifest = record["manifest"]
     return dict(checkpoint=record["id"], previous=manifest["previous"],
                 source_revision=manifest["source_revision"],

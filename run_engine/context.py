@@ -46,6 +46,10 @@ def manifest(seat, job):
         effective.append("shared_guidance")
     if "observe_jobs" in job:
         effective.append("observer_metadata")
+    if "managed_reply" in job:
+        effective.append("reviewed_managed_reply")
+    if "fresh_action" in job:
+        effective.append("fresh_action_origin")
     if "retrieval_query" in job:
         effective.append("targeted_retrieval")
     if job.get("restart_context") == "structured":

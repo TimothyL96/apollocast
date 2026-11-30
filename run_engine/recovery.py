@@ -178,7 +178,7 @@ def apply(db, project, run, row, admission, action, job, *, project_db):
     elif state in DISPATCH.get(action, ()):
         plan = json.loads(row["plan"])
         try:
-            scheduler.current_inputs(project, plan, project_db)
+            scheduler.current_inputs(project, plan, project_db, workspace_db=db)
         except (ValueError, OSError) as error:
             return "rejected", str(error), {}
         if action == "retry":

@@ -164,6 +164,21 @@
             <section id="execution-job" aria-label="Selected job"></section>
           </div>
           <section id="execution-review" aria-labelledby="execution-review-heading"></section>
+          <details id="execution-workflow" class="execution-import" hidden>
+            <summary>Generate an editable graph workflow</summary>
+            <p>Use the matching saved topology with your configured roles and runtime. No jobs are saved, approved or started by generation.</p>
+            <label class="field">Workflow starter <select id="execution-workflow-name"></select></label>
+            <label class="field">Goal <textarea id="execution-workflow-goal" rows="2"></textarea></label>
+            <label class="field">Common approved committed paths (one per line) <textarea id="execution-workflow-paths" rows="2"></textarea></label>
+            <label class="field">Lexical query (required for targeted channels) <input id="execution-workflow-query" maxlength="128"></label>
+            <div id="execution-workflow-maker" hidden>
+              <label class="field">Replacement paths (one per line) <textarea id="execution-workflow-writes" rows="2"></textarea></label>
+              <label class="field">New paths (one per line) <textarea id="execution-workflow-new" rows="2"></textarea></label>
+              <label class="field">Registered protected check reference <input id="execution-workflow-check"></label>
+            </div>
+            <div id="execution-workflow-hybrid" hidden><label><input id="execution-workflow-retry" type="checkbox"> Reserve one additional proposed retry of consolidation</label></div>
+            <button id="execution-workflow-generate" type="button">Generate editable jobs</button>
+          </details>
           <details class="execution-import">
             <summary>Import JSON specification</summary>
             <label class="field">Execution specification <input id="execution-import" type="file" accept=".json,application/json"></label>

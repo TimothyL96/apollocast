@@ -177,7 +177,8 @@ else:
                 self.job("reader","coordinator-1","Read the selected fact", needs=["private","public"], disclose=["public"],
                          retrieval_query="NEEDLE", restart_context="structured")]
         with env, patch.object(adapters, "PROBE_TIMEOUT", 20):
-            plan = planner.make_plan(self.project,ticket["id"],dict(jobs=jobs,work_contract=dict(max_activations=4)))
+            plan = planner.make_plan(self.project,ticket["id"],dict(jobs=jobs,work_contract=dict(max_activations=4),
+                                     review=dict(authors=["private","public","reader"], criteria=[dict(id="reader-result", requested="Review selected evidence", evidence=["reader"])])))
             run = self.approve(plan)
             failed = scheduler.execute(self.project,run)
             self.assertEqual(failed["state"],"failed",failed)
@@ -216,6 +217,8 @@ else:
             self.assertEqual(len({a["agent"] for a in final["attempts"]}),3)
             self.assertEqual(final["participation"]["missing"],[])
             self.assertEqual(final["coverage"],"complete")
+            from run_engine import review
+            self.assertEqual(review.inspect(self.project,run)["handoff"]["issues"],[])
             with self.assertRaises(ValueError):
                 memory.load(self.project,run,"reader",saved["id"])
             self.assertTrue(memory.remove(self.project,run,"reader",saved["id"])["removed"])

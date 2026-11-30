@@ -85,7 +85,7 @@ def bounded_plan(project, assignment, draft):
     job = plan["jobs"][0]
     if (job["needs"] or job.get("unresolved_dependencies") or job.get("candidate") or
             job["kind"] not in ("harness", "tool") or "mcp" in job or "acceptance" in job or
-            job.get("restart_context") or (job["kind"] == "tool" and job["tool"] not in (CSV_ROWS, SCOPE))):
+            job.get("restart_context") or "managed_reply" in job or "fresh_action" in job or (job["kind"] == "tool" and job["tool"] not in (CSV_ROWS, SCOPE))):
         raise ValueError("Delegation supports independent ordinary reports or built-in read-only checks only")
     # No discretionary activations, retries, or descendant allowances in this
     # first route. Do not silently relax an explicitly supplied contract.
@@ -109,7 +109,7 @@ def grant_view(grant):
     return {k: v for k, v in grant.items() if k not in ("root", "workspace", "draft_sha256")}
 
 
-def graph_route(plan, requester, target, recipient, *, evidence_queries=False):
+def graph_route(plan, requester, target, recipient, *, evidence_queries=False, request_kind="delegate"):
     """Graph-mode fixed-task delegation must respect both explicit directions.
 
     No request content is transported by this route. A result is a reviewed
@@ -118,12 +118,18 @@ def graph_route(plan, requester, target, recipient, *, evidence_queries=False):
     Legacy external grants retain their original operator-selected actor model.
     """
     team = plan["assignment"]["team"]
+    if request_kind not in ("delegate", "request"):
+        raise ValueError("Unsupported directed request kind")
     if "architecture" not in team:
+        if request_kind != "delegate":
+            raise ValueError("Peer requests require graph mode")
         return None
+    if request_kind == "request" and (plan["jobs"][0]["kind"] != "harness" or recipient != requester):
+        raise ValueError("Peer requests require an ordinary report and a correlated reply to the requester")
     edges = graph.channels(team)
-    request = edges.get(("delegate", requester, target))
+    request = edges.get((request_kind, requester, target))
     if request is None:
-        raise ValueError("No authorized directed delegation channel")
+        raise ValueError("No authorized directed delegation channel" if request_kind == "delegate" else "No authorized directed peer request channel")
     if recipient == target:
         result = None
     else:
@@ -136,7 +142,7 @@ def graph_route(plan, requester, target, recipient, *, evidence_queries=False):
                 architecture_sha256=digest(team["architecture"]))
 
 
-def issue(project, assignment, *, requester, target, recipient, ttl, approval=None, evidence_queries=False):
+def issue(project, assignment, *, requester, target, recipient, ttl, approval=None, evidence_queries=False, managed_source=None, request_kind="delegate"):
     for label, key in (("requester", requester), ("target", target), ("recipient", recipient)):
         validate(KEY, key, label)
     if requester == target or type(ttl) is not int or not 60 <= ttl <= MAX_TTL:
@@ -157,7 +163,9 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
                  authority="external-operator-issued", result_policy="reviewed-evidence-references-only")
     if type(evidence_queries) is not bool:
         raise ValueError("Evidence queries must be explicitly enabled")
-    route = graph_route(plan, requester, target, recipient, evidence_queries=evidence_queries)
+    if request_kind != "delegate" and managed_source is None:
+        raise ValueError("Peer requests require a managed source report")
+    route = graph_route(plan, requester, target, recipient, evidence_queries=evidence_queries, request_kind=request_kind)
     if evidence_queries:
         # An information request is an initiation, not an implicit reverse
         # channel. Restrict this first route to the original requester with a
@@ -167,6 +175,12 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
         scope["evidence_queries"] = True
     if route is not None:
         scope["graph_route"] = route
+    if managed_source is not None:
+        from . import managed_requests
+        scope["managed_source"] = managed_requests.source_scope(project, managed_source, scope)
+        if request_kind != "delegate":
+            scope["request_kind"] = request_kind
+        scope["authority"] = "managed-report-operator-collected"
     pin = digest(scope)
     if approval is None:
         return dict(digest=pin, scope=grant_view(scope), plan=plan, readiness=planner.readiness(plan, project),
@@ -217,14 +231,18 @@ def proposal_for(db, grant_id):
     return dict(id=row[0], **data)
 
 
-def proposal_metadata(grant, correlation, kind):
+def proposal_metadata(grant, correlation, kind, *, origin=None):
+    if (origin is not None) != ("managed_source" in grant):
+        raise ValueError("Managed request provenance is required only for a bound grant")
     return dict(version=VERSION, grant=grant["id"], correlation=correlation, kind=kind,
                 requester=grant["requester"], target=grant["target"], recipient=grant["recipient"],
                 assignment=grant["assignment"], assignment_revision=grant["assignment_revision"],
                 draft_revision=grant["draft_revision"], base_plan=grant["plan_sha256"],
                 job=grant["job"], depth=1, authority="fresh-human-approval", result_policy=grant["result_policy"],
                 **({"graph_route": grant["graph_route"]} if "graph_route" in grant else {}),
-                **({"evidence_queries": True} if grant.get("evidence_queries") else {}))
+                **({"evidence_queries": True} if grant.get("evidence_queries") else {}),
+                **({"origin": origin} if origin is not None else {}),
+                **({"request_kind": grant["request_kind"]} if "request_kind" in grant else {}))
 
 
 def approved_run(project, grant, proposal):
@@ -262,7 +280,7 @@ def load_proposal(db, proposal_id):
     proposal = proposal_for(db, row[0])
     validate(HASH, proposal["correlation"], "correlation digest")
     if proposal["kind"] not in ("task", "review") or proposal != dict(
-            id=proposal_id, **proposal_metadata(grant, proposal["correlation"], proposal["kind"])):
+            id=proposal_id, **proposal_metadata(grant, proposal["correlation"], proposal["kind"], origin=proposal.get("origin"))):
         raise ValueError("Delegation proposal changed")
     return grant, revoked, proposal
 
@@ -272,6 +290,8 @@ def preview(project, proposal_id, *, approval=None):
         db.execute("BEGIN")
         grant, revoked, proposal = load_proposal(db, proposal_id)
         current(project, db, grant, revoked)
+        from . import managed_requests
+        managed_requests.require_origin(project, grant, proposal, project_db=db)
     draft = plan_drafts.spec_for_plan(project, grant["assignment"], grant["draft_revision"])
     base = bounded_plan(project, grant["assignment"], draft)
     if digest(base) != grant["plan_sha256"]:
@@ -287,7 +307,7 @@ def preview(project, proposal_id, *, approval=None):
                 proposal=proposal, start_required=True)
 
 
-def require_approval(db, plan, *, project):
+def require_approval(db, plan, *, project, workspace_db=None):
     """Called inside both existing approval checks; no lock-order inversion."""
     proposal = plan.get("delegation")
     if proposal is None:
@@ -295,8 +315,10 @@ def require_approval(db, plan, *, project):
     grant, revoked, actual = load_proposal(db, proposal["id"])
     require_live(grant, revoked, project)
     require_draft(db, grant)
+    from . import managed_requests
+    managed_requests.require_origin(project, grant, proposal, db=workspace_db, project_db=db)
     route = graph_route(plan, grant["requester"], grant["target"], grant["recipient"],
-                        evidence_queries=grant.get("evidence_queries", False))
+                        evidence_queries=grant.get("evidence_queries", False), request_kind=grant.get("request_kind", "delegate"))
     if (proposal != actual or grant.get("graph_route") != route or
             digest({k: v for k, v in plan.items() if k != "delegation"}) != grant["plan_sha256"]):
         raise ValueError("Delegated plan is outside the issued scope")
@@ -376,6 +398,8 @@ class Connection:
             grant = self.authorized(db)
             if self.actor != grant["requester"]:
                 raise ValueError("Recipient is reply-only; proposal denied")
+            if "managed_source" in grant:
+                raise ValueError("Managed report grant requires operator collection, not bearer initiation")
             document = proposal_metadata(grant, digest(correlation), kind)
             proposed = dict(id=digest(document), **document)
             existing = proposal_for(db, self.grant_id)
@@ -398,6 +422,8 @@ class Connection:
             actual_grant, _, verified = load_proposal(db, proposal_id)
             if actual_grant != grant or verified != proposal:
                 raise ValueError("Delegation proposal changed")
+            from . import managed_requests
+            managed_requests.require_origin(self.project, grant, verified, project_db=db)
             return grant, verified
 
     def status(self, proposal_id):

@@ -342,13 +342,14 @@ def attempt_metrics(state, events, result, captured_at):
 
 
 def save_approval(project, plan, expected, *, draft_revision=None):
-    from . import candidate_lifecycle, delegation, policy, preparation
+    from . import candidate_lifecycle, delegation, fresh_actions, managed_replies, policy, preparation
 
     policy.require(plan)
     validate(HASH, expected, "plan digest")
     if digest(plan) != expected:
         raise ValueError("Plan inputs changed. Preview the plan before approving this revision.")
     candidate_lifecycle.require_current(project, plan)
+    fresh_actions.require_current(project, plan)
     workspace = Path(plan["workspace"])
     workspace_policy(project, workspace, plan["workspace_slots"], plan["project_slots"])
     if project_key(project, workspace) != plan["project"]:
@@ -359,6 +360,7 @@ def save_approval(project, plan, expected, *, draft_revision=None):
         preparation.require_current(project_db, plan, draft_revision)
         preparation.require_approval(project_db, plan, expected)
         delegation.require_approval(project_db, plan, project=project)
+        managed_replies.require_current(project, plan, project_db=project_db)
     with registration.approve(workspace) as admissions, connection(workspace, write=True) as db:
         if admissions:
             registration.verify_journal(db, workspace, admissions)
@@ -372,7 +374,9 @@ def save_approval(project, plan, expected, *, draft_revision=None):
             project_db.execute("BEGIN IMMEDIATE")
             preparation.require_current(project_db, plan, draft_revision)
             preparation.require_approval(project_db, plan, expected)
-            delegation.require_approval(project_db, plan, project=project)
+            delegation.require_approval(project_db, plan, project=project, workspace_db=db)
+            managed_replies.require_current(project, plan, db=db, project_db=project_db)
+            fresh_actions.require_current(project, plan, db=db)
             preparation.require_head(project, plan)
             project_db.execute("CREATE TABLE IF NOT EXISTS execution_binding (id INTEGER PRIMARY KEY "
                                "CHECK(id=1), workspace TEXT NOT NULL, slots INTEGER NOT NULL)")

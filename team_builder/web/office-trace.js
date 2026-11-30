@@ -304,6 +304,8 @@ const OfficeTrace = (() => {
         const observed = event.observer_metadata;
         item.append(element("p", `Scoped observer metadata: ${observed.events}/${observed.total} lifecycle events from ${observed.jobs.join(", ")}. No intervention authority. Digest ${observed.sha256}`, "trace-note"));
       }
+      if (event.fresh_action) item.append(element("p", "Fresh " + event.fresh_action.kind + " · origin " + event.fresh_action.run + " / " + event.fresh_action.job + " · " + event.fresh_action.coverage, "trace-note"));
+      if (event.managed_reply) item.append(element("p", "Reviewed managed reply · correlation " + event.managed_reply.correlation + " · " + event.managed_reply.coverage + " · SHA-256 " + event.managed_reply.sha256, "trace-note"));
       if (event.policy_proposal) item.append(element("p", "Approved retry policy proposal " + event.policy_proposal, "trace-note"));
       if (event.guidance_delivery) {
         const guidance = event.guidance_delivery;

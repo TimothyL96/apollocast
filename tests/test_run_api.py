@@ -138,6 +138,26 @@ class RunApiTests(unittest.TestCase):
         return dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=self.spec,
                     workspace_slots=1)
 
+    def test_graph_workflow_http_preview_does_not_save_or_approve(self):
+        ticket = perform(self.project, "create", dict(title="Investigate independently", criteria="Retain evidence", profile="Graph / Discovery"))
+        for seat in ticket["team"]["nodes"]:
+            seat["settings"] = dict(harness="codex", provider="chatgpt")
+        ticket = perform(self.project, "update", ticket)
+        args = dict(assignment=ticket["id"], revision=ticket["revision"],
+                    options=dict(preset="Graph / Discovery", goal="Find recorded evidence", paths=["report.txt"], query="evidence"))
+        self.post("plan-draft-workflow", args, 403, token="wrong")
+        self.post("plan-draft-workflow", args, 403, origin="http://example.invalid")
+        self.post("plan-draft-workflow", dict(args, revision=ticket["revision"]-1), 409)
+        generated = self.post("plan-draft-workflow", args)
+        self.assertFalse(generated["approved"])
+        self.assertFalse(generated["started"])
+        self.assertEqual(len(generated["spec"]["jobs"]), 4)
+        self.assertIsNone(self.post("plan-draft", {"assignment":ticket["id"]})["draft"])
+        self.assertIsNone(journal.binding(self.project))
+        self.post("fresh-action", dict(id="0"*64, options={}), 403, token="wrong")
+        self.post("managed-inbox", dict(id="0"*64), 403, token="wrong")
+        self.post("candidate-ballot-input", dict(id="0"*64, alternatives=[]), 403, token="wrong")
+
     def test_graph_projection_and_observer_http_contract(self):
         from tests.test_collective_graph import team
         from team_builder.model import validate_team

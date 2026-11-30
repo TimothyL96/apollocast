@@ -171,7 +171,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if typed:
                     optional += ("routes",)
                     if raw["kind"] == "harness":
-                        optional += ("observe_jobs",)
+                        optional += ("observe_jobs", "managed_reply", "fresh_action")
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
@@ -275,6 +275,21 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if raw.get("paths"):
                     raise ValueError("Observer activation cannot select source paths")
                 job["permissions"].append("read only approved lifecycle metadata for selected observed prerequisites; no intervention")
+            if "managed_reply" in raw:
+                from . import managed_replies
+                if raw.get("paths"):
+                    raise ValueError("Managed reply cannot select source paths")
+                managed_replies.require_job(seats[seat], job)
+                job["managed_reply"] = managed_replies.snapshot(project, workspace, ticket, rev, seat,
+                                                                raw["managed_reply"], project_db=db)
+                job["permissions"].append("receive one exact reviewed managed reply and only its separately released selection, if selected")
+            if "fresh_action" in raw:
+                from . import fresh_actions
+                if raw.get("paths", []) != job["paths"]:
+                    raise ValueError("Fresh action source paths require explicit source context")
+                fresh_actions.require_job(seats[seat], job)
+                job["fresh_action"] = fresh_actions.snapshot(project, workspace, ticket, rev, job, raw["fresh_action"])
+                job["permissions"].append("receive settled origin metadata only; separate approval and budget")
             if typed:
                 graph.require_behavior(seats.get(seat, {}), job)
                 route_choices[job_id] = raw.get("routes", {})
@@ -357,6 +372,9 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["retry_policy"] = policy.freeze(plan, spec["retry_policy"])
     from . import candidate_lifecycle
     candidate_lifecycle.require_plan(plan)
+    from . import fresh_actions, managed_replies
+    managed_replies.require_plan(plan)
+    fresh_actions.require_plan(plan)
     return plan
 
 

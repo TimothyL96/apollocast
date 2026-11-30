@@ -379,6 +379,20 @@ class Projection:
                                                         authority="metadata-only-dispatched")
                 else:
                     self.clean = False
+            if "managed_reply" in spec:
+                reply = spec["managed_reply"]
+                if details.get("managed_reply") == digest(reply):
+                    visible["managed_reply"] = dict(proposal=reply["proposal"], correlation=reply["correlation"],
+                        run=reply["run"], attempt=reply["references"]["attempt"], handoff=reply["handoff"],
+                        sha256=details["managed_reply"], coverage=reply["coverage"], state="dispatch-input-bound")
+                else:
+                    self.clean = False
+            if "fresh_action" in spec:
+                origin = spec["fresh_action"]
+                if details.get("fresh_action") == digest(origin):
+                    visible["fresh_action"] = dict(origin["request"], attempt=origin["attempt"], target=origin["target"], coverage=origin["coverage"], sha256=details["fresh_action"])
+                else:
+                    self.clean = False
             if spec.get("restart_context") == "structured" and "structured_restart" in details:
                 if bounded_id(details["structured_restart"], SHA256):
                     visible["structured_restart"] = dict(checkpoint=details["structured_restart"], lifecycle="fresh-activation")

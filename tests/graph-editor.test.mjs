@@ -57,3 +57,17 @@ test("plan import retains exact merge pins and refuses malformed or mixed-kind i
   const ordinary={jobs:[{id:"old",kind:"edit",seat:"worker",instruction:"Edit",paths:["a.txt"]}]};
   assert.equal(window.ApolloPlanning.basicImport(ordinary,16),ordinary);
 });
+
+test("managed reply and fresh action imports retain pins and reject mixed route kinds",()=>{
+  const window={};
+  runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
+  const hash="a".repeat(64),base={id:"job",kind:"harness",seat:"worker",instruction:"Continue",paths:[]};
+  const reply={proposal:hash,query:hash},fresh={kind:"replicate",run:hash,job:"origin"};
+  for(const route of [{managed_reply:reply},{fresh_action:fresh}]){
+    const spec={jobs:[{...base,...route}]};
+    assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
+    assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,...route,observe_jobs:["first"]}]},16),/Import a specification/);
+  }
+  for(const job of [{...base,managed_reply:reply,fresh_action:fresh},{...base,fresh_action:{...fresh,kind:"auto"}},{...base,managed_reply:{proposal:"bad"}}])
+    assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
+});
