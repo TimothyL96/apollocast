@@ -728,7 +728,8 @@ function runDetails(run) {
     ["Run reason", run.reason],
     ["Delegation requester", plan.delegation?.requester], ["Delegation target", plan.delegation?.target],
     ["Result recipient", plan.delegation?.recipient], ["Request correlation", plan.delegation?.correlation],
-    ["Delegation proposal", plan.delegation?.id],
+    ["Delegation proposal", plan.delegation?.id], ["Managed question digest", plan.delegation?.question?.message_sha256],
+    ["Managed question bytes", plan.delegation?.question?.message_bytes], ["Child template digest",plan.delegation?.fanout_template_sha256],
     ["Admission", run.recovery_blocker], ["Predecessor run", run.parent], ["Successor run", run.superseded_by],
   ]);
   replaceView($("run-facts"), details.textContent, () => details);
@@ -1426,7 +1427,7 @@ async function openManagedInbox(run, trigger) {
       entries.replaceChildren();if(!view.entries.length)entries.append(element("p","No bound grants in the most recent 100. Issue a grant using the managed source run and job in the CLI."));
       for(const entry of view.entries){
         const g=entry.grant, item=element("section",null,"candidate-item"),status=element("p"),preview=element("div");status.setAttribute("role","status");
-        item.append(element("h3",g.requester+" → "+g.target),facts([["Grant",g.id],["Source job",g.managed_source.job],["Recipient",g.recipient],["Request channel",g.request_kind||"delegate"],["Admission",g.admit_on_collect?"Combined exact approval":"Separate approval"],["Proposal",entry.proposal?.id],["Correlation",entry.proposal?.correlation],["Status",entry.admitted?entry.admitted.state:entry.current?(entry.proposal?"Awaiting approval":"Not collected"):"Historical or stale"]]));
+        item.append(element("h3",g.requester+" → "+g.target),facts([["Grant",g.id],["Source job",g.managed_source.job],["Recipient",g.recipient],["Request channel",g.request_kind||"delegate"],["Request content",g.fanout_template_sha256?"Reviewed selected fan-out slot":g.addressed_request?"Reviewed addressed question":"Fixed target only"],["Admission",g.admit_on_collect?"Combined exact approval":"Separate approval"],["Proposal",entry.proposal?.id],["Correlation",entry.proposal?.correlation],["Question digest",entry.proposal?.question?.message_sha256],["Status",entry.admitted?entry.admitted.state:entry.current?(entry.proposal?"Awaiting approval":"Not collected"):"Historical or stale"]]));
         if(entry.admitted)item.append(button("Open child run",()=>openRelatedRun(entry.admitted.id)));
         if(entry.current&&!entry.admitted){
           const action=entry.proposal?"managed-child":"managed-collect";
@@ -1457,7 +1458,7 @@ function openCandidateComparison(run, trigger) {
   const ids=field(body,"Alternative run IDs (one per line)","textarea");ids.rows=3;
   const excluded=field(body,"Exclude candidate run IDs from this decision (optional)","textarea");excluded.rows=2;
   const method=field(body,"Decision method","select");
-  for(const [value,label] of [["evidence-only","Protected evidence only"],["preference","Plurality preference"],["ranked","Ranked preference"]]) {const option=element("option",label);option.value=value;method.append(option);}
+  for(const [value,label] of [["evidence-only","Protected evidence only"],["preference","Plurality preference"],["ranked","Ranked preference"],["distinguishing-checks","Separately executed distinguishing checks"]]) {const option=element("option",label);option.value=value;method.append(option);}
   const advanced=element("fieldset");advanced.append(element("legend","Preference sources"),element("p","Use declared preferences or exact reviewed report activations. Matching effective preferences do not create extra independent evidence."));
   const mode=field(advanced,"Ballot source","select");
   for(const [value,label] of [["declared","Operator-declared"],["reports","Reviewed report jobs"]]){const option=element("option",label);option.value=value;mode.append(option);}
@@ -1479,7 +1480,9 @@ function openCandidateComparison(run, trigger) {
     try{const data=await api("candidate-ballot-input",{id:run,alternatives:split(ids)});if(current())ballotInstruction.value=data.instruction;}
     catch(error){if(current())ballotInstruction.value=error.message;}
   }),element("p","Paste the exact instruction into separately approved isolated report jobs with role-only context and one attempt each. Review the resulting JSON before citing the run and job. No votes are automatically generated."));
-  advanced.append(reportFields);const syncMode=()=>{reportFields.hidden=mode.value!=="reports";ballots.hidden=mode.value==="reports";add.hidden=mode.value==="reports";};mode.onchange=syncMode;syncMode();advanced.hidden=true;method.onchange=()=>{advanced.hidden=method.value==="evidence-only";};body.append(advanced);
+  advanced.append(reportFields);const syncMode=()=>{reportFields.hidden=mode.value!=="reports";ballots.hidden=mode.value==="reports";add.hidden=mode.value==="reports";};mode.onchange=syncMode;syncMode();advanced.hidden=true;body.append(advanced);
+  const investigations=field(body,"Investigation run IDs (same exact trees, separately pinned checks)","textarea");investigations.rows=3;investigations.parentElement.hidden=true;
+  method.onchange=()=>{advanced.hidden=["evidence-only","distinguishing-checks"].includes(method.value);investigations.parentElement.hidden=method.value!=="distinguishing-checks";};
   const parent=field(body,"Parent decision digest (optional, same ordered candidate pool)");
   const result=element("section");const current=()=>inspectIsCurrent(run,selection,ticket);const split=input=>input.value.trim().split(/\s+/).filter(Boolean);
   function show(data,args){
@@ -1492,6 +1495,10 @@ function openCandidateComparison(run, trigger) {
       ["Reviewed report sources",outcome.report_sources?.map(item=>item.voter+" · "+item.run+" / "+item.job+" / "+item.attempt).join("\n")],
       ["Tree scores",Object.entries(outcome.scores).map(([key,value])=>key+": "+value).join("\n")]
     ]));
+    if(outcome.distinguishing_matrix){
+      result.append(element("h4","Distinguishing check evidence"),element("p","Separate protected check executions; not a new approval or a claim of universal correctness."));
+      for(const slot of outcome.distinguishing_matrix)result.append(facts([["Exact tree",slot.tree],["Check",slot.check],["State",slot.state],["Fresh receipts",slot.observations.map(item=>item.disposition+" · "+item.run+" / "+item.job+" / "+item.receipt).join("\n")],["Contradictory retained receipts",slot.conflicting_observations?.map(item=>item.disposition+" · "+item.run+" / "+item.job+" / "+item.receipt).join("\n")]]));
+    }
     for(const conflict of comparison.protected_conflicts||[]) {
       result.append(element("h4","Conflicting protected checks"),facts([
         ["Disputed tree",conflict.tree],["Check identity",conflict.check],
@@ -1514,7 +1521,8 @@ function openCandidateComparison(run, trigger) {
     compare.disabled=true;result.replaceChildren(element("p","Revalidating recorded evidence…"));
     try {
       const policy={method:method.value,excluded:split(excluded)};
-      if(method.value!=="evidence-only"){
+      if(method.value==="distinguishing-checks")policy.investigations=split(investigations);
+      else if(method.value!=="evidence-only"){
         Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value)});
         if(mode.value==="reports")policy.report_ballots=reportRefs.value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{const parts=line.trim().split(/\s+/);if(parts.length!==2)throw Error("Enter RUN JOB for each reviewed report ballot");return {run:parts[0],job:parts[1]};});
         else policy.ballots=rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),ranking:split(row.ranking),veto:split(row.veto)}));
@@ -1571,6 +1579,14 @@ async function openCandidateLifecycle(run, trigger) {
             result.replaceChildren(element("p","From the Apollo checkout, replace PROJECT with the selected project path and export this exact bundle. Import into a separate repository with the base commit; this does not create a new run or transfer grants."),facts([
               ["Fork preview",preview.id],["Base",preview.prerequisite],["Ref",preview.ref]
             ]),element("pre",`python -I orchestrate.py run ${run} --project "PROJECT" --candidate-fork ${view.head} --fork-approve ${preview.id} > candidate.bundle`));
+          }catch(error){if(current())result.replaceChildren(element("p",error.message));}
+        }));
+        body.append(button("Preview exact candidate recheck",async()=>{
+          try{
+            const checkpoints=[{run,checkpoint:view.head}];
+            const preview=await api("candidate-merge",{id:run,checkpoints,recheck:true});if(!current())return;
+            result.replaceChildren(element("p","Reconstruct this exact tree without a model. Keep all original protected criteria and run their checks again; add separately pinned distinguishing checks. Approve the new plan separately."),facts([["Recheck preview",preview.id],["Tree",preview.target],["Executable text edit",preview.edit.blocked||"Within existing limits"]]));
+            if(!preview.edit.blocked)result.append(element("pre",JSON.stringify({kind:"edit",paths:preview.edit.write_paths,write_paths:preview.edit.write_paths,new_paths:preview.edit.new_paths,merge:{checkpoints,recheck:true,approval:preview.id}},null,2)));
           }catch(error){if(current())result.replaceChildren(element("p",error.message));}
         }));
         const label=element("label","Other active candidate checkpoints (run ID and checkpoint ID per line)");

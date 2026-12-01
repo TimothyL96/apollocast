@@ -412,8 +412,8 @@ def require_child_allowance(db, plan, run):
     root, parent, depth = managed_root(db, run, plan)
     usage = managed_children(db, root, parent)
     if usage is None:
-        if depth != 1:
-            raise ValueError("Recursive managed children require an explicit root allowance")
+        if depth != 1 or plan["delegation"].get("fanout_template_sha256") is not None:
+            raise ValueError("Recursive managed children and fan-out require an explicit root allowance")
         return
     if depth > parent["work_contract"].get("managed_child_max_depth", 1):
         raise ValueError("Approved managed child depth exhausted")

@@ -143,11 +143,11 @@ def execute(args, project):
             result = lifecycle.fork_preview(project, args.id, args.candidate_fork)
         elif args.candidate_merge is not None:
             document = read_document(args.candidate_merge, limit=256 * 1024)
-            planner.known_fields(document, ("checkpoints",), (), "candidate merge request")
+            planner.known_fields(document, ("checkpoints",), ("recheck",), "candidate merge or recheck request")
             pool = document["checkpoints"]
             if not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args.id:
                 raise ValueError("The first candidate checkpoint must belong to the selected run")
-            result = lifecycle.merge_preview(project, pool)
+            result = lifecycle.merge_preview(project, pool, recheck=document.get("recheck", False))
         else:
             document = read_document(args.candidate_checkpoint, limit=256 * 1024)
             planner.known_fields(document, ("action",), ("parent",), "candidate checkpoint request")

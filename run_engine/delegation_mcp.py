@@ -181,6 +181,8 @@ def configure(parser, _command):
     grant.add_argument("--ttl", type=int, default=3600)
     grant.add_argument("--approve", metavar="DIGEST")
     grant.add_argument("--request-kind", choices=("delegate", "request"), default="delegate", help="managed peer report request or delegation")
+    grant.add_argument("--addressed-request", action="store_true", help="permit one reviewed bounded question on a directed content request; never changes the approved child scope")
+    grant.add_argument("--request-template", help="explicit bounded child job JSON file for a v3 multi-target managed report (requires addressed request)")
     grant.add_argument("--admit-on-collect", action="store_true", help="allow one exact operator collect-and-approve preview within a root child allowance; never starts execution")
     grant.add_argument("--source-run", help="bind collection to an exact managed source run")
     grant.add_argument("--source-job", help="bind collection to an exact managed report job")
@@ -211,8 +213,11 @@ def execute(args, project):
         if (args.source_run is None) != (args.source_job is None):
             raise ValueError("Use both --source-run and --source-job")
         managed_source = dict(run=args.source_run, job=args.source_job) if args.source_run else None
+        from team_builder.app import read_document
+        from .limits import MAX_PLAN_SPEC_BYTES
+        template = read_document(args.request_template, limit=MAX_PLAN_SPEC_BYTES) if args.request_template else None
         result = delegation.issue(project, args.assignment, requester=args.requester, target=args.target,
-                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve, evidence_queries=args.evidence_queries, managed_source=managed_source, request_kind=args.request_kind, admit_on_collect=args.admit_on_collect)
+                                  recipient=args.recipient, ttl=args.ttl, approval=args.approve, evidence_queries=args.evidence_queries, managed_source=managed_source, request_kind=args.request_kind, admit_on_collect=args.admit_on_collect, addressed_request=args.addressed_request, request_template=template)
     elif args.mcp_action == "collect-managed":
         from . import managed_requests
         result = managed_requests.collect(project, args.grant, approval=args.approve)

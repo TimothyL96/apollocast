@@ -152,6 +152,9 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         if "configuration_version" in spec:
             from team_builder import configurations
             configuration_lineage = configurations.lineage(db, spec["configuration_version"], ticket["team"])
+            portable = configuration_lineage["workflow"].get("spec")
+            if portable is not None and {key: value for key, value in spec.items() if key != "configuration_version"} != portable:
+                raise ValueError("Pinned workflow specification changed; remove its version or pin an edited copy")
         from . import graph
         typed = "architecture" in ticket["team"]
         route_choices = {}

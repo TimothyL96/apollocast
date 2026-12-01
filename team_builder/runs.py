@@ -260,6 +260,9 @@ def plan_view(plan, *, full_text=False):
         if "mcp" in job:
             item["mcp"] = {key: job["mcp"][key] for key in ("tool", "input_sha256", "observed_file")}
         jobs.append(item)
+    delegation_view = plan.get("delegation")
+    if delegation_view and "question" in delegation_view and not full_text:
+        delegation_view = dict(delegation_view, question={key: value for key, value in delegation_view["question"].items() if key != "text"})
     return dict(commit=plan["commit"], project=plan["project"], workspace=plan["workspace"],
                 limits={kind: plan[kind + "_slots"] for kind in ("run", "project", "workspace")},
                 assignment=dict(id=assignment["id"], revision=assignment["revision"], title=display(assignment["title"]),
@@ -268,7 +271,7 @@ def plan_view(plan, *, full_text=False):
                 reviewer=plan.get("review", {}).get("reviewer"),
                 **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
                 **({"retry_policy": plan["retry_policy"]} if "retry_policy" in plan else {}),
-                **({"delegation": plan["delegation"]} if "delegation" in plan else {}),
+                **({"delegation": delegation_view} if delegation_view is not None else {}),
                 **({"collective": graph.projection(team)} if "architecture" in team else {}))
 
 
@@ -757,7 +760,7 @@ def perform(project, action, args, *, expected_identity=None):
         "candidate-history": (("id",), ()),
         "candidate-checkpoint": (("id", "action"), ("parent", "approval")),
         "candidate-fork-preview": (("id", "checkpoint"), ()),
-        "candidate-merge": (("id", "checkpoints"), ()),
+        "candidate-merge": (("id", "checkpoints"), ("recheck",)),
         "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
         "observer-retry": (("id", "observer"), ("approval",)),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
@@ -828,7 +831,7 @@ def perform(project, action, args, *, expected_identity=None):
             pool = args["checkpoints"]
             if not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args["id"]:
                 raise ValueError("The first candidate checkpoint must belong to the selected run")
-            return lifecycle.merge_preview(project, pool)
+            return lifecycle.merge_preview(project, pool, recheck=args.get("recheck", False))
         if "approval" in args:
             return lifecycle.save(project, args["id"], args["action"], parent=args.get("parent"), approval=args["approval"])
         return lifecycle.preview(project, args["id"], args["action"], parent=args.get("parent"))

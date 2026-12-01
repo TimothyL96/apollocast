@@ -270,6 +270,10 @@ def context_observation(project, db, plan, run, job, attempt, combined):
         if observation is not None and details.get("observer_metadata") != dict(
                 sha256=digest(observation), events=len(observation["events"]), total=observation["total"], jobs=observation["jobs"]):
             raise ValueError("Dispatched conditional observer metadata changed")
+    if plan.get("delegation", {}).get("question") is not None:
+        dispatched, = journal.matching_events(db, run, attempt=attempt, kind="attempt-dispatched")
+        if dispatched["details"].get("managed_question") != digest(plan["delegation"]["question"]):
+            raise ValueError("Dispatched managed question changed")
     prompt = scheduler.instruction(project, plan, job, seat, deps, restart=restart, observation=observation, adaptive=adaptive)
     return context.proof(run, job, attempt, hashlib.sha256(prompt.encode("utf-8")).hexdigest())
 
@@ -655,6 +659,12 @@ def build_handoff(project, db, project_db, run, row, *, historical=False):
                 issues.append("stale assignment revision")
         except (OSError, ValueError):
             issues.append("The current project inputs could not be verified")
+    if plan.get("delegation", {}).get("question") is not None:
+        from . import managed_requests
+        try:
+            managed_requests.require_admitted_origin(project, plan, db=db, project_db=project_db)
+        except (ValueError, OSError, KeyError, TypeError):
+            issues.append("Reviewed managed question origin could not be verified")
     for entry in review["candidates"]:
         try:
             candidate_bytes(project, entry)

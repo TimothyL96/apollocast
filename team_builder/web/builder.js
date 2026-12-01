@@ -1627,6 +1627,21 @@ function renderVersions(selected = "") {
     await api("profile-default", {version_id:null}); if (current()) await fetchVersions(current);
   })));
   if (!versionRows.length) area.append(element("p","No immutable component versions yet. Pin a named profile or create a component."));
+  const composition = element("details"); composition.append(element("summary","Compose independent populations"),
+    element("p","Enter two to eight typed profile version IDs, one per line. Repeating a version makes independent seats and groups. Connections and permissions between populations are never inferred.","hint"));
+  const members = input(composition,"Profile version IDs (ordered)","",()=>{},true);
+  const slots = input(composition,"Parallel slots","1",()=>{});slots.type="number";slots.min="1";slots.max=String(catalog.planning_limits.slots);
+  const output = element("div");
+  composition.append(button("Preview population composition",()=>versionWork(async current=>{
+    const args={versions:members.value.trim().split(/\s+/).filter(Boolean),slots:Number(slots.value)};
+    const data=await api("profile-compose",args);if(!current())return;
+    output.replaceChildren(element("p",`${data.team.nodes.length} seats · ${data.components.length} independent populations`),
+      element("pre",JSON.stringify(data.components,null,2)));
+    output.append(button("Pin exact composition",()=>versionWork(async active=>{
+      const saved=await api("profile-compose",{...args,approval:data.id});
+      if(active()){await fetchVersions(active,false,saved.profile);$("version-message").textContent="Pinned independent population composition. Restore and edit a named copy to add explicit connections.";}
+    })));
+  })),output);area.append(composition);
   const author = element("details"); author.append(element("summary","Create a reusable component"));
   const kind = field(author,"Component type",select([["role","Role instructions"],["agent","Agent runtime"],["team","Compose team"],["workflow","Workflow policy"],["profile","Compose team and workflow"]],"role"));
   const form = element("div"); author.append(form); area.append(author,message);
@@ -1669,9 +1684,11 @@ function renderVersions(selected = "") {
         agent:member.agent.value,name:member.name.value.trim(),name_mode:member.name.value.trim()?"custom":"id"})),
         ...(topology.value==="typed"?{architecture:ApolloGraph.initial()}: {})});
     } else if (kind.value === "workflow") {
-      form.append(element("p","Exact static participation. Other participation choices remain editable in the plan, not part of this reusable workflow contract."));
+      form.append(element("p","Pin a portable report-only execution specification with explicit participation, gates and retry policy. Empty specifications retain exact defaults. Local file/tool grants, external origins and native tools are not portable."));
+      const participation=field(form,"Participation",select([["exact","Exact"],["minimum","Minimum"],["adaptive","Adaptive"]],"exact"));
       const attempts = field(form,"Maximum attempts per task",select([["1","1"],["2","2"],["3","3"]],"3"));
-      build = () => ({participation:"exact",max_attempts_per_job:Number(attempts.value)});
+      const specification=input(form,"Portable job specification (JSON, optional)","",()=>{},true);
+      build = () => ({participation:participation.value,max_attempts_per_job:Number(attempts.value),...(specification.value.trim()?{spec:JSON.parse(specification.value)}:{})});
     } else {
       const team = refs(form,"Team version (pin a named profile to create one)","team"), workflow = refs(form,"Workflow version","workflow");
       build = () => ({team:team.value,workflow:workflow.value});

@@ -80,6 +80,10 @@ def perform(project, action, args):
 
     if project.resolve(strict=True) != project:
         raise ValueError("The selected project path now points to a different directory")
+    if action == "plan-draft-profile-workflow":
+        from .configurations import workflow_preview
+        planner.known_fields(args, ("assignment", "revision", "version_id"), (), "profile workflow request")
+        return workflow_preview(project, args["assignment"], args["revision"], args["version_id"])
     if action == "plan-draft-workflow":
         from run_engine import workflows
         planner.known_fields(args, ("assignment", "revision", "options"), (), "workflow request")

@@ -458,6 +458,15 @@ class Projection:
                                                         authority="metadata-only-dispatched")
                 else:
                     self.clean = False
+            question = self.plan.get("delegation", {}).get("question")
+            if question is not None:
+                proposal = self.plan["delegation"]
+                if (details.get("managed_question") != digest(question) or spec["id"] != proposal["job"] or spec["seat"] != proposal["target"]):
+                    self.clean = False
+                    return False
+                visible["managed_question"] = dict(proposal=proposal["id"], correlation=proposal["correlation"],
+                    message_sha256=question["message_sha256"], message_bytes=question["message_bytes"],
+                    coverage="reviewed-addressed-data-no-authority-transfer")
             if "managed_reply" in spec:
                 reply = spec["managed_reply"]
                 if details.get("managed_reply") == digest(reply):

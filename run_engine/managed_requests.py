@@ -1,8 +1,10 @@
 """Deferred managed requests via a reviewed typed report and existing grant.
 
-An ordinary managed activation can produce a request and exit. No suspended
-native process, arbitrary task text, automatic execution, or recursive grant
-is introduced. One source job can be collected once, even across revoked grants.
+An ordinary managed activation can produce a request and exit. An opted-in
+addressed question is data under a fixed child contract. No suspended
+native process, arbitrary task authority, automatic execution, or recursive grant
+is introduced. A legacy source job is collected once; opt-in fan-out reserves
+one unique correlation and target slot per reviewed report, even after revocation.
 """
 from pathlib import Path
 
@@ -11,6 +13,8 @@ from tool_catalog.checks import HASH, KEY, digest, validate
 from . import contracts, delegation, journal, structured_reports
 
 TABLE = "managed_request_origins"
+FANOUT_TABLE = "managed_request_fanout"
+MAX_FANOUT = 8
 
 
 def source_scope(project, source, scope):
@@ -23,12 +27,12 @@ def source_scope(project, source, scope):
         raise ValueError("Managed request workspace changed")
     with journal.connection(workspace) as db:
         _, plan, job = structured_reports.load_plan(project, source["run"], source["job"], db, workspace, managed=True)
-        if scope.get("admit_on_collect"):
+        if scope.get("admit_on_collect") or "request_template" in scope:
             root, root_plan, depth = contracts.managed_root(db, source["run"], plan)
             usage = contracts.managed_children(db, root, root_plan)
             if (usage is None or not usage["remaining"] or
                     depth >= root_plan["work_contract"].get("managed_child_max_depth", 1)):
-                raise ValueError("Combined admission requires available root child allowance and depth")
+                raise ValueError("Combined admission or fan-out requires available root child allowance and depth")
     require_source(plan, job, scope)
     return dict(source)
 
@@ -42,9 +46,13 @@ def require_source(plan, job, grant):
 
 
 def report_request(grant):
-    """Public exact shape for an already selected target; no free-form payload."""
-    return dict(version=1, kind="task", correlation="request-1", assignment=grant["assignment"],
-                target=grant["target"], recipient=grant["recipient"], job=grant["job"])
+    """Public exact shape for the explicitly authorized managed request route."""
+    if "request_template" in grant:
+        return dict(version=3, assignment=grant["assignment"], recipient=grant["recipient"], requests=[
+                    dict(kind="task", correlation="request-1", target=grant["target"], job=grant["job"], question="Bounded question")])
+    return dict(version=2 if grant.get("addressed_request") else 1, kind="task", correlation="request-1", assignment=grant["assignment"],
+                target=grant["target"], recipient=grant["recipient"], job=grant["job"],
+                **({"question": "Bounded question"} if grant.get("addressed_request") else {}))
 
 
 def from_report(project, grant, *, db=None, project_db=None):
@@ -54,7 +62,41 @@ def from_report(project, grant, *, db=None, project_db=None):
     plan, job, value, proof = structured_reports.read(project, source["run"], source["job"],
         workspace=Path(grant["workspace"]), db=db, project_db=project_db, managed=True)
     require_source(plan, job, grant)
-    if set(value) != set(report_request(grant)) or type(value.get("version")) is not int or value["version"] != 1:
+    if grant.get("addressed_request"):
+        from . import graph
+        route = graph.channels(plan["assignment"]["team"]).get(("request", grant["requester"], grant["target"]))
+        if (grant.get("request_kind") != "request" or grant["recipient"] != grant["requester"] or
+                route is None or route["id"] != grant["graph_route"]["request"] or route["pass_on"] not in ("targeted", "full-authorized")):
+            raise ValueError("Addressed managed request content channel changed")
+    if "request_template" in grant:
+        if (set(value) != {"version", "assignment", "recipient", "requests"} or type(value["version"]) is not int or value["version"] != 3 or
+                value["assignment"] != grant["assignment"] or value["recipient"] != grant["requester"] or
+                not isinstance(value["requests"], list) or not 1 <= len(value["requests"]) <= MAX_FANOUT):
+            raise ValueError("Expected a bounded v3 managed fan-out report")
+        from .quorum import message_digest
+        correlations, slots, selected = set(), set(), None
+        for request in value["requests"]:
+            if (not isinstance(request, dict) or set(request) != {"kind", "correlation", "target", "job", "question"} or
+                    request["kind"] not in ("task", "review") or not isinstance(request["question"], str)):
+                raise ValueError("Invalid managed fan-out request")
+            for field in ("correlation", "target", "job"):
+                validate(KEY, request[field], "managed fan-out " + field)
+            message_digest(request["question"])
+            slot = (request["target"], request["job"])
+            if request["correlation"] in correlations or slot in slots:
+                raise ValueError("Duplicate managed fan-out correlation or target slot")
+            correlations.add(request["correlation"]); slots.add(slot)
+            if slot == (grant["target"], grant["job"]):
+                selected = request
+        if selected is None:
+            raise ValueError("The reviewed report did not select this authorized child template")
+        # Unselected or ungranted slots cannot be admitted. Each selected
+        # question is disclosed only through its own exact grant and approval.
+        value = dict(version=2, assignment=value["assignment"], recipient=value["recipient"], **selected)
+    expected = report_request(grant)
+    if "request_template" in grant:
+        expected = dict(version=2, assignment=grant["assignment"], recipient=grant["recipient"], **expected["requests"][0])
+    if set(value) != set(expected) or type(value.get("version")) is not int or value["version"] != expected["version"]:
         raise ValueError("Unsupported managed request report fields")
     if value["kind"] not in ("task", "review"):
         raise ValueError("Unknown managed request kind")
@@ -62,7 +104,13 @@ def from_report(project, grant, *, db=None, project_db=None):
     for key in ("assignment", "target", "recipient", "job"):
         if value[key] != grant[key]:
             raise ValueError("Managed request is outside the exact issued target scope")
-    return delegation.proposal_metadata(grant, digest(value["correlation"]), value["kind"], origin=proof)
+    question = None
+    if grant.get("addressed_request"):
+        from .quorum import message_digest
+        if not isinstance(value["question"], str):
+            raise ValueError("Addressed question must be text")
+        question = dict(text=value["question"], **message_digest(value["question"]))
+    return delegation.proposal_metadata(grant, digest(value["correlation"]), value["kind"], origin=proof, question=question)
 
 
 def require_origin(project, grant, proposal, *, db=None, project_db=None):
@@ -70,6 +118,22 @@ def require_origin(project, grant, proposal, *, db=None, project_db=None):
         actual = from_report(project, grant, db=db, project_db=project_db)
         if proposal != dict(id=digest(actual), **actual):
             raise ValueError("Managed request report or correlation changed")
+
+
+def require_collection(project_db, grant, proposal):
+    source = grant["managed_source"]
+    if "request_template" in grant:
+        if not journal.exists_table(project_db, FANOUT_TABLE):
+            raise ValueError("Missing managed fan-out collection")
+        row = project_db.execute(f"SELECT proposal FROM {FANOUT_TABLE} WHERE run=? AND job=? AND correlation=? AND target=? AND target_job=?",
+            (source["run"], source["job"], proposal["correlation"], grant["target"], grant["job"])).fetchone()
+    else:
+        if not journal.exists_table(project_db, TABLE):
+            raise ValueError("Missing managed request collection")
+        row = project_db.execute(f"SELECT proposal FROM {TABLE} WHERE run=? AND job=?",
+            (source["run"], source["job"])).fetchone()
+    if row is None or row[0] != proposal["id"]:
+        raise ValueError("Managed request collection changed")
 
 
 def require_admitted_origin(project, plan, *, db=None, project_db=None):
@@ -93,6 +157,7 @@ def require_admitted_origin(project, plan, *, db=None, project_db=None):
         if (actual != proposal or "managed_source" not in grant or
                 digest({key: value for key,value in plan.items() if key != "delegation"}) != grant["plan_sha256"]):
             raise ValueError("Approved managed child origin changed")
+        require_collection(project_db, grant, proposal)
         require_origin(project, grant, proposal, db=db, project_db=project_db)
 
 
@@ -110,11 +175,7 @@ def collect(project, grant_id, *, approval=None):
     if grant.get("admit_on_collect"):
         # The flag is operator-issued, but does NOT replace human approval.
         # Freeze the whole child plan and show its digest before consent.
-        from team_builder import plan_drafts
-        draft = plan_drafts.spec_for_plan(project, grant["assignment"], grant["draft_revision"])
-        base = delegation.bounded_plan(project, grant["assignment"], draft)
-        if digest(base) != grant["plan_sha256"]:
-            raise Conflict("Delegation plan changed; issue a new grant")
+        base = delegation.grant_plan(project, grant)
         child = dict(base, delegation=dict(id=key, **document))
         child_id = digest(child)
         with journal.connection(Path(grant["workspace"])) as db:
@@ -141,12 +202,29 @@ def collect(project, grant_id, *, approval=None):
             source = grant["managed_source"]
             prior = project_db.execute(f"SELECT proposal FROM {TABLE} WHERE run=? AND job=?",
                                        (source["run"], source["job"])).fetchone()
-            if prior is not None and prior[0] != key:
-                raise Conflict("Managed source job already collected a different request")
+            project_db.execute(f"CREATE TABLE IF NOT EXISTS {FANOUT_TABLE} (run TEXT NOT NULL, job TEXT NOT NULL, "
+                               "correlation TEXT NOT NULL, target TEXT NOT NULL, target_job TEXT NOT NULL, proposal TEXT UNIQUE NOT NULL, "
+                               "PRIMARY KEY(run,job,correlation), UNIQUE(run,job,target,target_job))")
+            source_key = (source["run"], source["job"])
+            if "request_template" in grant:
+                if prior is not None:
+                    raise Conflict("Managed source job already used the single-request route")
+                selected = project_db.execute(f"SELECT proposal FROM {FANOUT_TABLE} WHERE run=? AND job=? AND "
+                    "(correlation=? OR (target=? AND target_job=?))", (*source_key, document["correlation"], grant["target"], grant["job"])).fetchall()
+                if any(row[0] != key for row in selected):
+                    raise Conflict("Managed fan-out slot or correlation was already collected")
+            else:
+                if (prior is not None and prior[0] != key) or project_db.execute(
+                        f"SELECT 1 FROM {FANOUT_TABLE} WHERE run=? AND job=?", source_key).fetchone():
+                    raise Conflict("Managed source job already collected a different request")
             existing = delegation.proposal_for(project_db, grant_id)
             if existing is not None and existing != dict(id=key, **document):
                 raise Conflict("Delegation proposal quota reached")
-            project_db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?)", (source["run"], source["job"], key))
+            if "request_template" in grant:
+                project_db.execute(f"INSERT OR IGNORE INTO {FANOUT_TABLE} VALUES (?,?,?,?,?,?)",
+                    (*source_key, document["correlation"], grant["target"], grant["job"], key))
+            else:
+                project_db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?)", (*source_key, key))
             project_db.execute("INSERT OR IGNORE INTO delegation_proposals VALUES (?,?,?)",
                                (grant_id, key, journal.encoded(document)))
     result = dict(id=preview_id, proposal=dict(id=key, **document), collected=approval is not None,
@@ -181,7 +259,9 @@ def inbox(project, run):
                 current = False
         proposal = entry["proposal"]
         admitted = delegation.approved_run(project, grant, proposal) if proposal else None
-        entries.append(dict(entry, current=current, admitted=admitted))
+        if proposal and proposal.get("question"):
+            proposal = dict(proposal, question={k: v for k, v in proposal["question"].items() if k != "text"})
+        entries.append(dict(entry, proposal=proposal, current=current, admitted=admitted))
     return dict(run=run, entries=entries, coverage="latest-100-grants", authority="operator-only")
 
 

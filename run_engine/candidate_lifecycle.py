@@ -180,10 +180,10 @@ def fork(project, run, checkpoint, *, approval):
     return raw
 
 
-def _merge(project, runs):
+def _merge(project, runs, *, recheck=False):
     """Build a disposable exact tree and a bounded ordinary text edit proposal."""
-    if not isinstance(runs, list) or not 2 <= len(runs) <= 8:
-        raise ValueError("Choose two to eight active candidate checkpoints")
+    if type(recheck) is not bool or not isinstance(runs, list) or (len(runs) != 1 if recheck else not 2 <= len(runs) <= 8):
+        raise ValueError("Choose one active checkpoint for exact recheck or two to eight for merge")
     for item in runs:
         if not isinstance(item, dict) or set(item) != {"run", "checkpoint"}:
             raise ValueError("Choose exact run and checkpoint IDs")
@@ -197,7 +197,7 @@ def _merge(project, runs):
     with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
         db.execute("BEGIN")
         project_db.execute("BEGIN")
-        base, evaluator = None, None
+        base, evaluator, original_contract = None, None, None
         for item in runs:
             run = item["run"]
             row = journal.get_run(db, project, workspace, run)
@@ -207,6 +207,8 @@ def _merge(project, runs):
             elif base != selected["candidate"]["base"] or evaluator != selected["evaluator"]:
                 raise ValueError("Merge candidates need the same base and protected evaluator")
             plan = json.loads(row["plan"])
+            if recheck:
+                original_contract = collective.evaluator_contract(plan)
             with delivery.resolve(project, db, run, plan) as (candidate, patch, _):
                 delivery.verify_seal(db, run, candidate)
                 if any(candidate[key] != value for key, value in selected["candidate"].items()):
@@ -261,7 +263,10 @@ def _merge(project, runs):
                 reason = str(error)
         if source.head(project) != base:
             raise ValueError("Merge base changed")
-    doc = dict(version=VERSION, kind="unverified-compatible-merge-preview", parents=snapshots, base=base,
+    if recheck and target != snapshots[0]["snapshot"]["candidate"]["target"]:
+        raise ValueError("Recheck must reconstruct the exact parent tree")
+    doc = dict(version=VERSION, kind="unverified-exact-recheck-preview" if recheck else "unverified-compatible-merge-preview", parents=snapshots, base=base,
+               **({"source_evaluator": original_contract} if recheck else {}),
                evaluator=evaluator, target=target, commit=commit, paths=sorted(changes),
                patch_sha256=hashlib.sha256(patch).hexdigest(), bytes=len(patch),
                state="fresh-protected-checks-and-human-review-required", exportable=False,
@@ -272,15 +277,15 @@ def _merge(project, runs):
     return dict(id=digest(doc), **doc), proposal
 
 
-def merge_preview(project, runs):
-    return _merge(project, runs)[0]
+def merge_preview(project, runs, *, recheck=False):
+    return _merge(project, runs, recheck=recheck)[0]
 
 
 def freeze(project, requested):
-    if not isinstance(requested, dict) or set(requested) != {"checkpoints", "approval"}:
+    if not isinstance(requested, dict) or not {"checkpoints", "approval"} <= set(requested) or set(requested) - {"checkpoints", "approval", "recheck"}:
         raise ValueError("A merge edit requires exact checkpoint references and the merge preview digest")
     validate(HASH, requested["approval"], "merge preview digest")
-    preview = merge_preview(project, requested["checkpoints"])
+    preview = merge_preview(project, requested["checkpoints"], recheck=requested.get("recheck", False))
     if preview["id"] != requested["approval"] or preview["edit"]["blocked"] is not None:
         raise ValueError("Merge preview changed or cannot fit the approved text edit limits")
     return preview
@@ -296,13 +301,23 @@ def require_plan(plan):
     job = merged[0]
     preview = job["merge"]
     if (not isinstance(preview, dict) or digest({k: v for k, v in preview.items() if k != "id"}) != preview.get("id") or
-            preview.get("version") != VERSION or preview.get("kind") != "unverified-compatible-merge-preview" or
+            preview.get("version") != VERSION or preview.get("kind") not in ("unverified-compatible-merge-preview", "unverified-exact-recheck-preview") or
             preview.get("exportable") is not False or preview.get("base") != plan["commit"] or
-            preview.get("evaluator") != collective.evaluator(plan) or job["kind"] != "edit" or job["needs"] or
+            job["kind"] != "edit" or job["needs"] or
             job.get("guidance") or job.get("native_profile") or job.get("mcp") or
             preview["edit"]["blocked"] is not None or job["write_paths"] != preview["edit"]["write_paths"] or
             job.get("new_paths", []) != preview["edit"]["new_paths"] or job["paths"] != job["write_paths"]):
         raise ValueError("Merge delivery must retain its exact edit scope and protected evaluator")
+    current = collective.evaluator_contract(plan)
+    if preview["kind"] == "unverified-exact-recheck-preview":
+        original = preview.get("source_evaluator")
+        if (not isinstance(original, dict) or digest(original) != preview["evaluator"] or
+                len(preview["parents"]) != 1 or preview["target"] != preview["parents"][0]["snapshot"]["candidate"]["target"] or
+                current["base"] != original["base"] or current["goal"] != original["goal"] or
+                any(criterion not in current["criteria"] for criterion in original["criteria"])):
+            raise ValueError("Exact recheck must retain all original protected criteria and may add fresh distinguishing checks")
+    elif preview.get("evaluator") != digest(current):
+        raise ValueError("Merge delivery must retain its original protected evaluator")
     validate(HASH, preview["edit"]["proposal_sha256"], "merge proposal digest")
     if not 0 < preview["edit"]["proposal_bytes"] <= process.OUTPUT_LIMIT:
         raise ValueError("Merge proposal exceeded its bound")
@@ -313,7 +328,7 @@ def require_current(project, plan):
     for job in plan["jobs"]:
         if "merge" in job:
             refs = [{k: item[k] for k in ("run", "checkpoint")} for item in job["merge"]["parents"]]
-            if merge_preview(project, refs) != job["merge"]:
+            if merge_preview(project, refs, recheck=job["merge"]["kind"] == "unverified-exact-recheck-preview") != job["merge"]:
                 raise ValueError("Merge parent evidence or exact preview changed")
 
 
@@ -321,7 +336,7 @@ def materialize(project, plan, job, run, attempt, root):
     require_plan(plan)
     frozen = job["merge"]
     refs = [{k: item[k] for k in ("run", "checkpoint")} for item in frozen["parents"]]
-    preview, proposal = _merge(project, refs)
+    preview, proposal = _merge(project, refs, recheck=frozen["kind"] == "unverified-exact-recheck-preview")
     if preview != frozen or proposal is None:
         raise ValueError("Merge parent evidence or exact preview changed")
     approved = edits.scope(project, plan["commit"], job)

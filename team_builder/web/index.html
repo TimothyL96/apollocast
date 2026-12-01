@@ -178,6 +178,9 @@
             </div>
             <div id="execution-workflow-hybrid" hidden><label><input id="execution-workflow-retry" type="checkbox"> Reserve one additional proposed retry of consolidation</label></div>
             <button id="execution-workflow-generate" type="button">Generate editable jobs</button>
+            <label class="field">Pinned portable profile workflow version <input id="execution-profile-workflow" maxlength="64"></label>
+            <button id="execution-profile-workflow-load" type="button">Load pinned workflow</button>
+            <p class="hint">The saved version must match this team. Remove its profile version in plan settings before editing an exact workflow.</p>
           </details>
           <details class="execution-import">
             <summary>Import JSON specification</summary>

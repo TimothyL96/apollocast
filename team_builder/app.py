@@ -43,9 +43,9 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
 LIMIT = 32 * 1024 * 1024
 ACTIONS = {"projects", "list", "get", "create", "update", "preview", "save-profile", "export", "import",
            "profile-library", "profile-pin", "profile-version", "profile-put", "profile-restore",
-           "profile-versions", "profile-default", "profile-retire"}
+           "profile-versions", "profile-default", "profile-retire", "profile-compose"}
 CATALOG_ACTIONS = {"list", "show", "test", "propose", "prepare", "candidate", "approve"}
-PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save", "plan-draft-workflow"}
+PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save", "plan-draft-workflow", "plan-draft-profile-workflow"}
 
 
 class LoopbackHTTPServer(ThreadingHTTPServer):
@@ -235,6 +235,14 @@ def configure(parser, command):
         subs.add_parser("version", help="read a pinned configuration component").add_argument("version_id")
         put = subs.add_parser("put", help="save a typed immutable configuration component")
         put.add_argument("--file", required=True)
+        compose = subs.add_parser("compose", help="preview or pin independent reusable graph populations")
+        compose.add_argument("versions", nargs="+")
+        compose.add_argument("--slots", type=int, required=True)
+        compose.add_argument("--approval")
+        workflow = subs.add_parser("workflow", help="preview an exact saved report workflow against an assignment")
+        workflow.add_argument("version_id")
+        workflow.add_argument("--assignment", required=True)
+        workflow.add_argument("--revision", type=int, required=True)
         restore = subs.add_parser("restore", help="materialize a pinned profile as a new reusable template")
         restore.add_argument("version_id")
         restore.add_argument("--name", required=True)
@@ -270,7 +278,7 @@ def execute(args, project):
         return
     payload = vars(args).copy()
     action = {"show": "get", "save": "save-profile"}.get(args.operation, args.operation)
-    if args.command == "profile" and action in ("pin", "version", "put", "restore", "versions", "default", "retire"):
+    if args.command == "profile" and action in ("pin", "version", "put", "restore", "versions", "default", "retire", "compose"):
         action = "profile-" + action
     if action == "update":
         payload = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
@@ -282,7 +290,11 @@ def execute(args, project):
         payload.pop("version_id", None)
     if action == "profile-put":
         payload["definition"] = read_document(args.file, limit=MAX_TEAM_DOCUMENT_BYTES)
-    result = perform(project, action, payload)
+    if args.command == "profile" and action == "workflow":
+        from .configurations import workflow_preview
+        result = workflow_preview(project, args.assignment, args.revision, args.version_id)
+    else:
+        result = perform(project, action, payload)
     if action == "list":
         result = result["tickets" if args.command == "ticket" else "profiles"]
     if args.command == "ticket" and action in ("create", "get", "update"):

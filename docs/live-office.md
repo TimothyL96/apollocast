@@ -23,7 +23,7 @@ For an admitted [external delegation request](local-delegation.md), open run det
 
 ## Inspect a collective architecture
 
-For a typed graph run, the overview exposes its planned channels, observer inspection and (for reviewed candidate runs) read-only candidate comparison. Trace displays actual validated prepared/dispatched handoffs and their correlated route metadata. Planned arrows are not evidence of communication. Observer inspection reads only configured lifecycle metadata; live inspection and candidate comparison are not offered during replay. No steering, new authority or human verdict is produced by inspection. See [collective execution](collective-execution.md#inspect-observers-and-candidates).
+For a typed graph run, the overview exposes its planned channels, observer inspection and (for reviewed candidate runs) read-only candidate comparison. Trace displays actual validated prepared/dispatched handoffs and their correlated route metadata. Planned arrows are not evidence of communication. Observer inspection reads only configured lifecycle metadata; live inspection and candidate comparison are not offered during replay. Candidate comparison can inspect fresh distinguishing-check matrices; checkpoint preview supports an exact-tree recheck. Managed inbox shows selected child-template grants, with exact operator preview before collection/approval and a separate Start. No steering, new authority or human verdict is produced by inspection. See [collective execution](collective-execution.md#inspect-observers-and-candidates).
 
 ## Replay from the journal
 

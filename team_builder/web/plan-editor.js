@@ -108,8 +108,9 @@ window.ApolloPlanning = (() => {
       return true;
     };
     const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-    const merge = value => object(value) && Object.keys(value).length === 2 && digest(value.approval) &&
-      Array.isArray(value.checkpoints) && value.checkpoints.length >= 2 && value.checkpoints.length <= 8 &&
+    const merge = value => object(value) && Object.keys(value).every(k=>["approval","checkpoints","recheck"].includes(k)) && digest(value.approval) &&
+      (value.recheck === undefined || typeof value.recheck === "boolean") && Array.isArray(value.checkpoints) &&
+      (value.recheck ? value.checkpoints.length === 1 : value.checkpoints.length >= 2 && value.checkpoints.length <= 8) &&
       value.checkpoints.every(item => object(item) && Object.keys(item).length === 2 && digest(item.run) && digest(item.checkpoint)) &&
       new Set(value.checkpoints.map(item => item.run)).size === value.checkpoints.length;
     if (object(raw) && Array.isArray(raw.jobs) && raw.jobs.length > limit) {
@@ -125,7 +126,8 @@ window.ApolloPlanning = (() => {
           (raw.work_contract.managed_child_limit !== undefined && (!Number.isInteger(raw.work_contract.managed_child_limit) || raw.work_contract.managed_child_limit < 0 || raw.work_contract.managed_child_limit > 32)) ||
           (raw.work_contract.managed_child_max_depth !== undefined && (!Number.isInteger(raw.work_contract.managed_child_max_depth) || raw.work_contract.managed_child_max_depth < 1 || raw.work_contract.managed_child_max_depth > 4)) ||
           (raw.work_contract.managed_child_max_parallel !== undefined && (!Number.isInteger(raw.work_contract.managed_child_max_parallel) || raw.work_contract.managed_child_max_parallel < 1 || raw.work_contract.managed_child_max_parallel > (raw.work_contract.managed_child_limit ?? 0))))) ||
-        (raw.retry_policy !== undefined && (!object(raw.retry_policy) || !stringList(raw.retry_policy.jobs))) ||
+        (raw.retry_policy !== undefined && (!object(raw.retry_policy) || !stringList(raw.retry_policy.jobs) ||
+          (raw.retry_policy.cycle_window !== undefined && (!Number.isInteger(raw.retry_policy.cycle_window) || raw.retry_policy.cycle_window < 2 || raw.retry_policy.cycle_window > 8)))) ||
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
           typeof job.instruction !== "string" ||
@@ -353,6 +355,13 @@ window.ApolloPlanning = (() => {
       if(spec.jobs.length&&!window.confirm("Replace the jobs and criteria in this editable draft?"))return;
       spec=basicImport(response.spec,planningLimits().jobs);active=spec.jobs[0]?.id;jobFilter.value="";
       changed(true);message("Workflow generated. Review and edit the jobs; save and preview separately.");
+    });
+    $("execution-profile-workflow-load").onclick=()=>request(async current=>{
+      const response=await api("plan-draft-profile-workflow",{assignment:assignment.id,revision:assignment.revision,version_id:$("execution-profile-workflow").value.trim()});
+      if(!current()||response.assignment_revision!==assignment.revision)return;
+      if(spec.jobs.length&&!window.confirm("Replace the jobs and criteria with this exact saved workflow?"))return;
+      spec=basicImport(response.spec,planningLimits().jobs);active=spec.jobs[0]?.id;jobFilter.value="";
+      changed(true);message("Pinned workflow loaded. Review, save and approve separately. Remove the profile version to edit a copy.");
     });
     $("execution-import").onchange = async event => {
       const input = event.currentTarget;
@@ -1094,6 +1103,11 @@ window.ApolloPlanning = (() => {
           });
           input.type = "number"; input.min = min; input.max = max;
         }
+        const cycle = textField(parent, "Oscillation period limit (optional, 2–8)", spec.retry_policy.cycle_window, value => {
+          if(value === "") delete spec.retry_policy.cycle_window;
+          else spec.retry_policy.cycle_window=Number(value);
+          changed();
+        });cycle.type="number";cycle.min=2;cycle.max=8;
         parent.append(element("p", "Only settled failed ordinary leaves qualify. Existing admission and cumulative reserves still apply. Automatic mode is an explicit plan authorization: it re-admits eligible settled failures within the same approved limits, stopping rather than waiting out cooldown or changing scope. Other modes require an explicit operator action. The server checks effective dependencies and exact input revisions.", "hint"));
       }
       const version = textField(parent, "Pinned reusable profile version (optional)", spec.configuration_version, value => {
@@ -1299,7 +1313,7 @@ window.ApolloPlanning = (() => {
         card.open = job.id === active;
         card.append(element("summary", job.id + " · " + (owner?.name || job.seat)),
           facts([
-            ["Job type", job.merge ? "Deterministic checked merge" : kinds[job.kind]], ["Job instruction", job.instruction],
+            ["Job type", job.merge ? (job.merge.kind === "unverified-exact-recheck-preview" ? "Exact candidate recheck" : "Deterministic checked merge") : kinds[job.kind]], ["Job instruction", job.instruction],
             ["Merge preview", job.merge?.id], ["Merge target tree", job.merge?.target],
             ["Merge parents", job.merge?.parents?.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"],
             ["Owner role", owner?.custom_role?.label || owner?.role], ...ApolloReadiness.contextFacts(job.context),

@@ -337,7 +337,7 @@ def check_identity(job):
     return digest({k: job[k] for k in ("tool", "tool_sha256", "input_sha256", "check")})
 
 
-def evaluator(plan):
+def evaluator_contract(plan):
     """Comparable only for the same protected deterministic candidate checks.
 
     Include check source/tool identity and exact requested criteria, not provider
@@ -356,11 +356,15 @@ def evaluator(plan):
         if not checks:
             raise ValueError("Every comparison criterion needs a pinned candidate evaluator")
         criteria.append(dict(id=criterion["id"], requested=criterion["requested"], checks=sorted(set(checks))))
-    return digest(dict(base=plan["commit"], goal={key: plan["assignment"][key] for key in ("title", "criteria")},
-                       criteria=sorted(criteria, key=lambda item: item["id"])))
+    return dict(base=plan["commit"], goal={key: plan["assignment"][key] for key in ("title", "criteria")},
+                criteria=sorted(criteria, key=lambda item: item["id"]))
 
 
-def protected_observations(project_db, run, plan, report):
+def evaluator(plan):
+    return digest(evaluator_contract(plan))
+
+
+def protected_observations(project_db, run, plan, report, *, fresh_only=False):
     """Read only current, independently reconstructed, completed check receipts.
 
     Failed checks may block downstream review jobs; those missing jobs do not
@@ -380,10 +384,12 @@ def protected_observations(project_db, run, plan, report):
         if key not in protected or not (job.get("candidate") and job.get("tool_sha256") and job.get("check")):
             continue
         item = handoff["jobs"][key]
+        if fresh_only and item.get("origin") is not None:
+            continue
         observation = item.get("observation") or {}
         receipt = observation.get("receipt")
         if (receipt is None or observation.get("delivery") != candidate["id"] or
-                any(issue.startswith(key + ":") and issue != key + ": job failed" for issue in handoff["issues"])):
+                any(issue.startswith(key + ":") and issue not in (key + ": job failed", key + ": criterion failed") for issue in handoff["issues"])):
             continue
         pinned = stored(project_db, "tool_receipts", receipt["id"])
         if not pinned or digest(pinned) != receipt["id"] or pinned.get("target") != candidate["target"]:
@@ -405,7 +411,7 @@ def protected_conflicts(observations):
     return result
 
 
-def compare(project, runs):
+def compare(project, runs, *, include_checks=False):
     """Inspect independent run candidates; never apply, merge or approve a result."""
     if not isinstance(runs, list) or not 2 <= len(runs) <= 8:
         raise ValueError("Compare two to eight distinct approved runs")
@@ -415,6 +421,7 @@ def compare(project, runs):
         raise ValueError("Candidate runs must be distinct")
     workspace = journal.location(project)
     records, expected, observations = [], None, {}
+    required_checks, fresh_observations = set(), {}
     with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
         db.execute("BEGIN")
         project_db.execute("BEGIN")
@@ -425,6 +432,10 @@ def compare(project, runs):
             if expected is not None and identity != expected:
                 raise ValueError("Candidates do not have the same protected evaluation contract")
             expected = identity
+            if include_checks:
+                protected = {key for criterion in plan["review"]["criteria"] for key in criterion["evidence"]}
+                required_checks.update(check_identity(job) for job in plan["jobs"] if job["id"] in protected and
+                                       job.get("candidate") and job.get("tool_sha256") and job.get("check"))
             report = review.build_handoff(project, db, project_db, run, row)
             handoff = report["handoff"]
             criteria = {item["id"]: item["state"] for item in handoff["criteria"]}
@@ -434,6 +445,9 @@ def compare(project, runs):
                         (not report["verdict"] or report["verdict"]["verdict"] == "approved"))
             for slot, receipt in protected_observations(project_db, run, plan, report):
                 observations.setdefault(slot, {}).setdefault(receipt["receipt"], receipt)
+            if include_checks:
+                for slot, receipt in protected_observations(project_db, run, plan, report, fresh_only=True):
+                    fresh_observations.setdefault(slot, {}).setdefault(receipt["receipt"], receipt)
             records.append(dict(run=run, handoff=report["handoff_id"],
                                 candidate=({k: candidate[k] for k in ("id", "base", "target", "sha256")} if candidate else None),
                                 criteria=criteria, issues=handoff["issues"], eligible=eligible,
@@ -456,4 +470,9 @@ def compare(project, runs):
                   authority="inspection-only-human-review-required")
     if conflicts:
         result["protected_conflicts"] = conflicts
+    if include_checks:
+        result["evaluation_contract"] = evaluator_contract(plan)
+        result["required_checks"] = sorted(required_checks)
+        result["verified_checks"] = [dict(tree=tree, check=check, observations=[records[key] for key in sorted(records)])
+                                     for (tree, check), records in sorted(fresh_observations.items())]
     return result

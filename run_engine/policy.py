@@ -22,7 +22,7 @@ def integer(value, low, high, label):
 
 
 def freeze(plan, requested):
-    if not isinstance(requested, dict) or set(requested) - {"mode", "jobs", "max_retries", "cooldown_seconds", "repeat_failure_limit"}:
+    if not isinstance(requested, dict) or set(requested) - {"mode", "jobs", "max_retries", "cooldown_seconds", "repeat_failure_limit", "cycle_window"}:
         raise ValueError("Unsupported retry policy fields")
     if "work_contract" not in plan or "amendment" in plan or "delegation" in plan:
         raise ValueError("Retry policy requires an ordinary cumulative work contract")
@@ -47,7 +47,10 @@ def freeze(plan, requested):
     max_retries = integer(requested.get("max_retries", 1), 1, MAX_RULES, "retry step limit")
     cooldown = integer(requested.get("cooldown_seconds", 0), 0, 3600, "retry cooldown")
     repeated = integer(requested.get("repeat_failure_limit", 2), 1, 3, "repeated failure limit")
-    return dict(version=VERSION, mode=mode, jobs=list(jobs), max_retries=max_retries,
+    cycle = {}
+    if "cycle_window" in requested:
+        cycle = dict(cycle_window=integer(requested["cycle_window"], 2, 8, "oscillation window"))
+    return dict(version=VERSION, mode=mode, jobs=list(jobs), max_retries=max_retries, **cycle,
                 cooldown_seconds=cooldown, repeat_failure_limit=repeated,
                 work_contract_sha256=digest(plan["work_contract"]), trigger="settled-failed-leaf",
                 action="retry", dispatch="automatic-settled-existing-control" if mode == "automatic" else "explicit-advance-existing-control")
@@ -60,7 +63,7 @@ def require(plan):
     if not isinstance(actual, dict):
         raise ValueError("Invalid frozen retry policy")
     expected = freeze(plan, {key: actual.get(key) for key in
-        ("mode", "jobs", "max_retries", "cooldown_seconds", "repeat_failure_limit")})
+        ("mode", "jobs", "max_retries", "cooldown_seconds", "repeat_failure_limit", "cycle_window") if key in actual})
     if actual != expected:
         raise ValueError("Frozen retry policy changed")
 
@@ -75,6 +78,20 @@ def failed_fingerprint(db, run, attempt):
     reason = events[0]["details"].get("reason") if len(events) == 1 else None
     return digest(dict(state=attempt["state"], reason=result.get("reason") or reason,
                        disposition=receipt.get("disposition"), outputs=receipt.get("outputs")))
+
+
+def failure_cycle(fingerprints, window):
+    """Return the period of a repeated contiguous failure cycle, or None.
+
+    Most-recent-first sequences are sufficient. Ignore period one: the
+    existing repeated-failure guard owns that threshold. No semantic progress
+    is inferred from differing fingerprints.
+    """
+    for period in range(2, min(window, len(fingerprints) // 2) + 1):
+        first = fingerprints[:period]
+        if len(set(first)) > 1 and first == fingerprints[period:2 * period]:
+            return period
+    return None
 
 
 def inspect(project, run):
@@ -111,6 +128,26 @@ def inspect(project, run):
         result["resources"] = contracts.reservation(plan, contracts.counts(db, run))
         if used >= rule["max_retries"]:
             return dict(result, reason="Retry policy step limit reached")
+        if "cycle_window" in rule:
+            # Each leaf has at most three attempts. A useful cycle detector
+            # must consider the whole controller, not an unreachable four-
+            # attempt oscillation on one leaf. Reset on a successful policy
+            # job; only completed failure observations count.
+            fingerprints = []
+            terminal = [event for event in journal.matching_events(db, run) if event["job"] in rule["jobs"] and
+                        event["kind"] in ("attempt-failed", "attempt-passed", "attempt-cancelled", "attempt-interrupted", "attempt-blocked")]
+            for event in reversed(terminal[-2 * rule["cycle_window"]:]):
+                if event["kind"] != "attempt-failed":
+                    break
+                attempt = db.execute("SELECT id,state,result FROM attempts WHERE run=? AND id=? AND job=?",
+                                     (run, event["attempt"], event["job"])).fetchone()
+                if attempt is None or attempt["state"] != "failed":
+                    return dict(result, reason="Missing exact oscillation evidence")
+                fingerprints.append(digest(dict(job=event["job"], failure=failed_fingerprint(db, run, attempt))))
+            period = failure_cycle(fingerprints, rule["cycle_window"])
+            if period is not None:
+                return dict(result, reason="Observed failure oscillation circuit breaker",
+                            oscillation=dict(period=period, fingerprints=fingerprints[:2 * period]))
         states = {item["id"]: item["state"] for item in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
         blocked = []
         for key in rule["jobs"]:

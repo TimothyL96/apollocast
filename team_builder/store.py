@@ -167,7 +167,7 @@ def perform(project, action, args):
             return dict(project=project.name, tickets=tickets, profiles=profiles, seat_defaults=seat_defaults(),
                         shared_guidance=[shared_guidance.public(item) for item in shared_guidance.documents(db).values()],
                         planning_limits=planning_limits())
-        if action in ("profile-pin", "profile-version", "profile-put", "profile-restore", "profile-versions",
+        if action in ("profile-pin", "profile-version", "profile-put", "profile-restore", "profile-compose", "profile-versions",
                       "profile-default", "profile-retire"):
             from . import configurations
 
@@ -181,6 +181,8 @@ def perform(project, action, args):
                 return configurations.set_default(db, args["version_id"])
             if action == "profile-retire":
                 return configurations.retire(db, args.get("version_id"))
+            if action == "profile-compose":
+                return configurations.compose(db, args.get("versions"), slots=args.get("slots"), approval=args.get("approval"))
             if action == "profile-pin":
                 return configurations.pin(db, profile(db, args.get("name")))
             if action == "profile-version":

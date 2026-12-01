@@ -64,6 +64,39 @@ def materialize_team(db, value):
                                        **({"architecture": value["architecture"]} if "architecture" in value else {})))
 
 
+def portable_spec(spec, workflow):
+    """Reusable job intent, never a reusable local file/tool/attempt grant.
+
+    Structural validation here; the existing planner validates the full
+    topology, disclosure, roles, policy and budgets against the selected
+    assignment when instantiated. No external origin or native action is
+    portable. This is deliberately a report-only template, not a second plan.
+    """
+    from run_engine.limits import MAX_JOBS, MAX_PLAN_SPEC_BYTES
+    fields(spec, ("jobs", "work_contract"), ("review", "retry_policy"))
+    if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
+        raise ValueError("Portable workflow needs bounded report jobs")
+    if len(json.dumps(spec, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PLAN_SPEC_BYTES:
+        raise ValueError("Portable workflow exceeds the existing plan size limit")
+    keys = set()
+    from tool_catalog.checks import KEY
+    for job in spec["jobs"]:
+        fields(job, ("id", "seat", "kind", "instruction", "paths"),
+               ("needs", "disclose", "routes", "observe_jobs", "observer_trigger", "adaptive_gate", "quorum", "request_gate",
+                "request_payload", "retrieval_query", "restart_context", "timeout_seconds"))
+        validate(KEY, job["id"], "portable workflow job ID")
+        validate(KEY, job["seat"], "portable workflow seat ID")
+        if job["kind"] != "harness" or job["paths"] != [] or job["id"] in keys:
+            raise ValueError("Portable workflows require unique read-only report jobs without file grants")
+        keys.add(job["id"])
+    contract = spec["work_contract"]
+    if (not isinstance(contract, dict) or contract.get("participation", "exact") != workflow["participation"] or
+            contract.get("max_attempts_per_job", 3) != workflow["max_attempts_per_job"] or
+            any(key.startswith("managed_child_") for key in contract)):
+        raise ValueError("Portable workflow must retain its declared participation and attempt cap without external child authority")
+    return spec
+
+
 def normalize(db, kind, value):
     if kind == "role":
         fields(value, ("base_role", "instructions"), ("custom_role",))
@@ -87,14 +120,26 @@ def normalize(db, kind, value):
                     for member, seat in zip(value["nodes"], normalized["nodes"])],
                     **({"architecture": normalized["architecture"]} if "architecture" in normalized else {}))
     if kind == "workflow":
-        fields(value, ("participation", "max_attempts_per_job"))
-        if value["participation"] != "exact" or type(value["max_attempts_per_job"]) is not int or not 1 <= value["max_attempts_per_job"] <= 3:
-            raise ValueError("Only exact static workflow defaults are supported")
+        fields(value, ("participation", "max_attempts_per_job"), ("spec",))
+        if value["participation"] not in ("exact", "minimum", "adaptive") or type(value["max_attempts_per_job"]) is not int or not 1 <= value["max_attempts_per_job"] <= 3:
+            raise ValueError("Invalid reusable workflow participation or attempt limit")
+        if "spec" in value:
+            portable_spec(value["spec"], value)
+        elif value["participation"] != "exact":
+            raise ValueError("Minimum/adaptive workflows need an explicit portable job specification")
         return dict(value)
     if kind == "profile":
-        fields(value, ("team", "workflow"))
-        body(db, value["team"], "team")
-        body(db, value["workflow"], "workflow")
+        fields(value, ("team", "workflow"), ("composition",))
+        team = body(db, value["team"], "team")
+        workflow = body(db, value["workflow"], "workflow")
+        if "spec" in workflow and not {job["seat"] for job in workflow["spec"]["jobs"]} <= {seat["id"] for seat in team["nodes"]}:
+            raise ValueError("Portable workflow owners must exist in the selected team version")
+        if "composition" in value:
+            composition = value["composition"]
+            fields(composition, ("versions", "slots", "preview_sha256"))
+            preview = compose_preview(db, composition["versions"], slots=composition["slots"])
+            if preview["id"] != composition["preview_sha256"] or signature(preview["team"]) != signature(materialize_team(db, team)):
+                raise ValueError("Composition provenance does not match the pinned team")
         return dict(value)
     raise ValueError("Unsupported reusable configuration kind")
 
@@ -109,7 +154,7 @@ def put(db, kind, definition):
     return dict(id=key, **doc)
 
 
-def pin(db, team):
+def pin(db, team, *, composition=None):
     portable = model.profile_template(team)
     members = []
     for seat in portable["nodes"]:
@@ -124,7 +169,8 @@ def pin(db, team):
     roster = put(db, "team", dict(slots=portable["slots"], next_id=portable["next_id"], nodes=members,
                     **({"architecture": portable["architecture"]} if "architecture" in portable else {})))
     workflow = put(db, "workflow", dict(participation="exact", max_attempts_per_job=3))
-    result = put(db, "profile", dict(team=roster["id"], workflow=workflow["id"]))
+    result = put(db, "profile", dict(team=roster["id"], workflow=workflow["id"],
+                                     **({"composition": composition} if composition is not None else {})))
     return dict(**result, exclusions=["tool grants", "local guidance references", "assignment scope and notes", "credentials"],
                 workflow_application="explicit execution specification only")
 
@@ -241,3 +287,91 @@ def catalogue(db, *, after=None, limit=50):
         doc = get(db, key)
         records.append(dict(id=key, kind=doc["kind"], retired=retired(db, key)))
     return dict(versions=records, default=default(db), next_after=records[-1]["id"] if len(rows)>limit else None)
+
+
+def compose_preview(db, versions, *, slots):
+    """Compose exact active profile versions as independent typed subgraphs.
+
+    A repeated profile is a separate population. Every reference is remapped;
+    no cross-population channel, local scope, grant, or workflow policy is
+    inferred. The caller previews before pinning an immutable result.
+    """
+    import copy
+    if not isinstance(versions, list) or not 2 <= len(versions) <= 8:
+        raise ValueError("Compose two to eight reusable populations")
+    nodes, groups, edges, observers, components = [], [], [], [], []
+    for number, key in enumerate(versions, 1):
+        selectable(db, key)
+        team, workflow = restore(db, key)
+        if not team['nodes']:
+            raise ValueError("A composed population needs at least one seat")
+        if 'architecture' not in team:
+            raise ValueError("Compose typed graph profiles; convert legacy profiles explicitly first")
+        prefix = 'population-' + str(number)
+        architecture = team['architecture']
+        # Bounded sequential IDs avoid truncation/collision of 64-character
+        # source IDs. Keep an explicit source-to-result manifest for inspection.
+        seat_ids = {seat['id']: f'{prefix}-seat-{i}' for i, seat in enumerate(team['nodes'], 1)}
+        group_ids = {group['id']: f'{prefix}-group-{i}' for i, group in enumerate(architecture['groups'], 1)}
+        endpoint_ids = dict(seat_ids, **group_ids)
+        nested = {member for group in architecture['groups'] for member in group['members']}
+        groups.append(dict(id=prefix, label=f'Population {number}', parent=None,
+                           members=[seat_ids[s['id']] for s in team['nodes'] if s['id'] not in nested]))
+        for original in team['nodes']:
+            seat = copy.deepcopy(original)
+            seat.update(id=seat_ids[original['id']], parent=seat_ids[original['parent']] if original['parent'] else None,
+                        needs=[seat_ids[k] for k in original['needs']], tools=[], note='', scope='')
+            seat.pop('guidance', None)
+            nodes.append(seat)
+        for group in architecture['groups']:
+            groups.append(dict(group, id=group_ids[group['id']],
+                               parent=group_ids[group['parent']] if group['parent'] else prefix,
+                               members=[seat_ids[k] for k in group['members']]))
+        for i, edge in enumerate(architecture['edges'], 1):
+            edges.append(dict(edge, id=f'{prefix}-edge-{i}', source=endpoint_ids[edge['source']], target=endpoint_ids[edge['target']]))
+        for observer in architecture.get('observers', []):
+            observers.append(dict(observer, seat=seat_ids[observer['seat']]))
+        components.append(dict(profile=key, population=prefix, seats=seat_ids, groups=group_ids,
+                               source_workflow=workflow))
+    architecture = dict(version=graph.VERSION, groups=groups, edges=edges)
+    if observers:
+        architecture['observers'] = observers
+    team = model.validate_team(dict(slots=slots, next_id=len(nodes)+1, nodes=nodes,
+                                    defaults={}, role_defaults={}, architecture=architecture))
+    # Deliberately do not combine conflicting workflow defaults or infer a
+    # resource envelope from the source profiles.
+    result = dict(version=VERSION, versions=list(versions), slots=slots, components=components, team=team,
+                  authority='grant-free-composition; no-cross-population-channels; explicit-workflow-and-plan-required')
+    return dict(id=digest(result), **result)
+
+
+def compose(db, versions, *, slots, approval=None):
+    preview = compose_preview(db, versions, slots=slots)
+    if approval is None:
+        return dict(preview, saved=False)
+    validate(HASH, approval, 'composition preview digest')
+    if approval != preview['id']:
+        raise ValueError('Composition preview changed')
+    composed = pin(db, preview['team'], composition=dict(versions=list(versions), slots=slots, preview_sha256=preview['id']))
+    return dict(preview, saved=True, profile=composed['id'])
+
+
+def workflow_preview(project, assignment, revision, version):
+    """Instantiate an exact saved report workflow through ordinary plan preview."""
+    from .store import database, get_ticket, Conflict
+    from run_engine import planner
+    import copy
+    with database(project, read_only=True) as db:
+        ticket = get_ticket(db, assignment)
+        if type(revision) is not int or revision != ticket["revision"]:
+            raise Conflict("Assignment changed before workflow preview")
+        record = lineage(db, version, ticket["team"])
+        workflow = record["workflow"]
+        if "spec" not in workflow:
+            raise ValueError("Selected profile has defaults only, not a portable execution specification")
+        spec = dict(copy.deepcopy(workflow["spec"]), configuration_version=version)
+    plan = planner.make_plan(project, assignment, spec, allow_unready=True)
+    if plan["assignment"]["revision"] != revision:
+        raise Conflict("Assignment changed during workflow preview")
+    return dict(profile=version, assignment_revision=revision, spec=spec, plan=plan,
+                approved=False, started=False, authority="ordinary-plan-approval-required")

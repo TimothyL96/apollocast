@@ -124,6 +124,84 @@ def tally(comparison, requested):
                 authority="operator-declared-preferences-not-independent-verification; human-review-required")
 
 
+def adjudicate(project, runs, comparison, requested):
+    """Compare separately executed distinguishing checks on exact eligible trees.
+
+    This uses the existing protected-check evidence path. It does not let a
+    supplemental test make an ineligible tree eligible, nor turn preference
+    into verification. Results are scoped to the operator-selected check pool.
+    """
+    if set(requested) - {"method", "investigations", "excluded"}:
+        raise ValueError("Distinguishing checks do not accept preferences or arbitrary scores")
+    investigation_runs = ids(requested.get("investigations"), "investigation run", maximum=8, schema=HASH)
+    if len(investigation_runs) < 2 or set(runs).intersection(investigation_runs):
+        raise ValueError("Choose at least two distinct investigation runs outside the original candidate pool")
+    # Preserve the base decision's exclusion/eligibility semantics. A
+    # supplemental check cannot bypass a disputed original protected receipt.
+    base = tally(comparison, dict(method="evidence-only", excluded=requested.get("excluded", [])))
+    if base["request"]["excluded"]:
+        raise ValueError("Distinguishing checks require all originally eligible trees; exclusion could hide a counterexample")
+    eligible = {item["run"]: item["candidate"] for item in comparison["candidates"]
+                if item["run"] in comparison["eligible_runs"]}
+    trees = {item["target"] for item in eligible.values()}
+    baselines = {item["base"] for item in eligible.values()}
+    if len(trees) < 2 or len(baselines) != 1:
+        raise ValueError("Distinguishing checks require at least two distinct eligible candidate trees with one baseline")
+    base_checks = collective.compare(project, runs, include_checks=True)
+    # The ordinary comparison must not change while we acquire its check set.
+    if {k: v for k, v in base_checks.items() if k not in ("required_checks", "verified_checks", "evaluation_contract")} != comparison:
+        raise ValueError("Original candidate comparison changed during adjudication")
+    evidence = collective.compare(project, investigation_runs, include_checks=True)
+    if (evidence["evaluator"] == comparison["evaluator"] or
+            not set(evidence["required_checks"]) - set(base_checks["required_checks"])):
+        raise ValueError("Investigations need at least one new pinned distinguishing check")
+    original, additional = base_checks["evaluation_contract"], evidence["evaluation_contract"]
+    if (original["base"] != additional["base"] or original["goal"] != additional["goal"] or
+            any(criterion not in additional["criteria"] for criterion in original["criteria"])):
+        raise ValueError("Investigations must retain the original goal and protected evaluation criteria")
+    for item in evidence["candidates"]:
+        if item["candidate"] and (item["candidate"]["base"] not in baselines or item["candidate"]["target"] not in trees):
+            raise ValueError("Investigation candidate is outside the exact original tree pool")
+    checks = set(evidence["required_checks"])
+    by_slot = {(item["tree"], item["check"]): item["observations"] for item in evidence["verified_checks"]}
+    conflicts = {(item["tree"], item["check"]): item["observations"] for item in evidence.get("protected_conflicts", [])}
+    matrix, passing, incomplete, disputed = [], [], [], []
+    for tree in sorted(trees):
+        states = []
+        for check in sorted(checks):
+            receipts = by_slot.get((tree, check), [])
+            dispositions = {item["disposition"] for item in receipts}
+            state = ("conflict" if len(dispositions) > 1 else next(iter(dispositions)) if dispositions else "missing")
+            conflict = conflicts.get((tree, check))
+            if conflict:
+                state = "conflict"
+            states.append(state)
+            matrix.append(dict(tree=tree, check=check, state=state, observations=receipts,
+                               **({"conflicting_observations": conflict} if conflict else {})))
+        if "missing" in states:
+            incomplete.append(tree)
+        if "conflict" in states:
+            disputed.append(tree)
+        if states and all(state == "pass" for state in states):
+            passing.append(tree)
+    selected = None
+    if disputed:
+        reason = "conflicting-distinguishing-checks"
+    elif incomplete:
+        reason = "missing-distinguishing-evidence"
+    elif len(passing) == 1:
+        selected = passing[0]
+        reason = "one-tree-passes-all-distinguishing-checks"
+    elif passing:
+        reason = "abstain-multiple-trees-pass-distinguishing-checks"
+    else:
+        reason = "no-tree-passes-all-distinguishing-checks"
+    return dict(base, request=dict(method="distinguishing-checks", investigations=investigation_runs, excluded=[]),
+                investigation=evidence, distinguishing_matrix=matrix, missing_trees=incomplete, disputed_trees=disputed,
+                selected_tree=selected, selected_runs=sorted(run for run, item in eligible.items() if item["target"] == selected),
+                reason=reason, authority="verified-distinguishing-checks-in-selected-pool; advice-only-human-review-required")
+
+
 def stored(db, anchor, key):
     validate(HASH, key, "decision ID")
     if not journal.exists_table(db, TABLE):
@@ -144,7 +222,9 @@ def preview(project, runs, requested, *, parent=None):
             earlier = stored(db, runs[0], parent)
         if earlier["runs"] != runs or earlier["comparison"]["evaluator"] != comparison["evaluator"]:
             raise ValueError("Decision parent must use the same ordered candidate pool and evaluator")
-    if isinstance(requested, dict) and "report_ballots" in requested:
+    if isinstance(requested, dict) and requested.get("method") == "distinguishing-checks":
+        outcome = adjudicate(project, runs, comparison, requested)
+    elif isinstance(requested, dict) and "report_ballots" in requested:
         from . import ballots
         if "ballots" in requested or requested.get("method") not in ("preference", "ranked"):
             raise ValueError("Use report ballots instead of operator declarations, with a preference or ranked policy")

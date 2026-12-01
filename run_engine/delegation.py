@@ -60,6 +60,12 @@ def require_live(grant, revoked, project=None):
 
 
 def require_draft(db, grant):
+    if "request_template" in grant:
+        if (not grant.get("addressed_request") or not grant.get("managed_source") or grant["draft_revision"] != 0 or
+                plan_drafts.assignment_revision(db, grant["assignment"]) != grant["assignment_revision"] or
+                digest(grant["request_template"]) != grant["draft_sha256"]):
+            raise Conflict("Delegation template or assignment changed; issue a new grant")
+        return
     draft = plan_drafts.stored_draft(db, grant["assignment"])
     if (draft is None or draft["revision"] != grant["draft_revision"] or
             draft["assignment_revision"] != grant["assignment_revision"] or
@@ -106,14 +112,15 @@ def token_hash(token):
 
 
 def grant_view(grant):
-    return {k: v for k, v in grant.items() if k not in ("root", "workspace", "draft_sha256")}
+    return dict({k: v for k, v in grant.items() if k not in ("root", "workspace", "draft_sha256", "request_template")},
+                **({"fanout_template_sha256": grant["draft_sha256"]} if "request_template" in grant else {}))
 
 
 def graph_route(plan, requester, target, recipient, *, evidence_queries=False, request_kind="delegate"):
     """Graph-mode fixed-task delegation must respect both explicit directions.
 
-    No request content is transported by this route. A result is a reviewed
-    reference, not a raw report. Opted-in evidence queries separately require
+    Legacy grants transport no request content. Opted-in managed addressed
+    reports supply one bounded question; a result is a reviewed reference, not a raw report. Opted-in evidence queries separately require
     an exact operator-approved redacted excerpt release.
     Legacy external grants retain their original operator-selected actor model.
     """
@@ -142,12 +149,24 @@ def graph_route(plan, requester, target, recipient, *, evidence_queries=False, r
                 architecture_sha256=digest(team["architecture"]))
 
 
-def issue(project, assignment, *, requester, target, recipient, ttl, approval=None, evidence_queries=False, managed_source=None, request_kind="delegate", admit_on_collect=False):
+def issue(project, assignment, *, requester, target, recipient, ttl, approval=None, evidence_queries=False, managed_source=None, request_kind="delegate", admit_on_collect=False, addressed_request=False, request_template=None):
     for label, key in (("requester", requester), ("target", target), ("recipient", recipient)):
         validate(KEY, key, label)
     if requester == target or type(ttl) is not int or not 60 <= ttl <= MAX_TTL:
         raise ValueError("Choose a different requester and target and a TTL of 60 to 86400 seconds")
-    draft = plan_drafts.spec_for_plan(project, assignment)
+    if request_template is None:
+        draft = plan_drafts.spec_for_plan(project, assignment)
+    else:
+        # The operator may pin multiple different child templates against one
+        # immutable assignment without mutating its single editable draft.
+        # Model reports never provide the template or choose arbitrary scopes.
+        from .limits import MAX_PLAN_SPEC_BYTES
+        if (addressed_request is not True or managed_source is None or not isinstance(request_template, dict) or
+                len(journal.encoded(request_template).encode("ascii")) > MAX_PLAN_SPEC_BYTES):
+            raise ValueError("Fan-out templates require a managed addressed report and a bounded explicit specification")
+        with database(project, read_only=True) as db:
+            assignment_rev = plan_drafts.assignment_revision(db, assignment)
+        draft = dict(revision=0, assignment_revision=assignment_rev, spec=request_template)
     plan = bounded_plan(project, assignment, draft)
     job = plan["jobs"][0]
     if target != job["seat"]:
@@ -177,6 +196,18 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
         if route is None or route["result"] is None or requester != recipient or job["kind"] != "harness":
             raise ValueError("Evidence queries require graph-bound report delegation with requester as reply recipient")
         scope["evidence_queries"] = True
+    if type(addressed_request) is not bool:
+        raise ValueError("Addressed requests must be explicitly enabled")
+    if addressed_request:
+        channel = graph.channels(plan["assignment"]["team"]).get(("request", requester, target)) if route else None
+        if (managed_source is None or request_kind != "request" or not channel or
+                channel["pass_on"] not in ("targeted", "full-authorized") or job["kind"] != "harness"):
+            raise ValueError("Addressed requests require a managed report and an authorized directed content request")
+        scope["addressed_request"] = True
+    if request_template is not None:
+        # A frozen template grants exactly the same read-only single job as
+        # the existing saved draft route, with its own reviewed question.
+        scope["request_template"] = request_template
     if route is not None:
         scope["graph_route"] = route
     if managed_source is not None:
@@ -205,7 +236,10 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
         if len(active) >= MAX_GRANTS:
             raise ValueError("Active delegation grant limit reached")
         if any(g["plan_sha256"] == document["plan_sha256"] for g in active):
-            raise ValueError("An active grant already covers this exact draft; revoke it first")
+            raise ValueError("An active grant already covers this exact draft or template; revoke it first")
+        if request_template is not None and any(g.get("managed_source") == document["managed_source"] and
+                "request_template" in g and g["target"] == document["target"] and g["job"] == document["job"] for g in active):
+            raise ValueError("An active fan-out grant already covers this exact source and target slot")
         db.execute("INSERT INTO delegation_grants(id,document,expires) VALUES (?,?,?)",
                    (grant_id, journal.encoded(document), document["expires"]))
         db.executemany("INSERT INTO delegation_credentials(hash,grant_id,actor) VALUES (?,?,?)",
@@ -235,10 +269,19 @@ def proposal_for(db, grant_id):
     return dict(id=row[0], **data)
 
 
-def proposal_metadata(grant, correlation, kind, *, origin=None):
+def proposal_metadata(grant, correlation, kind, *, origin=None, question=None):
     if (origin is not None) != ("managed_source" in grant):
         raise ValueError("Managed request provenance is required only for a bound grant")
+    if (question is not None) != bool(grant.get("addressed_request")):
+        raise ValueError("Addressed question does not match the issued grant")
+    if question is not None:
+        from .quorum import message_digest
+        if not isinstance(question, dict) or not isinstance(question.get("text"), str) or question != dict(
+                text=question["text"], **message_digest(question["text"])):
+            raise ValueError("Addressed question changed")
     return dict(version=VERSION, grant=grant["id"], correlation=correlation, kind=kind,
+                **({"question": question} if question is not None else {}),
+                **({"fanout_template_sha256": grant["draft_sha256"]} if "request_template" in grant else {}),
                 requester=grant["requester"], target=grant["target"], recipient=grant["recipient"],
                 assignment=grant["assignment"], assignment_revision=grant["assignment_revision"],
                 draft_revision=grant["draft_revision"], base_plan=grant["plan_sha256"],
@@ -285,9 +328,20 @@ def load_proposal(db, proposal_id):
     proposal = proposal_for(db, row[0])
     validate(HASH, proposal["correlation"], "correlation digest")
     if proposal["kind"] not in ("task", "review") or proposal != dict(
-            id=proposal_id, **proposal_metadata(grant, proposal["correlation"], proposal["kind"], origin=proposal.get("origin"))):
+            id=proposal_id, **proposal_metadata(grant, proposal["correlation"], proposal["kind"], origin=proposal.get("origin"), question=proposal.get("question"))):
         raise ValueError("Delegation proposal changed")
     return grant, revoked, proposal
+
+
+def grant_plan(project, grant):
+    if "request_template" in grant:
+        draft = dict(revision=0, assignment_revision=grant["assignment_revision"], spec=grant["request_template"])
+    else:
+        draft = plan_drafts.spec_for_plan(project, grant["assignment"], grant["draft_revision"])
+    base = bounded_plan(project, grant["assignment"], draft)
+    if digest(base) != grant["plan_sha256"]:
+        raise Conflict("Delegation plan changed; issue a new grant")
+    return base
 
 
 def preview(project, proposal_id, *, approval=None):
@@ -297,10 +351,7 @@ def preview(project, proposal_id, *, approval=None):
         current(project, db, grant, revoked)
         from . import managed_requests
         managed_requests.require_origin(project, grant, proposal, project_db=db)
-    draft = plan_drafts.spec_for_plan(project, grant["assignment"], grant["draft_revision"])
-    base = bounded_plan(project, grant["assignment"], draft)
-    if digest(base) != grant["plan_sha256"]:
-        raise Conflict("Delegation plan changed; issue a new grant")
+    base = grant_plan(project, grant)
     plan = dict(base, delegation=proposal)
     run = digest(plan)
     if proposal.get("origin") is not None:
@@ -311,7 +362,7 @@ def preview(project, proposal_id, *, approval=None):
         validate(HASH, approval, "delegated plan digest")
         if approval != run:
             raise Conflict("Delegated plan preview changed")
-        journal.save_approval(project, plan, run, draft_revision=grant["draft_revision"])
+        journal.save_approval(project, plan, run, draft_revision=None if "request_template" in grant else grant["draft_revision"])
     return dict(id=run, approved=approval is not None, plan=plan, readiness=planner.readiness(plan, project),
                 proposal=proposal, start_required=True)
 
@@ -325,6 +376,8 @@ def require_approval(db, plan, *, project, workspace_db=None):
     require_live(grant, revoked, project)
     require_draft(db, grant)
     from . import managed_requests
+    if "managed_source" in grant:
+        managed_requests.require_collection(db, grant, proposal)
     managed_requests.require_origin(project, grant, proposal, db=workspace_db, project_db=db)
     route = graph_route(plan, grant["requester"], grant["target"], grant["recipient"],
                         evidence_queries=grant.get("evidence_queries", False), request_kind=grant.get("request_kind", "delegate"))

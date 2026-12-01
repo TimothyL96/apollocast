@@ -110,3 +110,15 @@ test("multi-stage council and typed response options survive import without rela
     assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,adaptive_gate:value}]},16),/Import a specification/);
   assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,quorum:{members:["response"],minimum:1,reply_format:"unrecognized"}}]},16),/Import a specification/);
 });
+
+
+test("exact recheck and oscillation window survive import with strict bounds",()=>{
+  const window={};
+  runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
+  const hash=letter=>letter.repeat(64),merge={approval:hash("a"),checkpoints:[{run:hash("b"),checkpoint:hash("c")}],recheck:true};
+  const job={id:"recheck",kind:"edit",seat:"worker",instruction:"Recheck exact tree",paths:["a.txt"],merge};
+  const spec={jobs:[job],retry_policy:{jobs:["recheck"],cycle_window:4}};
+  assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
+  for(const cycle_window of [1,9,true,2.5])assert.throws(()=>window.ApolloPlanning.basicImport({...spec,retry_policy:{...spec.retry_policy,cycle_window}},16),/Import a specification/);
+  assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...job,merge:{...merge,recheck:false}}]},16),/Import a specification/);
+});
