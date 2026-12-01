@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Research Lab · Apollo Cast</title>
+  <link rel="stylesheet" href="/builder.css"><link rel="stylesheet" href="/projects.css"><link rel="stylesheet" href="/research.css">
+  <script src="/projects.js" defer></script><script src="/research.js" defer></script>
+</head>
+<body>
+<header class="app-header"><a class="brand" href="/">✳ Apollo Cast</a>
+  <nav aria-label="Workspace"><a href="/">Setup</a><a href="/office">Live Office</a><a href="/research" aria-current="page">Research Lab</a></nav>
+  <div class="project-control" id="project-control" hidden><span>Registry</span><span id="project-name"></span><button id="project-picker" type="button" hidden>Switch</button></div>
+</header>
+<dialog id="project-dialog" aria-labelledby="project-dialog-title"><header><h2 id="project-dialog-title">Switch registry project</h2><button id="project-close" type="button">Close</button></header><ul id="project-choices"></ul><p id="project-message" role="status"></p></dialog>
+<main id="lab">
+  <h1>Research Lab</h1><p class="intro">Compare exact approved runs, not simulated agent outcomes. The current executable route is built-in local checks. Existing protected engineering candidates can also be inspected without execution. Native experiment launching remains blocked.</p>
+  <p id="lab-status" role="status" aria-live="polite">Opening registry…</p>
+  <section class="lab-card"><h2>1. Evidence and benchmark registry</h2>
+    <details><summary>Research evidence and benchmark versions</summary>
+      <p>Register an attributed source, a benchmark task pinned to an approved evaluator, or a versioned suite. These entries do not start work or establish external research claims.</p>
+      <div class="lab-fields"><label>Record type<select id="record-kind"><option value="source">Source</option><option value="task">Benchmark task</option><option value="suite">Benchmark suite</option></select></label><button type="button" id="record-template">Load record template</button></div>
+      <label for="record-json">Record definition (JSON)</label><textarea id="record-json" rows="10" spellcheck="false"></textarea>
+      <div id="registry-reference" hidden></div><button type="button" id="record-save">Save immutable version</button>
+    </details>
+    <div class="lab-fields"><label>Filter records<select id="registry-filter"><option value="">All versions</option><option>source</option><option>task</option><option>suite</option><option>experiment</option></select></label><button type="button" id="registry-refresh">Refresh registry</button></div>
+    <ul id="registry-list"></ul><button type="button" id="registry-more" hidden>More versions</button>
+    <details id="record-details" hidden><summary>Selected record</summary><pre id="record-view"></pre></details>
+  </section>
+  <section class="lab-card"><h2>2. Design an experiment</h2>
+    <details><summary>Contrast catalogue and route eligibility</summary><ul id="contrast-list"></ul></details>
+    <div id="experiment-fields" class="lab-fields">
+      <label>Title<input id="experiment-title" maxlength="160" value="Local fixture comparison"></label>
+      <label class="wide">Question<textarea id="experiment-question" rows="2" maxlength="2000" placeholder="What is the intended comparison?"></textarea></label>
+      <label>Benchmark suite<select id="experiment-suite"><option value="">Choose a pinned suite</option></select></label>
+      <label>Design<select id="experiment-kind"><option value="paired">Paired</option><option value="factorial-2x2">2 × 2 factorial</option></select></label>
+      <label>Repeats per task<input id="experiment-repeats" type="number" min="1" max="8" value="1"></label>
+      <label>Ordering<select id="experiment-order"><option value="balanced">Balanced rotation</option><option value="randomized">Seeded randomized</option></select></label>
+      <label>Order seed<input id="experiment-seed" type="number" min="0" max="4294967295" value="42"></label>
+      <label>Smallest worthwhile effect (0–1)<input id="experiment-effect" type="number" min="0.01" max="1" step="0.01" value="0.10"></label>
+      <label>Maximum activation allowance<input id="experiment-budget" type="number" min="1" value="4"></label>
+      <div class="wide" id="variant-fields"></div>
+    </div>
+    <button type="button" id="build-matrix">Build trial matrix</button><p>Every cell needs a distinct prepared project and approved run. Local execution requires fresh runs; retained candidate comparison never starts them. Include projects when launching the editor. No model or compute equality is inferred from a label.</p>
+    <div id="trial-matrix"></div><div class="lab-actions"><button type="button" id="experiment-preview" disabled>Preview exact manifest</button><button type="button" id="experiment-register" disabled>Register preview</button></div>
+    <details id="preview-details" hidden><summary>Frozen manifest and approval digest</summary><pre id="manifest-view"></pre></details>
+  </section>
+  <section class="lab-card"><h2>3. Execute and compare</h2>
+    <div class="lab-fields"><label>Registered experiment<select id="experiment-select"><option value="">Choose an experiment</option></select></label><button type="button" id="experiment-inspect">Inspect retained evidence</button></div>
+    <div class="lab-actions"><button type="button" id="experiment-start" disabled>Start exact registered experiment</button><button type="button" id="experiment-export" disabled>View sanitized export</button></div>
+    <p id="result-scope"></p><div id="variant-results" class="result-cards"></div><div id="contrast-results"></div>
+    <details><summary>Subset / full sensitivity</summary><label>Pinned subset suite<select id="subset-suite"><option value="">Choose a suite</option></select></label><button type="button" id="subset-compare">Compare on retained full rows</button><pre id="subset-result"></pre></details>
+    <label>Trial filter<select id="trial-filter"><option value="">All trial cells</option><option value="unknown">Unknown outcome</option><option value="failed">Failed outcome</option><option value="pass">Joint pass</option></select></label>
+    <div id="trial-results"></div><details id="result-details" hidden><summary>Selected trial evidence</summary><pre id="trial-detail"></pre></details>
+    <details id="export-details" hidden><summary>Sanitized JSON export (copy or save)</summary><pre id="export-view"></pre></details>
+  </section>
+</main>
+</body></html>

@@ -19,6 +19,9 @@ from .store import Conflict, Missing, editable_ticket, perform
 ASSETS = Path(__file__).with_name("web")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/office": ("office.html", "text/html; charset=utf-8"),
+         "/research": ("research.html", "text/html; charset=utf-8"),
+         "/research.js": ("research.js", "text/javascript; charset=utf-8"),
+         "/research.css": ("research.css", "text/css; charset=utf-8"),
          "/office.js": ("office.js", "text/javascript; charset=utf-8"),
          "/office-room.js": ("office-room.js", "text/javascript; charset=utf-8"),
          "/office-trace.js": ("office-trace.js", "text/javascript; charset=utf-8"),
@@ -80,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, query, _ = self.path.partition("?")
-        if not self.local_request() or path not in FILES or (query and path not in ("/", "/office")):
+        if not self.local_request() or path not in FILES or (query and path not in ("/", "/office", "/research")):
             self.respond(404, b"{}")
             return
         name, kind = FILES[path]
@@ -100,7 +103,13 @@ class Handler(BaseHTTPRequestHandler):
         catalog_action = action[6:] if action.startswith("tools-") else None
         issue_action = action[6:] if action.startswith("issue-") else None
         run_action = action[5:] if action.startswith("runs-") else None
-        if run_action is not None:
+        research_action = action[9:] if action.startswith("research-") else None
+        if research_action is not None:
+            from run_engine import research
+            if research_action not in research.ACTIONS:
+                self.respond(404, b"{}")
+                return
+        elif run_action is not None:
             from . import runs as run_api
 
             if run_action not in run_api.ACTIONS:
@@ -115,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
             limit = MAX_TEAM_DOCUMENT_BYTES if action in ("update", "preview", "import") else LIMIT
             if not 0 < length <= limit or self.headers.get_content_type() != "application/json":
                 raise ValueError(f"Expected a JSON request of at most {limit // (1024 * 1024)} MiB")
+            if research_action and length > research.MAX_DOCUMENT:
+                raise ValueError("Research requests are limited to 192 KiB")
             if issue_action and length > issue_workflow.MAX_REQUEST:
                 raise ValueError("Issue JSON exceeds 512 KiB")
             if run_action and run_action.startswith("shared-guidance") and length > 192 * 1024:
@@ -129,6 +140,14 @@ class Handler(BaseHTTPRequestHandler):
                 if args != {}:
                     raise ValueError("The project list takes no arguments")
                 result = projects.listing(selected)
+            elif research_action is not None:
+                roots = tuple(projects.root(key) for key in projects.entries if key != selected)
+                scope = research.project_set(project, roots)
+                result = research.perform(project, scope, research_action, args)
+                if research_action == "catalogue":
+                    for item in result["projects"]:
+                        item["office_project"] = next(key for key in projects.entries
+                            if research.project_id(projects.root(key)) == item["id"])
             elif run_action is not None:
                 result = run_api.perform(project, run_action, args, expected_identity=projects.selected_identity(selected))
             elif action in PLAN_DRAFT_ACTIONS:

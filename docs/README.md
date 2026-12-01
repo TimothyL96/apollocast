@@ -20,6 +20,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Find configured MCP servers and their last observed tools | [MCP inventory by harness](tools.md#find-mcp-servers-by-harness) |
 | Save or replace an Anthropic Console API key for one project | [Provider access](harness-qualification.md#provider-access) |
 | Watch the office, inspect a run's trace, or replay a handoff | [Live Office](live-office.md) · [Run trace](live-office.md#read-a-run-trace) |
+| Register benchmark tasks, compare approved runs or reuse an experimental configuration | [Research Lab](research-lab.md) |
 | Review the exact candidate, return jobs, or amend approved inputs | [Review a run](run-review.md) |
 | Download a reviewed summary or patch and verify it in a second checkout | [Export an approved handoff](issue-intake.md#export-an-approved-handoff) |
 

@@ -20,7 +20,7 @@ The Python CLI and loopback UI share local assignment, planning, and review code
 
 | Location | Contents |
 | --- | --- |
-| Project `.orchestrate/builder.sqlite3` | Assignments and revisions, team profiles, plan drafts, issue snapshots, catalog definitions, grants, tool receipts, and scoped external delegation grants, hashed credentials/leases and proposals. |
+| Project `.orchestrate/builder.sqlite3` | Assignments and revisions, team profiles, plan drafts, issue snapshots, catalog definitions, grants, tool receipts, immutable research registry versions, experiment intents and dispatch receipts, and scoped external delegation grants, hashed credentials/leases and proposals. |
 | Execution workspace `.orchestrate/runs/execution.sqlite3` | Frozen plans, approvals, scheduler state, attempt and event history, review decisions and unique delegated proposal-to-run mappings. |
 | Project `.orchestrate/runs/artifacts/` | Scoped input snapshots and local report or patch artifacts, organized by run and attempt. Each nested project keeps its own artifacts when projects share a journal. |
 | Per-account Apollo Cast state | Named editor workspaces, registered execution workspace roots, and durable admission leases. |
@@ -38,6 +38,8 @@ The execution workspace is the project by default. For multiple projects it can 
 - Review previews bound and filter the displayed text. Approval and export revalidate the recorded evidence against its full content digest. [Evidence API](live-office-api.md#evidence-references)
 
 The [run trace](live-office.md#read-a-run-trace) is a local journal projection. Attempts sit inside jobs, while a handoff links two attempts that may belong to different seats or runs. This uses the distinction between a parent operation and a causal link in [OpenTelemetry traces](https://opentelemetry.io/docs/concepts/signals/traces/). The Office groups repeated activity and keeps individual events inspectable, a pattern also used in [Langfuse agent graphs](https://langfuse.com/docs/observability/features/agent-graphs).
+
+Research Lab uses the project registry and the same approved run and review records. It dispatches only eligible built-in local checks after exact registration and separate consent. Retained candidate analysis is read-only. Scientific comparisons preserve missing evidence, resource coverage and blocked routes. [Research Lab](research-lab.md).
 
 ## Read the implementation
 

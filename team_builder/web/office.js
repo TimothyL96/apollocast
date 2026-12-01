@@ -1270,7 +1270,7 @@ async function init() {
     await ApolloProjects.init(() => state.busy ? "Wait for the current operation before switching projects." : "");
     await Promise.all([loadAssignments(), loadRuns()]);
     if (state.runs.length) {
-      const last = sessionStorage.getItem(ApolloProjects.key("office-run")) || state.runs[0].id;
+      const last = planLink.get("run") || sessionStorage.getItem(ApolloProjects.key("office-run")) || state.runs[0].id;
       await chooseRun(last);
     } else if (state.assignments.length) {
       setEmpty("The office is ready to plan.", "Choose a saved assignment and preview its jobs before approving a run.",

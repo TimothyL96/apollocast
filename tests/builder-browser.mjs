@@ -1650,6 +1650,16 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await click('[data-job="continuation"]');
   assert.equal(await js(planField("Optional result quorum")),"on");
   assert.equal(await js(planField("Minimum passing reports")),"1");
+  // Research opens against the same explicitly exposed project set. A source
+  // registry write is not execution and does not require a native account.
+  const labUrl = new URL(url); labUrl.pathname = "/research";
+  await send("Page.navigate", {url:labUrl.href});
+  await wait('document.querySelector("#lab-status")?.textContent.includes("Registry ready")');
+  assert.equal(await js('document.querySelector("#experiment-start").disabled'),true);
+  for (const width of [375,305]) {
+    await send("Emulation.setDeviceMetricsOverride", {width,height:844,deviceScaleFactor:1,mobile:false});
+    await assertNoDocumentOverflow();
+  }
   await send("Target.closeTarget", {targetId});
   assert.deepEqual(errors, []);
   await Promise.race([send("Browser.close"), closingBrowser]);

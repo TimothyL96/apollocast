@@ -25,6 +25,58 @@ def project_path(root, relative):
     return path
 
 
+def pin(path, run, evaluator_id, *, current=True, extended=False):
+    """Pin a previously approved built-in local evaluator; no execution.
+
+    Retained research manifests may inspect the exact approved plan after the
+    working assignment changes. New execution must revalidate current inputs.
+    """
+    validate(HASH, run, "trial run ID")
+    validate(KEY, evaluator_id, "evaluator job ID")
+    identity = path.stat()
+    workspace = journal.location(path)
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        row = journal.get_run(db, path, workspace, run)
+        plan = json.loads(row["plan"])
+        contracts.require(plan)
+        if ("work_contract" not in plan or plan["work_contract"]["participation"] != "exact" or
+                any(key in plan for key in ("review", "delivery", "amendment")) or
+                any(job["kind"] != "tool" or job.get("candidate") or
+                    job["tool"] not in (SCOPE, CSV_ROWS) for job in plan["jobs"])):
+            raise ValueError("No-paid trials require bounded built-in local check plans only")
+        if extended and (any(key in plan for key in ("delegation", "managed_request", "managed_reply", "fresh_action", "retry_policy")) or
+                         "managed_child_limit" in plan["work_contract"]):
+            raise ValueError("Research local fixtures cannot carry external authority or retry policies")
+        evaluator = next((job for job in plan["jobs"] if job["id"] == evaluator_id), None)
+        if evaluator is None:
+            raise ValueError("The approved evaluator is missing")
+        approvals = list(journal.matching_events(db, run, kind="plan-approved"))
+        if len(approvals) != 1:
+            raise ValueError("The trial plan approval is missing or ambiguous")
+        approval = approvals[0]["id"]
+    with database(path, read_only=True) as db:
+        if current:
+            if source.head(path) != plan["commit"]:
+                raise ValueError("The trial source revision changed")
+            scheduler.current_inputs(path, plan, db)
+        if extended:
+            from team_builder import configurations
+            configurations.require_lineage(db, plan)
+    evaluator_pin = dict(tool=evaluator["tool"], tool_sha256=evaluator["tool_sha256"],
+                         input_sha256=evaluator["input_sha256"], input_file=evaluator["input_file"],
+                         observed_file=evaluator.get("observed_file"))
+    result = dict(run=run, evaluator=evaluator_id, evaluator_pin=evaluator_pin, revision=plan["commit"],
+                  initial_approval=approval, work_contract=plan["work_contract"],
+                  project_identity=[identity.st_dev, identity.st_ino], route="local-catalog", native_usage="not-applicable")
+    if extended:
+        result.update(configuration_lineage=plan.get("configuration_lineage"),
+                      runtime=dict(run_slots=plan["run_slots"], project_slots=plan["project_slots"],
+                                   workspace_slots=plan["workspace_slots"]),
+                      job_spec_sha256=digest(plan["jobs"]))
+    return result
+
+
 def freeze(root, spec):
     planner.known_fields(spec, ("version", "pairs", "max_activations"), (), "trial specification")
     if type(spec["version"]) is not int or spec["version"] != VERSION:
@@ -57,34 +109,8 @@ def freeze(root, spec):
             seen_projects.add(project_identity)
             seen_paths.append(path)
             seen_runs.add(item["run"])
-            workspace = journal.location(path)
-            with journal.connection(workspace) as db:
-                db.execute("BEGIN")
-                row = journal.get_run(db, path, workspace, item["run"])
-                plan = json.loads(row["plan"])
-                contracts.require(plan)
-                if ("work_contract" not in plan or plan["work_contract"]["participation"] != "exact" or "review" in plan or "delivery" in plan or
-                        "amendment" in plan or any(job["kind"] != "tool" or job.get("candidate") or
-                        job["tool"] not in (SCOPE, CSV_ROWS) for job in plan["jobs"])):
-                    raise ValueError("No-paid trials require bounded built-in local check plans only")
-                evaluator = next((job for job in plan["jobs"] if job["id"] == item["evaluator"]), None)
-                if evaluator is None:
-                    raise ValueError("The approved evaluator is missing")
-                approvals = list(journal.matching_events(db, item["run"], kind="plan-approved"))
-                if len(approvals) != 1:
-                    raise ValueError("The trial plan approval is missing or ambiguous")
-                approval = approvals[0]["id"]
-            if source.head(path) != plan["commit"]:
-                raise ValueError("The trial source revision changed")
-            with database(path, read_only=True) as db:
-                scheduler.current_inputs(path, plan, db)
-            pin = dict(tool=evaluator["tool"], tool_sha256=evaluator["tool_sha256"],
-                       input_sha256=evaluator["input_sha256"], input_file=evaluator["input_file"],
-                       observed_file=evaluator.get("observed_file"))
-            entry = dict(repeat=repeat, variant=variant, project=item["project"], run=item["run"],
-                         evaluator=item["evaluator"], evaluator_pin=pin, revision=plan["commit"],
-                         initial_approval=approval, work_contract=plan["work_contract"],
-                         project_identity=list(project_identity), route="local-catalog", native_usage="not-applicable")
+            entry = dict(repeat=repeat, variant=variant, project=item["project"],
+                         **pin(path, item["run"], item["evaluator"]))
             current.append(entry)
         if (current[0]["revision"] != current[1]["revision"] or
                 current[0]["evaluator_pin"] != current[1]["evaluator_pin"] or
@@ -103,7 +129,7 @@ def freeze(root, spec):
                 native_qualification="not-applicable", comparison="descriptive-fixture-only")
 
 
-def observation(path, item):
+def observation(path, item, *, extended=False):
     evidence = foundation.read(path, item["run"])
     task, receipt_ref, issue = "unknown", None, None
     workspace = journal.location(path)
@@ -130,6 +156,7 @@ def observation(path, item):
                     task, receipt_ref = receipt["disposition"], receipt["id"]
             except (OSError, ValueError, KeyError, TypeError, UnicodeError):
                 issue = "invalid evaluator provenance"
+        required_states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (item["run"],))) if extended else {}
         if evidence["through"] != (db.execute("SELECT max(cursor) FROM events WHERE run=?", (item["run"],)).fetchone()[0] or 0):
             raise ValueError("The trial journal changed during inspection")
     reserve = evidence["reservation"]
@@ -141,12 +168,28 @@ def observation(path, item):
                 "verified-local-evaluator": "fail" if issue else "pass" if receipt_ref else "unknown",
                 "retained-journal-coverage": "pass" if evidence["coverage"] == "complete" else "unknown",
                 "required-job-claims": "pass" if all(reserve["by_job"].values()) else "unknown"}
+    if extended:
+        criteria["other-required-jobs-settled"] = ("pass" if all(required_states.get(key) == "passed" for key in contract["required_jobs"] if key != item["evaluator"]) else "unknown")
     mechanism = ("fail" if "fail" in criteria.values() else "pass" if terminal and evidence["outstanding"] == 0
                  and all(value == "pass" for value in criteria.values()) else "unknown")
-    return dict(repeat=item["repeat"], variant=item["variant"], run=item["run"], state=evidence["state"],
+    result = dict(repeat=item["repeat"], variant=item["variant"], run=item["run"], state=evidence["state"],
                 task_outcome=task, mechanism_outcome=mechanism, mechanism_criteria=criteria,
                 evaluator_receipt=receipt_ref, checkpoint=evidence["checkpoint"], issue=issue,
                 claimed=evidence["claimed"], outstanding=evidence["outstanding"], usage=evidence["usage"])
+    if extended:
+        attempts = evidence["attempts"]
+        complete = evidence["coverage"] == "complete" and terminal and evidence["outstanding"] == 0
+        durations = [attempt["elapsed_ms"] for attempt in attempts]
+        result.update(coverage=evidence["coverage"], through=evidence["through"],
+                      run_revision=evidence["revision"], participation=evidence["participation"],
+                      reservation=reserve, claim_duration_ms=sum(durations) if complete and
+                      all(value is not None for value in durations) else None,
+                      claim_duration_basis="sum-of-claim-durations-not-wall-time",
+                      attempt_refs=[dict(id=a["id"], state=a["state"], last_event=a["last_event"]) for a in attempts],
+                      failure_class=("evaluator-invalid" if issue else "task-failed" if task == "fail" else
+                                     "mechanism-failed" if mechanism == "fail" else
+                                     "incomplete-or-unknown" if task == "unknown" or mechanism == "unknown" else "none"))
+    return result
 
 
 def inspect(root, spec, *, approval=None, record=False):

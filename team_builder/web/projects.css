@@ -71,3 +71,10 @@
   }
   .project-control #project-picker { margin-inline-start: auto; }
 }
+
+/* The three workspace destinations may wrap independently of project identity. */
+.app-header nav { min-width: 0; flex-wrap: wrap; }
+@media (max-width: 670px) {
+  .app-header nav { flex: 1 1 100%; order: 2; }
+  .app-header nav a { min-width: 0; white-space: normal; }
+}

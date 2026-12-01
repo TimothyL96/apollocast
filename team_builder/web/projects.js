@@ -13,7 +13,7 @@ const ApolloProjects = (() => {
   const url = (path, id) => path + "?project=" + encodeURIComponent(id);
 
   function scopePageLinks(id) {
-    for (const link of document.querySelectorAll('a[href="/"], a[href="/office"]')) {
+    for (const link of document.querySelectorAll('a[href="/"], a[href="/office"], a[href="/research"]')) {
       link.href = url(link.getAttribute("href"), id);
     }
   }

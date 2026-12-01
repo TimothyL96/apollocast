@@ -122,7 +122,7 @@ class RunApiTests(unittest.TestCase):
                    "Origin": origin or url}
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=15)
         try:
-            endpoint = "/api/" + (action if action.startswith(("plan-draft", "profile-")) else "runs-" + action)
+            endpoint = "/api/" + (action if action.startswith(("plan-draft", "profile-", "research-")) else "runs-" + action)
             connection.request("POST", endpoint, json.dumps(document), headers)
             response = connection.getresponse()
             result = json.loads(response.read())
@@ -137,6 +137,19 @@ class RunApiTests(unittest.TestCase):
     def plan_args(self):
         return dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=self.spec,
                     workspace_slots=1)
+
+    def test_research_registry_http_scope_and_no_implicit_execution(self):
+        initial = self.post("research-catalogue", {})
+        self.assertEqual(len(initial["projects"]), 1)
+        self.assertEqual(initial["versions"], [])
+        self.post("research-catalogue", {}, expected=403, token="incorrect-token")
+        self.post("research-catalogue", {"project": "0"*64}, expected=400)
+        self.post("research-execute", {"id":"0"*64,"approval":"1"*64}, expected=400)
+        source = dict(title="HTTP fixture", citation="Fixture", date="2026-01-01", status="reported", method="unknown", sample="unknown", comparator="unknown", route_settings="unknown", resources="unknown", findings="unknown", limitations="fixture", applicability="test")
+        saved = self.post("research-put", dict(kind="source",definition=source))
+        self.assertEqual(self.post("research-get", {"id":saved["id"]}),saved)
+        self.assertEqual(len(self.post("research-catalogue", {})["versions"]),1)
+        self.assertEqual(self.post("list", {})["runs"], [])
 
     def test_graph_workflow_http_preview_does_not_save_or_approve(self):
         ticket = perform(self.project, "create", dict(title="Investigate independently", criteria="Retain evidence", profile="Graph / Discovery"))

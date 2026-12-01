@@ -1,0 +1,27 @@
+#lab { max-width: 1120px; padding: clamp(14px, 3vw, 36px); margin: auto; min-width: 0; }
+#lab h1 { margin: 0; font-size: clamp(1.7rem,4vw,2.3rem); }
+#lab .intro { max-width: 76ch; color: var(--muted); }
+.lab-card { background: var(--panel); border: 1px solid var(--edge); padding: clamp(12px,2.2vw,25px); border-radius: 14px; margin: 20px 0; min-width: 0; }
+.lab-card h2 { margin-top: 0; font-size: 1.2rem; }
+#lab .lab-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 12px; align-items: end; margin: 12px 0; }
+#lab .wide { grid-column: 1 / -1; }
+#lab label { display: grid; gap: 4px; min-width: 0; font-weight: 650; }
+#lab input,#lab select,#lab textarea { width: 100%; min-width: 0; }
+#lab textarea { font-family: var(--meta); }
+#lab pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--paper); padding: 10px; max-height: 500px; overflow: auto; border-radius: 8px; font-size: 12px; }
+#lab ul { list-style: none; padding: 0; }
+#lab li { margin: 6px 0; overflow-wrap: anywhere; }
+#lab .lab-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+#lab button { white-space: normal; overflow-wrap: anywhere; }
+#lab .cell { border: 1px solid var(--edge); border-radius: 8px; padding: 10px; margin: 9px 0; min-width: 0; }
+#lab .cell legend { overflow-wrap: anywhere; max-width: 100%; font-weight: 650; }
+#lab .result-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 8px; }
+#lab .result-cards article { border: 1px solid var(--edge); padding: 12px; border-radius: 9px; overflow-wrap: anywhere; }
+#lab .table-wrap { overflow-x: auto; max-width: 100%; }
+#lab table { border-collapse: collapse; width: 100%; text-align: left; font-size: 13px; }
+#lab th,#lab td { padding: 8px; border-bottom: 1px solid var(--edge); vertical-align: top; overflow-wrap: anywhere; }
+#lab .muted { color: var(--muted); font-size: .9rem; }
+#lab-status { overflow-wrap: anywhere; }
+@media(max-width: 640px) { #lab .lab-actions > button { flex: 1 1 100%; } }
+
+#lab input[type="checkbox"] { width: auto; justify-self: start; }

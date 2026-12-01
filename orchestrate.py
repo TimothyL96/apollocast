@@ -148,6 +148,7 @@ def main():
                             ("run", "start, inspect or control an approved local run"),
                             ("amend", "preview or approve selective rework of a reviewed candidate"),
                             ("trial", "preview, run or replay paired no-paid local-check fixtures"),
+                            ("research", "register and compare controlled research experiments"),
                             ("mcp", "serve and manage scoped external delegation proposals"),
                             ("review", "verify, decide or export a reviewed run handoff"),
                             ("patch-check", "verify an exported patch against a second checkout"),
@@ -166,6 +167,8 @@ def main():
                 from run_engine.delegation_mcp import configure, execute
             elif name == "trial":
                 from run_engine.trials import configure, execute
+            elif name == "research":
+                from run_engine.research import configure, execute
             elif name == "review":
                 from run_engine.review import configure, execute
             elif name == "amend":
@@ -197,7 +200,7 @@ def main():
             raise ValueError("the selected project must be an existing directory")
         if args.command == "assignment":
             args.command = "ticket"
-        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "amend", "review", "patch-check", "intake", "mcp"):
+        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "research", "amend", "review", "patch-check", "intake", "mcp"):
             return execute(args, project) or 0
         if args.command == "integration-check":
             import json
