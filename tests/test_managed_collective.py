@@ -11,7 +11,7 @@ from run_engine import (adapters, delegation, delegation_mcp, journal, managed_r
                         planner, process, review, scheduler, structured_reports)
 from team_builder import plan_drafts
 from team_builder.model import new_seat
-from team_builder.store import perform
+from team_builder.store import Conflict, perform
 from tests import patched_environment, test_run_engine
 from tool_catalog.checks import digest
 
@@ -168,6 +168,163 @@ else:
             other = managed_requests.collect(self.project, again["grant"]["id"])
             with self.assertRaisesRegex(ValueError, "already collected"):
                 managed_requests.collect(self.project, again["grant"]["id"], approval=other["id"])
+
+    def test_shared_managed_descendant_allowance_and_depth(self):
+        from types import SimpleNamespace
+        from threading import Event
+        from concurrent.futures import ThreadPoolExecutor
+        from run_engine import contracts, foundation, trace
+        from team_builder import runs
+        ticket = self.assignment()
+        names = ('origin','first','second','third','extra')
+        seats = [new_seat('worker', key, None) for key in names]
+        for seat in seats:
+            seat['settings'] = dict(harness='codex',provider='chatgpt')
+            seat['context'] = dict(version=1,mode='standard',inputs=['role_instructions'])
+        pairs = [('origin','first'),('first','second'),('second','third'),('origin','extra')]
+        edges = [dict(id=f'{kind}-{a}-{b}',kind=kind,source=a if kind=='request' else b,
+                      target=b if kind=='request' else a,pass_on='none' if kind=='request' else 'full-authorized')
+                 for a,b in pairs for kind in ('request','reply')]
+        ticket['team'].update(nodes=seats,next_id=6,architecture=dict(version=1,groups=[],edges=edges))
+        ticket = perform(self.project,'update',ticket)
+        def request(target, recipient, job):
+            return json.dumps(dict(version=1,kind='task',correlation='ask-'+job,assignment=ticket['id'],
+                                   target=target,recipient=recipient,job=job))
+        outputs = {'request-first':request('first','origin','first-report'),
+                   'request-extra':request('extra','origin','extra-report'),
+                   'request-over':request('extra','origin','over-report'),
+                   'extra-report':'independent report',
+                   'first-report':request('second','first','second-report'),
+                   'second-report':request('third','second','third-report')}
+        def job(key, seat):
+            return dict(id=key,seat=seat,kind='harness',instruction='FIXTURE-'+key,paths=[])
+        def spec(*jobs):
+            keys = [j['id'] for j in jobs]
+            return dict(jobs=list(jobs), review=dict(authors=keys,criteria=[dict(id='result',requested='Verify typed report',evidence=keys)]))
+        def adapter(seat,*,prompt,**kwargs):
+            return SimpleNamespace(kind='codex',version='fixture',requested={},confirmed={},permission_profile='fixture',
+                                   capture_stdout=False,supplied=json.loads(prompt.split('\n\n')[-1]))
+        dispatched, release, capacity_wait = Event(), Event(), Event()
+        def execute(invocation,*,output,started,**kwargs):
+            self.assertTrue(started())
+            key=invocation.supplied['job'].split('FIXTURE-',1)[1]
+            if key == 'first-report':
+                dispatched.set()
+                self.assertTrue(release.wait(15), 'Timed out waiting for sibling capacity refusal')
+            output.write_text(outputs[key],encoding='utf-8')
+            return 'passed',None
+        def ready(project, plan, **kwargs):
+            return {j['id']:dict(ready=True) for j in plan['jobs']}
+        def complete(run):
+            result=scheduler.execute(self.project,run)
+            self.assertEqual(result['state'],'completed',result)
+            h=review.inspect(self.project,run)
+            self.assertFalse(h['handoff']['issues'],h['handoff']['issues'])
+            review.decide(self.project,run,handoff=h['handoff_id'],verdict='approved',by='Operator',note='Typed report')
+        revision=0
+        def proposal(source, source_job, requester, target, child_job, *, combined=False):
+            nonlocal revision
+            saved=plan_drafts.save(self.project,ticket['id'],ticket['revision'],revision,spec(job(child_job,target)))
+            revision=saved['revision']
+            params=dict(requester=requester,target=target,recipient=requester,ttl=900,
+                        managed_source=dict(run=source,job=source_job),request_kind='request',admit_on_collect=combined)
+            pin=delegation.issue(self.project,ticket['id'],**params)
+            issued=delegation.issue(self.project,ticket['id'],**params,approval=pin['digest'])
+            grant=issued['grant']['id']
+            collected=managed_requests.collect(self.project,grant)
+            if combined:
+                self.assertFalse(collected['child']['approved'])
+                self.assertNotEqual(collected['id'],collected['proposal']['id'])
+                with self.assertRaises(Conflict):
+                    managed_requests.collect(self.project,grant,approval=collected['proposal']['id'])
+                self.assertEqual(foundation.read(self.project,source)['managed_children']['reserved'],0)
+                result=runs.perform(self.project,'managed-collect',dict(id=source,grant=grant,approval=collected['id']))
+                self.assertTrue(result['child']['approved'])
+                self.assertFalse(result['execution_started'])
+                self.assertEqual(result['child']['id'],collected['child']['id'])
+                repeated=managed_requests.collect(self.project,grant,approval=collected['id'])
+                self.assertEqual(result['child']['id'],repeated['child']['id'])
+                return result['proposal']['id']
+            return managed_requests.collect(self.project,grant,approval=collected['id'])['id']
+        with mock.patch.object(planner,'readiness',side_effect=lambda plan,project:ready(project,plan)), \
+                mock.patch('run_engine.preparation.readiness',side_effect=ready), \
+                mock.patch.object(adapters,'prepare_adapter',side_effect=adapter), \
+                mock.patch.object(process,'execute',side_effect=execute):
+            root_spec=spec(job('request-first','origin'),job('request-extra','origin'),job('request-over','origin'))
+            root_spec['work_contract']=dict(max_activations=6,max_attempts_per_job=1,managed_child_limit=3,managed_child_max_depth=2,managed_child_max_parallel=1)
+            root_plan=planner.make_plan(self.project,ticket['id'],root_spec,allow_unready=True)
+            root=self.approve(root_plan)
+            complete(root)
+            original_handoff=review.inspect(self.project,root)['handoff_id']
+            self.assertEqual(foundation.read(self.project,root)['managed_children']['remaining'],3)
+            first_prop=proposal(root,'request-first','origin','first','first-report',combined=True)
+            first_preview=delegation.preview(self.project,first_prop)
+            first=first_preview['id']
+            delegation.preview(self.project,first_prop,approval=first)
+            delegation.preview(self.project,first_prop,approval=first)  # idempotent reservation
+            self.assertEqual(foundation.read(self.project,root)['managed_children']['reserved'],1)
+            self.assertEqual(foundation.read(self.project,root)['managed_children']['claimed'],0)
+            extra_prop=proposal(root,'request-extra','origin','extra','extra-report')
+            extra=delegation.preview(self.project,extra_prop)['id']
+            extra_plan=delegation.preview(self.project,extra_prop,approval=extra)['plan']
+            original_claim=scheduler.claim
+            def observed_claim(workspace, run, plan, job, admission, **kwargs):
+                result=original_claim(workspace, run, plan, job, admission, **kwargs)
+                if run == extra and result is None:
+                    with journal.connection(workspace) as db:
+                        capacity=contracts.child_capacity(db,plan,run)
+                        if capacity['active'] > capacity['max_parallel']:
+                            capacity_wait.set()
+                return result
+            with mock.patch.object(scheduler,'claim',side_effect=observed_claim), ThreadPoolExecutor(max_workers=2) as pool:
+                first_task=pool.submit(complete,first)
+                try:
+                    self.assertTrue(dispatched.wait(15), 'First descendant did not dispatch')
+                    extra_task=pool.submit(complete,extra)
+                    self.assertTrue(capacity_wait.wait(15), 'Sibling did not wait on root capacity')
+                    usage=foundation.read(self.project,root)['managed_children']
+                    self.assertEqual((usage['max_parallel'],usage['active'],usage['claimed']),(1,1,1))
+                    with journal.connection(journal.location(self.project)) as db:
+                        self.assertFalse(contracts.counts(db,extra))
+                        self.assertEqual(contracts.child_capacity(db,extra_plan,extra)['active'],2)
+                finally:
+                    release.set()
+                first_task.result(timeout=15)
+                extra_task.result(timeout=15)
+            second_prop=proposal(first,'first-report','first','second','second-report')
+            second=delegation.preview(self.project,second_prop)['id']
+            delegation.preview(self.project,second_prop,approval=second)
+            usage=foundation.read(self.project,root)['managed_children']
+            self.assertEqual((usage['reserved'],usage['remaining'],usage['claimed']),(3,0,2))
+            self.assertEqual({item['run']:(item['parent'],item['depth']) for item in usage['children']},
+                             {first:(root,1),extra:(root,1),second:(first,2)})
+            self.assertEqual(review.inspect(self.project,root)['handoff_id'],original_handoff)
+            complete(second)
+            with self.assertRaisesRegex(ValueError,'remaining depth'):
+                proposal(second,'second-report','second','third','third-report')
+            over=proposal(root,'request-over','origin','extra','over-report')
+            with self.assertRaisesRegex(ValueError,'allowance exhausted'):
+                delegation.preview(self.project,over)
+            usage=foundation.read(self.project,root)['managed_children']
+            self.assertEqual((usage['reserved'],usage['claimed']),(3,3))
+            self.assertEqual(usage['active'],0)
+            claims=[event['managed_capacity'] for event in trace.read(self.project,extra,limit=100)['events'] if 'managed_capacity' in event]
+            self.assertEqual(claims,[dict(root=root,max_parallel=1,active=1)])
+            self.assertEqual(runs.perform(self.project,'foundation',dict(id=root))['managed_children'],usage)
+            self.assertEqual(contracts.reservation(root_plan,{'request-first':1,'request-extra':1,'request-over':1})['discretionary'],0)
+            with journal.connection(journal.location(self.project),write=True) as db:
+                event=next(journal.matching_events(db,extra,kind='attempt-started'))
+                original=journal.encoded(event)
+                event['details']['managed_capacity']['active']=2
+                db.execute('UPDATE events SET document=? WHERE id=?',(journal.encoded(event),event['id']))
+            with self.assertRaisesRegex(ValueError,'parallel limit'):
+                foundation.read(self.project,root)
+            with journal.connection(journal.location(self.project),write=True) as db:
+                db.execute('UPDATE events SET document=? WHERE id=?',(original,event['id']))
+                db.execute('DELETE FROM delegation_admissions WHERE run=?',(second,))
+            with self.assertRaises(ValueError):
+                foundation.read(self.project,root)
+            self.assertTrue(any('managed child allowance' in issue for issue in review.inspect(self.project,root)['handoff']['issues']))
 
     def test_strict_json_rejects_duplicate_and_nonfinite_fields(self):
         for raw in (b'{"kind":1,"kind":2}', b'{"kind":NaN}', b'{"kind":1e999}', b'[]', b'x', b' ' * 8193):

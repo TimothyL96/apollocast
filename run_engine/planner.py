@@ -171,7 +171,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if typed:
                     optional += ("routes",)
                     if raw["kind"] == "harness":
-                        optional += ("observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload")
+                        optional += ("observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload")
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
@@ -288,6 +288,12 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if raw.get("paths"):
                     raise ValueError("Observer activation cannot select source paths")
                 job["permissions"].append("read only approved lifecycle metadata for selected observed prerequisites; no intervention")
+            if "observer_trigger" in raw:
+                job["observer_trigger"] = graph.normalize_observer_trigger(raw["observer_trigger"])
+                job["permissions"].append("activate only at the approved settled metadata threshold; no new authority")
+            if "adaptive_gate" in raw:
+                job["adaptive_gate"] = graph.normalize_adaptive_gate(raw["adaptive_gate"])
+                job["permissions"].append("activate this exact optional report action on approved terminal metadata; no inherited output or authority")
             if "managed_reply" in raw:
                 from . import managed_replies
                 if raw.get("paths"):
@@ -347,6 +353,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         compiled_routes = graph.routes(ticket["team"], list(specs.values()), route_choices)
         for job in specs.values():
             job["graph_routes"] = compiled_routes[job["id"]]
+            graph.require_adaptive_gate(ticket["team"], list(specs.values()), job)
             observed = graph.observer_inputs(ticket["team"], list(specs.values()), job)
             if observed is not None:
                 job["observer_input"] = observed
@@ -372,7 +379,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["review"] = freeze(project, entries, plan, spec["review"])
     elif any("acceptance" in job for job in specs.values()):
         raise ValueError("A source-blind acceptance job requires a human review checkpoint")
-    if any("observe_jobs" in job for job in plan["jobs"]) and "work_contract" not in spec:
+    if any("observe_jobs" in job or "adaptive_gate" in job for job in plan["jobs"]) and "work_contract" not in spec:
         raise ValueError("Observer activation requires an ordinary cumulative work contract")
     if any(job.get("restart_context") == "structured" for job in plan["jobs"]) and "work_contract" not in spec:
         raise ValueError("Structured restart requires a cumulative work contract")

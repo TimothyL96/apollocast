@@ -49,7 +49,7 @@ Give independent jobs to different seats and leave their `needs` empty. At launc
 
 By default, the project is its own workspace with two shared slots. To coordinate several projects, prepare their common root with `prepare --project WORKSPACE --select workspace --apply`. When previewing and approving plans for nested projects, pass `--workspace WORKSPACE --workspace-slots COUNT --project-slots COUNT`. Explicit approval registers the root and fixes those initial workspace and project limits. Each assignment retains its separate run limit.
 
-The workspace and project limits also apply when several processes start runs. [Local state](architecture.md#local-state) · [Observed parallel execution](harness-qualification.md#observed-parallel-execution)
+The workspace and project limits also apply when several processes start runs. Typed nested group limits further constrain claims within a run, and an explicitly bounded root may cap cumulative approvals, depth and active occupancy across its separately started managed descendants. All limits use the existing journal and verified-exit ownership. [Local state](architecture.md#local-state) · [Observed parallel execution](harness-qualification.md#observed-parallel-execution)
 
 ## Scoped source edits
 
@@ -89,4 +89,4 @@ Recovery retains capacity while process ownership or exit is uncertain. A Window
 
 For different approved inputs, open an [amendment](run-review.md#amend-a-reviewed-candidate) against the closed review handoff. The successor has a new plan digest and collects evidence against its own candidate.
 
-The optional graph-mode metadata observer job, immutable candidate advice and bounded foreground retry policy are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). They use the existing approval, journal, review and retry paths; they confer no new authority.
+The optional graph-mode metadata observer job (including conditional terminal thresholds), immutable candidate advice, bounded foreground retry policy and one-shot preapproved report actions are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). They use the existing approval, journal, review and retry paths; they confer no new authority.

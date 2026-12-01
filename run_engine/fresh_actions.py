@@ -26,7 +26,7 @@ def request(raw):
 def require_job(seat, job):
     if (job["kind"] != "harness" or seat.get("effective", {}).get("harness") != "codex" or
             set(seat["effective_context"]["inputs"]) - {"role_instructions", "source"} or job["needs"] or
-            job.get("disclose") or any(field in job for field in ("mcp", "acceptance", "guidance", "observe_jobs", "managed_reply", "restart_context"))):
+            job.get("disclose") or any(field in job for field in ("mcp", "acceptance", "guidance", "observe_jobs", "adaptive_gate", "managed_reply", "restart_context"))):
         raise ValueError("Fresh action requires an ordinary isolated report with only role and approved source context")
 
 
@@ -45,7 +45,7 @@ def snapshot(project, workspace, assignment, commit, job, raw, *, db=None):
             raise ValueError("Fresh action requires a settled ordinary run at this exact assignment and source revision")
         origin = next((item for item in plan["jobs"] if item["id"] == selected["job"]), None)
         if (origin is None or origin["kind"] != "harness" or origin["seat"] == job["seat"] or
-                any(field in origin for field in ("acceptance", "mcp", "observe_jobs", "managed_reply", "fresh_action"))):
+                any(field in origin for field in ("acceptance", "mcp", "observe_jobs", "adaptive_gate", "managed_reply", "fresh_action"))):
             raise ValueError("Choose a different eligible seat and ordinary origin report; descendant actions are unsupported")
         if not set(job["paths"]) <= set(origin["paths"]):
             raise ValueError("Fresh action cannot widen the origin source scope")

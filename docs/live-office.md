@@ -60,3 +60,5 @@ A historical 500-seat scheduler run used local catalog checks, not 500 simultane
 Run `node tests/office-browser.mjs` for runs, replay, and review, and `node tests/builder-browser.mjs` for project switching, profile replacement, and planning. To run both, use Node 24+, Python, Git, and a Chromium browser. See the [browser environment settings](../.env.example) for the executable and optional capture directories.
 
 [Runtime verification recipe](verification/SKILL.md) · [Current feature map](feature-map.md) · [Local API](live-office-api.md)
+
+The effective plan and resource envelope expose frozen group claim/concurrency limits and protected managed-descendant approvals and shared concurrency. Trace shows pinned descendant occupancy at admission and conditional observer and adaptive action decisions with recorded terminal-event identities, not inferred motion or new authority. Managed collection can preview and confirm one exact child approval when the grant explicitly opts in; execution still requires Start. Rendered acceptance remains pending.

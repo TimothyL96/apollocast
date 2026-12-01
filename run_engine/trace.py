@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from team_builder.run_evidence import display
 from team_builder.store import Missing
 from tool_catalog.checks import HASH, digest, validate
-from . import context, diagnostics, journal, quorum
+from . import contracts, context, diagnostics, journal, quorum
 from .limits import MAX_JOBS, MAX_SLOTS
 
 
@@ -398,12 +398,28 @@ class Projection:
                 return False
             self.attempts[key] = facts
             visible["recipient"], visible["state"] = seat, "running"
+            if self.plan.get("delegation", {}).get("origin") is not None:
+                try:
+                    root, parent, _ = contracts.managed_root(self.db, self.run, self.plan)
+                    if "managed_child_max_parallel" in parent.get("work_contract", {}):
+                        contracts.managed_children(self.db, root, parent)
+                        facts["managed_capacity"] = visible["managed_capacity"] = details["managed_capacity"]
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return False
             if "request_gate" in spec:
                 gate = self.request_gate(event, spec, True)
                 if gate is None:
                     self.clean = False
                     return False
                 facts["request_gate"] = visible["request_gate"] = gate
+            if "observer_trigger" in spec or "adaptive_gate" in spec:
+                from . import collective
+                try:
+                    facts[collective.conditional_field(spec)] = visible[collective.conditional_field(spec)] = collective.observer_proof(self.db, self.run, spec, key)
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return False
             if "quorum" in spec:
                 try:
                     facts["quorum"] = visible["quorum"] = quorum.proof(self.db, self.run, spec, key)
@@ -441,6 +457,16 @@ class Projection:
                         sha256=details["managed_reply"], coverage=reply["coverage"], state="dispatch-input-bound")
                 else:
                     self.clean = False
+            if "adaptive_gate" in spec:
+                from . import collective
+                try:
+                    origin = collective.adaptive_snapshot(self.db, self.run, self.plan, spec, key)
+                    if details.get("adaptive_metadata") != digest(origin):
+                        raise ValueError("Adaptive metadata proof changed")
+                    visible["adaptive_metadata"] = origin
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return False
             if "fresh_action" in spec:
                 origin = spec["fresh_action"]
                 if details.get("fresh_action") == digest(origin):
@@ -739,6 +765,13 @@ class Projection:
                 except (ValueError, KeyError, TypeError, OSError):
                     self.clean = False
                     return None
+            if kind == "job-skipped" and ("observer_trigger" in spec or "adaptive_gate" in spec):
+                from . import collective
+                try:
+                    visible[collective.conditional_field(spec)] = collective.observer_proof(self.db, self.run, spec)
+                except (ValueError, KeyError, TypeError):
+                    self.clean = False
+                    return None
             if kind == "job-skipped" and "request_gate" in spec:
                 gate = self.request_gate(event, spec, False)
                 if gate is None:
@@ -784,7 +817,7 @@ class Projection:
                 continue
             states = {name: info["state"] for name, info in self.jobs.items()}
             members = spec.get("quorum", {}).get("members", [])
-            needs = [item for item in spec["needs"] if item not in members and states[item] != "passed"]
+            needs = [item for item in spec["needs"] if item not in members and (states[item] not in JOB_TERMINAL if "observer_trigger" in spec or "adaptive_gate" in spec else states[item] != "passed")]
             if members and sum(states[item] == "passed" for item in members) < spec["quorum"]["minimum"]:
                 needs.extend(item for item in members if states[item] in ("pending", "running", None))
             reason = job["reason"]
@@ -804,6 +837,8 @@ class Projection:
                     reason, needs = "Seat is busy", same_seat
                 elif quorum.parallel_wait(self.plan, states, key):
                     reason, needs = "Optional group capacity is in use", quorum.parallel_wait(self.plan, states, key)
+                elif contracts.group_parallel_wait(self.plan, states, key):
+                    reason, needs = "Organizational subtree capacity is in use", [contracts.group_parallel_wait(self.plan, states, key)]
                 elif active >= self.plan[scope + "_slots"]:
                     # This run's own attempts can prove the cap was full at the trace cursor.
                     reason = scope.capitalize() + " capacity is in use"

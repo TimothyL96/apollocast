@@ -85,3 +85,16 @@ test("optional quorum and request-gated jobs preserve exact approval inputs",()=
   for(const job of [{...member,request_gate:"bad key"},{...member,quorum},{...member,kind:"edit"},{...member,request_payload:"unknown"},{...member,request_gate:undefined},{...member,retrieval_query:"question"}])
     assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
 });
+
+test("nested limits and conditional actions retain approval fields and reject mixed routes",()=>{
+  const window={};
+  runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
+  const base={id:"action",kind:"harness",seat:"worker",instruction:"Inspect",paths:[],needs:["Origin.1"]};
+  const adaptive_gate={kind:"reassign-settled",source:"Origin.1",events:["attempt-blocked"]};
+  const observer={...base,id:"watch",observe_jobs:["Origin.1"],observer_trigger:{events:["attempt-failed"],minimum:1}};
+  const spec={jobs:[{...base,adaptive_gate},observer],work_contract:{group_limits:{private:{max_parallel:1,max_activations:2}},managed_child_limit:2,managed_child_max_depth:2,managed_child_max_parallel:1}};
+  assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
+  assert.throws(()=>window.ApolloPlanning.basicImport({...spec,work_contract:{...spec.work_contract,managed_child_max_parallel:3}},16),/Import a specification/);
+  for(const job of [{...base,adaptive_gate:{...adaptive_gate,source:"bad key"}}, {...base,adaptive_gate:{...adaptive_gate,events:["attempt-passed"]}}, {...base,adaptive_gate:{...adaptive_gate,events:[]}}, {...base,adaptive_gate,observe_jobs:["Origin.1"]}, {...observer,observer_trigger:{events:["attempt-failed","attempt-failed"],minimum:1}}])
+    assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
+});

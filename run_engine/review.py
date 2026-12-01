@@ -10,7 +10,7 @@ from team_builder.store import Conflict, database, matches_ticket
 from tool_catalog import project_checks
 from tool_catalog.checks import HASH, JOIN, KEY, check_evidence, digest, validate
 from tool_catalog.registry import lookup, stored
-from . import context, delivery, edits, journal, native_mcp, planner, process, recovery, registration, scheduler, source, quorum
+from . import contracts, context, delivery, edits, journal, native_mcp, planner, process, recovery, registration, scheduler, source, quorum
 
 
 REVIEW_STATES = ("completed", "satisfied", "failed", "blocked")
@@ -255,11 +255,22 @@ def context_observation(project, db, plan, run, job, attempt, combined):
         deps, _ = retrieval.dependencies(job, deps)
     from . import continuation
     restart = continuation.for_attempt(project, db, run, plan, job, attempt, historical=True)
-    observation = None
+    observation, adaptive = None, None
+    if "adaptive_gate" in job:
+        from . import collective
+        adaptive = collective.adaptive_snapshot(db, run, plan, job, attempt)
     if "observe_jobs" in job:
         from . import collective
-        observation = collective.observation_snapshot(db, run, plan, job)
-    prompt = scheduler.instruction(project, plan, job, seat, deps, restart=restart, observation=observation)
+        observation = collective.observation_snapshot(db, run, plan, job, attempt)
+    if adaptive is not None or (observation is not None and "observer_trigger" in job):
+        dispatched, = journal.matching_events(db, run, attempt=attempt, kind="attempt-dispatched")
+        details = dispatched["details"]
+        if adaptive is not None and details.get("adaptive_metadata") != digest(adaptive):
+            raise ValueError("Dispatched adaptive origin metadata changed")
+        if observation is not None and details.get("observer_metadata") != dict(
+                sha256=digest(observation), events=len(observation["events"]), total=observation["total"], jobs=observation["jobs"]):
+            raise ValueError("Dispatched conditional observer metadata changed")
+    prompt = scheduler.instruction(project, plan, job, seat, deps, restart=restart, observation=observation, adaptive=adaptive)
     return context.proof(run, job, attempt, hashlib.sha256(prompt.encode("utf-8")).hexdigest())
 
 
@@ -284,6 +295,12 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         quorum.verify_parallel_limits(db, run, plan)
     except (ValueError, KeyError, TypeError):
         issues.append("Approved optional group occupancy could not be verified")
+    try:
+        contracts.verify_group_limits(db, run, plan)
+        contracts.managed_children(db, run, plan)
+        contracts.require_child_allowance(db, plan, run)
+    except (ValueError, KeyError, TypeError):
+        issues.append("Approved nested resource or managed child allowance could not be verified")
     for job in plan["jobs"]:
         key = job["id"]
         state = states.get(key, "missing")
@@ -344,6 +361,14 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
                 info["request_gate"] = quorum.request_proof(project, db, run, plan, job, attempt["id"] if attempt else None)
             except (ValueError, KeyError, TypeError):
                 issues.append(f"{key}: approved request selection could not be verified")
+        if ("observer_trigger" in job or "adaptive_gate" in job) and (attempt or state == "skipped"):
+            from . import collective
+            try:
+                info[collective.conditional_field(job)] = collective.observer_proof(db, run, job, attempt["id"] if attempt else None)
+                if state == "skipped" and not attempt:
+                    continue
+            except (ValueError, KeyError, TypeError):
+                issues.append(f"{key}: approved conditional activation threshold could not be verified")
         if (key in quorum_owners and states.get(quorum_owners[key]) == "passed" and
                 state in ("failed", "blocked", "skipped", "cancelled")):
             info["optional_quorum_member"] = True

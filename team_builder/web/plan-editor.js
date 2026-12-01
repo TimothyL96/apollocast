@@ -87,6 +87,9 @@ window.ApolloPlanning = (() => {
   function basicImport(raw, limit) {
     const stringList = input => Array.isArray(input) && input.every(item => typeof item === "string");
     const optionalList = input => input === undefined || stringList(input);
+    const terminalEvents = ["attempt-passed", "attempt-failed", "attempt-cancelled", "attempt-interrupted", "job-blocked", "job-skipped"];
+    const eventList = (input, allowed) => stringList(input) && input.length > 0 &&
+      input.every(event => allowed.includes(event)) && new Set(input).size === input.length;
     const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
     const merge = value => object(value) && Object.keys(value).length === 2 && digest(value.approval) &&
       Array.isArray(value.checkpoints) && value.checkpoints.length >= 2 && value.checkpoints.length <= 8 &&
@@ -99,13 +102,27 @@ window.ApolloPlanning = (() => {
         (raw.configuration_version !== undefined && typeof raw.configuration_version !== "string") ||
         (raw.work_contract !== undefined && (!object(raw.work_contract) ||
           !optionalList(raw.work_contract.required_jobs) ||
-          (raw.work_contract.verification_reserve !== undefined && !object(raw.work_contract.verification_reserve)))) ||
+          (raw.work_contract.verification_reserve !== undefined && !object(raw.work_contract.verification_reserve)) ||
+          (raw.work_contract.group_limits !== undefined && (!object(raw.work_contract.group_limits) ||
+            Object.values(raw.work_contract.group_limits).some(group => !object(group) || Object.keys(group).some(key => !["max_activations", "max_parallel"].includes(key)) || Object.values(group).some(value => !Number.isInteger(value) || value < 1)))) ||
+          (raw.work_contract.managed_child_limit !== undefined && (!Number.isInteger(raw.work_contract.managed_child_limit) || raw.work_contract.managed_child_limit < 0 || raw.work_contract.managed_child_limit > 32)) ||
+          (raw.work_contract.managed_child_max_depth !== undefined && (!Number.isInteger(raw.work_contract.managed_child_max_depth) || raw.work_contract.managed_child_max_depth < 1 || raw.work_contract.managed_child_max_depth > 4)) ||
+          (raw.work_contract.managed_child_max_parallel !== undefined && (!Number.isInteger(raw.work_contract.managed_child_max_parallel) || raw.work_contract.managed_child_max_parallel < 1 || raw.work_contract.managed_child_max_parallel > (raw.work_contract.managed_child_limit ?? 0))))) ||
         (raw.retry_policy !== undefined && (!object(raw.retry_policy) || !stringList(raw.retry_policy.jobs))) ||
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
           typeof job.instruction !== "string" ||
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
           (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) || !optionalList(job.observe_jobs) ||
+          (job.observer_trigger !== undefined && (!job.observe_jobs || !object(job.observer_trigger) ||
+            Object.keys(job.observer_trigger).some(key => !["events", "minimum"].includes(key)) ||
+            !eventList(job.observer_trigger.events, terminalEvents) || !Number.isInteger(job.observer_trigger.minimum) || job.observer_trigger.minimum < 1 || job.observer_trigger.minimum > 32)) ||
+          (job.adaptive_gate !== undefined && (job.kind !== "harness" || !object(job.adaptive_gate) ||
+            !["replicate","investigate","reassign-settled","escalate-fresh"].includes(job.adaptive_gate.kind) ||
+            typeof job.adaptive_gate.source !== "string" || !idPattern.test(job.adaptive_gate.source) ||
+            !eventList(job.adaptive_gate.events, job.adaptive_gate.kind === "reassign-settled" ? ["attempt-failed","attempt-blocked","job-blocked","attempt-interrupted"] : [...terminalEvents,"attempt-blocked"]) ||
+            ["mcp","acceptance","guidance","observe_jobs","observer_trigger","managed_reply","fresh_action","restart_context","quorum","request_gate"].some(key => job[key] !== undefined) ||
+            Object.keys(job.adaptive_gate).some(key => !["kind","source","events"].includes(key)))) ||
           (job.request_gate !== undefined && (job.kind !== "harness" || typeof job.request_gate !== "string" ||
             !idPattern.test(job.request_gate) || job.quorum || job.mcp || job.acceptance || job.observe_jobs ||
             job.managed_reply || job.fresh_action || job.restart_context)) ||
@@ -376,6 +393,7 @@ window.ApolloPlanning = (() => {
         if (job.disclose) job.disclose = revise(job.disclose);
         if (job.observe_jobs) job.observe_jobs = revise(job.observe_jobs);
         if (job.request_gate === previous) job.request_gate = next ?? "";
+        if (job.adaptive_gate?.source === previous) job.adaptive_gate.source = next ?? "";
         if (job.quorum) {
           job.quorum.members = revise(job.quorum.members);
           // Do not silently lower an approved threshold. Preview rejects an infeasible edit.
@@ -439,7 +457,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -578,7 +596,7 @@ window.ApolloPlanning = (() => {
           }
         }
       }
-      if (job.request_gate !== undefined || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.quorum && !job.observe_jobs && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
+      if (job.request_gate !== undefined || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.quorum && !job.observe_jobs && !job.adaptive_gate && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
         const sources = Object.entries(job.routes || {}).filter(([,route])=>route.kind === "request").map(([key])=>[key,key]);
         if (job.request_gate !== undefined && job.request_gate && !sources.some(([key])=>key===job.request_gate)) sources.push([job.request_gate,job.request_gate+" (unresolved)"]);
         if (sources.length || job.request_gate !== undefined) {
@@ -600,7 +618,7 @@ window.ApolloPlanning = (() => {
           parent.append(element("p", "Use only an explicitly optional quorum member with an approved request edge and correlated reply to the requester seat. The source chooses from frozen slots; no task, tool or budget can be created. Server preview validates the complete exchange.", "hint"));
         }
       }
-      if (job.quorum || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.observe_jobs && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
+      if (job.quorum || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.observe_jobs && !job.adaptive_gate && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
         selectField(parent, "Optional result quorum", [["off", "All prerequisites must pass"], ["on", "Continue at an approved threshold"]],
           job.quorum ? "on" : "off", value => {
             if (value === "off") delete job.quorum;
@@ -632,7 +650,7 @@ window.ApolloPlanning = (() => {
       if (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && seatFor(job.seat)?.custom_role?.behaviors.includes("observe")) {
         selectField(parent, "Observer activation", [["off", "Ordinary report"], ["on", "Scoped lifecycle metadata report"]],
           job.observe_jobs ? "on" : "off", value => {
-            if (value === "off") delete job.observe_jobs;
+            if (value === "off") { delete job.observe_jobs; delete job.observer_trigger; }
             else job.observe_jobs ??= [];
             changed(true);
           });
@@ -640,10 +658,35 @@ window.ApolloPlanning = (() => {
           pickList(parent, "Observed prerequisite jobs", spec.jobs.filter(item => item !== job && (job.needs?.includes(item.id) || seatFor(job.seat)?.needs?.includes(item.seat))), job.observe_jobs, values => {
             job.observe_jobs = values; changed();
           });
-          parent.append(element("p", "Requires a cumulative work contract, an explicit live observe channel and metadata-only seat context. Do not select source, shared guidance, prerequisite content, native tools, retrieval or structured retry. Only passing ordinary prerequisite lifecycle events are delivered; the backend validates scope. Advice does not authorize actions.", "hint"));
+          selectField(parent, "Observation trigger", [["off", "After every selected subject passes"], ["on", "Only when settled events reach a threshold"]], job.observer_trigger ? "on" : "off", value => {
+            if (value === "off") delete job.observer_trigger;
+            else job.observer_trigger ??= {events: ["attempt-failed"], minimum: 1};
+            changed(true);
+          });
+          if (job.observer_trigger) {
+            const supported = ["attempt-passed", "attempt-failed", "attempt-cancelled", "attempt-interrupted", "job-blocked", "job-skipped"];
+            const subscription = assignment.team.architecture.observers?.find(item => item.seat === job.seat);
+            pickList(parent, "Trigger events (must be subscribed)", supported.filter(id => subscription?.events.includes(id)).map(id => ({id})), job.observer_trigger.events, values => { job.observer_trigger.events = values; changed(); });
+            const threshold = textField(parent, "Minimum matching distinct subjects", job.observer_trigger.minimum, value => { job.observer_trigger.minimum = Number(value); changed(); });
+            threshold.type = "number"; threshold.min = 1; threshold.max = 32;
+            parent.append(element("p", "Conditional observer must be an optional isolated leaf with one reserved claim, one attempt per job and exactly the observed jobs as its required subjects. If the threshold is not reached it is skipped without a native call. Subject failures remain failures.", "hint"));
+          }
+          parent.append(element("p", "Requires a cumulative work contract, an explicit live observe channel and metadata-only seat context. Do not select source, shared guidance, prerequisite content, native tools, retrieval or structured retry. Only approved scoped lifecycle metadata is delivered; the backend validates scope. Advice does not authorize actions.", "hint"));
         }
       }
       if (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture) {
+        selectField(parent, "One-shot bounded adaptive action", [["off","No conditional action"],["replicate","Replicate exact task"],["investigate","Investigate"],["reassign-settled","Reassign unsuccessful work"],["escalate-fresh","Escalate to selected seat"]], job.adaptive_gate?.kind || "off", value => {
+          if (value === "off") delete job.adaptive_gate;
+          else job.adaptive_gate = {...(job.adaptive_gate || {source:"",events:["attempt-failed"]}),kind:value};
+          changed(true);
+        });
+        if (job.adaptive_gate) {
+          const sources = spec.jobs.filter(item => item !== job && item.kind === "harness" && item.seat !== job.seat);
+          selectField(parent,"Exact settled origin job", [["","Choose job"],...sources.map(item => [item.id,item.id])], job.adaptive_gate.source, value => { job.adaptive_gate.source = value; changed(); });
+          const events = job.adaptive_gate.kind === "reassign-settled" ? ["attempt-failed","attempt-blocked","job-blocked","attempt-interrupted"] : ["attempt-passed","attempt-failed","attempt-cancelled","attempt-interrupted","job-blocked","job-skipped","attempt-blocked"];
+          pickList(parent,"Activate on recorded terminal events",events.map(id=>({id})),job.adaptive_gate.events,values=>{job.adaptive_gate.events=values;changed();});
+          parent.append(element("p","Use an optional reserved leaf with exactly the origin as its required metadata wait, a distinct eligible seat and no origin content. Keep paths within the origin scope; replication keeps the exact task and query. The action never overrides the required origin outcome. No hidden inference or automatic new permission.","hint"));
+        }
         selectField(parent, "Reviewed managed reply", [["off","No deferred reply"],["on","Continue in a fresh activation"]],
           job.managed_reply ? "on" : "off", value=>{
             if(value==="off")delete job.managed_reply;else {delete job.fresh_action;job.managed_reply??={proposal:""};}changed(true);
@@ -697,6 +740,8 @@ window.ApolloPlanning = (() => {
           delete job.restart_context;
           delete job.retrieval_query;
           delete job.observe_jobs;
+          delete job.observer_trigger;
+          delete job.adaptive_gate;
           delete job.managed_reply;
           delete job.fresh_action;
           delete job.quorum;
@@ -736,6 +781,8 @@ window.ApolloPlanning = (() => {
           delete job.restart_context;
           delete job.retrieval_query;
           delete job.observe_jobs;
+          delete job.observer_trigger;
+          delete job.adaptive_gate;
           delete job.managed_reply;
           delete job.fresh_action;
           delete job.quorum;
@@ -891,7 +938,7 @@ window.ApolloPlanning = (() => {
             spec.work_contract.required_jobs = values;
             changed();
           });
-          parent.append(element("p", "Only unstarted optional report leaves can be skipped for capacity. Mandatory checks, dependencies and reviewed work must remain required. No automatic adaptation is enabled.", "hint"));
+          parent.append(element("p", "Only unstarted optional report leaves can be skipped for capacity. Mandatory checks, dependencies and reviewed work must remain required. Participation alone does not authorize automatic adaptation.", "hint"));
         }
         for (const [key, label, max] of [["max_activations", "Maximum total journal claims (optional)", planningLimits().jobs * 3],
           ["max_attempts_per_job", "Maximum claims per job (optional)", 3],
@@ -904,6 +951,64 @@ window.ApolloPlanning = (() => {
           input.type = "number";
           input.min = 1;
           if (Number.isFinite(max)) input.max = max;
+        }
+        if (assignment.team.architecture) {
+          const groups = assignment.team.architecture.groups || [];
+          const selected = spec.work_contract.group_limits || {};
+          const groupIds = new Set(groups.map(group => group.id));
+          // Do not silently change a draft when a group was removed or renamed.
+          for (const id of Object.keys(selected).filter(id => !groupIds.has(id))) {
+            parent.append(element("p", "Resource limit references missing group " + id + ". Remove it before approval.", "hint"),
+              button("Remove limit for " + id, () => {
+                delete selected[id];
+                if (!Object.keys(selected).length) delete spec.work_contract.group_limits;
+                changed(true);
+              }));
+          }
+          for (const group of groups) {
+            for (const [key, label, max] of [["max_activations", "total claims", planningLimits().jobs * 3],
+              ["max_parallel", "concurrent claims", assignment.team.slots]]) {
+              const input = textField(parent, group.label + " (" + group.id + ") · " + label + " (optional)", selected[group.id]?.[key], value => {
+                if (value === "") {
+                  if (spec.work_contract.group_limits?.[group.id]) {
+                    delete spec.work_contract.group_limits[group.id][key];
+                    if (!Object.keys(spec.work_contract.group_limits[group.id]).length) delete spec.work_contract.group_limits[group.id];
+                    if (!Object.keys(spec.work_contract.group_limits).length) delete spec.work_contract.group_limits;
+                  }
+                } else {
+                  spec.work_contract.group_limits ??= {};
+                  spec.work_contract.group_limits[group.id] ??= {};
+                  spec.work_contract.group_limits[group.id][key] = Number(value);
+                }
+                changed();
+              });
+              input.type = "number"; input.min = 1; input.max = max;
+            }
+          }
+          const allowance = textField(parent, "Protected managed descendant approvals (optional; 0 forbids children)", spec.work_contract.managed_child_limit, value => {
+            if (value === "") {
+              delete spec.work_contract.managed_child_limit;
+              delete spec.work_contract.managed_child_max_depth;
+              delete spec.work_contract.managed_child_max_parallel;
+            } else spec.work_contract.managed_child_limit = Number(value);
+            changed();
+          });
+          allowance.type = "number"; allowance.min = 0; allowance.max = 32;
+          {
+            const depth = textField(parent, "Maximum managed descendant depth (default 1)", spec.work_contract.managed_child_max_depth, value => {
+              if (value === "") delete spec.work_contract.managed_child_max_depth;
+              else spec.work_contract.managed_child_max_depth = Number(value);
+              changed();
+            });
+            depth.type = "number"; depth.min = 1; depth.max = 4;
+          }
+          const parallel = textField(parent, "Maximum concurrent managed descendant claims (optional)", spec.work_contract.managed_child_max_parallel, value => {
+            if (value === "") delete spec.work_contract.managed_child_max_parallel;
+            else spec.work_contract.managed_child_max_parallel = Number(value);
+            changed();
+          });
+          parallel.type = "number"; parallel.min = 1; parallel.max = 32;
+          parent.append(element("p", "Subtree limits count every descendant seat in this run. The optional root allowance reserves part of the total claim budget for separately reviewed and approved single-claim managed descendant runs. Unused or cancelled child approvals are not refunded. Neither setting creates new authority.", "hint"));
         }
         for (const job of spec.jobs.filter(job => job.kind === "tool" || job.acceptance)) {
           const input = textField(parent, "Protected total claims for check " + job.id, spec.work_contract.verification_reserve?.[job.id], value => {
@@ -935,7 +1040,7 @@ window.ApolloPlanning = (() => {
         if (!spec.work_contract) parent.append(element("p", "Enable a cumulative work contract before approval.", "hint"));
         const prerequisites = new Set(spec.jobs.flatMap(job => job.needs || []));
         const eligible = spec.jobs.filter(job => ["tool", "harness"].includes(job.kind) &&
-          !prerequisites.has(job.id) && !job.candidate && !job.acceptance && !job.mcp && !job.observe_jobs && !job.managed_reply && !job.fresh_action);
+          !prerequisites.has(job.id) && !job.candidate && !job.acceptance && !job.mcp && !job.observe_jobs && !job.adaptive_gate && !job.managed_reply && !job.fresh_action);
         pickList(parent, "Retry eligible leaves in selection order", eligible, spec.retry_policy.jobs, values => {
           spec.retry_policy.jobs = values; changed();
         });
@@ -1141,6 +1246,8 @@ window.ApolloPlanning = (() => {
         ["Pinned profile", plan.configuration_lineage?.profile],
         ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
+        ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent · " + g.jobs.join(", ")).join("\n") : null],
+        ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals reserved · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
       ]));
       for (const job of plan.jobs) {
         const owner = plan.assignment.seats.find(seat => seat.id === job.seat);
@@ -1160,6 +1267,8 @@ window.ApolloPlanning = (() => {
             ["Effective dependencies", job.needs.join(", ")],
             ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null,"readiness-paths"], ["Reviewed managed reply",job.managed_reply?.proposal], ["Reply correlation",job.managed_reply?.correlation],
             ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null,"readiness-paths"],
+            ["Adaptive trigger", job.adaptive_gate ? job.adaptive_gate.kind+" · "+job.adaptive_gate.source+" · "+job.adaptive_gate.events.join(", ") : null],
+            ["Observer trigger", job.observer_trigger ? job.observer_trigger.minimum + " matching distinct subjects · " + job.observer_trigger.events.join(", ") : null],
             ["Observed metadata", job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
             ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
             ["Permission profile", job.acceptance_profile],

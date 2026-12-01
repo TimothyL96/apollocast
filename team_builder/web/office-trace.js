@@ -304,6 +304,9 @@ const OfficeTrace = (() => {
         const observed = event.observer_metadata;
         item.append(element("p", `Scoped observer metadata: ${observed.events}/${observed.total} lifecycle events from ${observed.jobs.join(", ")}. No intervention authority. Digest ${observed.sha256}`, "trace-note"));
       }
+      if (event.managed_capacity) item.append(element("p", "Managed descendant capacity: " + event.managed_capacity.active + " / " + event.managed_capacity.max_parallel + " at admission · root " + event.managed_capacity.root.slice(0,12), "trace-note"));
+      if (event.adaptive_gate) item.append(element("p", "Preapproved adaptive report " + (event.adaptive_gate.selected ? "activated" : "skipped") + " after " + event.adaptive_gate.sources.map(source=>source.job+" · "+source.kind).join(", ") + ". No new authority.", "trace-note"));
+      if (event.observer_trigger) item.append(element("p", "Conditional observer " + (event.observer_trigger.selected ? "activated" : "skipped") + ": " + event.observer_trigger.matched.length + " / " + event.observer_trigger.trigger.minimum + " matching subjects. Verified terminal metadata only.", "trace-note"));
       if (event.request_gate) item.append(element("p", "Approved request slot " + (event.request_gate.selected ? "selected" : "declined") + " by " + event.request_gate.source + " / " + event.request_gate.attempt + (event.request_gate.format === "addressed-v2" ? " · addressed message" + (event.request_gate.selected ? ` (${event.request_gate.message_bytes} bytes)` : "") : "") + " · recorded metadata", "trace-note"));
       if (event.quorum_closed) item.append(element("p", "Unstarted optional slot closed by " + event.quorum_closed.reader + " / " + event.quorum_closed.timeout_event, "trace-note"));
       if (event.quorum_withdrawal) {

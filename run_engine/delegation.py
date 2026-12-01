@@ -92,7 +92,7 @@ def bounded_plan(project, assignment, draft):
     if "work_contract" in plan:
         contract = plan["work_contract"]
         if (contract["participation"] != "exact" or contract["max_activations"] != 1 or
-                contract["max_attempts_per_job"] != 1):
+                contract["max_attempts_per_job"] != 1 or "managed_child_limit" in contract):
             raise ValueError("Delegation needs an exact single-activation work contract")
     else:
         plan["work_contract"] = contracts.freeze(plan, dict(max_activations=1, max_attempts_per_job=1, max_depth=1))
@@ -142,7 +142,7 @@ def graph_route(plan, requester, target, recipient, *, evidence_queries=False, r
                 architecture_sha256=digest(team["architecture"]))
 
 
-def issue(project, assignment, *, requester, target, recipient, ttl, approval=None, evidence_queries=False, managed_source=None, request_kind="delegate"):
+def issue(project, assignment, *, requester, target, recipient, ttl, approval=None, evidence_queries=False, managed_source=None, request_kind="delegate", admit_on_collect=False):
     for label, key in (("requester", requester), ("target", target), ("recipient", recipient)):
         validate(KEY, key, label)
     if requester == target or type(ttl) is not int or not 60 <= ttl <= MAX_TTL:
@@ -163,6 +163,10 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
                  authority="external-operator-issued", result_policy="reviewed-evidence-references-only")
     if type(evidence_queries) is not bool:
         raise ValueError("Evidence queries must be explicitly enabled")
+    if type(admit_on_collect) is not bool or (admit_on_collect and managed_source is None):
+        raise ValueError("Combined admission requires an explicit managed source")
+    if admit_on_collect:
+        scope["admit_on_collect"] = True
     if request_kind != "delegate" and managed_source is None:
         raise ValueError("Peer requests require a managed source report")
     route = graph_route(plan, requester, target, recipient, evidence_queries=evidence_queries, request_kind=request_kind)
@@ -242,7 +246,8 @@ def proposal_metadata(grant, correlation, kind, *, origin=None):
                 **({"graph_route": grant["graph_route"]} if "graph_route" in grant else {}),
                 **({"evidence_queries": True} if grant.get("evidence_queries") else {}),
                 **({"origin": origin} if origin is not None else {}),
-                **({"request_kind": grant["request_kind"]} if "request_kind" in grant else {}))
+                **({"request_kind": grant["request_kind"]} if "request_kind" in grant else {}),
+                **({"admit_on_collect": True} if grant.get("admit_on_collect") else {}))
 
 
 def approved_run(project, grant, proposal):
@@ -298,6 +303,10 @@ def preview(project, proposal_id, *, approval=None):
         raise Conflict("Delegation plan changed; issue a new grant")
     plan = dict(base, delegation=proposal)
     run = digest(plan)
+    if proposal.get("origin") is not None:
+        with journal.connection(Path(plan["workspace"])) as allowance_db:
+            allowance_db.execute("BEGIN")
+            contracts.require_child_allowance(allowance_db, plan, run)
     if approval is not None:
         validate(HASH, approval, "delegated plan digest")
         if approval != run:

@@ -341,6 +341,106 @@ class QuorumTests(TestCase):
         self.assertNotIn('LEFT PRIVATE',json.dumps(scoped))
         self.assertNotIn('RIGHT PRIVATE',json.dumps(scoped))
 
+    def test_conditional_observers_use_exact_settled_metadata_and_skip_without_claim(self):
+        ticket = self.assignment()
+        seats = [model.new_seat('worker', key, None) for key in ('fast', 'bad', 'observer-a', 'observer-b')]
+        for seat in seats:
+            seat['settings'] = dict(harness='codex', provider='chatgpt')
+            watching = seat['id'].startswith('observer')
+            seat['context'] = dict(version=1,mode='standard',inputs=[] if watching else ['role_instructions'])
+            seat['custom_role'] = dict(label='Watch' if watching else 'Investigate',behaviors=['observe' if watching else 'report'])
+        edges = [dict(id='watch-'+key+'-'+observer,kind='observe',source=key,target=observer,pass_on='none')
+                 for key in ('fast','bad') for observer in ('observer-a','observer-b')]
+        policies = [dict(seat=key,mode='advisory',cadence='live',events=['attempt-failed'] if key == 'observer-a' else ['attempt-passed','attempt-failed'],limit=10)
+                    for key in ('observer-a','observer-b')]
+        ticket['team'].update(nodes=seats,slots=3,next_id=5,architecture=dict(version=1,groups=[],edges=edges,observers=policies))
+        ticket=perform(self.project,'update',ticket)
+        def job(key,**extra):
+            return dict(id=key,seat=key,kind='harness',instruction='FIXTURE-'+key,paths=[],**extra)
+        jobs=[job('fast'),job('bad'),job('observer-a',needs=['fast','bad'],observe_jobs=['fast','bad'],observer_trigger=dict(events=['attempt-failed'],minimum=1)),
+              job('observer-b',needs=['fast','bad'],observe_jobs=['fast','bad'],observer_trigger=dict(events=['attempt-failed'],minimum=2))]
+        spec=dict(jobs=jobs,work_contract=dict(participation='minimum',required_jobs=['fast','bad'],max_activations=4,max_attempts_per_job=1),
+                  review=dict(authors=['fast'],criteria=[dict(id='result',requested='Check result',evidence=['fast'])]))
+        invalid=copy.deepcopy(spec);invalid['work_contract']['max_activations']=3
+        with self.assertRaises(ValueError): self.plan(ticket,invalid)
+        invalid=copy.deepcopy(spec);invalid['jobs'][2]['observer_trigger']['events']=['attempt-cancelled']
+        with self.assertRaises(ValueError): self.plan(ticket,invalid)
+        plan=self.plan(ticket,spec)
+        self.assertEqual(contracts.reservation(plan,{})['protected_observers'],2)
+        run,status,prompts=self.execute(plan,late_wait=False,readers=('observer-a','observer-b'))
+        self.assertEqual(status['state'],'failed')
+        self.assertEqual(status['jobs']['observer-a']['state'],'passed')
+        self.assertEqual(status['jobs']['observer-b']['state'],'skipped')
+        self.assertEqual(len(prompts),1)
+        self.assertNotIn('dependencies',prompts[0]);self.assertNotIn('RESULT-fast',json.dumps(prompts))
+        self.assertEqual(prompts[0]['observer_metadata']['trigger']['matched'],['bad'])
+        self.assertNotIn('sources',prompts[0]['observer_metadata']['trigger'])
+        self.assertNotIn('attempt-passed',json.dumps(prompts[0]['observer_metadata']))
+        events=trace.read(self.project,run,limit=100)['events']
+        self.assertEqual({e['job']:e['observer_trigger']['selected'] for e in events if 'observer_trigger' in e},{'observer-a':True,'observer-b':False})
+        handoff=review.inspect(self.project,run)['handoff']
+        self.assertFalse(any('observer' in issue for issue in handoff['issues']),handoff['issues'])
+        self.assertTrue(any('bad:' in issue for issue in handoff['issues']))
+        with journal.connection(journal.location(self.project),write=True) as db:
+            event=next(e for e in journal.matching_events(db,run,kind='job-skipped') if e['job']=='observer-b')
+            event['details']['observer_trigger']['matched']=['fast']
+            db.execute('UPDATE events SET document=? WHERE id=?',(journal.encoded(event),event['id']))
+        self.assertTrue(any('observer-b:' in issue for issue in review.inspect(self.project,run)['handoff']['issues']))
+        # A threshold that is not reached in an otherwise successful run never
+        # turns a skipped observer into missing required review evidence.
+        spec['jobs'][1]['instruction']='FIXTURE-all-good'
+        run,status,prompts=self.execute(self.plan(ticket,spec),late_wait=False,readers=('observer-a','observer-b'))
+        self.assertEqual(status['state'],'completed',status)
+        self.assertEqual(prompts,[])
+        self.assertFalse(review.inspect(self.project,run)['handoff']['issues'])
+
+    def test_one_shot_adaptive_actions_share_reserved_run_and_keep_origin_failure(self):
+        ticket=self.assignment()
+        keys=('fast','bad','replica','investigator','reassign','escalate','unused')
+        seats=[model.new_seat('worker',key,None) for key in keys]
+        for seat in seats:
+            seat['settings']=dict(harness='codex',provider='chatgpt')
+            seat['context']=dict(version=1,mode='standard',inputs=['role_instructions'])
+        ticket['team'].update(nodes=seats,slots=4,next_id=8,architecture=dict(version=1,groups=[],edges=[]))
+        ticket=perform(self.project,'update',ticket)
+        def job(key,source=None,kind=None,events=None,instruction=None):
+            item=dict(id=key,seat=key,kind='harness',instruction=instruction or 'FIXTURE-'+key,paths=[])
+            if source: item.update(needs=[source],adaptive_gate=dict(kind=kind,source=source,events=events))
+            return item
+        jobs=[job('fast'),job('bad'),job('replica','fast','replicate',['attempt-passed'],instruction='FIXTURE-fast'),
+              job('investigator','bad','investigate',['attempt-failed']),job('reassign','bad','reassign-settled',['attempt-failed']),
+              job('escalate','bad','escalate-fresh',['attempt-failed']),job('unused','fast','investigate',['attempt-failed'])]
+        spec=dict(jobs=jobs,work_contract=dict(participation='adaptive',required_jobs=['fast','bad'],max_activations=7,max_attempts_per_job=1),
+                  review=dict(authors=['fast'],criteria=[dict(id='result',requested='Check result',evidence=['fast'])]))
+        invalid=copy.deepcopy(spec);invalid['jobs'][2]['instruction']='Widen task'
+        with self.assertRaises(ValueError): self.plan(ticket,invalid)
+        invalid=copy.deepcopy(spec);invalid['jobs'][4]['adaptive_gate']['events']=['attempt-passed']
+        with self.assertRaises(ValueError): self.plan(ticket,invalid)
+        invalid=copy.deepcopy(spec);invalid['work_contract']['max_activations']=6
+        with self.assertRaises(ValueError): self.plan(ticket,invalid)
+        plan=self.plan(ticket,spec)
+        self.assertEqual(contracts.reservation(plan,{})['protected_actions'],5)
+        run,status,prompts=self.execute(plan,late_wait=False,readers=('fast','investigator','reassign','escalate','unused'))
+        self.assertEqual(status['state'],'failed')
+        self.assertEqual(status['jobs']['unused']['state'],'skipped')
+        self.assertEqual(status['jobs']['bad']['state'],'failed')
+        for key in ('replica','investigator','reassign','escalate'):
+            self.assertEqual(status['jobs'][key]['state'],'passed')
+        adaptive=[prompt['adaptive_origin'] for prompt in prompts if 'adaptive_origin' in prompt]
+        self.assertEqual({item['kind'] for item in adaptive},{'replicate','investigate','reassign-settled','escalate-fresh'})
+        self.assertNotIn('RESULT-fast',json.dumps(adaptive))
+        self.assertTrue(all('dependencies' not in prompt for prompt in prompts))
+        records=trace.read(self.project,run,limit=100)['events']
+        self.assertEqual(sum('adaptive_metadata' in event for event in records),4)
+        self.assertEqual(sum('adaptive_gate' in event for event in records),5)
+        self.assertFalse(any('threshold' in issue or 'adaptive' in issue for issue in review.inspect(self.project,run)['handoff']['issues']))
+        self.assertEqual(foundation.read(self.project,run)['reservation']['claimed'],6)
+        with journal.connection(journal.location(self.project),write=True) as db:
+            event=next(e for e in journal.matching_events(db,run,kind='attempt-dispatched') if e['job']=='investigator')
+            event['details']['adaptive_metadata']='0'*64
+            db.execute('UPDATE events SET document=? WHERE id=?',(journal.encoded(event),event['id']))
+        self.assertTrue(any('investigator: approved context proof' in issue for issue in review.inspect(self.project,run)['handoff']['issues']))
+
     def test_invalid_request_or_declined_quorum_fails_closed(self):
         ticket, spec = self.request_plan()
         plan = self.plan(ticket, spec)
@@ -483,6 +583,82 @@ class QuorumTests(TestCase):
             db.execute('UPDATE events SET cursor=? WHERE id=?',(first,b['id']))
             db.execute('UPDATE events SET cursor=? WHERE id=?',(second,a['id']))
         self.assertTrue(any('occupancy' in e for e in review.inspect(self.project, run)['handoff']['issues']))
+
+    def test_nested_resource_caps_protect_claims_and_nonstarvation(self):
+        from team_builder import runs
+        ticket, spec = self.setup_plan()
+        ticket['team']['architecture']['groups'] = [
+            dict(id='population', label='Population', parent=None, members=['reader']),
+            dict(id='workers', label='Workers', parent='population', members=['fast','late','bad'])]
+        ticket = perform(self.project, 'update', ticket)
+        spec['work_contract']['group_limits'] = dict(population=dict(max_activations=4),
+                                                     workers=dict(max_activations=3,max_parallel=1))
+        plan = self.plan(ticket, spec)
+        self.assertEqual(plan['work_contract']['group_limits']['population']['jobs'], ['bad','fast','late','reader'])
+        self.assertEqual(plan['work_contract']['group_limits']['workers']['jobs'], ['bad','fast','late'])
+        contracts.require(plan)
+        for group, cap in [('population',3),('workers',2),('missing',1)]:
+            invalid = copy.deepcopy(spec)
+            invalid['work_contract']['group_limits'][group] = dict(max_activations=cap)
+            with self.assertRaises(ValueError):
+                self.plan(ticket,invalid)
+        altered = copy.deepcopy(plan)
+        altered['work_contract']['group_limits']['population']['jobs'].remove('fast')
+        with self.assertRaises(ValueError):
+            contracts.require(altered)
+        independent = threading.Event()
+        observed = []
+        def active(run, key):
+            if key in ('fast','late','bad') and not observed:
+                view = runs.read_status(self.project,run)
+                pending = [j for j in ('fast','late','bad') if j != key]
+                observed.append([view['jobs'][j]['queue'] for j in pending])
+                self.assertTrue(independent.wait(15))
+            if key == 'required':
+                independent.set()
+        run, result, _ = self.execute(plan, late_wait=False, on_active=active)
+        self.assertEqual(result['state'], 'completed', result)
+        self.assertEqual(observed, [[dict(reason='subtree-capacity', waiting_for=['workers'])]*2])
+        resource = foundation.read(self.project,run)['reservation']['groups']
+        self.assertEqual(resource['population']['claimed'],4)
+        self.assertEqual(resource['workers']['claimed'],3)
+        self.assertFalse(review.inspect(self.project,run)['handoff']['issues'])
+        with journal.connection(journal.location(self.project),write=True) as db:
+            # Reorder a worker terminal after the next worker's claim.
+            events = list(journal.matching_events(db,run))
+            starts = [e for e in events if e['kind']=='attempt-started' and e['job'] in ('fast','late','bad')]
+            a = next(e for e in events if e['attempt']==starts[0]['attempt'] and e['kind'] in ('attempt-passed','attempt-failed'))
+            b = starts[1]
+            first,second = [db.execute('SELECT cursor FROM events WHERE id=?',(e['id'],)).fetchone()[0] for e in (a,b)]
+            db.execute('UPDATE events SET cursor=-1 WHERE id=?',(a['id'],))
+            db.execute('UPDATE events SET cursor=? WHERE id=?',(first,b['id']))
+            db.execute('UPDATE events SET cursor=? WHERE id=?',(second,a['id']))
+        self.assertTrue(any('nested resource' in e for e in review.inspect(self.project,run)['handoff']['issues']))
+
+    def test_nested_group_reserves_retries_and_protected_children(self):
+        ticket, spec = self.setup_plan()
+        ticket['team']['architecture']['groups'] = [dict(id='population', label='Population', parent=None, members=['fast','late','bad','reader']),
+            dict(id='inner',label='Inner',parent='population',members=[])]
+        ticket['team']['architecture']['groups'][0]['members'].remove('fast')
+        ticket['team']['architecture']['groups'][1]['members'] = ['fast']
+        ticket = perform(self.project, 'update', ticket)
+        # Remove optional quorum semantics so the approved retry limits are usable.
+        spec['jobs'][-1].pop('quorum')
+        spec['work_contract'] = dict(max_activations=8,max_attempts_per_job=2,
+            managed_child_limit=2,managed_child_max_depth=2,
+            group_limits=dict(population=dict(max_activations=5),inner=dict(max_activations=1)))
+        plan = self.plan(ticket,spec)
+        self.assertEqual(contracts.reservation(plan,{})['discretionary'],1)
+        self.assertIsNone(contracts.admission_problem(plan,{},['fast','reader']))
+        self.assertIn('inner',contracts.admission_problem(plan,{'fast':1},['fast']))
+        used = {key:1 for key in ('fast','late','bad','reader','required')}
+        self.assertIsNone(contracts.admission_problem(plan,used,['late']))
+        used['late']=2
+        self.assertIn('protected reserve',contracts.admission_problem(plan,used,['required']))
+        self.assertEqual(contracts.group_parallel_wait(plan,{'fast':'lease-unconfirmed'},'late'),None)
+        invalid = copy.deepcopy(spec)
+        invalid['work_contract']['managed_child_limit']=4
+        with self.assertRaises(ValueError): self.plan(ticket,invalid)
 
     def test_withdraw_selected_queued_request_and_reconstruct_proof(self):
         ticket, spec = self.request_plan()

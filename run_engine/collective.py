@@ -101,12 +101,110 @@ def retry_observed(project, run, observer, approval):
                             policy_proposal=proposed["policy_proposal"], observer_proposal=proposed)
 
 
-def observation_snapshot(db, run, plan, job):
+OBSERVED_TERMINAL = {"attempt-" + state: state for state in ("passed", "failed", "blocked", "cancelled", "interrupted")}
+OBSERVED_TERMINAL.update({"job-" + state: state for state in ("blocked", "skipped", "cancelled", "interrupted")})
+
+
+def conditional_field(job):
+    return "observer_trigger" if "observer_trigger" in job else "adaptive_gate" if "adaptive_gate" in job else None
+
+
+def conditional_spec(job):
+    if "observer_trigger" in job:
+        return job["observer_trigger"], job["observe_jobs"]
+    raw = job["adaptive_gate"]
+    return dict(events=raw["events"], minimum=1), [raw["source"]]
+
+
+def observer_decision(db, run, job, *, before=None):
+    """Pin a metadata-only decision over distinct settled, immutable subjects.
+
+    No report text, provider status or new permissions are inferred. The frozen
+    one-claim contract prevents retries from changing the selected observations.
+    """
+    trigger, subjects = conditional_spec(job)
+    selected = set(subjects)
+    terminal, starts = {}, {}
+    boundary = before is None
+    for event in journal.matching_events(db, run):
+        if event["id"] == before:
+            boundary = True
+            break
+        key, kind, attempt = event["job"], event["kind"], event["attempt"]
+        if key not in selected:
+            continue
+        if kind == "attempt-started":
+            if key in starts or not attempt:
+                raise ValueError("Observer subject has duplicate or invalid claims")
+            starts[key] = attempt
+            terminal.pop(key, None)
+        elif kind in ("job-pending", "attempt-deferred", "attempt-lease-unconfirmed"):
+            terminal.pop(key, None)
+        elif kind in OBSERVED_TERMINAL:
+            if key in terminal or (kind.startswith("attempt-") and starts.get(key) != attempt):
+                raise ValueError("Observer subject terminal evidence changed")
+            terminal[key] = dict(job=key, event=event["id"], kind=kind, attempt=attempt,
+                                 state=OBSERVED_TERMINAL[kind])
+    if not boundary or set(terminal) != selected:
+        raise ValueError("Observer subjects have not all settled at the decision boundary")
+    for key, record in terminal.items():
+        row = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()
+        if row is None or row["state"] != record["state"]:
+            raise ValueError("Observer subject state changed")
+        if record["attempt"] is not None:
+            row = db.execute("SELECT job,state FROM attempts WHERE run=? AND id=?", (run, record["attempt"])).fetchone()
+            if row is None or row["job"] != key or row["state"] != record["state"]:
+                raise ValueError("Observer subject attempt changed")
+    matched = [key for key in subjects if terminal[key]["kind"] in trigger["events"]]
+    return dict(trigger=trigger, sources=[terminal[key] for key in subjects],
+                matched=matched, selected=len(matched) >= trigger["minimum"])
+
+
+def observer_proof(db, run, job, attempt=None):
+    events = [e for e in journal.matching_events(db, run, kind="attempt-started" if attempt else "job-skipped")
+              if e["job"] == job["id"] and e["attempt"] == attempt]
+    if len(events) != 1:
+        raise ValueError("Missing or duplicate conditional observer decision")
+    proof = observer_decision(db, run, job, before=events[0]["id"])
+    if proof["selected"] != bool(attempt) or events[0]["details"].get(conditional_field(job)) != proof:
+        raise ValueError("Conditional observer decision changed")
+    return proof
+
+
+def adaptive_snapshot(db, run, plan, job, attempt):
+    graph.require_adaptive_gate(plan["assignment"]["team"], plan["jobs"], job)
+    proof = observer_proof(db, run, job, attempt)
+    source, = proof["sources"]
+    return dict(kind=job["adaptive_gate"]["kind"], origin=source, scope="approved-metadata-only-no-origin-report", authority="frozen-optional-action")
+
+
+def observation_snapshot(db, run, plan, job, attempt=None):
     """Materialize only the selected passing attempts' bounded lifecycle metadata."""
     expected = graph.observer_inputs(plan["assignment"]["team"], plan["jobs"], job)
     if expected is None or expected != job.get("observer_input"):
         raise ValueError("Observer input changed")
     owners = {item["id"]: item["seat"] for item in plan["jobs"]}
+    if "observer_trigger" in job:
+        if attempt is None:
+            raise ValueError("Conditional observer needs an exact claim")
+        proof = observer_proof(db, run, job, attempt)
+        sources = {item["job"]: item for item in proof["sources"]}
+        visible, count = [], 0
+        for event in journal.matching_events(db, run):
+            if event["kind"] == "attempt-started" and event["attempt"] == attempt:
+                break
+            key = event["job"]
+            if key not in sources or event["kind"] not in expected["events"]:
+                continue
+            source = sources[key]
+            if (source["attempt"] is not None and event["attempt"] == source["attempt"]) or event["id"] == source["event"]:
+                count += 1
+                if len(visible) < expected["limit"]:
+                    visible.append(dict(id=event["id"], at=event["at"], kind=event["kind"], job=key,
+                                        attempt=event["attempt"], subject=owners[key]))
+        return dict(run=run, jobs=expected["jobs"], events=visible, total=count, truncated=count > len(visible),
+                    coverage="selected-settled-subject-metadata-only", authority=expected["authority"],
+                    trigger={key: proof[key] for key in ("trigger", "matched", "selected")})
     attempts = {}
     for key in expected["jobs"]:
         state = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()

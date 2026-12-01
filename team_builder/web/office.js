@@ -176,6 +176,7 @@ function queueText(job, run) {
     seat: "This seat is occupied by " + dependencies.join(", "),
     capacity: "Waiting for a free slot in " + dependencies.join(", "),
     "quorum-capacity": "Optional group capacity occupied by " + refs,
+    "subtree-capacity": "Waiting for subtree capacity in " + dependencies.join(", "),
     dispatch: "Ready for the scheduler to dispatch",
     launch: "Waiting for scheduler admission",
     "approval-to-start": "Waiting for the operator to start the approved run",
@@ -474,6 +475,7 @@ function renderOverview(run, summary) {
     if (run.plan.collective && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Managed request inbox",trigger=>openManagedInbox(run.id,trigger),"managed-inbox"));
     if (run.plan.collective && reviewStates.has(run.state) && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Prepare fresh action",trigger=>openFreshAction(run,trigger),"fresh-action"));
     if (run.plan.retry_policy) controls.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
+    if (run.plan.work_contract?.group_limits || run.plan.work_contract?.managed_child_limit !== undefined) controls.append(button("Inspect resource envelope", trigger=>openResourceEnvelope(run.id, trigger), "resource-envelope"));
     if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool")) {
       controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
       controls.append(button("Candidate checkpoints", trigger=>openCandidateLifecycle(run.id,trigger),"candidate-checkpoints"));
@@ -1312,6 +1314,33 @@ function openDialog(title, content, trigger) {
   $("dialog-title").focus();
 }
 
+async function openResourceEnvelope(id, trigger) {
+  const ticket = ++dialogTicket, selection = runSelection;
+  openDialog("Resource envelope", element("p", "Reading retained claim evidence…"), trigger);
+  try {
+    const view = await api("foundation", {id});
+    if (!inspectIsCurrent(id, selection, ticket)) return;
+    const body = element("div");
+    const reservation = view.reservation || {};
+    body.append(element("p", "Counts journal claims, not model tokens or monetary spend. All approved child reservations remain charged."), facts([
+      ["Total ceiling", reservation.max_activations], ["Root claims", reservation.claimed],
+      ["Root discretionary claims", reservation.discretionary], ["Protected managed children", reservation.protected_managed_children], ["Protected conditional observers", reservation.protected_observers], ["Protected adaptive actions", reservation.protected_actions],
+      ["Evidence coverage", view.coverage]
+    ]));
+    for (const [id, group] of Object.entries(reservation.groups || {})) body.append(element("h4", id), facts([
+      ["Members", group.jobs.join(", ")], ["Claims", group.claimed], ["Maximum claims", group.max_activations],
+      ["Maximum concurrent", group.max_parallel], ["Protected claims", group.protected], ["Discretionary", group.discretionary]
+    ]));
+    const children = view.managed_children;
+    if (children) {
+      body.append(element("h4", "Managed descendants"), facts([["Reserved approvals", children.reserved + " / " + children.limit],
+        ["Remaining approvals", children.remaining], ["Actual child claims", children.claimed], ["Active descendants", children.active], ["Maximum concurrent descendants", children.max_parallel]]));
+      for (const child of children.children) body.append(facts([["Run", child.run], ["Parent", child.parent], ["Depth", child.depth], ["Claims", child.claimed]]));
+    }
+    replaceDialog("Resource envelope", body);
+  } catch (error) { if (inspectIsCurrent(id, selection, ticket)) replaceDialog("Resource envelope", element("p", error.message)); }
+}
+
 async function openRetryPolicy(id, trigger) {
   const ticket = ++dialogTicket, selection = runSelection;
   openDialog("Bounded retry policy", element("p", "Checking current evidence and protected capacity…"), trigger);
@@ -1388,7 +1417,7 @@ async function openManagedInbox(run, trigger) {
   const ticket=++dialogTicket, selection=runSelection;
   const current=()=>inspectIsCurrent(run,selection,ticket);
   const body=element("div");
-  body.append(element("p","Only operator-issued grants bound to this managed report are listed. Use the CLI to issue and protect credentials. Collect a reviewed request, then separately preview and approve its exact child plan; execution is another action."));
+  body.append(element("p","Only operator-issued grants bound to this managed report are listed. Use the CLI to issue and protect credentials. Collect a reviewed request and approve its exact child plan. An opted-in bounded grant may combine both in one exact approval; execution is another action."));
   const entries=element("section");body.append(entries);openDialog("Managed requests",body,trigger);
   async function load(){
     entries.replaceChildren(element("p","Checking scoped requests…"));
@@ -1397,7 +1426,7 @@ async function openManagedInbox(run, trigger) {
       entries.replaceChildren();if(!view.entries.length)entries.append(element("p","No bound grants in the most recent 100. Issue a grant using the managed source run and job in the CLI."));
       for(const entry of view.entries){
         const g=entry.grant, item=element("section",null,"candidate-item"),status=element("p"),preview=element("div");status.setAttribute("role","status");
-        item.append(element("h3",g.requester+" → "+g.target),facts([["Grant",g.id],["Source job",g.managed_source.job],["Recipient",g.recipient],["Request channel",g.request_kind||"delegate"],["Proposal",entry.proposal?.id],["Correlation",entry.proposal?.correlation],["Status",entry.admitted?entry.admitted.state:entry.current?(entry.proposal?"Awaiting approval":"Not collected"):"Historical or stale"]]));
+        item.append(element("h3",g.requester+" → "+g.target),facts([["Grant",g.id],["Source job",g.managed_source.job],["Recipient",g.recipient],["Request channel",g.request_kind||"delegate"],["Admission",g.admit_on_collect?"Combined exact approval":"Separate approval"],["Proposal",entry.proposal?.id],["Correlation",entry.proposal?.correlation],["Status",entry.admitted?entry.admitted.state:entry.current?(entry.proposal?"Awaiting approval":"Not collected"):"Historical or stale"]]));
         if(entry.admitted)item.append(button("Open child run",()=>openRelatedRun(entry.admitted.id)));
         if(entry.current&&!entry.admitted){
           const action=entry.proposal?"managed-child":"managed-collect";
@@ -1406,7 +1435,7 @@ async function openManagedInbox(run, trigger) {
             try{
               const args={id:run,grant:g.id},data=await api(action,args);if(!current())return;
               preview.replaceChildren(element("pre",JSON.stringify(data,null,2),"readiness-paths"));
-              const confirm=button(entry.proposal?"Approve exact child plan (do not start)":"Collect exact reviewed request",async()=>{
+              const confirm=button(entry.proposal?"Approve exact child plan (do not start)":data.child?"Collect and approve exact child plan (do not start)":"Collect exact reviewed request",async()=>{
                 if(!current()||!controlsReady())return;confirm.disabled=true;
                 try{await api(action,{...args,approval:data.id});if(current())await load();}catch(error){if(current()){setText(status,error.message);confirm.disabled=false;}}
               });preview.append(confirm);
@@ -2273,6 +2302,8 @@ function planPreview(result) {
     ["Planned jobs", plan.jobs.length],
     ["Digest", result.id], ["Satisfaction checks", plan.satisfaction.join(", ")],
     ["Review", plan.review ? "Independent review checkpoint" : "No review checkpoint"],
+    ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent").join("\n") : null],
+    ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
     ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
   ]));
   const largePlan = plan.jobs.length > 20;

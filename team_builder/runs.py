@@ -10,7 +10,7 @@ from pathlib import Path
 from harness_discovery import discover
 from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
 from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
-from run_engine import acceptance, amendment, context, graph, review, scheduler, quorum
+from run_engine import acceptance, amendment, context, contracts, graph, review, scheduler, quorum, trace
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
 
@@ -244,7 +244,7 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "merge", "fresh_action", "quorum", "request_gate", "request_payload"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "observer_trigger", "adaptive_gate", "merge", "fresh_action", "quorum", "request_gate", "request_payload"):
             if field in job:
                 item[field] = job[field]
         if "managed_reply" in job:
@@ -390,7 +390,7 @@ def queues(jobs, plan, state, slots, launch_pending):
             continue
         spec = specs[key]
         members = spec.get("quorum", {}).get("members", [])
-        inputs = [job for job in spec["needs"] if job not in members and states[job] != "passed"]
+        inputs = [job for job in spec["needs"] if job not in members and (states[job] not in trace.JOB_TERMINAL if "observer_trigger" in spec or "adaptive_gate" in spec else states[job] != "passed")]
         if members and sum(states[key] == "passed" for key in members) < spec["quorum"]["minimum"]:
             inputs.extend(key for key in members if states[key] in ("pending", "running"))
         seat = occupied.get(spec["seat"])
@@ -407,6 +407,8 @@ def queues(jobs, plan, state, slots, launch_pending):
             reason, waiting = "seat", seat
         elif quorum.parallel_wait(plan, states, key):
             reason, waiting = "quorum-capacity", quorum.parallel_wait(plan, states, key)
+        elif contracts.group_parallel_wait(plan, states, key):
+            reason, waiting = "subtree-capacity", [contracts.group_parallel_wait(plan, states, key)]
         elif full_scopes:
             reason, waiting = "capacity", full_scopes
         else:
@@ -781,6 +783,11 @@ def perform(project, action, args, *, expected_identity=None):
         if action == "managed-child":
             result["plan"] = plan_view(result["plan"], full_text=True)
             result["readiness"] = readiness_text(result["readiness"])
+        elif "child" in result:
+            child = result["child"]
+            child["plan"] = plan_view(child["plan"], full_text=True)
+            if "readiness" in child:
+                child["readiness"] = readiness_text(child["readiness"])
         return result
     if action == "fresh-action":
         from run_engine import fresh_actions

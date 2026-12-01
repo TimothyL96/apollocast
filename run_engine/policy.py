@@ -36,7 +36,7 @@ def freeze(plan, requested):
     prerequisites = {dep for item in plan["jobs"] for dep in item["needs"]}
     eligible = {item["id"] for item in plan["jobs"] if item["kind"] in ("tool", "harness") and
                 item["id"] not in prerequisites and not item.get("candidate") and "acceptance" not in item and
-                "mcp" not in item and "observe_jobs" not in item}
+                "mcp" not in item and "observe_jobs" not in item and "adaptive_gate" not in item}
     if not set(jobs) <= eligible:
         raise ValueError("Retry rules support only ordinary report/check leaves, not edits, protected candidate or native-tool work")
     # Preserve historical rule/propose contracts, but a new automatically

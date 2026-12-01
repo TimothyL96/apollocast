@@ -29,6 +29,7 @@ def read(project, run):
         row = journal.get_run(db, project, workspace, run)
         plan = json.loads(row["plan"])
         contracts.require(plan)
+        contracts.verify_group_limits(db, run, plan)
         through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
         records, complete = trace.trace_window(db, run, through)
         projection = trace.Projection(db, run, plan, complete)
@@ -69,6 +70,7 @@ def read(project, run):
                                          optional=plan.get("work_contract", {}).get("optional_jobs", []),
                                          optional_skipped=[key for key in plan.get("work_contract", {}).get("optional_jobs", []) if states.get(key) == "skipped"]),
                       reservation=contracts.reservation(plan, used), claimed=sum(used.values()),
+                      **({"managed_children": contracts.managed_children(db, run, plan)} if "managed_child_limit" in plan.get("work_contract", {}) else {}),
                       outstanding=db.execute("SELECT count(*) FROM attempts WHERE run=? AND state IN (?,?)",
                                              (run, *scheduler.ACTIVE)).fetchone()[0],
                       attempts=attempts, usage=projection.usage(models, tools),

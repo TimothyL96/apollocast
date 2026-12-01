@@ -46,6 +46,8 @@ def manifest(seat, job):
         effective.append("shared_guidance")
     if "observe_jobs" in job:
         effective.append("observer_metadata")
+    if "adaptive_gate" in job:
+        effective.append("adaptive_origin_metadata")
     if "managed_reply" in job:
         effective.append("reviewed_managed_reply")
     if "fresh_action" in job:

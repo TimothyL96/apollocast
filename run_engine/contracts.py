@@ -5,17 +5,19 @@ Legacy plans retain their exact serialized form and existing limits.
 """
 
 from collections import Counter
+import json
 
 from tool_catalog.checks import digest
 from .limits import MAX_JOBS
-from . import quorum
+from . import graph, quorum
 
 VERSION = 1
 MAX_ACTIVATIONS = MAX_JOBS * 3
+MAX_MANAGED_CHILDREN = 32
 
 
 def freeze(plan, requested):
-    if not isinstance(requested, dict) or set(requested) - {"max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "required_jobs"}:
+    if not isinstance(requested, dict) or set(requested) - {"max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "required_jobs", "group_limits", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel"}:
         raise ValueError("Unsupported work contract field or hard limit")
     participation = requested.get("participation", "exact")
     if participation not in ("exact", "minimum", "adaptive"):
@@ -52,42 +54,105 @@ def freeze(plan, requested):
     if quorum_members:
         extra["quorum_members"] = sorted(quorum_members)
         extra["admission_policy"] = "frozen-optional-quorum-and-leaves"
+    triggered = {j["id"] for j in jobs if "observer_trigger" in j}
+    if triggered:
+        if triggered & required or triggered & quorum_members or any(
+                not set(j["observe_jobs"]) <= required for j in jobs if j["id"] in triggered):
+            raise ValueError("Conditional observers require optional isolated leaves and required observed subjects")
+        extra["conditional_observers"] = sorted(triggered)
+    actions = {j["id"] for j in jobs if "adaptive_gate" in j}
+    if actions:
+        if actions & (required | quorum_members | triggered) or any(
+                j["adaptive_gate"]["source"] not in required for j in jobs if j["id"] in actions):
+            raise ValueError("Conditional adaptive actions need reserved optional leaves and required source jobs")
+        extra["conditional_actions"] = sorted(actions)
+    triggered |= actions
     cap = requested.get("max_attempts_per_job", 3)
-    total = requested.get("max_activations", len(jobs) * cap if type(cap) is int else 0)
+    children = requested.get("managed_child_limit", 0)
+    if "managed_child_limit" in requested:
+        if (type(children) is not int or not 0 <= children <= MAX_MANAGED_CHILDREN or
+                "architecture" not in plan["assignment"]["team"] or "review" not in plan or
+                "delivery" in plan or "delegation" in plan):
+            raise ValueError("Managed child allowance requires a reviewed ordinary graph root and a limit of zero to 32")
+        extra["managed_child_limit"] = children
+        if "managed_child_max_depth" in requested:
+            depth = requested["managed_child_max_depth"]
+            if type(depth) is not int or not 1 <= depth <= 4:
+                raise ValueError("Managed child depth must be one to four")
+            extra["managed_child_max_depth"] = depth
+        if "managed_child_max_parallel" in requested:
+            parallel = requested["managed_child_max_parallel"]
+            if type(parallel) is not int or not 1 <= parallel <= min(children, plan["project_slots"], plan["workspace_slots"]):
+                raise ValueError("Invalid managed descendant parallel limit")
+            extra["managed_child_max_parallel"] = parallel
+    elif "managed_child_max_depth" in requested or "managed_child_max_parallel" in requested:
+        raise ValueError("Managed child limits need an explicit allowance")
+    total = requested.get("max_activations", len(jobs) * cap + children if type(cap) is int else 0)
     if type(cap) is not int or not 1 <= cap <= 3:
         raise ValueError("Per-job activation limit must be one to three")
-    if quorum_members and cap != 1:
-        raise ValueError("Optional quorum currently requires one claim per frozen job")
-    initial = len(required) + len(quorum_members)
-    if type(total) is not int or not initial <= total <= min(MAX_ACTIVATIONS, len(jobs) * cap):
-        raise ValueError("Activation limit must reserve at least one claim for every required job and quorum member")
+    if (quorum_members or triggered) and cap != 1:
+        raise ValueError("Optional quorum and conditional observers require one claim per frozen job")
+    initial = len(required) + len(quorum_members) + len(triggered)
+    if type(total) is not int or not initial + children <= total <= min(MAX_ACTIVATIONS, len(jobs) * cap + children):
+        raise ValueError("Activation limit must reserve at least one claim for every required job, quorum member and conditional observer")
     if "verification_reserve" in requested:
         reserve = requested["verification_reserve"]
         eligible = {j["id"] for j in jobs if j.get("kind") == "tool" or "acceptance" in j}
         if (not isinstance(reserve, dict) or not set(reserve) <= eligible or
                 any(type(n) is not int or not 1 <= n <= cap for n in reserve.values()) or
-                initial + sum(n - 1 for n in reserve.values()) > total):
+                initial + children + sum(n - 1 for n in reserve.values()) > total):
             raise ValueError("Invalid protected verification reserve or insufficient total claims")
         extra["verification_reserve"] = dict(sorted(reserve.items()))
     if "max_depth" in requested:
         limit = requested["max_depth"]
         if type(limit) is not int or not 1 <= limit <= MAX_JOBS:
             raise ValueError("Invalid dependency depth limit")
-        graph = {j["id"]: j.get("needs", []) for j in jobs}
+        dependencies = {j["id"]: j.get("needs", []) for j in jobs}
         depths = {}
-        pending = set(graph)
+        pending = set(dependencies)
         while pending:
-            ready = [key for key in pending if all(dep in depths for dep in graph[key])]
+            ready = [key for key in pending if all(dep in depths for dep in dependencies[key])]
             if not ready:
                 raise ValueError("Cannot enforce depth on an unresolved or cyclic dependency graph")
             for key in ready:
-                depths[key] = 1 + max((depths[dep] for dep in graph[key]), default=0)
+                depths[key] = 1 + max((depths[dep] for dep in dependencies[key]), default=0)
                 pending.remove(key)
         if max(depths.values(), default=0) > limit:
             raise ValueError("Work contract dependency depth limit exceeded")
         extra["max_depth"] = limit
     assignment = plan["assignment"]
     team = assignment["team"]
+    if "group_limits" in requested:
+        limits = requested["group_limits"]
+        if not isinstance(limits, dict) or not limits or "architecture" not in team:
+            raise ValueError("Group limits need explicitly selected graph groups")
+        architecture = graph.validate(team["architecture"], {seat["id"]: seat for seat in team["nodes"]})
+        groups = {item["id"]: item for item in architecture["groups"]}
+        if not set(limits) <= groups.keys():
+            raise ValueError("Unknown resource group")
+        memberships = {key: set(item["members"]) for key, item in groups.items()}
+        for item in groups.values():
+            parent = item["parent"]
+            while parent is not None:
+                memberships[parent].update(item["members"])
+                parent = groups[parent]["parent"]
+        frozen = {}
+        for key, raw in sorted(limits.items()):
+            if not isinstance(raw, dict) or not raw or set(raw) - {"max_activations", "max_parallel"}:
+                raise ValueError("Unsupported group limit fields")
+            members = sorted(j["id"] for j in jobs if j["seat"] in memberships[key])
+            if not members:
+                raise ValueError("Resource group must contain approved jobs")
+            mandatory = len(set(members) & (required | quorum_members | triggered))
+            mandatory += sum(n - 1 for job, n in extra.get("verification_reserve", {}).items() if job in members)
+            if "max_activations" in raw and (type(raw["max_activations"]) is not int or
+                    not max(1, mandatory) <= raw["max_activations"] <= min(total - children, len(members) * cap)):
+                raise ValueError("Group activation limit cannot cover its protected claims or exceeds its envelope")
+            if "max_parallel" in raw and (type(raw["max_parallel"]) is not int or
+                    not 1 <= raw["max_parallel"] <= min(plan["run_slots"], len(members))):
+                raise ValueError("Invalid group parallel limit")
+            frozen[key] = dict(raw, jobs=members)
+        extra["group_limits"] = frozen
     return dict(version=VERSION, participation=participation, max_activations=total, max_attempts_per_job=cap,
                 required_jobs=sorted(required), required_seats=sorted({j["seat"] for j in jobs if j["id"] in required}),
                 assignment_revision=assignment["revision"], source_revision=plan["commit"],
@@ -100,15 +165,21 @@ def freeze(plan, requested):
 
 def require(plan):
     if "work_contract" not in plan:
-        if any("quorum" in job or "request_gate" in job for job in plan["jobs"]):
+        if any("quorum" in job or "request_gate" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
             raise ValueError("Optional quorum requires a cumulative work contract")
         return
     actual = plan["work_contract"]
     if not isinstance(actual, dict) or "amendment" in plan:
         raise ValueError("Cumulative bounded contracts do not yet support amendment")
     requested = {key: actual[key] for key in (
-        "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth")
+        "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel")
         if key in actual}
+    if "group_limits" in actual:
+        if (not isinstance(actual["group_limits"], dict) or
+                any(not isinstance(item, dict) for item in actual["group_limits"].values())):
+            raise ValueError("Invalid frozen group limits")
+        requested["group_limits"] = {key: {k: v for k, v in item.items() if k != "jobs"}
+                                     for key, item in actual["group_limits"].items()}
     if actual.get("participation") != "exact":
         requested["required_jobs"] = actual.get("required_jobs")
     expected = freeze(plan, requested)
@@ -138,12 +209,31 @@ def reservation(plan, used):
     remaining = contract["max_activations"] - sum(used.values())
     reserve = sum(used.get(key, 0) == 0 for key in contract["required_jobs"])
     quorum_reserve = sum(used.get(key, 0) == 0 for key in contract.get("quorum_members", []))
+    observer_reserve = sum(used.get(key, 0) == 0 for key in contract.get("conditional_observers", []))
+    action_reserve = sum(used.get(key, 0) == 0 for key in contract.get("conditional_actions", []))
     verification = sum(max(0, n - max(1, used.get(key, 0)))
                        for key, n in contract.get("verification_reserve", {}).items())
-    return dict(claimed=sum(used.values()), remaining=remaining, protected_unstarted=reserve + quorum_reserve,
+    children = contract.get("managed_child_limit", 0)
+    groups = {}
+    for key, group in contract.get("group_limits", {}).items():
+        members = set(group["jobs"])
+        claimed = sum(used.get(job, 0) for job in members)
+        required = members & (set(contract["required_jobs"]) | set(contract.get("quorum_members", [])) | set(contract.get("conditional_observers", [])) | set(contract.get("conditional_actions", [])))
+        protected = sum(used.get(job, 0) == 0 for job in required)
+        protected += sum(max(0, n - max(1, used.get(job, 0))) for job, n in
+                         contract.get("verification_reserve", {}).items() if job in members)
+        groups[key] = dict(claimed=claimed, protected=protected, **group)
+        if "max_activations" in group:
+            groups[key]["remaining"] = group["max_activations"] - claimed
+            groups[key]["discretionary"] = max(0, group["max_activations"] - claimed - protected)
+    return dict(claimed=sum(used.values()), remaining=remaining, protected_unstarted=reserve + quorum_reserve + observer_reserve + action_reserve,
+                **({"protected_actions": action_reserve} if "conditional_actions" in contract else {}),
+                **({"protected_observers": observer_reserve} if "conditional_observers" in contract else {}),
+                **({"protected_managed_children": children} if "managed_child_limit" in contract else {}),
+                **({"groups": groups} if groups else {}),
                 **({"protected_quorum": quorum_reserve} if "quorum_members" in contract else {}),
                 **({"protected_verification": verification} if "verification_reserve" in contract else {}),
-                discretionary=max(0, remaining - reserve - quorum_reserve - verification),
+                discretionary=max(0, remaining - reserve - quorum_reserve - observer_reserve - action_reserve - verification - children),
                 by_job={key: used.get(key, 0) for key in contract.get("eligible_jobs", contract["required_jobs"])},
                 max_activations=contract["max_activations"], unit="journal-claims")
 
@@ -161,6 +251,178 @@ def admission_problem(plan, used, requested):
         if proposed[key] > contract["max_attempts_per_job"]:
             return "Work contract per-job activation limit reached"
     remaining = reservation(plan, proposed)
-    if remaining["remaining"] < remaining["protected_unstarted"] + remaining.get("protected_verification", 0):
+    if remaining["remaining"] < remaining["protected_unstarted"] + remaining.get("protected_verification", 0) + remaining.get("protected_managed_children", 0):
         return "Work contract activation limit or protected reserve reached"
+    for key, group in remaining.get("groups", {}).items():
+        if "remaining" in group and group["remaining"] < group["protected"]:
+            return "Resource group " + key + " activation limit or protected reserve reached"
     return None
+
+
+def group_parallel_wait(plan, states, job):
+    """An uncertain exit remains occupied at every configured ancestor."""
+    for key, group in plan.get("work_contract", {}).get("group_limits", {}).items():
+        if job in group["jobs"] and "max_parallel" in group:
+            if sum(states.get(member) in ("running", "lease-unconfirmed") for member in group["jobs"]) >= group["max_parallel"]:
+                return key
+    return None
+
+
+def verify_group_limits(db, run, plan):
+    """Replay claims and exits, including cumulative charges without refunds."""
+    if not plan.get("work_contract", {}).get("group_limits"):
+        return
+    from . import journal
+    require(plan)
+    active, started, used = {}, {}, Counter()
+    terminal = {"attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled",
+                "attempt-interrupted", "attempt-deferred"}
+    for event in journal.matching_events(db, run):
+        key, attempt, kind = event["job"], event["attempt"], event["kind"]
+        if kind == "attempt-started":
+            if (not attempt or attempt in started or key in active.values() or
+                    admission_problem(plan, used, [key]) or
+                    group_parallel_wait(plan, {job: "running" for job in active.values()}, key)):
+                raise ValueError("Resource group claim exceeds approved limits or duplicates ownership")
+            active[attempt] = started[attempt] = key
+            used[key] += 1
+        elif kind in terminal:
+            if active.get(attempt) != key or attempt not in active:
+                raise ValueError("Resource group terminal event has no matching claim")
+            del active[attempt]
+    actual = {row["id"]: row for row in db.execute("SELECT id,job,state FROM attempts WHERE run=?", (run,))}
+    if set(actual) != set(started) or any(started[key] != row["job"] or
+            (row["state"] in ("running", "lease-unconfirmed")) != (key in active) for key, row in actual.items()):
+        raise ValueError("Resource group claims or occupancy do not match the journal")
+
+
+def managed_children(db, run, plan):
+    """Count immutable child approvals, not just started or passing attempts.
+
+    All descendant approvals share the root's frozen allowance and depth.
+    Each child still needs its own exact grant, review and human approval.
+    Reservations are permanent, including unstarted children. Legacy roots
+    retain direct independently approved child behavior, not recursive grants.
+    """
+    from . import journal
+    limit = plan.get("work_contract", {}).get("managed_child_limit")
+    if limit is None:
+        return None
+    require(plan)
+    children, by_parent = [], {}
+    for row in db.execute("SELECT id,plan FROM execution WHERE project=?", (plan["project"],)):
+        child = json.loads(row["plan"])
+        if digest(child) != row["id"]:
+            raise ValueError("Cannot verify managed child allowance against altered approved plan")
+        proposal = child.get("delegation", {})
+        if "origin" in proposal:
+            by_parent.setdefault(proposal["origin"]["run"], []).append((row["id"], child, proposal))
+    pending, seen = [(run, 0)], {run}
+    max_depth = plan["work_contract"].get("managed_child_max_depth", 1)
+    while pending:
+        parent, depth = pending.pop()
+        for child_run, child, proposal in by_parent.get(parent, []):
+            if child_run in seen or depth >= max_depth:
+                raise ValueError("Managed child lineage cycle or depth exceeded")
+            seen.add(child_run)
+            child_contract = child.get("work_contract", {})
+            require(child)
+            if (child_contract.get("max_activations") != 1 or child_contract.get("max_attempts_per_job") != 1 or
+                    "managed_child_limit" in child_contract or not journal.exists_table(db, "delegation_admissions")):
+                raise ValueError("Managed child allowance needs exact single-claim child approval")
+            mapping = db.execute("SELECT run FROM delegation_admissions WHERE proposal=?", (proposal["id"],)).fetchone()
+            approvals = list(journal.matching_events(db, child_run, kind="plan-approved"))
+            if (mapping is None or mapping[0] != child_run or len(approvals) != 1 or
+                    approvals[0]["details"].get("delegation") != proposal or child["commit"] != plan["commit"] or
+                    child["assignment"]["id"] != plan["assignment"]["id"] or
+                    child["assignment"]["revision"] != plan["assignment"]["revision"]):
+                raise ValueError("Managed child approval provenance changed")
+            claimed = sum(counts(db, child_run).values())
+            if claimed > 1:
+                raise ValueError("Managed child exceeded its approved claim allowance")
+            children.append(dict(run=child_run, parent=parent, depth=depth+1, proposal=proposal["id"], claimed=claimed))
+            if len(children) > limit:
+                raise ValueError("Managed child allowance exceeded")
+            pending.append((child_run, depth+1))
+    if len(children) > limit:
+        raise ValueError("Managed child allowance exceeded")
+    result = dict(limit=limit, reserved=len(children), remaining=limit-len(children),
+                  claimed=sum(item["claimed"] for item in children), children=sorted(children, key=lambda item: item["run"]))
+    cap = plan["work_contract"].get("managed_child_max_parallel")
+    if cap is not None:
+        members = {item["run"] for item in children}
+        active, claims = {}, {}
+        if members:
+            placeholders = ",".join("?" for _ in members)
+            rows = db.execute("SELECT run,document FROM events WHERE run IN (" + placeholders + ") ORDER BY cursor", tuple(sorted(members)))
+            for row in rows:
+                event = json.loads(row["document"])
+                attempt, kind, owner = event["attempt"], event["kind"], row["run"]
+                if event["run"] != owner:
+                    raise ValueError("Managed descendant event owner changed")
+                if kind == "attempt-started":
+                    expected = dict(root=run, max_parallel=cap, active=len(active)+1)
+                    if (not attempt or attempt in claims or owner in active.values() or len(active) >= cap or
+                            event["details"].get("managed_capacity") != expected):
+                        raise ValueError("Managed descendant parallel limit or claim evidence changed")
+                    active[attempt] = claims[attempt] = owner
+                elif kind in {"attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled", "attempt-interrupted", "attempt-deferred"}:
+                    if active.get(attempt) != owner:
+                        raise ValueError("Managed descendant exit has no matching claim")
+                    del active[attempt]
+            actual = {row["id"]: row for row in db.execute("SELECT id,run,state FROM attempts WHERE run IN (" + placeholders + ")", tuple(sorted(members)))}
+            if set(actual) != set(claims) or any(claims[key] != row["run"] or
+                    (row["state"] in ("running", "lease-unconfirmed")) != (key in active) for key, row in actual.items()):
+                raise ValueError("Managed descendant occupancy does not match the journal")
+        result.update(max_parallel=cap, active=len(active))
+    return result
+
+
+def managed_root(db, run, plan):
+    """Resolve only same-project, digest-bound managed ancestors; no grant inheritance."""
+    seen, depth = {run}, 0
+    project, commit, assignment = plan["project"], plan["commit"], plan["assignment"]
+    while "delegation" in plan:
+        origin = plan["delegation"].get("origin")
+        if origin is None or depth >= 4 or origin["run"] in seen:
+            raise ValueError("Managed descendant must have a bounded reviewed source lineage")
+        run = origin["run"]
+        seen.add(run)
+        row = db.execute("SELECT id,plan FROM execution WHERE id=? AND project=?", (run, project)).fetchone()
+        if row is None:
+            raise ValueError("Managed child source approval missing")
+        plan = json.loads(row["plan"])
+        if (digest(plan) != run or plan["commit"] != commit or
+                plan["assignment"]["id"] != assignment["id"] or plan["assignment"]["revision"] != assignment["revision"]):
+            raise ValueError("Managed child source approval changed")
+        depth += 1
+    return run, plan, depth
+
+
+def require_child_allowance(db, plan, run):
+    """Check under the same journal transaction as child approval/dispatch."""
+    if plan.get("delegation", {}).get("origin") is None:
+        return
+    root, parent, depth = managed_root(db, run, plan)
+    usage = managed_children(db, root, parent)
+    if usage is None:
+        if depth != 1:
+            raise ValueError("Recursive managed children require an explicit root allowance")
+        return
+    if depth > parent["work_contract"].get("managed_child_max_depth", 1):
+        raise ValueError("Approved managed child depth exhausted")
+    if not any(item["run"] == run for item in usage["children"]) and not usage["remaining"]:
+        raise ValueError("Approved managed child allowance exhausted")
+
+
+def child_capacity(db, plan, run):
+    """Return exact root occupancy proof for a managed claim, or None for legacy."""
+    if plan.get("delegation", {}).get("origin") is None:
+        return None
+    root, parent, _ = managed_root(db, run, plan)
+    if "managed_child_max_parallel" not in parent.get("work_contract", {}):
+        return None
+    usage = managed_children(db, root, parent)
+    if not any(item["run"] == run for item in usage["children"]):
+        raise ValueError("Managed descendant has no approved reservation")
+    return dict(root=root, max_parallel=usage["max_parallel"], active=usage["active"]+1)

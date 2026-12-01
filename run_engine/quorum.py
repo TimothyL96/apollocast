@@ -40,7 +40,7 @@ def normalize(raw):
 
 def ordinary(job):
     return job["kind"] == "harness" and not any(key in job for key in (
-        "acceptance", "mcp", "observe_jobs", "managed_reply", "fresh_action", "restart_context"))
+        "acceptance", "mcp", "observe_jobs", "adaptive_gate", "managed_reply", "fresh_action", "restart_context"))
 
 
 def owners(plan):
@@ -117,6 +117,10 @@ def validate_plan(plan, required):
 
 def state(job, states):
     """Ready, waiting, or impossible. Only declared optional edges may fail."""
+    if "observer_trigger" in job or "adaptive_gate" in job:
+        if any(states[key] not in ("passed", "failed", "blocked", "cancelled", "interrupted", "skipped") for key in job["needs"]):
+            return "waiting", "Waiting for scoped terminal observations"
+        return "ready", None
     q = job.get("quorum", {})
     members = q.get("members", [])
     hard = [states[key] for key in job["needs"] if key not in members]
@@ -305,6 +309,9 @@ def proof(db, run, job, attempt):
 
 
 def dependencies(db, run, job, attempt):
+    if "observer_trigger" in job or "adaptive_gate" in job:
+        # A conditional observer has scoped metadata waits, not result dependencies.
+        return []
     if "quorum" not in job:
         return job["needs"]
     members = set(job["quorum"]["members"])

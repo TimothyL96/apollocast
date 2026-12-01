@@ -174,9 +174,23 @@ def require_behavior(seat, job):
         raise ValueError("Job kind is excluded by the custom role behavior")
 
 
+TRIGGER_EVENTS = ("attempt-passed", "attempt-failed", "attempt-cancelled", "attempt-interrupted", "job-blocked", "job-skipped")
+
+
+def normalize_observer_trigger(value):
+    fields(value, ("events", "minimum"))
+    events = sequence(value["events"], len(TRIGGER_EVENTS))
+    if (not events or any(not isinstance(item, str) or item not in TRIGGER_EVENTS for item in events) or
+            len(set(events)) != len(events) or type(value["minimum"]) is not int or not 1 <= value["minimum"] <= 32):
+        raise ValueError("Invalid observer terminal-event threshold")
+    return dict(events=[event for event in TRIGGER_EVENTS if event in events], minimum=value["minimum"])
+
+
 def observer_inputs(team, jobs, job):
     """Authorize one static, metadata-only observer activation over passing prerequisites."""
     if "observe_jobs" not in job:
+        if "observer_trigger" in job:
+            raise ValueError("Observer trigger requires scoped observed jobs")
         return None
     selected = job["observe_jobs"]
     seat = next((s for s in team["nodes"] if s["id"] == job["seat"]), None)
@@ -198,8 +212,55 @@ def observer_inputs(team, jobs, job):
         if (not origin or origin["seat"] not in policy["subjects"] or origin.get("candidate") or
                 origin["kind"] == "edit" or "acceptance" in origin or "mcp" in origin):
             raise ValueError("Observed prerequisite is outside the approved ordinary subject scope")
-    return dict(jobs=list(selected), subjects=policy["subjects"], events=policy["events"], limit=policy["limit"],
-                mode=policy["mode"], authority="metadata-only-no-intervention")
+    result = dict(jobs=list(selected), subjects=policy["subjects"], events=policy["events"], limit=policy["limit"],
+                  mode=policy["mode"], authority="metadata-only-no-intervention")
+    if "observer_trigger" in job:
+        trigger = normalize_observer_trigger(job["observer_trigger"])
+        if (trigger != job["observer_trigger"] or not set(trigger["events"]) <= set(policy["events"]) or
+                set(selected) != set(job["needs"]) or trigger["minimum"] > len(selected) or
+                len({index[key]["seat"] for key in selected}) != len(selected) or
+                any("observe_jobs" in index[key] for key in selected) or
+                any(field in job for field in ("quorum", "request_gate", "managed_reply", "fresh_action"))):
+            raise ValueError("Conditional observer needs distinct scoped subjects, approved terminal events and metadata-only waits")
+        result["trigger"] = trigger
+    return result
+
+
+ADAPTIVE_KINDS = ("replicate", "investigate", "reassign-settled", "escalate-fresh")
+
+
+def normalize_adaptive_gate(raw):
+    fields(raw, ("kind", "source", "events"))
+    if raw["kind"] not in ADAPTIVE_KINDS:
+        raise ValueError("Unsupported bounded adaptive action")
+    from tool_catalog.checks import KEY, validate
+    validate(KEY, raw["source"], "adaptive origin job")
+    allowed = TRIGGER_EVENTS + ("attempt-blocked",)
+    events = sequence(raw["events"], len(allowed))
+    if not events or any(not isinstance(event, str) or event not in allowed for event in events) or len(set(events)) != len(events):
+        raise ValueError("Invalid adaptive terminal events")
+    if raw["kind"] == "reassign-settled" and not set(events) <= {"attempt-failed", "attempt-blocked", "job-blocked", "attempt-interrupted"}:
+        raise ValueError("Reassignment requires settled unsuccessful work")
+    return dict(kind=raw["kind"], source=raw["source"], events=[event for event in allowed if event in events])
+
+
+def require_adaptive_gate(team, jobs, job):
+    if "adaptive_gate" not in job:
+        return
+    raw = normalize_adaptive_gate(job["adaptive_gate"])
+    origin = next((item for item in jobs if item["id"] == raw["source"]), None)
+    seat = next((item for item in team["nodes"] if item["id"] == job["seat"]), None)
+    excluded = ("mcp", "acceptance", "guidance", "observe_jobs", "observer_trigger", "managed_reply", "fresh_action", "restart_context", "quorum", "request_gate")
+    if (raw != job["adaptive_gate"] or not origin or not seat or job["kind"] != "harness" or
+            origin["kind"] != "harness" or origin["seat"] == job["seat"] or job["needs"] != [origin["id"]] or
+            any(key in job or key in origin for key in excluded) or "adaptive_gate" in origin or
+            seat["effective"].get("harness") != "codex" or
+            set(seat["effective_context"]["inputs"]) - {"role_instructions", "source"} or
+            job.get("disclose") or not set(job["paths"]) <= set(origin["paths"])):
+        raise ValueError("Adaptive action requires a distinct restricted ordinary report seat, exact source metadata wait and no expanded scope")
+    if raw["kind"] == "replicate" and (job["instruction"] != origin["instruction"] or
+            job["paths"] != origin["paths"] or job.get("retrieval_query") != origin.get("retrieval_query")):
+        raise ValueError("Bounded replication must keep the exact task, paths and query")
 
 
 def projection(team):
@@ -301,10 +362,10 @@ def routes(team, jobs, choices):
 
 def require_plan(plan):
     team = plan["assignment"].get("team", {})
-    if any("observe_jobs" in job for job in plan["jobs"]) and ("work_contract" not in plan or "amendment" in plan):
+    if any("observe_jobs" in job or "adaptive_gate" in job for job in plan["jobs"]) and ("work_contract" not in plan or "amendment" in plan):
         raise ValueError("Observer activation requires an ordinary cumulative work contract")
     if "architecture" not in team:
-        if any("graph_routes" in job or "observe_jobs" in job or "observer_input" in job for job in plan["jobs"]):
+        if any("graph_routes" in job or "observe_jobs" in job or "observer_input" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
             raise ValueError("Graph routes require explicit graph mode")
         return
     choices = {}
@@ -318,6 +379,7 @@ def require_plan(plan):
             key: dict(kind=record["kind"], **({"request": record["request_job"]} if record["kind"] == "reply" else {}))
             for key, record in job["graph_routes"].items() if record["kind"] in ("request", "reply")}
     for job in plan["jobs"]:
+        require_adaptive_gate(team, plan["jobs"], job)
         observed = observer_inputs(team, plan["jobs"], job)
         if observed != job.get("observer_input"):
             raise ValueError("Frozen observer input changed")

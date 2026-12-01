@@ -8,7 +8,7 @@ from pathlib import Path
 
 from team_builder.store import Conflict, database
 from tool_catalog.checks import HASH, KEY, digest, validate
-from . import delegation, journal, structured_reports
+from . import contracts, delegation, journal, structured_reports
 
 TABLE = "managed_request_origins"
 
@@ -22,7 +22,13 @@ def source_scope(project, source, scope):
     if workspace != Path(scope["workspace"]):
         raise ValueError("Managed request workspace changed")
     with journal.connection(workspace) as db:
-        _, plan, job = structured_reports.load_plan(project, source["run"], source["job"], db, workspace)
+        _, plan, job = structured_reports.load_plan(project, source["run"], source["job"], db, workspace, managed=True)
+        if scope.get("admit_on_collect"):
+            root, root_plan, depth = contracts.managed_root(db, source["run"], plan)
+            usage = contracts.managed_children(db, root, root_plan)
+            if (usage is None or not usage["remaining"] or
+                    depth >= root_plan["work_contract"].get("managed_child_max_depth", 1)):
+                raise ValueError("Combined admission requires available root child allowance and depth")
     require_source(plan, job, scope)
     return dict(source)
 
@@ -46,7 +52,7 @@ def from_report(project, grant, *, db=None, project_db=None):
     if source is None:
         raise ValueError("Grant is not bound to a managed report")
     plan, job, value, proof = structured_reports.read(project, source["run"], source["job"],
-        workspace=Path(grant["workspace"]), db=db, project_db=project_db)
+        workspace=Path(grant["workspace"]), db=db, project_db=project_db, managed=True)
     require_source(plan, job, grant)
     if set(value) != set(report_request(grant)) or type(value.get("version")) is not int or value["version"] != 1:
         raise ValueError("Unsupported managed request report fields")
@@ -91,7 +97,7 @@ def require_admitted_origin(project, plan, *, db=None, project_db=None):
 
 
 def collect(project, grant_id, *, approval=None):
-    """Operator preview/collect; never approves or starts the child run."""
+    """Operator collects, or explicitly approves the exact collected child too. Never starts."""
     validate(KEY, grant_id, "delegation grant ID")
     with database(project, read_only=True) as project_db:
         project_db.execute("BEGIN")
@@ -99,9 +105,28 @@ def collect(project, grant_id, *, approval=None):
         delegation.current(project, project_db, grant, revoked)
         document = from_report(project, grant, project_db=project_db)
     key = digest(document)
+    preview_id = key
+    child = None
+    if grant.get("admit_on_collect"):
+        # The flag is operator-issued, but does NOT replace human approval.
+        # Freeze the whole child plan and show its digest before consent.
+        from team_builder import plan_drafts
+        draft = plan_drafts.spec_for_plan(project, grant["assignment"], grant["draft_revision"])
+        base = delegation.bounded_plan(project, grant["assignment"], draft)
+        if digest(base) != grant["plan_sha256"]:
+            raise Conflict("Delegation plan changed; issue a new grant")
+        child = dict(base, delegation=dict(id=key, **document))
+        child_id = digest(child)
+        with journal.connection(Path(grant["workspace"])) as db:
+            db.execute("BEGIN")
+            root, root_plan, _ = contracts.managed_root(db, child_id, child)
+            if contracts.managed_children(db, root, root_plan) is None:
+                raise ValueError("Combined admission requires root child allowance")
+            contracts.require_child_allowance(db, child, child_id)
+        preview_id = digest(dict(proposal=key, child=child_id, action="collect-and-approve"))
     if approval is not None:
         validate(HASH, approval, "managed request preview digest")
-        if approval != key:
+        if approval != preview_id:
             raise Conflict("Managed request preview changed")
         # Lock order mirrors existing approval: workspace first, project second.
         # Retain the journal snapshot while atomically collecting the origin.
@@ -124,8 +149,17 @@ def collect(project, grant_id, *, approval=None):
             project_db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?)", (source["run"], source["job"], key))
             project_db.execute("INSERT OR IGNORE INTO delegation_proposals VALUES (?,?,?)",
                                (grant_id, key, journal.encoded(document)))
-    return dict(id=key, proposal=dict(id=key, **document), collected=approval is not None,
-                requires_human_approval=True, execution_started=False, lifecycle="settled-report-no-native-slot-held")
+    result = dict(id=preview_id, proposal=dict(id=key, **document), collected=approval is not None,
+                  requires_human_approval=True, execution_started=False, lifecycle="settled-report-no-native-slot-held")
+    if child is not None:
+        # Separate transactions deliberately retain an inspectable proposal if
+        # a concurrent grant revocation, stale draft or exhausted allowance
+        # prevents admission. Replaying the same approved plan is idempotent.
+        result["child"] = dict(id=child_id, plan=child, approved=False)
+        if approval is not None:
+            result["child"] = delegation.preview(project, key, approval=child_id)
+            result["requires_human_approval"] = False
+    return result
 
 
 def inbox(project, run):

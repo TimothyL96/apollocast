@@ -342,7 +342,7 @@ def attempt_metrics(state, events, result, captured_at):
 
 
 def save_approval(project, plan, expected, *, draft_revision=None):
-    from . import candidate_lifecycle, delegation, fresh_actions, managed_replies, policy, preparation
+    from . import candidate_lifecycle, contracts, delegation, fresh_actions, managed_replies, policy, preparation
 
     policy.require(plan)
     validate(HASH, expected, "plan digest")
@@ -385,6 +385,7 @@ def save_approval(project, plan, expected, *, draft_revision=None):
             if current and current != policy:
                 raise ValueError("This project was bound to a different execution policy")
             project_db.execute("INSERT OR IGNORE INTO execution_binding VALUES (1,?,?)", policy)
+        contracts.require_child_allowance(db, plan, expected)
         row = db.execute("SELECT plan FROM execution WHERE id=?", (expected,)).fetchone()
         if row is not None:
             if json.loads(row["plan"]) != plan:
