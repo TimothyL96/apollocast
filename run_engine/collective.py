@@ -3,6 +3,7 @@
 No observer output grants authority, dispatches a model, or bypasses review.
 The same project journal and verified candidate reconstruction remain authoritative.
 """
+import hashlib
 import json
 
 from team_builder.store import database
@@ -113,10 +114,97 @@ def conditional_spec(job):
     if "observer_trigger" in job:
         return job["observer_trigger"], job["observe_jobs"]
     raw = job["adaptive_gate"]
-    return dict(events=raw["events"], minimum=1), [raw["source"]]
+    trigger = dict(events=raw["events"], minimum=raw.get("minimum", 1))
+    if "veto_events" in raw:
+        trigger["veto_events"] = raw["veto_events"]
+    return trigger, graph.adaptive_waits(raw)
 
 
-def observer_decision(db, run, job, *, before=None):
+def advice_target(plan, observer):
+    """One exact approved proposal, without its task text or source files."""
+    targets = [job for job in plan["jobs"] if observer["id"] in
+               job.get("adaptive_gate", {}).get("council", {}).get("advisors", [])]
+    if not targets:
+        return None
+    if len(targets) != 1:
+        raise ValueError("Advisor may address only one approved action")
+    target, = targets
+    return dict(action=target["id"], proposal=digest(target), kind=target["adaptive_gate"]["kind"])
+
+
+def council_decision(project, db, run, plan, job, terminal):
+    """Read exact recorded observer advice, not private subject report text.
+
+    All advisors settle first. An invalid/unavailable response or any explicit
+    opposition holds the action. Abstention is not support. Distinct seats
+    and attempts do not establish statistical independence or factual truth.
+    """
+    from . import context, scheduler, structured_reports
+    gate = job["adaptive_gate"]
+    council = gate["council"]
+    if project is None or plan is None:
+        raise ValueError("Council evidence requires the approved project and plan")
+    jobs = {item["id"]: item for item in plan["jobs"]}
+    votes = []
+    for key in council["advisors"]:
+        origin = terminal[key]
+        record = dict(origin, seat=jobs[key]["seat"], recommendation="unavailable")
+        if origin["state"] == "passed":
+            row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=? AND state='passed'",
+                             (run, origin["attempt"], key)).fetchone()
+            result = json.loads(row["result"])
+            candidate = result["candidate"]
+            events = list(journal.matching_events(db, run, attempt=origin["attempt"], kind="attempt-passed"))
+            if len(events) != 1 or events[0]["id"] != origin["event"] or events[0]["details"].get("candidate") != candidate["sha256"]:
+                raise ValueError("Advisory report lifecycle changed")
+            raw = review.candidate_report_bytes(project, run, origin["attempt"], candidate)
+            observation = observation_snapshot(db, run, plan, jobs[key], origin["attempt"])
+            dispatch = list(journal.matching_events(db, run, attempt=origin["attempt"], kind="attempt-dispatched"))
+            expected = dict(sha256=digest(observation), events=len(observation["events"]),
+                            total=observation["total"], jobs=observation["jobs"])
+            if len(dispatch) != 1 or dispatch[0]["details"].get("observer_metadata") != expected:
+                raise ValueError("Advisory observation exposure changed")
+            # The council must bind the complete approved advisory prompt, not
+            # merely a report containing the expected proposal identifier.
+            advisor = jobs[key]
+            seat = next(item for item in plan["assignment"]["team"]["nodes"] if item["id"] == advisor["seat"])
+            context.require_manifest(seat, advisor)
+            prompt = scheduler.instruction(project, plan, advisor, seat, [], observation=observation)
+            proof = context.proof(run, advisor, origin["attempt"], hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+            if (dispatch[0]["details"].get("context_proof") != proof or result.get("context_proof") != proof or
+                    events[0]["details"].get("context_proof") != proof["id"]):
+                raise ValueError("Advisory prompt exposure changed")
+            record["report_sha256"] = candidate["sha256"]
+            record["proposal"] = advice_target(plan, jobs[key])["proposal"]
+            try:
+                value = structured_reports.strict_object(raw)
+                if (set(value) != {"version", "kind", "action", "proposal", "recommendation"} or
+                        type(value["version"]) is not int or value["version"] != 1 or
+                        value["kind"] != "adaptive-advice" or value["action"] != job["id"] or
+                        value["proposal"] != record["proposal"] or
+                        value["recommendation"] not in ("support", "oppose", "abstain")):
+                    raise ValueError("Advisory response does not bind the approved action")
+                record["recommendation"] = value["recommendation"]
+            except (ValueError, TypeError, KeyError):
+                record["recommendation"] = "invalid"
+        votes.append(record)
+    support = sum(item["recommendation"] == "support" for item in votes)
+    opposing = sum(item["recommendation"] == "oppose" for item in votes)
+    unavailable = sum(item["recommendation"] in ("invalid", "unavailable") for item in votes)
+    if unavailable:
+        reason = "missing-or-invalid-advice"
+    elif opposing:
+        reason = "opposing-advice"
+    elif support < council["minimum_support"]:
+        reason = "insufficient-support"
+    else:
+        reason = "support-threshold-reached"
+    return dict(votes=votes, support=support, opposing=opposing, unavailable=unavailable,
+                minimum_support=council["minimum_support"], selected=reason == "support-threshold-reached",
+                reason=reason, authority="preapproved-action-only; advice-not-independent-verification")
+
+
+def observer_decision(db, run, job, *, before=None, project=None, plan=None):
     """Pin a metadata-only decision over distinct settled, immutable subjects.
 
     No report text, provider status or new permissions are inferred. The frozen
@@ -155,27 +243,43 @@ def observer_decision(db, run, job, *, before=None):
             row = db.execute("SELECT job,state FROM attempts WHERE run=? AND id=?", (run, record["attempt"])).fetchone()
             if row is None or row["job"] != key or row["state"] != record["state"]:
                 raise ValueError("Observer subject attempt changed")
-    matched = [key for key in subjects if terminal[key]["kind"] in trigger["events"]]
-    return dict(trigger=trigger, sources=[terminal[key] for key in subjects],
-                matched=matched, selected=len(matched) >= trigger["minimum"])
+    gate = job.get("adaptive_gate")
+    origins = graph.adaptive_sources(gate) if gate else subjects
+    matched = [key for key in origins if terminal[key]["kind"] in trigger["events"]]
+    selected = len(matched) >= trigger["minimum"] and (not gate or gate["source"] in matched)
+    proof = dict(trigger=trigger, sources=[terminal[key] for key in origins], matched=matched, selected=selected)
+    if "veto_events" in trigger:
+        vetoed = [key for key in origins if terminal[key]["kind"] in trigger["veto_events"]]
+        proof.update(vetoed=vetoed, selected=selected and not vetoed)
+    if gate and "council" in gate:
+        council = council_decision(project, db, run, plan, job, terminal)
+        proof.update(council=council, selected=proof["selected"] and council["selected"])
+    return proof
 
 
-def observer_proof(db, run, job, attempt=None):
+def observer_proof(db, run, job, attempt=None, *, project=None, plan=None):
     events = [e for e in journal.matching_events(db, run, kind="attempt-started" if attempt else "job-skipped")
               if e["job"] == job["id"] and e["attempt"] == attempt]
     if len(events) != 1:
         raise ValueError("Missing or duplicate conditional observer decision")
-    proof = observer_decision(db, run, job, before=events[0]["id"])
+    proof = observer_decision(db, run, job, before=events[0]["id"], project=project, plan=plan)
     if proof["selected"] != bool(attempt) or events[0]["details"].get(conditional_field(job)) != proof:
         raise ValueError("Conditional observer decision changed")
     return proof
 
 
-def adaptive_snapshot(db, run, plan, job, attempt):
+def adaptive_snapshot(db, run, plan, job, attempt, *, project=None):
     graph.require_adaptive_gate(plan["assignment"]["team"], plan["jobs"], job)
-    proof = observer_proof(db, run, job, attempt)
-    source, = proof["sources"]
-    return dict(kind=job["adaptive_gate"]["kind"], origin=source, scope="approved-metadata-only-no-origin-report", authority="frozen-optional-action")
+    proof = observer_proof(db, run, job, attempt, project=project, plan=plan)
+    result = dict(kind=job["adaptive_gate"]["kind"], origin=proof["sources"][0],
+                  scope="approved-metadata-only-no-origin-report", authority="frozen-optional-action")
+    if "watch" in job["adaptive_gate"]:
+        result.update(watched=proof["sources"][1:], matched=proof["matched"], minimum=proof["trigger"]["minimum"])
+    # Do not forward private advice or its individual votes to the worker.
+    if "council" in proof:
+        result["council"] = dict(support=proof["council"]["support"], minimum_support=proof["council"]["minimum_support"],
+                                 authority="advice-threshold-only")
+    return result
 
 
 def observation_snapshot(db, run, plan, job, attempt=None):

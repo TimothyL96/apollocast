@@ -98,3 +98,15 @@ test("nested limits and conditional actions retain approval fields and reject mi
   for(const job of [{...base,adaptive_gate:{...adaptive_gate,source:"bad key"}}, {...base,adaptive_gate:{...adaptive_gate,events:["attempt-passed"]}}, {...base,adaptive_gate:{...adaptive_gate,events:[]}}, {...base,adaptive_gate,observe_jobs:["Origin.1"]}, {...observer,observer_trigger:{events:["attempt-failed","attempt-failed"],minimum:1}}])
     assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[job]},16),/Import a specification/);
 });
+
+test("multi-stage council and typed response options survive import without relaxing validation",()=>{
+  const window={};
+  runInNewContext(readFileSync(new URL("../team_builder/web/plan-editor.js",import.meta.url),"utf8"),{window});
+  const base={id:"action",kind:"harness",seat:"worker",instruction:"Inspect",paths:[],needs:["origin","watch","advisor"]};
+  const gate={kind:"investigate",source:"origin",events:["attempt-failed"],watch:["watch"],minimum:2,veto_events:["attempt-passed"],council:{advisors:["advisor"],minimum_support:1}};
+  const spec={jobs:[{...base,adaptive_gate:gate},{...base,id:"reader",quorum:{members:["response"],minimum:1,reply_format:"status-v1"}}]};
+  assert.equal(window.ApolloPlanning.basicImport(spec,16),spec);
+  for(const value of [{...gate,watch:["origin"]},{...gate,minimum:3},{...gate,veto_events:["attempt-failed"]},{...gate,council:{advisors:["watch"],minimum_support:1}},{...gate,council:{advisors:["advisor"],minimum_support:2}}])
+    assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,adaptive_gate:value}]},16),/Import a specification/);
+  assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...base,quorum:{members:["response"],minimum:1,reply_format:"unrecognized"}}]},16),/Import a specification/);
+});

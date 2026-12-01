@@ -484,6 +484,22 @@ def status_snapshot(db, project, workspace, run, after, limit):
                 visible["details"]["slot_cancellation"] = proof(project, db, run, plan, specs[event["job"]], event)
             except (ValueError, KeyError, TypeError, OSError):
                 pass
+        spec = specs.get(event.get("job"), {})
+        if event["kind"] in ("attempt-started", "job-skipped") and (
+                "observer_trigger" in spec or "adaptive_gate" in spec):
+            from run_engine import collective
+            try:
+                field = collective.conditional_field(spec)
+                visible["details"][field] = collective.observer_proof(
+                    db, run, spec, event["attempt"], project=project, plan=plan)
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
+        if event["kind"] == "attempt-passed" and spec and quorum.typed_reply(plan, spec):
+            try:
+                visible["details"]["typed_reply"] = quorum.response_proof(
+                    project, db, run, plan, spec, event["attempt"])
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
         events.append(visible)
     return dict(id=run, state=state, reason=display(row["reason"]) if "reason" in row.keys() else None,
                 launch_pending=launch_pending,

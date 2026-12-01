@@ -38,11 +38,13 @@ def freeze(plan, requested):
             raise ValueError("Select explicit required jobs for minimum or adaptive participation")
         required = set(selected)
         optional = keys - required
-        # Optional jobs are static report leaves. They cannot be mandatory
-        # verification, edit, native-tool work, prerequisites or review evidence.
+        # Optional ordinary report leaves and reserved conditional stages may
+        # never satisfy hard dependencies, checks, edits or review evidence.
+        conditional = {j["id"] for j in jobs if "observer_trigger" in j or "adaptive_gate" in j}
         protected = {j["id"] for j in jobs if j.get("kind") != "harness" or "acceptance" in j or "mcp" in j}
         protected.update(dep for j in jobs for dep in j.get("needs", [])
-                         if dep not in j.get("quorum", {}).get("members", []))
+                         if dep not in j.get("quorum", {}).get("members", []) and
+                         not (j["id"] in conditional and dep in conditional))
         review = plan.get("review", {})
         protected.update(review.get("authors", []))
         protected.update(dep for item in review.get("criteria", []) for dep in item.get("evidence", []))
@@ -55,17 +57,21 @@ def freeze(plan, requested):
         extra["quorum_members"] = sorted(quorum_members)
         extra["admission_policy"] = "frozen-optional-quorum-and-leaves"
     triggered = {j["id"] for j in jobs if "observer_trigger" in j}
+    actions = {j["id"] for j in jobs if "adaptive_gate" in j}
+    reserved = required | triggered | actions
     if triggered:
         if triggered & required or triggered & quorum_members or any(
-                not set(j["observe_jobs"]) <= required for j in jobs if j["id"] in triggered):
-            raise ValueError("Conditional observers require optional isolated leaves and required observed subjects")
+                not set(j["observe_jobs"]) <= reserved for j in jobs if j["id"] in triggered):
+            raise ValueError("Conditional observers require reserved optional jobs and required or reserved conditional subjects")
         extra["conditional_observers"] = sorted(triggered)
-    actions = {j["id"] for j in jobs if "adaptive_gate" in j}
     if actions:
         if actions & (required | quorum_members | triggered) or any(
-                j["adaptive_gate"]["source"] not in required for j in jobs if j["id"] in actions):
-            raise ValueError("Conditional adaptive actions need reserved optional leaves and required source jobs")
+                not set(graph.adaptive_waits(j["adaptive_gate"])) <= reserved for j in jobs if j["id"] in actions):
+            raise ValueError("Conditional adaptive actions need reserved optional stages and required or reserved conditional sources")
         extra["conditional_actions"] = sorted(actions)
+    if any((j["id"] in triggered | actions and set(j["needs"]) & (triggered | actions)) or
+           any(key in j.get("adaptive_gate", {}) for key in ("watch", "veto_events", "council")) for j in jobs):
+        extra["admission_policy"] = "frozen-conditional-stages"
     triggered |= actions
     cap = requested.get("max_attempts_per_job", 3)
     children = requested.get("managed_child_limit", 0)

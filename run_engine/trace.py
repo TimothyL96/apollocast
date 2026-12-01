@@ -303,6 +303,15 @@ class Projection:
                            for item in selection.get("selected", [])):
                     self.handoff_coverage = False
                     continue
+            if dispatched and spec.get("quorum", {}).get("reply_format") == "status-v1":
+                try:
+                    proof = quorum.response_proof(self.project, self.db, self.run, self.plan, self.specs[source], attempt)
+                    if (kind != "candidate-report" or item["truncated"] or item["bytes"] != proof["bytes"] or
+                            item["sha256"] != proof["response_sha256"]):
+                        raise ValueError("Typed reply exposure changed")
+                except (OSError, ValueError, TypeError, KeyError):
+                    self.handoff_coverage = False
+                    continue
             sender = self.dependency(spec, origin_run, source, attempt, refs)
             if (sender is None or source in seen or
                     (dispatched and sender["seat"] != origin.get("seat"))):
@@ -416,8 +425,8 @@ class Projection:
             if "observer_trigger" in spec or "adaptive_gate" in spec:
                 from . import collective
                 try:
-                    facts[collective.conditional_field(spec)] = visible[collective.conditional_field(spec)] = collective.observer_proof(self.db, self.run, spec, key)
-                except (ValueError, KeyError, TypeError):
+                    facts[collective.conditional_field(spec)] = visible[collective.conditional_field(spec)] = collective.observer_proof(self.db, self.run, spec, key, project=self.project, plan=self.plan)
+                except (ValueError, KeyError, TypeError, OSError):
                     self.clean = False
                     return False
             if "quorum" in spec:
@@ -460,11 +469,11 @@ class Projection:
             if "adaptive_gate" in spec:
                 from . import collective
                 try:
-                    origin = collective.adaptive_snapshot(self.db, self.run, self.plan, spec, key)
+                    origin = collective.adaptive_snapshot(self.db, self.run, self.plan, spec, key, project=self.project)
                     if details.get("adaptive_metadata") != digest(origin):
                         raise ValueError("Adaptive metadata proof changed")
                     visible["adaptive_metadata"] = origin
-                except (ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError, OSError):
                     self.clean = False
                     return False
             if "fresh_action" in spec:
@@ -547,6 +556,11 @@ class Projection:
             self.change_job(event["job"], "pending" if state == "deferred" else state, visible["reason"], event)
             visible.update(state=state, next_action=RECOMMENDATIONS.get(state),
                            references=self.events_for(facts["references"], self.run, event["job"], key))
+            if state == "passed" and quorum.typed_reply(self.plan, spec):
+                try:
+                    visible["typed_reply"] = quorum.response_proof(self.project, self.db, self.run, self.plan, spec, key)
+                except (ValueError, KeyError, TypeError, OSError):
+                    return False
             if "merge" in spec and state == "passed":
                 frozen = spec["merge"]
                 proof = dict(preview=frozen["id"], target=frozen["target"], patch=facts["references"].get("patch"),
@@ -768,8 +782,8 @@ class Projection:
             if kind == "job-skipped" and ("observer_trigger" in spec or "adaptive_gate" in spec):
                 from . import collective
                 try:
-                    visible[collective.conditional_field(spec)] = collective.observer_proof(self.db, self.run, spec)
-                except (ValueError, KeyError, TypeError):
+                    visible[collective.conditional_field(spec)] = collective.observer_proof(self.db, self.run, spec, project=self.project, plan=self.plan)
+                except (ValueError, KeyError, TypeError, OSError):
                     self.clean = False
                     return None
             if kind == "job-skipped" and "request_gate" in spec:

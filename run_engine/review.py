@@ -258,7 +258,7 @@ def context_observation(project, db, plan, run, job, attempt, combined):
     observation, adaptive = None, None
     if "adaptive_gate" in job:
         from . import collective
-        adaptive = collective.adaptive_snapshot(db, run, plan, job, attempt)
+        adaptive = collective.adaptive_snapshot(db, run, plan, job, attempt, project=project)
     if "observe_jobs" in job:
         from . import collective
         observation = collective.observation_snapshot(db, run, plan, job, attempt)
@@ -364,10 +364,10 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         if ("observer_trigger" in job or "adaptive_gate" in job) and (attempt or state == "skipped"):
             from . import collective
             try:
-                info[collective.conditional_field(job)] = collective.observer_proof(db, run, job, attempt["id"] if attempt else None)
+                info[collective.conditional_field(job)] = collective.observer_proof(db, run, job, attempt["id"] if attempt else None, project=project, plan=plan)
                 if state == "skipped" and not attempt:
                     continue
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, OSError):
                 issues.append(f"{key}: approved conditional activation threshold could not be verified")
         if (key in quorum_owners and states.get(quorum_owners[key]) == "passed" and
                 state in ("failed", "blocked", "skipped", "cancelled")):
@@ -451,6 +451,8 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         elif state == "passed":
             try:
                 observation = report_observation(project, origin_run, job, attempt["id"], output.get("candidate"))
+                if quorum.typed_reply(plan, job):
+                    info["typed_reply"] = quorum.response_proof(project, db, run, plan, job, attempt["id"])
             except (OSError, ValueError, KeyError, TypeError, UnicodeError):
                 issues.append(f"{key}: missing or invalid candidate report or approved inputs")
                 continue

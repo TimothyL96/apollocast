@@ -12,10 +12,12 @@ from tool_catalog.checks import HASH, KEY, validate
 from . import journal
 
 MAX_MEMBERS = 32
+MAX_TYPED_REPLY_BYTES = 1024
+REPLY_STATUSES = ("available", "unavailable", "denied", "unknown", "stale")
 
 
 def normalize(raw):
-    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel"}:
+    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel", "reply_format"}:
         raise ValueError("Quorum needs explicit members and minimum")
     members, minimum = raw["members"], raw["minimum"]
     if (not isinstance(members, list) or not 1 <= len(members) <= MAX_MEMBERS or
@@ -35,6 +37,10 @@ def normalize(raw):
         if type(cap) is not int or not 1 <= cap <= len(members):
             raise ValueError("Quorum parallel limit must be one to the member count")
         result["max_parallel"] = cap
+    if "reply_format" in raw:
+        if raw["reply_format"] != "status-v1":
+            raise ValueError("Unsupported quorum reply format")
+        result["reply_format"] = "status-v1"
     return result
 
 
@@ -112,6 +118,16 @@ def validate_plan(plan, required):
         if addressed_format and (route.get("pass_on") != "full-authorized" or
                                   "retrieval_query" in job):
             raise ValueError("Addressed payload requires an untransformed authorized request route")
+    for reader in jobs.values():
+        q = reader.get("quorum", {})
+        if q.get("reply_format") != "status-v1":
+            continue
+        selected = set(q["members"])
+        if (set(reader.get("disclose", [])) != selected or "retrieval_query" in reader or
+                any(jobs[key].get("request_payload") != "addressed" or not jobs[key].get("request_gate") or
+                    reader.get("graph_routes", {}).get(key, {}).get("kind") != "reply" or
+                    reader["graph_routes"][key].get("pass_on") != "full-authorized" for key in selected)):
+            raise ValueError("Typed replies require exclusively disclosed addressed requests and untransformed correlated reply routes")
     return members
 
 
@@ -277,7 +293,7 @@ def closure_proof(db, run, plan, job, event):
     return record
 
 
-def verify_reports(project, db, run, selection):
+def verify_reports(project, db, run, selection, *, plan=None):
     # Verify even metadata-only participants, without disclosing report content.
     from .review import candidate_report_bytes
     for item in selection["selected"]:
@@ -288,6 +304,10 @@ def verify_reports(project, db, run, selection):
             if candidate["sha256"] != item["candidate"]:
                 raise ValueError("Selected quorum report changed")
             candidate_report_bytes(project, run, item["attempt"], candidate)
+            if plan is not None:
+                spec = next(job for job in plan["jobs"] if job["id"] == item["job"])
+                if typed_reply(plan, spec):
+                    response_proof(project, db, run, plan, spec, item["attempt"])
         except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
             raise ValueError("Selected quorum report could not be verified") from error
 
@@ -336,6 +356,66 @@ def message_digest(message):
     if not 1 <= len(raw) <= 1024 or not message.strip() or any(ord(c) < 32 and c not in "\n\t" for c in message):
         raise ValueError("Addressed request needs one to 1024 bytes of text")
     return dict(message_sha256=hashlib.sha256(raw).hexdigest(), message_bytes=len(raw))
+
+
+def typed_reply(plan, job):
+    """The approved continuation opts in for every addressed responder."""
+    return any(job["id"] in reader.get("quorum", {}).get("members", []) and
+               reader["quorum"].get("reply_format") == "status-v1" for reader in plan["jobs"])
+
+
+def reply_manifest(plan, job, inputs):
+    if not typed_reply(plan, job):
+        return None
+    source = job["request_gate"]
+    selected = [item for item in inputs if item["job"] == source and
+                item.get("selection") == "addressed-request" and not item.get("excerpt")]
+    if len(selected) != 1:
+        raise ValueError("Typed reply requires the exact untruncated addressed question")
+    return dict(correlation=job["graph_routes"][source]["correlation"],
+                request_sha256=message_digest(selected[0]["content"])["message_sha256"])
+
+
+def response_document(raw, expected):
+    """A reported status is not a policy grant, fact, or independent check."""
+    from .structured_reports import strict_object
+    if len(raw) > MAX_TYPED_REPLY_BYTES:
+        raise ValueError("Typed response exceeds the exact bounded reply size")
+    value = strict_object(raw)
+    if (set(value) != {"version", "kind", "correlation", "request_sha256", "status", "text"} or
+            type(value["version"]) is not int or value["version"] != 1 or value["kind"] != "request-response" or
+            value["correlation"] != expected["correlation"] or value["request_sha256"] != expected["request_sha256"] or
+            value["status"] not in REPLY_STATUSES or not isinstance(value["text"], str) or
+            not value["text"].strip() or any(ord(char) < 32 and char not in "\n\t" for char in value["text"])):
+        raise ValueError("Invalid correlated typed response")
+    # Validate decoded text as well, including escaped unpaired surrogates.
+    try:
+        value["text"].encode("utf-8")
+    except UnicodeError as error:
+        raise ValueError("Invalid typed response text") from error
+    return dict(expected, status=value["status"], response_sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw), authority="reported-status-not-verified-fact")
+
+
+def response_proof(project, db, run, plan, job, attempt):
+    """Bind the exact reply bytes to the actual admitted addressed question."""
+    from .review import candidate_report_bytes
+    if not typed_reply(plan, job):
+        raise ValueError("No approved typed reply format")
+    gate = request_proof(project, db, run, plan, job, attempt)
+    try:
+        row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=? AND state='passed'",
+                         (run, attempt, job["id"])).fetchone()
+        result = json.loads(row["result"])
+        raw = candidate_report_bytes(project, run, attempt, result["candidate"])
+        proof = response_document(raw, dict(correlation=gate["correlation"], request_sha256=gate["message_sha256"]))
+        terminal, = journal.matching_events(db, run, attempt=attempt, kind="attempt-passed")
+        if (terminal["job"] != job["id"] or terminal["details"].get("candidate") != proof["response_sha256"] or
+                terminal["details"].get("typed_reply") != proof or result.get("typed_reply") != proof):
+            raise ValueError("Typed response proof changed")
+        return proof
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("Typed response proof could not be verified") from error
 
 
 def request_selection(raw, allowed, *, addressed=False):

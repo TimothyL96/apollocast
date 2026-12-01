@@ -219,7 +219,7 @@ def observer_inputs(team, jobs, job):
         if (trigger != job["observer_trigger"] or not set(trigger["events"]) <= set(policy["events"]) or
                 set(selected) != set(job["needs"]) or trigger["minimum"] > len(selected) or
                 len({index[key]["seat"] for key in selected}) != len(selected) or
-                any("observe_jobs" in index[key] for key in selected) or
+                any(index[key]["seat"] == job["seat"] for key in selected) or
                 any(field in job for field in ("quorum", "request_gate", "managed_reply", "fresh_action"))):
             raise ValueError("Conditional observer needs distinct scoped subjects, approved terminal events and metadata-only waits")
         result["trigger"] = trigger
@@ -230,7 +230,7 @@ ADAPTIVE_KINDS = ("replicate", "investigate", "reassign-settled", "escalate-fres
 
 
 def normalize_adaptive_gate(raw):
-    fields(raw, ("kind", "source", "events"))
+    fields(raw, ("kind", "source", "events"), ("watch", "minimum", "veto_events", "council"))
     if raw["kind"] not in ADAPTIVE_KINDS:
         raise ValueError("Unsupported bounded adaptive action")
     from tool_catalog.checks import KEY, validate
@@ -241,23 +241,79 @@ def normalize_adaptive_gate(raw):
         raise ValueError("Invalid adaptive terminal events")
     if raw["kind"] == "reassign-settled" and not set(events) <= {"attempt-failed", "attempt-blocked", "job-blocked", "attempt-interrupted"}:
         raise ValueError("Reassignment requires settled unsuccessful work")
-    return dict(kind=raw["kind"], source=raw["source"], events=[event for event in allowed if event in events])
+    result = dict(kind=raw["kind"], source=raw["source"], events=[event for event in allowed if event in events])
+    if "watch" in raw:
+        watched = sequence(raw["watch"], 31)
+        for key in watched:
+            validate(KEY, key, "adaptive watched job")
+        if not watched or len(set(watched)) != len(watched) or raw["source"] in watched:
+            raise ValueError("Adaptive watches require distinct additional jobs")
+        minimum = raw.get("minimum")
+        if type(minimum) is not int or not 1 <= minimum <= len(watched) + 1:
+            raise ValueError("Adaptive threshold must cover one to all selected sources")
+        result.update(watch=list(watched), minimum=minimum)
+    elif "minimum" in raw:
+        raise ValueError("Adaptive threshold needs additional watched jobs")
+    if "veto_events" in raw:
+        veto = sequence(raw["veto_events"], len(allowed))
+        if (not veto or any(not isinstance(event, str) or event not in allowed for event in veto) or
+                len(set(veto)) != len(veto) or set(veto) & set(events)):
+            raise ValueError("Adaptive veto events must be distinct from activation events")
+        result["veto_events"] = [event for event in allowed if event in veto]
+    if "council" in raw:
+        council = raw["council"]
+        fields(council, ("advisors", "minimum_support"))
+        advisors = sequence(council["advisors"], 16)
+        for key in advisors:
+            validate(KEY, key, "adaptive advisor job")
+        minimum = council["minimum_support"]
+        if (not advisors or len(set(advisors)) != len(advisors) or
+                set(advisors) & {raw["source"], *raw.get("watch", [])} or
+                type(minimum) is not int or not 1 <= minimum <= len(advisors)):
+            raise ValueError("Invalid adaptive advisory council or support threshold")
+        result["council"] = dict(advisors=list(advisors), minimum_support=minimum)
+    return result
+
+
+def adaptive_sources(gate):
+    return [gate["source"], *gate.get("watch", [])]
+
+
+def adaptive_waits(gate):
+    return adaptive_sources(gate) + gate.get("council", {}).get("advisors", [])
 
 
 def require_adaptive_gate(team, jobs, job):
     if "adaptive_gate" not in job:
         return
     raw = normalize_adaptive_gate(job["adaptive_gate"])
-    origin = next((item for item in jobs if item["id"] == raw["source"]), None)
+    index = {item["id"]: item for item in jobs}
+    origin = index.get(raw["source"])
     seat = next((item for item in team["nodes"] if item["id"] == job["seat"]), None)
     excluded = ("mcp", "acceptance", "guidance", "observe_jobs", "observer_trigger", "managed_reply", "fresh_action", "restart_context", "quorum", "request_gate")
     if (raw != job["adaptive_gate"] or not origin or not seat or job["kind"] != "harness" or
-            origin["kind"] != "harness" or origin["seat"] == job["seat"] or job["needs"] != [origin["id"]] or
-            any(key in job or key in origin for key in excluded) or "adaptive_gate" in origin or
+            origin["kind"] != "harness" or origin["seat"] == job["seat"] or set(job["needs"]) != set(adaptive_waits(raw)) or
+            any(key in job or key in origin for key in excluded) or
             seat["effective"].get("harness") != "codex" or
             set(seat["effective_context"]["inputs"]) - {"role_instructions", "source"} or
             job.get("disclose") or not set(job["paths"]) <= set(origin["paths"])):
         raise ValueError("Adaptive action requires a distinct restricted ordinary report seat, exact source metadata wait and no expanded scope")
+    subjects = [index.get(key) for key in adaptive_sources(raw)]
+    if (any(not item or item["kind"] != "harness" or any(key in item for key in excluded) for item in subjects) or
+            len({item["seat"] for item in subjects}) != len(subjects) or job["seat"] in {item["seat"] for item in subjects}):
+        raise ValueError("Adaptive watches require distinct ordinary report subjects, separate from the action")
+    if "council" in raw:
+        seats = {job["seat"], *(item["seat"] for item in subjects)}
+        for key in raw["council"]["advisors"]:
+            advisor = index.get(key)
+            if not advisor or advisor["seat"] in seats or "observer_trigger" not in advisor:
+                raise ValueError("Adaptive council requires distinct conditional metadata observers")
+            observed = observer_inputs(team, jobs, advisor)
+            if (observed is None or observed["mode"] != "advisory" or
+                    set(observed["jobs"]) != set(adaptive_sources(raw)) or
+                    sum(key in item.get("adaptive_gate", {}).get("council", {}).get("advisors", []) for item in jobs) != 1):
+                raise ValueError("Council advisor must observe the exact subjects of one action with advisory authority")
+            seats.add(advisor["seat"])
     if raw["kind"] == "replicate" and (job["instruction"] != origin["instruction"] or
             job["paths"] != origin["paths"] or job.get("retrieval_query") != origin.get("retrieval_query")):
         raise ValueError("Bounded replication must keep the exact task, paths and query")

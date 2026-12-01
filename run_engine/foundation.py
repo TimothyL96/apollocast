@@ -213,15 +213,18 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
             elif owner.get("candidate") or owner["kind"] == "edit" or "mcp" in owner:
                 record["status"] = "unsupported-in-lookup"
             elif status and status[0] == "passed":
-                scoped_job = dict(job, needs=[dep])
+                scoped_job = job
                 # Before any claim, hard prerequisites remain inspectable under
                 # the existing grant; no optional result is released yet.
                 if not attempt:
+                    scoped_job = dict(job, needs=[dep])
                     scoped_job.pop("quorum", None)
                 item, = scheduler.read_dependency_results(db, run, plan, scoped_job, candidate_checks=(),
-                                                          attempt=attempt["id"] if attempt else None)
+                                                          attempt=attempt["id"] if attempt else None, only=[dep])
                 event = verify_origin(db, run, owner, item)
                 data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
+                if quorum.typed_reply(plan, owner):
+                    record["typed_reply"] = quorum.response_proof(project, db, run, plan, owner, item["attempt"])
                 hits = matches(data["content"], query, MAX_MATCHES - found) if found < MAX_MATCHES else []
                 found += len(hits)
                 record.update(status="verified-retained", event=event, attempt=item["attempt"],
