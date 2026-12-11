@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | Research and continuation reconciliation (documentation only)
+
+**Base:** source snapshot `4ea0321`, imported into a new local history because the supplied archive omitted Git objects. Reviewed current TODO, architecture, research/qualification guides, feature map, latest decisions/ledger and relevant runtime source boundaries. Consulted public Freehand preprint/project and repository documentation, Keycard authorization/revocation/network documentation, and Agent Baseline v1.0-draft public control catalogue. External findings are reported, not independently reproduced; the security crosswalk covers all 35 identifiers at design level, not normative compliance verification. Updated existing advanced research, target architecture, research index, Lab guide, TODO and project history. No new runtime path, provider request, native setup, credential change, or acceptance closure. G07 continuation is recommended next, subject to explicit authorization and applicable earlier dependency gates.
+
+**Verification:** Documentation-only diff reviewed; acceptance line/state, control ID coverage, added local link targets, whitespace and incremental patch equivalence checked before handoff. No Python, browser or native execution/regression rerun for this pass; previous G09 evidence and blockers below remain unchanged. No remote push.
+
 ## 2026-12-01 | G09 Research Lab, controlled registry and comparative inspection (acceptance open)
 
 **Base:** `d5dbafc`. User requested the next named batch. Both G09 packets implemented together on currently eligible execution and evidence routes. Earlier G08 requirements remain open; no reduction of end-goal acceptance, G10 implementation, native execution or remote push. All 124 original acceptance entries and two completed states remain unchanged.
