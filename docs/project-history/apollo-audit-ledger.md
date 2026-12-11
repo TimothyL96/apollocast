@@ -3,6 +3,19 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | G09 continuation (implementation checkpoint; acceptance open)
+
+**Base:** `4c6e18d`. Both authorized G09 packets extended within the existing research registry, journal, scheduler, protected evaluator and profile library. No native/paid execution, external authority expansion or remote push.
+
+| Packet | Implemented and reviewed |
+| --- | --- |
+| G09-A | Three-/four-arm headless and three-arm visual designs; exact matched frozen activation allowance; attributed source pins and supersession status; strict development-subset screening of complete task blocks; separate selected/full denominators and activation reservations; paired resource differences, missing-data effect bounds, factorial main effects and measured local admission-time Pareto only with complete coverage. Retained candidate mechanism acceptance now requires historical claim replay. |
+| G09-B | Lab controls and analysis scope, per-cell frozen evidence, exact expected observation-row digest for inspection/export, explicit source metadata and composed-profile provenance copy. Existing registry and manifest versions remain readable. Copy includes transitive source components in dependency order with active-version checks and transactional validation; no grants or defaults transferred. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Final semantic tree: Research Lab 10/10 tests (including multi-arm screening, known-zero admission evidence, mismatched allowance refusal, source supersession, composed provenance and claim replay); run API 21/21; Node journey/graph 15/15. Python compile-first checks, Python 3.8 grammar (140 files), changed JavaScript syntax and whitespace checks passed. Full discovery bounded to 150 seconds: exit 124, 85 observed pass markers, one skip, no recorded failure markers before interruption; not a full-suite pass. Explicit Chromium run failed before application assertions at DevToolsActivePort startup (exit 1); supported Node 24+, rendered browser, hosted and native/platform qualification remain outstanding. Acceptance checklist unchanged: 124/124 entries, two closed. Incremental patch and tracked-file ZIP independently checked against the exact base and committed tree before delivery.
+
+**Remaining:** actual native/collective controlled comparisons and resource/isolation qualification, independently validated representative/held-out studies, wider allocation and native authoring, rendered and end-goal acceptance. Equal frozen activation caps are not equal compute; retained or externally launched observations are not causal proof, and screening never autonomously continues or eliminates a variant. Recommend G10 next on existing eligible mechanisms and measured evidence, including explicit insufficient-data and static fallback. No G10 implementation started.
+
 ## 2026-12-12 | G08 continuation (implementation checkpoint; acceptance open)
 
 **Base:** `e018baa`. All four packets extended on existing eligible routes; no native/paid execution, remote push, independent engine or new authority.

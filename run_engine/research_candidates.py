@@ -81,7 +81,9 @@ def observation(path,item):
             task='pass'
     terminal=evidence['state'] in ('completed','failed','blocked','satisfied','cancelled') and evidence['outstanding']==0
     reserve=evidence['reservation']
-    cap=reserve['remaining']>=0 and reserve['remaining']>=reserve['protected_unstarted'] and all(n<=item['work_contract']['max_attempts_per_job'] for n in reserve['by_job'].values())
+    cap=(evidence.get('claim_replay')=='pass' and reserve['remaining']>=0 and
+         reserve['remaining']>=reserve['protected_unstarted']+reserve.get('protected_verification',0)+reserve.get('protected_managed_children',0) and
+         all(n<=item['work_contract']['max_attempts_per_job'] for n in reserve['by_job'].values()))
     required_claims=all(reserve['by_job'].get(key,0)>0 for key in item['work_contract']['required_jobs'])
     # A verified failing protected check is a task counterexample, not proof of
     # a broken harness. Missing/bad handoff evidence cannot become a mechanism pass.
@@ -99,6 +101,7 @@ def observation(path,item):
                 mechanism_outcome=mechanism,mechanism_criteria=criteria,evaluator_receipt=None,
                 checkpoint=evidence['checkpoint'],issue='unverified-or-incomplete-handoff' if unexplained else None,
                 claimed=evidence['claimed'],outstanding=evidence['outstanding'],usage=evidence['usage'],coverage=evidence['coverage'],
+                admission_time=evidence['admission_time'],resource_observation=evidence['resource_observation'],
                 through=evidence['through'],run_revision=evidence['revision'],participation=evidence['participation'],reservation=reserve,
                 claim_duration_ms=sum(durations) if terminal and evidence['coverage']=='complete' and all(d is not None for d in durations) else None,
                 claim_duration_basis='sum-of-claim-durations-not-wall-time',

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import TestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run_engine import foundation, planner, research, research_metrics, trials
+from run_engine import foundation, journal, planner, research, research_metrics, trials
 from team_builder import configurations
 from team_builder.store import database
 from tests import test_run_engine
@@ -42,6 +42,24 @@ class ResearchMetricsTests(TestCase):
         self.assertEqual(result['pareto']['variants'],['3'])
         rows[2]=self.row('t',1,'2','unknown')
         self.assertIsNone(research_metrics.summarize({'design':design},rows)['factorial']['effect'])
+
+
+    def test_multi_arm_bounds_and_elapsed_measurement(self):
+        design=dict(kind='multi-arm',variants=[{'id':v} for v in ('a','b','c')],seed=7,repeats=1,smallest_effect=.1)
+        rows=[self.row('t',1,v,outcome,claims) for v,outcome,claims in [('a','pass',2),('b','fail',1),('c','unknown',0)]]
+        for row in rows[:2]:
+            row['admission_time']=dict(coverage='complete',total_ms=0 if row['variant']=='b' else 25)
+        rows[2]['admission_time']=dict(coverage='partial',total_ms=None)
+        result=research_metrics.summarize({'design':design,'execution_mode':'approved-local-check'},rows)
+        b,c=result['contrasts']
+        self.assertEqual(b['effect'],-1)
+        self.assertEqual(c['all_planned_effect_bounds'],[-1,0])
+        self.assertEqual(b['resource_differences']['admission_ms']['effect'],-25)
+        self.assertEqual(c['resource_differences']['admission_ms']['missing_pairs'],1)
+        self.assertEqual(result['variants'][1]['admission_ms'],dict(known=1,mean=0))
+        self.assertFalse(result['time_pareto']['eligible'])
+        for invalid in (rows[:-1],rows+[rows[0]]):
+            with self.assertRaises(ValueError):research_metrics.summarize({'design':design},invalid)
 
 
 class ResearchTests(TestCase):
@@ -168,6 +186,72 @@ class ResearchTests(TestCase):
             research.inspect(self.workspace,scope,registered['id'])
 
 
+    def test_multi_arm_screening_exact_dispatch_and_source_provenance(self):
+        from team_builder.store import perform
+        paths=[self.project]+[self.new_project('screen-'+str(i)) for i in range(1,6)]
+        for path in paths[1:]:
+            self.git(path,'fetch','--no-tags',str(self.project),'HEAD')
+            self.git(path,'reset','--hard','FETCH_HEAD')
+        scope=research.project_set(self.workspace,tuple(paths))
+        refs=[]
+        for i,path in enumerate(paths):
+            ticket=perform(path,'create',dict(title='Task '+str(i//3),criteria='Verify approved paths',profile='Checks only'))
+            plan=planner.make_plan(path,ticket['id'],dict(jobs=[self.scope_job(path)],work_contract=dict(max_activations=1)))
+            refs.append(dict(project=research.project_id(path),run=self.approve(plan,path),evaluator='scope'))
+        tasks=[research.put(self.workspace,scope,'task',dict(title='Task '+str(i),reference=refs[i*3],split='development',domain='engineering',difficulty='simple',horizon='short',coupling='low',risk='low',tools='built-in'))['id'] for i in range(2)]
+        suite=research.put(self.workspace,scope,'suite',dict(title='Full suite',tier='full',tasks=tasks))['id']
+        subset=research.put(self.workspace,scope,'suite',dict(title='Screen',tier='focused',tasks=tasks[:1],parent=suite))['id']
+        source=dict(title='Private source',citation='Private citation',date='2026-01-01',status='checked',method='method',sample='sample',comparator='comparison',route_settings='unknown',resources='unknown',findings='finding',limitations='limited',applicability='fixture only')
+        ref=research.put(self.workspace,scope,'source',source)['id']
+        spec=dict(version=1,title='Screened three-arm trial',question='Fixture only',suite=suite,screening_suite=subset,source_versions=[ref],comparison_basis='matched-activation-allowance',design=dict(kind='multi-arm',variants=[dict(id=v,label=v) for v in ('a','b','c')],seed=0,repeats=1,order='balanced',smallest_effect=.1,selected_variant='b'),max_activations=3,cells=[dict(task=tasks[i//3],repeat=1,variant=('a','b','c')[i%3],reference=r) for i,r in enumerate(refs)])
+        pre=research.preview(self.workspace,scope,spec)
+        self.assertEqual(pre['manifest']['reserved_activations'],3)
+        self.assertEqual(pre['manifest']['screening']['full_matrix_activations'],6)
+        for changed in (dict(spec,screening_suite=suite),dict(spec,max_activations=2),dict(spec,source_versions=[ref,ref])):
+            with self.assertRaises(ValueError):research.preview(self.workspace,scope,changed)
+        key=research.register(self.workspace,scope,spec,pre['id'])['id']
+        before=research.inspect(self.workspace,scope,key)
+        with self.assertRaises(ValueError):research.execute_experiment(self.workspace,research.project_set(self.workspace,tuple(paths[:3])),key,key)
+        result=research.execute_experiment(self.workspace,scope,key,key)
+        self.assertEqual(result['dispatch_coverage']['scheduler_returned'],3)
+        self.assertEqual(len(result['rows']),6)
+        self.assertTrue(all(r['claimed']==1 and r['task_outcome']=='pass' for r in result['rows'] if r['screening_selected']))
+        self.assertTrue(all(r['claimed']==0 and r['task_outcome']=='unknown' for r in result['rows'] if not r['screening_selected']))
+        self.assertEqual(result['analysis']['variants'][0]['unknown'],1)
+        self.assertEqual(result['screening_analysis']['variants'][0]['unknown'],0)
+        self.assertEqual(result['screening_analysis']['selected_vs_oracle']['selected'],'b')
+        with self.assertRaisesRegex(ValueError,'changed'):research.perform(self.workspace,scope,'export',dict(id=key,expect_record=before['record_sha256']))
+        self.assertEqual(research.perform(self.workspace,scope,'inspect',dict(id=key,expect_record=result['record_sha256']))['rows'],result['rows'])
+        research.put(self.workspace,scope,'source',dict(source,status='withdrawn',supersedes=ref))
+        exported=research.export(self.workspace,scope,key)
+        self.assertTrue(exported['source_versions'][0]['superseded'])
+        self.assertNotIn('Private source',json.dumps(exported))
+        with self.assertRaises(ValueError):research.execute_experiment(self.workspace,scope,key,key)
+
+    def test_matched_activation_allowance_refuses_unequal_caps(self):
+        scope,paths,task,suite,spec=self.setup_matrix()
+        with self.assertRaisesRegex(ValueError,'equal frozen caps'):
+            research.preview(self.workspace,scope,dict(spec,comparison_basis='matched-activation-allowance'))
+        self.assertTrue(all(foundation.read(path,cell['reference']['run'])['claimed']==0 for path,cell in zip(paths,spec['cells'])))
+
+    def test_composed_profile_provenance_copy(self):
+        from team_builder import model
+        with database(self.project) as db:
+            base=configurations.pin(db,model.architecture_preset([('solo','Solo',('report',),None,'Fixture')]))['id']
+            preview=configurations.compose(db,[base,base],slots=2)
+            composed=configurations.compose(db,[base,base],slots=2,approval=preview['id'])['profile']
+            documents=research.reuse_documents(db,composed)
+            self.assertIn(base,documents)
+            self.assertNotIn(base,configurations.component_ids(db,composed))
+        with database(self.workspace) as db:
+            for key,doc in documents.items():
+                self.assertEqual(configurations.put(db,doc['kind'],doc['definition'])['id'],key)
+            self.assertEqual(research.reuse_documents(db,composed),documents)
+            self.assertIsNone(configurations.default(db))
+            configurations.retire(db,base)
+            with self.assertRaisesRegex(ValueError,'retired'):research.reuse_documents(db,composed)
+
+
 class RetainedResearchTests(TestCase):
     from tests.test_collective_completion import CandidateLifecycleTests as Fixture
     setUp = Fixture.setUp
@@ -209,3 +293,13 @@ class RetainedResearchTests(TestCase):
             self.assertFalse(result['execution_requested'])
             with self.assertRaisesRegex(ValueError,'read-only'):
                 research.execute_experiment(first,scope,registered['id'],registered['id'])
+        with journal.connection(journal.location(first),write=True) as db:
+            event=next(e for e in journal.matching_events(db,refs[0]['run'],kind='attempt-passed') if e['job']=='edit')
+            original=journal.encoded(event)
+            event['kind']='attempt-failed'
+            db.execute('UPDATE events SET document=? WHERE id=?',(journal.encoded(event),event['id']))
+        tampered=research.inspect(first,scope,registered['id'])
+        self.assertEqual(tampered['rows'][0]['mechanism_outcome'],'fail')
+        self.assertEqual(tampered['rows'][0]['mechanism_criteria']['claim_bound'],'fail')
+        with journal.connection(journal.location(first),write=True) as db:
+            db.execute('UPDATE events SET document=? WHERE id=?',(original,event['id']))

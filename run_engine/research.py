@@ -30,6 +30,7 @@ ACTIONS = {'catalogue', 'get', 'put', 'preview', 'register', 'execute', 'inspect
 CONTRASTS = (
     ('local-check', 'Controlled built-in check fixtures', 'eligible'),
     ('retained-candidate', 'Existing protected engineering candidates', 'read-only-observational'),
+    ('minimal-guided-collective', 'Model-directed solo, guided solo and collective', 'blocked-native-trial-route; descriptive retained comparisons only'),
     ('native-continuous-fresh', 'Native continuous versus fresh', 'blocked-native-trial-route'),
     ('native-delegation', 'Native built-in delegation versus managed teams', 'blocked-native-trial-route'),
     ('model-effort-cost', 'Model, effort, time and spending comparisons', 'blocked-native-resource-qualification'),
@@ -233,7 +234,7 @@ def put(root, projects, kind, raw):
 
 def design_definition(raw):
     fields(raw, ('kind','variants','seed','repeats','smallest_effect','order'), ('factors','selected_variant'), 'experiment design')
-    kind = choice(raw['kind'], ('paired', 'factorial-2x2'), 'design type')
+    kind = choice(raw['kind'], ('paired', 'multi-arm', 'factorial-2x2'), 'design type')
     choice(raw['order'], ('balanced','randomized'), 'order method')
     integer(raw['seed'], 'order seed', 0, 2**32-1)
     integer(raw['repeats'], 'repeats per task', 1, 8)
@@ -241,8 +242,8 @@ def design_definition(raw):
     if type(effect) not in (int,float) or not math.isfinite(effect) or not 0 < effect <= 1:
         raise ValueError('Smallest worthwhile effect must be in (0, 1]')
     variants = raw['variants']
-    if not isinstance(variants, list) or len(variants) != (2 if kind=='paired' else 4):
-        raise ValueError('Design needs exactly two paired or four factorial variants')
+    if not isinstance(variants, list) or len(variants) not in ({'paired': (2,), 'multi-arm': (3,4), 'factorial-2x2': (4,)}[kind]):
+        raise ValueError('Design needs two paired, three or four multi-arm, or four factorial variants')
     for item in variants:
         fields(item, ('id','label'), ('levels',) if kind=='factorial-2x2' else (), 'variant')
         validate(KEY, item['id'], 'variant ID')
@@ -265,7 +266,7 @@ def design_definition(raw):
 
 
 def freeze(root, projects, spec):
-    fields(spec, ('version','title','question','suite','design','cells','max_activations'), ('contrast',), 'experiment')
+    fields(spec, ('version','title','question','suite','design','cells','max_activations'), ('contrast','comparison_basis','screening_suite','source_versions'), 'experiment')
     integer(spec['version'],'experiment version',1,1)
     text(spec['title'],'experiment title',160)
     text(spec['question'],'experiment question')
@@ -275,8 +276,26 @@ def freeze(root, projects, spec):
     with database(root, read_only=True) as db:
         suite = body(db,spec['suite'],'suite')
         tasks = {key:body(db,key,'task') for key in suite['tasks']}
+        screening = None
+        if 'screening_suite' in spec:
+            selected = body(db,spec['screening_suite'],'suite')
+            if (suite['tier']!='full' or selected['tier'] not in ('smoke','representative','focused') or
+                    selected.get('parent')!=spec['suite'] or not set(selected['tasks']) < set(tasks)):
+                raise ValueError('Screening requires a strict pinned development subset of this full suite')
+            screening = set(selected['tasks'])
+        sources = None
+        if 'source_versions' in spec:
+            versions = spec['source_versions']
+            if not isinstance(versions,list) or not 1<=len(versions)<=32:
+                raise ValueError('Select one to 32 attributed research source versions')
+            sources = [dict(id=key,status=body(db,key,'source')['status']) for key in versions]
+            if len({x['id'] for x in sources})!=len(sources):
+                raise ValueError('Duplicate research source version')
     route=suite['route']
     observational=route==research_candidates.ROUTE
+    if screening is not None and observational:
+        raise ValueError('Manual screening dispatch is only eligible for fresh local checks')
+    basis=choice(spec.get('comparison_basis','descriptive'),('descriptive','matched-activation-allowance'),'comparison basis')
     if spec.get('contrast','local-check') != ('retained-candidate' if observational else 'local-check'):
         raise ValueError('Experiment route must match its pinned suite')
     expected = {(task,repeat,v['id']) for task in tasks for repeat in range(1,design['repeats']+1) for v in design['variants']}
@@ -321,7 +340,13 @@ def freeze(root, projects, spec):
             shift=(i+design['seed'])%len(variants)
             variants=variants[shift:]+variants[:shift]
         ordered.extend(rows[(task,repeat,v)] for v in variants)
-    reserved=sum(x['work_contract']['max_activations'] for x in ordered)
+    if basis=='matched-activation-allowance':
+        for task in tasks:
+            for repeat in range(1,design['repeats']+1):
+                if len({rows[(task,repeat,v['id'])]['work_contract']['max_activations'] for v in design['variants']})!=1:
+                    raise ValueError('Matched activation allowance requires equal frozen caps within every block')
+    full_reserved=sum(x['work_contract']['max_activations'] for x in ordered)
+    reserved=sum(x['work_contract']['max_activations'] for x in ordered if screening is None or x['task'] in screening)
     integer(spec['max_activations'],'experiment activation allowance',reserved,MAX_CELLS*contracts.MAX_ACTIVATIONS)
     return dict(version=VERSION,title=spec['title'],question=spec['question'],suite=spec['suite'],
                 tier=suite['tier'],split=suite['split'],design=design,contrast=spec.get('contrast','local-check'),cells=ordered,
@@ -334,7 +359,11 @@ def freeze(root, projects, spec):
                 native_qualification='not-established' if observational else 'not-applicable',
                 order_evidence='display-order-only; past execution not randomized' if observational else 'declared sequential dispatch order',
                 environment=dict(system=platform.system(),python=list(sys.version_info[:3])),
-                compute_matching='activation allowance only; equal compute not established')
+                compute_matching='activation allowance only; equal compute not established',
+                **({'comparison_basis':basis} if 'comparison_basis' in spec else {}),
+                **({'screening':dict(suite=spec['screening_suite'],tasks=sorted(screening),full_matrix_activations=full_reserved,
+                                     policy='manual-one-shot-complete-blocks; no automatic elimination or continuation')} if screening is not None else {}),
+                **({'source_versions':sources} if sources is not None else {}))
 
 
 def preview(root, projects, spec):
@@ -363,6 +392,10 @@ def checked_cell(projects,item,*,current):
     return project_for(projects,item['project'])
 
 
+def selected_for_dispatch(manifest,item):
+    return 'screening' not in manifest or item['task'] in manifest['screening']['tasks']
+
+
 def inspect(root,projects,key):
     manifest=manifest_for(root,key)
     rows=[]
@@ -373,18 +406,44 @@ def inspect(root,projects,key):
     for item in manifest['cells']:
         path=checked_cell(projects,item,current=False)
         row=research_candidates.observation(path,item) if item['route']==research_candidates.ROUTE else trials.observation(path,item,extended=True)
-        rows.append(dict(task=item['task'],project=item['project'],**row))
+        selected=selected_for_dispatch(manifest,item)
+        rows.append(dict(task=item['task'],project=item['project'],**row,
+                         **({'screening_selected':selected} if 'screening' in manifest else {})))
     with database(root,read_only=True) as db:
         requested=bool(configurations.exists(db,STARTS) and db.execute('SELECT 1 FROM '+STARTS+' WHERE id=?',(key,)).fetchone())
         launches=[]
         if configurations.exists(db,LAUNCHES):
             for ordinal, document in db.execute('SELECT ordinal,document FROM '+LAUNCHES+' WHERE experiment=? ORDER BY ordinal',(key,)):
                 receipt=json.loads(document)
-                if not 0<=ordinal<len(manifest['cells']) or receipt.get('run')!=manifest['cells'][ordinal]['run'] or receipt.get('status') not in ('dispatch-requested','scheduler-returned','dispatch-refused-or-failed'):
+                if not 0<=ordinal<len(manifest['cells']) or receipt.get('run')!=manifest['cells'][ordinal]['run'] or not selected_for_dispatch(manifest,manifest['cells'][ordinal]) or receipt.get('status') not in ('dispatch-requested','scheduler-returned','dispatch-refused-or-failed'):
                     raise ValueError('Research dispatch receipt changed')
                 launches.append(dict(ordinal=ordinal,**receipt))
-    return dict(id=key,manifest=manifest,execution_requested=requested,launches=launches,rows=rows,
+        source_status=[]
+        source_pins=manifest.get('source_versions',[])
+        successors_by_source={}
+        if source_pins:
+            pinned_ids={item['id'] for item in source_pins}
+            for (source_key,) in db.execute('SELECT id FROM '+TABLE):
+                doc=get(db,source_key)
+                if doc['kind']=='source' and doc['definition'].get('supersedes') in pinned_ids:
+                    successors_by_source.setdefault(doc['definition']['supersedes'],[]).append(source_key)
+        for source_pin in source_pins:
+            source_doc=body(db,source_pin['id'],'source')
+            if source_doc['status']!=source_pin['status']:
+                raise ValueError('Pinned source status changed')
+            successors=sorted(successors_by_source.get(source_pin['id'],[]))
+            source_status.append(dict(source_pin,superseded=bool(successors),successors=successors,
+                                      origin='operator-entered; not independently verified'))
+    dispatched={r['ordinal'] for r in launches if r['status']=='scheduler-returned'}
+    result=dict(id=key,manifest=manifest,execution_requested=requested,launches=launches,rows=rows,
+                dispatch_coverage=dict(selected=sum(selected_for_dispatch(manifest,x) for x in manifest['cells']),
+                                       scheduler_returned=len(dispatched),full_matrix=len(rows),
+                                       meaning='dispatch receipts, not proof of independent execution or causal effects'),
+                source_status=source_status,
                 analysis=research_metrics.summarize(manifest,rows),record_sha256=digest(rows))
+    if 'screening' in manifest:
+        result['screening_analysis']=research_metrics.summarize(manifest,[r for r in rows if r['screening_selected']])
+    return result
 
 
 def execute_experiment(root,projects,key,approval):
@@ -395,8 +454,14 @@ def execute_experiment(root,projects,key,approval):
         raise ValueError('Retained candidate experiments are read-only; research cannot launch native or project-check execution')
     if manifest['environment']!=dict(system=platform.system(),python=list(sys.version_info[:3])):
         raise ValueError('Experiment environment changed; prepare a fresh manifest')
+    # Scope checks cover even cells not selected for this screening dispatch.
     for item in manifest['cells']:
-        path=checked_cell(projects,item,current=True)
+        project_for(projects,item['project'])
+    for item in manifest['cells']:
+        selected=selected_for_dispatch(manifest,item)
+        path=checked_cell(projects,item,current=selected)
+        if not selected:
+            continue
         with journal.connection(journal.location(path)) as db:
             row=journal.get_run(db,path,journal.location(path),item['run'])
             if row['state']!='approved' or journal.revision(db,item['run'])!=item['initial_approval'] or contracts.counts(db,item['run']):
@@ -414,6 +479,8 @@ def execute_experiment(root,projects,key,approval):
         with database(root) as db:
             db.execute('INSERT INTO '+LAUNCHES+' VALUES (?,?,?) ON CONFLICT(experiment,ordinal) DO UPDATE SET document=excluded.document',(key,ordinal,json.dumps(dict(run=item['run'],status=status))))
     for ordinal,item in enumerate(manifest['cells']):
+        if not selected_for_dispatch(manifest,item):
+            continue
         receipt(ordinal,item,'dispatch-requested')
         try:
             path=checked_cell(projects,item,current=True)
@@ -452,6 +519,12 @@ def subset(root,projects,key,suite_id):
     return dict(experiment=key,suite=suite_id,subset_cells=len(rows),full_cells=len(result['rows']),record_sha256=result['record_sha256'],comparisons=comparisons,analysis=analysis,meaning='same-full-observations sensitivity; not independent validation or a full-suite pass')
 
 
+def sanitized_analysis(analysis):
+    return {**analysis,
+            'factorial':{k:v for k,v in analysis['factorial'].items() if k!='factors'} if analysis['factorial'] else None,
+            'strata':[dict({k:v for k,v in row.items() if k!='label'}, label_sha256=digest(row['label'])) for row in analysis['strata']]}
+
+
 def export(root,projects,key):
     record=inspect(root,projects,key)
     manifest=record['manifest']
@@ -462,13 +535,48 @@ def export(root,projects,key):
                             repeats=manifest['design']['repeats'],seed=manifest['design']['seed'],order=manifest['design']['order']),
                 execution_mode=manifest['execution_mode'],order_evidence=manifest['order_evidence'],
                 max_activations=manifest['max_activations'],reserved_activations=manifest['reserved_activations'],
-                record_sha256=record['record_sha256'],analysis={**record['analysis'],
-                    'factorial':{k:v for k,v in record['analysis']['factorial'].items() if k!='factors'} if record['analysis']['factorial'] else None,
-                    'strata':[dict({k:v for k,v in row.items() if k!='label'}, label_sha256=digest(row['label'])) for row in record['analysis']['strata']]},
+                record_sha256=record['record_sha256'],analysis=sanitized_analysis(record['analysis']),
+                **({'comparison_basis':manifest['comparison_basis']} if 'comparison_basis' in manifest else {}),
+                **({'screening':manifest['screening'],'screening_analysis':sanitized_analysis(record['screening_analysis'])} if 'screening' in manifest else {}),
+                **({'source_versions':record['source_status']} if 'source_versions' in manifest else {}),
+                dispatch_coverage=record['dispatch_coverage'],
                 rows=[{k:row[k] for k in ('task','repeat','variant','run','state','task_outcome','mechanism_outcome','mechanism_criteria',
                       'evaluator_receipt','checkpoint','claimed','outstanding','coverage','through','run_revision','claim_duration_ms','failure_class',
-                      'protected_checks','required_check_count','handoff','candidate_tree','human_verdict','false_approval') if k in row} for row in record['rows']],
+                      'protected_checks','required_check_count','handoff','candidate_tree','human_verdict','false_approval',
+                      'admission_time','resource_observation','screening_selected') if k in row} for row in record['rows']],
                 data=manifest['data'],sanitized='no free text, paths, prompts, raw reports or credentials; stable local evidence identifiers retained')
+
+
+def reuse_documents(db,version):
+    """Include transitive composition provenance, in dependency order.
+
+    Existing profile lineage pins its own materialized components; source
+    composition versions are additionally required to reconstruct the exact
+    provenance. Do not silently strip it or reactivate retired components.
+    """
+    documents, visiting, visited = {}, set(), set()
+    def visit(profile):
+        if profile in visiting:
+            raise ValueError('Cyclic profile composition provenance')
+        if profile in visited:
+            return
+        if len(visited)+len(visiting)>=128:
+            raise ValueError('Composition provenance exceeds reuse limit')
+        visiting.add(profile)
+        components=configurations.selectable(db,profile)
+        definition=configurations.body(db,profile,'profile')
+        for source in definition.get('composition',{}).get('versions',[]):
+            visit(source)
+        if configurations.normalize(db,'profile',definition)!=definition:
+            raise ValueError('Profile composition changed')
+        for kind in ('role','agent','team','workflow','profile'):
+            for key in sorted(k for k,v in components.items() if v==kind):
+                documents.setdefault(key,configurations.get(db,key,kind))
+        if len(documents)>2048:
+            raise ValueError('Profile reuse exceeds component limit')
+        visiting.remove(profile);visited.add(profile)
+    visit(version)
+    return documents
 
 
 def reuse(root,projects,key,run,approval=None):
@@ -481,29 +589,27 @@ def reuse(root,projects,key,run,approval=None):
     path=checked_cell(projects,item,current=False)
     version=item['configuration_lineage']['profile']
     with database(path,read_only=True) as db:
+        db.execute('BEGIN')
         components=configurations.selectable(db,version)
         if components!=item['configuration_lineage']['components']:
             raise ValueError('Configuration lineage changed')
-        documents=[configurations.get(db,k) for k in sorted(components)]
-    # Composed profiles carry provenance to additional source versions; these
-    # require explicit source-library import rather than silently dropping it.
-    if any(d['kind']=='profile' and 'composition' in d['definition'] for d in documents):
-        raise ValueError('Composed profile reuse requires the original component library')
+        documents=reuse_documents(db,version)
     proof=dict(experiment=key,run=run,profile=version,components=components,destination=project_id(root),
                exclusions=['credentials','local grants','default promotion','assignment scope'])
+    if set(documents)!=set(components):
+        proof['composition_provenance']={k:v['kind'] for k,v in documents.items() if k not in components}
     result=dict(id=digest(proof),preview=proof,saved=False)
     if approval is not None:
         if approval!=result['id']:
             raise ValueError('Reuse preview changed')
         with database(root) as db:
             db.execute('BEGIN IMMEDIATE')
-            for kind in ('role','agent','team','workflow','profile'):
-                for doc in documents:
-                    if doc['kind']==kind:
-                        created=configurations.put(db,kind,doc['definition'])
-                        if created['id']!=digest(doc) or configurations.retired(db,created['id']):
-                            raise ValueError('Copied configuration differs or is retired in destination')
-            configurations.selectable(db,version)
+            for key,doc in documents.items():
+                created=configurations.put(db,doc['kind'],doc['definition'])
+                if created['id']!=key or configurations.retired(db,key):
+                    raise ValueError('Copied configuration differs or is retired in destination')
+            if reuse_documents(db,version)!=documents:
+                raise ValueError('Copied composition provenance differs')
         result['saved']=True
     return result
 
@@ -556,7 +662,13 @@ def perform(root,projects,action,args):
     if action=='execute':
         fields(args,('id','approval')); return execute_experiment(root,projects,args['id'],args['approval'])
     if action in ('inspect','export'):
-        fields(args,('id',)); return (inspect if action=='inspect' else export)(root,projects,args['id'])
+        fields(args,('id',),('expect_record',))
+        result=(inspect if action=='inspect' else export)(root,projects,args['id'])
+        if 'expect_record' in args:
+            validate(HASH,args['expect_record'],'expected research record')
+            if result['record_sha256']!=args['expect_record']:
+                raise ValueError('Retained research observations changed; inspect the new record explicitly')
+        return result
     if action=='subset':
         fields(args,('id','suite')); return subset(root,projects,args['id'],args['suite'])
     if action=='reuse':
