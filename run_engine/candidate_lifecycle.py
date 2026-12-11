@@ -277,18 +277,76 @@ def _merge(project, runs, *, recheck=False):
     return dict(id=digest(doc), **doc), proposal
 
 
-def merge_preview(project, runs, *, recheck=False):
-    return _merge(project, runs, recheck=recheck)[0]
+def _recovery_inputs(project, current, refs):
+    """Only a verified failed protected check can justify this recovery route."""
+    validate(HASH, current, "failed candidate run")
+    if not isinstance(refs, list) or not 1 <= len(refs) <= 7:
+        raise ValueError("Choose one to seven retained alternative checkpoints")
+    selected = []
+    for ref in refs:
+        if not isinstance(ref, dict) or set(ref) != {"run", "checkpoint"}:
+            raise ValueError("Choose exact retained checkpoint references")
+        validate(HASH, ref["run"], "retained candidate run")
+        if ref["run"] == current or ref["run"] in selected:
+            raise ValueError("Recovery alternatives must be distinct from the failed candidate")
+        selected.append(ref["run"])
+        with read_scope(project, ref["run"]) as (db, project_db, row, _):
+            active(project, db, project_db, ref["run"], row, ref["checkpoint"])
+    comparison = collective.compare(project, [current, *selected], include_checks=True)
+    failed = comparison["candidates"][0]
+    if not failed["candidate"] or failed["eligible"] or failed["superseded"]:
+        raise ValueError("Recovery requires an unsuccessful current candidate")
+    tree = failed["candidate"]["target"]
+    counterexamples = [item for slot in comparison["verified_checks"] if slot["tree"] == tree
+                       for item in slot["observations"] if item["run"] == current and item["disposition"] == "fail"]
+    if not counterexamples or any(item["tree"] == tree for item in comparison.get("protected_conflicts", [])):
+        raise ValueError("Recovery requires a fresh, undisputed failed protected check")
+    if comparison["recommendation"] != "one-eligible-tree":
+        raise ValueError("Recovery abstains without a unique eligible retained tree")
+    chosen = next(ref for ref in refs if ref["run"] in comparison["eligible_runs"])
+    target = next(item["candidate"]["target"] for item in comparison["candidates"] if item["run"] == chosen["run"])
+    if target == tree:
+        raise ValueError("Recovery cannot select the unsuccessful tree")
+    return dict(current=current, checkpoints=refs, comparison=digest(comparison),
+                failed_handoff=failed["handoff"], failed_tree=tree, counterexamples=counterexamples,
+                selected=chosen, authority="new-plan-and-fresh-protected-checks-required")
+
+
+def _requested_merge(project, runs, *, recheck=False, rollback_from=None):
+    if rollback_from is None:
+        return _merge(project, runs, recheck=recheck)
+    if recheck is not True:
+        raise ValueError("Retained candidate recovery requires exact recheck")
+    recovery = _recovery_inputs(project, rollback_from, runs)
+    preview, proposal = _merge(project, [recovery["selected"]], recheck=True)
+    if _recovery_inputs(project, rollback_from, runs) != recovery:
+        raise ValueError("Retained recovery evidence changed during reconstruction")
+    doc = {key: value for key, value in preview.items() if key != "id"}
+    doc["recovery"] = recovery
+    return dict(id=digest(doc), **doc), proposal
+
+
+def merge_preview(project, runs, *, recheck=False, rollback_from=None):
+    return _requested_merge(project, runs, recheck=recheck, rollback_from=rollback_from)[0]
 
 
 def freeze(project, requested):
-    if not isinstance(requested, dict) or not {"checkpoints", "approval"} <= set(requested) or set(requested) - {"checkpoints", "approval", "recheck"}:
+    if not isinstance(requested, dict) or not {"checkpoints", "approval"} <= set(requested) or set(requested) - {"checkpoints", "approval", "recheck", "rollback_from"}:
         raise ValueError("A merge edit requires exact checkpoint references and the merge preview digest")
     validate(HASH, requested["approval"], "merge preview digest")
-    preview = merge_preview(project, requested["checkpoints"], recheck=requested.get("recheck", False))
+    preview = merge_preview(project, requested["checkpoints"], recheck=requested.get("recheck", False),
+                            rollback_from=requested.get("rollback_from"))
     if preview["id"] != requested["approval"] or preview["edit"]["blocked"] is not None:
         raise ValueError("Merge preview changed or cannot fit the approved text edit limits")
     return preview
+
+
+def reconstruct(project, frozen):
+    refs = [{k: item[k] for k in ("run", "checkpoint")} for item in frozen["parents"]]
+    recovery = frozen.get("recovery")
+    return _requested_merge(project, recovery["checkpoints"] if recovery else refs,
+                            recheck=frozen["kind"] == "unverified-exact-recheck-preview",
+                            rollback_from=recovery["current"] if recovery else None)
 
 
 def require_plan(plan):
@@ -318,6 +376,16 @@ def require_plan(plan):
             raise ValueError("Exact recheck must retain all original protected criteria and may add fresh distinguishing checks")
     elif preview.get("evaluator") != digest(current):
         raise ValueError("Merge delivery must retain its original protected evaluator")
+    if "recovery" in preview:
+        recovery = preview["recovery"]
+        if (preview["kind"] != "unverified-exact-recheck-preview" or not isinstance(recovery, dict) or
+                recovery.get("selected") != {k: preview["parents"][0][k] for k in ("run", "checkpoint")} or
+                not isinstance(recovery.get("checkpoints"), list) or recovery["selected"] not in recovery["checkpoints"] or
+                recovery.get("current") in [item.get("run") for item in recovery["checkpoints"] if isinstance(item, dict)] or
+                recovery.get("failed_tree") == preview["target"] or not recovery.get("counterexamples")):
+            raise ValueError("Retained recovery must retain its exact counterexample and selected checkpoint")
+        validate(HASH, recovery.get("current"), "failed candidate run")
+        validate(HASH, recovery.get("comparison"), "retained comparison digest")
     validate(HASH, preview["edit"]["proposal_sha256"], "merge proposal digest")
     if not 0 < preview["edit"]["proposal_bytes"] <= process.OUTPUT_LIMIT:
         raise ValueError("Merge proposal exceeded its bound")
@@ -327,16 +395,14 @@ def require_current(project, plan):
     require_plan(plan)
     for job in plan["jobs"]:
         if "merge" in job:
-            refs = [{k: item[k] for k in ("run", "checkpoint")} for item in job["merge"]["parents"]]
-            if merge_preview(project, refs, recheck=job["merge"]["kind"] == "unverified-exact-recheck-preview") != job["merge"]:
+            if reconstruct(project, job["merge"])[0] != job["merge"]:
                 raise ValueError("Merge parent evidence or exact preview changed")
 
 
 def materialize(project, plan, job, run, attempt, root):
     require_plan(plan)
     frozen = job["merge"]
-    refs = [{k: item[k] for k in ("run", "checkpoint")} for item in frozen["parents"]]
-    preview, proposal = _merge(project, refs, recheck=frozen["kind"] == "unverified-exact-recheck-preview")
+    preview, proposal = reconstruct(project, frozen)
     if preview != frozen or proposal is None:
         raise ValueError("Merge parent evidence or exact preview changed")
     approved = edits.scope(project, plan["commit"], job)

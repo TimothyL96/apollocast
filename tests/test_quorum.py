@@ -49,7 +49,7 @@ class QuorumTests(TestCase):
     def plan(self, ticket, spec):
         return planner.make_plan(self.project, ticket['id'], spec, workspace_slots=4, project_slots=4, allow_unready=True)
 
-    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None, on_active=None, before_start=None, observe_cancel=None):
+    def execute(self, plan, *, fail_fast=False, late_wait=True, fail_required=False, outputs=None, readers=("reader",), expire_after=None, on_active=None, before_start=None, observe_cancel=None, telemetry=None):
         run = self.approve(plan)
         if before_start:
             before_start(run)
@@ -95,6 +95,8 @@ class QuorumTests(TestCase):
                 self.assertTrue(expired_recorded.wait(20), "Logical deadline must close before a late result returns")
             if key == 'bad' or (key == 'fast' and fail_fast) or (key == 'required' and fail_required):
                 return 'failed', 'fixture failed'
+            for event in (telemetry or {}).get(key, []):
+                stdout(json.dumps(event).encode("utf-8") + b"\n")
             output.write_text((outputs or {}).get(key, 'RESULT-'+key), encoding='utf-8')
             return 'passed', None
         notices = {j['id']: {'ready': True} for j in plan['jobs']}

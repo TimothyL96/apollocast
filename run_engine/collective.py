@@ -17,17 +17,64 @@ ADVICE = {"attempt-failed": "inspect-failed-attempt", "attempt-interrupted": "re
 FINAL = {"completed", "satisfied", "failed", "blocked", "cancelled"}
 
 
+def execution_graph(project, db, run, plan):
+    """Separate frozen scheduling/disclosure edges from bounded observed exchanges.
+
+    Projection of validated trace metadata, never an inspection of native host
+    access, hidden agent state, or underlying message text.
+    """
+    from . import context
+    through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
+    records, complete = trace.trace_window(db, run, through)
+    view = trace.Projection(db, run, plan, complete, project)
+    exchanges, outputs, total, output_total = [], [], 0, 0
+    limit = 256
+    for record in records:
+        visible = view.observe(trace.decode(record, run, view.specs))
+        if not visible:
+            continue
+        for item in visible.get("handoffs", []):
+            total += 1
+            if len(exchanges) < limit:
+                exchanges.append(dict(cursor=visible["cursor"], event=visible["id"], **item))
+        if visible["kind"].startswith("attempt-") and visible.get("references") and visible["kind"] != "attempt-dispatched":
+            for item in visible["references"]:
+                output_total += 1
+                if len(outputs) < limit:
+                    outputs.append(dict(cursor=visible["cursor"], event=visible["id"], reference=item))
+    nodes = [dict(job=job["id"], seat=job["seat"], kind=job["kind"],
+                  state=view.jobs[job["id"]]["state"], source_files=len(job.get("files", []))) for job in plan["jobs"]]
+    edges = []
+    edge_total = 0
+    for job in plan["jobs"]:
+        disclosed = set(context.content_dependencies(job))
+        optional = set(job.get("quorum", {}).get("members", []))
+        for source in job["needs"]:
+            edge_total += 1
+            if len(edges) < limit:
+                edges.append(dict(source=source, target=job["id"], ordering="optional-quorum" if source in optional else
+                                  "settled-metadata" if "observer_trigger" in job or "adaptive_gate" in job else "required-pass",
+                                  disclosure="approved-content" if source in disclosed else "order-only",
+                                  route=job.get("graph_routes", {}).get(source)))
+    return dict(through=through, authority="operator-only-no-native-access-claim", nodes=nodes,
+                planned=dict(edges=edges, total=edge_total, coverage="complete" if edge_total <= limit else "partial"),
+                observed=dict(exchanges=exchanges, references=outputs, exchange_total=total, reference_total=output_total,
+                              coverage="complete" if complete and view.clean and view.handoff_coverage and
+                              total <= limit and output_total <= limit else "partial"))
+
+
 def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
     workspace = journal.location(project)
     with journal.connection(workspace) as db:
+        db.execute("BEGIN")
         row = journal.get_run(db, project, workspace, run)
         plan = json.loads(row["plan"])
-    team = plan["assignment"]["team"]
-    graph.require_plan(plan)
-    if observer is None:
-        if after or through is not None or limit != 50:
-            raise ValueError("Select an observer to page observed events")
-        return dict(run=run, graph=graph.projection(team), authority="operator-only")
+        team = plan["assignment"]["team"]
+        graph.require_plan(plan)
+        if observer is None:
+            if after or through is not None or limit != 50:
+                raise ValueError("Select an observer to page observed events")
+            return dict(run=run, graph=graph.projection(team), execution=execution_graph(project, db, run, plan), authority="operator-only")
     policies = {item["seat"]: item for item in graph.observers(team)}
     if not isinstance(observer, str) or observer not in policies:
         raise ValueError("No configured metadata observer with that ID")
@@ -117,6 +164,8 @@ def conditional_spec(job):
     trigger = dict(events=raw["events"], minimum=raw.get("minimum", 1))
     if "veto_events" in raw:
         trigger["veto_events"] = raw["veto_events"]
+    if "resource_gate" in raw:
+        trigger["resource_gate"] = raw["resource_gate"]
     return trigger, graph.adaptive_waits(raw)
 
 
@@ -204,6 +253,67 @@ def council_decision(project, db, run, plan, job, terminal):
                 reason=reason, authority="preapproved-action-only; advice-not-independent-verification")
 
 
+def resource_decision(db, run, policy, subjects, events):
+    """Replay pressure over exact settled subject attempts, never other seats.
+
+    Wall duration is observed dispatch-to-settlement, not provider compute.
+    Tokens require a nonprovisional completed-turn record and matching retained
+    attempt usage. Unknown or absent observations cannot satisfy the predicate.
+    The proof is operator-side; workers get only the aggregate decision.
+    """
+    from . import diagnostics
+    metric = policy["metric"]
+    entries = []
+    for subject in subjects:
+        attempt = subject["attempt"]
+        record = dict(job=subject["job"], attempt=attempt, terminal=subject["event"], value=None)
+        entries.append(record)
+        if attempt is None:
+            continue
+        relevant = [e for e in events if e["attempt"] == attempt]
+        if any(e["job"] != subject["job"] for e in relevant):
+            raise ValueError("Resource observation attempt ownership changed")
+        starts = [e for e in relevant if e["kind"] == "attempt-started"]
+        dispatches = [e for e in relevant if e["kind"] == "attempt-dispatched"]
+        terminals = [e for e in relevant if e["id"] == subject["event"]]
+        if len(starts) != 1 or len(terminals) != 1 or len(dispatches) > 1:
+            raise ValueError("Resource observation lifecycle changed")
+        if not dispatches:
+            continue
+        start, dispatch, terminal = starts[0], dispatches[0], terminals[0]
+        times = [trace.at(e["at"]) for e in (start, dispatch, terminal)]
+        positions = [relevant.index(e) for e in (start, dispatch, terminal)]
+        if any(t is None for t in times) or times != sorted(times) or positions != sorted(set(positions)):
+            raise ValueError("Resource observation order or timestamp changed")
+        record.update(dispatch=dispatch["id"], lifecycle_sha256=digest([start, dispatch, terminal]))
+        if metric == "dispatch_elapsed_ms":
+            record["value"] = trace.elapsed(dispatch["at"], terminal["at"])
+            continue
+        # A terminal result alone is not evidence of provider-reported usage.
+        # Require one retained completed-turn usage record and compare the
+        # reported field with the stored attempt. This is not total native usage.
+        completed = [e for e in relevant[positions[1]+1:positions[2]] if e["kind"] == "attempt-progress" and
+                     e["details"].get("stage") == "turn-completed" and e["details"].get("provisional", False) is False]
+        if len(completed) != 1 or subject["state"] != "passed":
+            continue
+        usage = diagnostics.safe_usage(completed[0]["details"].get("usage")) or {}
+        row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=?", (run, attempt, subject["job"])).fetchone()
+        retained = diagnostics.safe_usage(json.loads(row["result"] or "{}").get("usage")) if row else None
+        field = metric[len("reported_"):]
+        value = (usage.get("tokens") or {}).get(field)
+        if type(value) is not int or not retained or (retained.get("tokens") or {}).get(field) != value:
+            continue
+        record.update(value=value, observation=completed[0]["id"], observation_sha256=digest(completed[0]))
+    complete = all(item["value"] is not None for item in entries)
+    total = sum(item["value"] for item in entries) if complete else None
+    return dict(policy=policy, observations=entries, value=total, coverage="complete" if complete else "unknown",
+                selected=complete and total >= policy["minimum"], authority="reported-pressure-not-enforced-usage-limit")
+
+
+def resource_summary(proof):
+    return {key: proof[key] for key in ("policy", "value", "coverage", "selected", "authority")}
+
+
 def observer_decision(db, run, job, *, before=None, project=None, plan=None):
     """Pin a metadata-only decision over distinct settled, immutable subjects.
 
@@ -213,12 +323,21 @@ def observer_decision(db, run, job, *, before=None, project=None, plan=None):
     trigger, subjects = conditional_spec(job)
     selected = set(subjects)
     terminal, starts = {}, {}
+    resource_events = []
     boundary = before is None
     for event in journal.matching_events(db, run):
         if event["id"] == before:
             boundary = True
             break
         key, kind, attempt = event["job"], event["kind"], event["attempt"]
+        if ("resource_gate" in trigger and (key in selected or attempt in starts.values()) and
+                (kind in ("attempt-started", "attempt-dispatched") or kind in OBSERVED_TERMINAL or
+                 (kind == "attempt-progress" and event["details"].get("stage") == "turn-completed"))):
+            # One-claim scoped lifecycles need only a bounded subset, not a
+            # copy of the whole (potentially large) run journal.
+            if len(resource_events) >= 256:
+                raise ValueError("Resource observation exceeds its retained evidence bound")
+            resource_events.append(event)
         if key not in selected:
             continue
         if kind == "attempt-started":
@@ -251,6 +370,9 @@ def observer_decision(db, run, job, *, before=None, project=None, plan=None):
     if "veto_events" in trigger:
         vetoed = [key for key in origins if terminal[key]["kind"] in trigger["veto_events"]]
         proof.update(vetoed=vetoed, selected=selected and not vetoed)
+    if "resource_gate" in trigger:
+        resource = resource_decision(db, run, trigger["resource_gate"], proof["sources"], resource_events)
+        proof.update(resource=resource, selected=proof["selected"] and resource["selected"])
     if gate and "council" in gate:
         council = council_decision(project, db, run, plan, job, terminal)
         proof.update(council=council, selected=proof["selected"] and council["selected"])
@@ -275,6 +397,8 @@ def adaptive_snapshot(db, run, plan, job, attempt, *, project=None):
                   scope="approved-metadata-only-no-origin-report", authority="frozen-optional-action")
     if "watch" in job["adaptive_gate"]:
         result.update(watched=proof["sources"][1:], matched=proof["matched"], minimum=proof["trigger"]["minimum"])
+    if "resource" in proof:
+        result["resource"] = resource_summary(proof["resource"])
     # Do not forward private advice or its individual votes to the worker.
     if "council" in proof:
         result["council"] = dict(support=proof["council"]["support"], minimum_support=proof["council"]["minimum_support"],
@@ -308,7 +432,8 @@ def observation_snapshot(db, run, plan, job, attempt=None):
                                         attempt=event["attempt"], subject=owners[key]))
         return dict(run=run, jobs=expected["jobs"], events=visible, total=count, truncated=count > len(visible),
                     coverage="selected-settled-subject-metadata-only", authority=expected["authority"],
-                    trigger={key: proof[key] for key in ("trigger", "matched", "selected")})
+                    trigger={key: proof[key] for key in ("trigger", "matched", "selected")},
+                    **({"resource": resource_summary(proof["resource"])} if "resource" in proof else {}))
     attempts = {}
     for key in expected["jobs"]:
         state = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()

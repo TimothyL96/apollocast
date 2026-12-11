@@ -182,7 +182,8 @@ def perform(project, action, args):
             if action == "profile-retire":
                 return configurations.retire(db, args.get("version_id"))
             if action == "profile-compose":
-                return configurations.compose(db, args.get("versions"), slots=args.get("slots"), approval=args.get("approval"))
+                return configurations.compose(db, args.get("versions"), slots=args.get("slots"), approval=args.get("approval"),
+                                              include_workflows=args.get("include_workflows", False))
             if action == "profile-pin":
                 return configurations.pin(db, profile(db, args.get("name")))
             if action == "profile-version":

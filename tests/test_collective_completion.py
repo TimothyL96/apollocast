@@ -130,7 +130,7 @@ class CandidateLifecycleTests(TestCase):
     setUp = Fixture.setUp
     git = Fixture.git
 
-    def candidate(self, path, content):
+    def candidate(self, path, content, *, expected_state="completed"):
         """Use the real scheduler, scoped patch builder and protected Python check."""
         import subprocess
         from types import SimpleNamespace
@@ -185,7 +185,7 @@ class CandidateLifecycleTests(TestCase):
                 mock.patch.object(process, "execute", side_effect=execute), \
                 mock.patch.object(process, "observe", side_effect=observe):
             status = scheduler.execute(self.project, run)
-        self.assertEqual(status["state"], "completed", status)
+        self.assertEqual(status["state"], expected_state, status)
         return run, status
 
     def test_checkpoint_prune_restore_verified_fork_and_disjoint_merge(self):

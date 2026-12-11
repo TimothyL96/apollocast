@@ -136,10 +136,13 @@ def normalize(db, kind, value):
             raise ValueError("Portable workflow owners must exist in the selected team version")
         if "composition" in value:
             composition = value["composition"]
-            fields(composition, ("versions", "slots", "preview_sha256"))
-            preview = compose_preview(db, composition["versions"], slots=composition["slots"])
+            fields(composition, ("versions", "slots", "preview_sha256"), ("include_workflows",))
+            preview = compose_preview(db, composition["versions"], slots=composition["slots"],
+                                      include_workflows=composition.get("include_workflows", False))
             if preview["id"] != composition["preview_sha256"] or signature(preview["team"]) != signature(materialize_team(db, team)):
                 raise ValueError("Composition provenance does not match the pinned team")
+            if composition.get("include_workflows") and workflow != preview["workflow"]:
+                raise ValueError("Composition provenance does not match the pinned workflow")
         return dict(value)
     raise ValueError("Unsupported reusable configuration kind")
 
@@ -154,7 +157,7 @@ def put(db, kind, definition):
     return dict(id=key, **doc)
 
 
-def pin(db, team, *, composition=None):
+def pin(db, team, *, composition=None, workflow_definition=None):
     portable = model.profile_template(team)
     members = []
     for seat in portable["nodes"]:
@@ -168,7 +171,7 @@ def pin(db, team, *, composition=None):
                             **({"needs": seat["needs"]} if "architecture" in portable else {})))
     roster = put(db, "team", dict(slots=portable["slots"], next_id=portable["next_id"], nodes=members,
                     **({"architecture": portable["architecture"]} if "architecture" in portable else {})))
-    workflow = put(db, "workflow", dict(participation="exact", max_attempts_per_job=3))
+    workflow = put(db, "workflow", workflow_definition if workflow_definition is not None else dict(participation="exact", max_attempts_per_job=3))
     result = put(db, "profile", dict(team=roster["id"], workflow=workflow["id"],
                                      **({"composition": composition} if composition is not None else {})))
     return dict(**result, exclusions=["tool grants", "local guidance references", "assignment scope and notes", "credentials"],
@@ -289,7 +292,139 @@ def catalogue(db, *, after=None, limit=50):
     return dict(versions=records, default=default(db), next_after=records[-1]["id"] if len(rows)>limit else None)
 
 
-def compose_preview(db, versions, *, slots):
+def compose_report_workflows(components, source_slots, slots):
+    """Remap explicit one-claim report workflows into independent populations.
+
+    Do not concatenate opaque JSON or infer new connections. Preserve source
+    participation, per-population claim limits and nested resource constraints.
+    Contracts requiring cross-run origins, independent reviewer seats, or
+    controller/retry semantics not representable in one spec are refused.
+    The ordinary planner remains the executable validation boundary.
+    """
+    import copy
+    from run_engine.limits import MAX_JOBS
+    jobs, authors, criteria, required, groups = [], [], [], [], {}
+    modes, depths = [], []
+    total = 0
+    for component, old_slots in zip(components, source_slots):
+        workflow = component["source_workflow"]
+        if "spec" not in workflow or workflow["max_attempts_per_job"] != 1:
+            raise ValueError("Workflow composition requires an explicit one-claim report workflow in every population")
+        spec = copy.deepcopy(workflow["spec"])
+        portable_spec(spec, workflow)
+        if "retry_policy" in spec or any("restart_context" in job for job in spec["jobs"]):
+            raise ValueError("Retry controllers and restart context are not portable across composed workflows")
+        if "review" not in spec:
+            raise ValueError("Every composed workflow needs an explicit review checkpoint")
+        review = spec["review"]
+        fields(review, ("authors", "criteria"), ("candidates",))
+        if review.get("candidates"):
+            raise ValueError("Composed report workflows cannot carry committed-file review grants")
+        if not isinstance(review["criteria"], list) or not review["criteria"]:
+            raise ValueError("Every composed workflow needs evidence-backed criteria")
+        prefix = component["population"]
+        mapping = {job["id"]: f"{prefix}-job-{i}" for i, job in enumerate(spec["jobs"], 1)}
+        def ref(key):
+            if not isinstance(key, str) or key not in mapping:
+                raise ValueError("Unknown job reference in a composed workflow")
+            return mapping[key]
+        def refs(values):
+            if not isinstance(values, list) or any(not isinstance(value, str) for value in values) or len(set(values)) != len(values):
+                raise ValueError("Composed workflow references must be a unique list")
+            return [ref(key) for key in values]
+        for job in spec["jobs"]:
+            seat = job["seat"]
+            if seat not in component["seats"]:
+                raise ValueError("Composed workflow seat is not in its source population")
+            job.update(id=ref(job["id"]), seat=component["seats"][seat])
+            for field in ("needs", "disclose", "observe_jobs"):
+                if field in job:
+                    job[field] = refs(job[field])
+            if "request_gate" in job:
+                job["request_gate"] = ref(job["request_gate"])
+            if "routes" in job:
+                routes = {}
+                if not isinstance(job["routes"], dict):
+                    raise ValueError("Invalid source routes")
+                for origin, route in job["routes"].items():
+                    fields(route, ("kind",), ("request",))
+                    if "request" in route:
+                        route["request"] = ref(route["request"])
+                    routes[ref(origin)] = route
+                job["routes"] = routes
+            if "quorum" in job:
+                from run_engine import quorum
+                q = quorum.normalize(job["quorum"])
+                q["members"] = refs(q["members"])
+                job["quorum"] = q
+            if "observer_trigger" in job:
+                job["observer_trigger"] = graph.normalize_observer_trigger(job["observer_trigger"])
+            if "adaptive_gate" in job:
+                gate = graph.normalize_adaptive_gate(job["adaptive_gate"])
+                gate["source"] = ref(gate["source"])
+                if "watch" in gate:
+                    gate["watch"] = refs(gate["watch"])
+                if "council" in gate:
+                    gate["council"]["advisors"] = refs(gate["council"]["advisors"])
+                job["adaptive_gate"] = gate
+        authors.extend(refs(review["authors"]))
+        criterion_ids = {}
+        for i, criterion in enumerate(review["criteria"], 1):
+            fields(criterion, ("id", "requested", "evidence"))
+            from tool_catalog.checks import KEY
+            validate(KEY, criterion["id"], "composed criterion ID")
+            if criterion["id"] in criterion_ids:
+                raise ValueError("Duplicate source review criterion")
+            key = f"{prefix}-criterion-{i}"
+            criterion_ids[criterion["id"]] = key
+            criteria.append(dict(criterion, id=key, evidence=refs(criterion["evidence"])))
+        component.update(jobs=mapping, criteria=criterion_ids)
+        contract = spec["work_contract"]
+        fields(contract, (), ("participation", "max_attempts_per_job", "max_activations", "required_jobs", "max_depth", "group_limits"))
+        mode = workflow["participation"]
+        modes.append(mode)
+        if mode == "exact":
+            if "required_jobs" in contract:
+                raise ValueError("Exact source participation cannot select a subset")
+            required.extend(mapping.values())
+        else:
+            if not contract.get("required_jobs"):
+                raise ValueError("Composed optional participation requires explicit required jobs")
+            required.extend(refs(contract["required_jobs"]))
+        limit = contract.get("max_activations", len(mapping))
+        if type(limit) is not int or not 1 <= limit <= len(mapping):
+            raise ValueError("Invalid source one-claim activation limit")
+        total += limit
+        depth = contract.get("max_depth")
+        if depth is not None and (type(depth) is not int or depth < 1):
+            raise ValueError("Invalid source depth bound")
+        depths.append(depth)
+        groups[prefix] = dict(max_activations=limit, max_parallel=min(old_slots, slots, len(mapping)))
+        if not isinstance(contract.get("group_limits", {}), dict):
+            raise ValueError("Invalid source group limits")
+        for key, limits in contract.get("group_limits", {}).items():
+            if key not in component["groups"]:
+                raise ValueError("Unknown composed resource group")
+            fields(limits, (), ("max_activations", "max_parallel"))
+            if not limits or any(type(value) is not int or value < 1 for value in limits.values()):
+                raise ValueError("Invalid source resource group limits")
+            groups[component["groups"][key]] = dict(limits)
+            if "max_parallel" in limits:
+                groups[component["groups"][key]]["max_parallel"] = min(limits["max_parallel"], slots)
+        jobs.extend(spec["jobs"])
+    if len(jobs) > MAX_JOBS or len(criteria) > 128 or len(set(depths)) != 1:
+        raise ValueError("Composed workflow exceeds a bound or has incompatible depth policies")
+    mode = "adaptive" if "adaptive" in modes else "minimum" if "minimum" in modes else "exact"
+    contract = dict(participation=mode, max_attempts_per_job=1, max_activations=total, group_limits=groups)
+    if mode != "exact":
+        contract["required_jobs"] = required
+    if depths[0] is not None:
+        contract["max_depth"] = depths[0]
+    return dict(participation=mode, max_attempts_per_job=1,
+                spec=dict(jobs=jobs, work_contract=contract, review=dict(authors=authors, criteria=criteria)))
+
+
+def compose_preview(db, versions, *, slots, include_workflows=False):
     """Compose exact active profile versions as independent typed subgraphs.
 
     A repeated profile is a separate population. Every reference is remapped;
@@ -299,10 +434,13 @@ def compose_preview(db, versions, *, slots):
     import copy
     if not isinstance(versions, list) or not 2 <= len(versions) <= 8:
         raise ValueError("Compose two to eight reusable populations")
-    nodes, groups, edges, observers, components = [], [], [], [], []
+    if type(include_workflows) is not bool:
+        raise ValueError("Choose explicitly whether to compose portable workflows")
+    nodes, groups, edges, observers, components, source_slots = [], [], [], [], [], []
     for number, key in enumerate(versions, 1):
         selectable(db, key)
         team, workflow = restore(db, key)
+        source_slots.append(team["slots"])
         if not team['nodes']:
             raise ValueError("A composed population needs at least one seat")
         if 'architecture' not in team:
@@ -342,17 +480,24 @@ def compose_preview(db, versions, *, slots):
     # resource envelope from the source profiles.
     result = dict(version=VERSION, versions=list(versions), slots=slots, components=components, team=team,
                   authority='grant-free-composition; no-cross-population-channels; explicit-workflow-and-plan-required')
+    if include_workflows:
+        result["workflow"] = compose_report_workflows(components, source_slots, slots)
+        result["authority"] = "grant-free-composition; independent-report-workflows; separate-plan-approval-required"
+        result["include_workflows"] = True
     return dict(id=digest(result), **result)
 
 
-def compose(db, versions, *, slots, approval=None):
-    preview = compose_preview(db, versions, slots=slots)
+def compose(db, versions, *, slots, approval=None, include_workflows=False):
+    preview = compose_preview(db, versions, slots=slots, include_workflows=include_workflows)
     if approval is None:
         return dict(preview, saved=False)
     validate(HASH, approval, 'composition preview digest')
     if approval != preview['id']:
         raise ValueError('Composition preview changed')
-    composed = pin(db, preview['team'], composition=dict(versions=list(versions), slots=slots, preview_sha256=preview['id']))
+    provenance = dict(versions=list(versions), slots=slots, preview_sha256=preview["id"])
+    if include_workflows:
+        provenance["include_workflows"] = True
+    composed = pin(db, preview["team"], composition=provenance, workflow_definition=preview.get("workflow"))
     return dict(preview, saved=True, profile=composed['id'])
 
 

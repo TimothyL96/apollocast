@@ -3,6 +3,21 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | G08 continuation (implementation checkpoint; acceptance open)
+
+**Base:** `e018baa`. All four packets extended on existing eligible routes; no native/paid execution, remote push, independent engine or new authority.
+
+| Packet | Implemented and reviewed |
+| --- | --- |
+| G08-A | Operator-only frozen job/evidence graph with separate scheduling, exposure and observed-exchange relations; bounded verified references and explicit coverage. |
+| G08-B | Opt-in remapped composition of portable one-claim report workflows with independent group and nested budgets, and addressed status-v1 availability filtering with exact considered and selected proofs. Unknown/unavailable reports do not become facts or permissions. |
+| G08-C | Settled subject resource predicates for elapsed dispatch time and separately reported token fields; exact event/attempt evidence and fail-closed incomplete coverage. Not hard limits, actual spend or provider measurement. |
+| G08-D | Retained-tree recovery through the existing approved exact-recheck route, pinned failed protected-check evidence, unique eligible retained alternative and fresh original checks. Fixed readiness to reconstruct the entire frozen recovery request. No in-place rollback, automatic action or inherited pass. CLI/API/Custom and Office controls accompany the bounded mechanisms. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Six new end-to-end G08 tests and 23 foundation/research tests passed on the final semantic tree. Two larger focused regressions during the batch passed: collective/quorum/adaptive/typed reply/managed routes 65 tests; review/trace/API/Team Builder/workflow starters 61 tests (some final minor evidence-buffer and deadline guards were added after these processes started; do not treat these runs as complete final-tree qualification). All 155 tests across these non-overlapping invocations passed. Node journey/graph 15/15, affected JavaScript syntax, Python compile and Python 3.8 grammar for 140 files passed. Office Chromium startup failed before application assertions (missing DevToolsActivePort); builder browser and supported Node 24+ environment, hosted CI, native/platform qualification and full broad suite not exercised. Acceptance checklist 124/124 unchanged, two closed. Final patch and archive verified against the supplied clean base before delivery.
+
+**Remaining:** General same-run dynamic work admission, broader directional acquisition and native candidate/session lifecycle, rolling and context-pressure policies, wider controller rollback, full Custom parity and rendered/native qualification remain open. G09 continuation is recommended next only on eligible evidence and routes. No subsequent batch started.
+
 ## 2026-12-12 | G07 continuation (implementation checkpoint; acceptance open)
 
 **Base:** `ac5ff87`. All four authorized packets reviewed and extended on eligible routes. No native or paid execution, external authority change or remote push.

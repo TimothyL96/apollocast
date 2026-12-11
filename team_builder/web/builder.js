@@ -1631,12 +1631,15 @@ function renderVersions(selected = "") {
     element("p","Enter two to eight typed profile version IDs, one per line. Repeating a version makes independent seats and groups. Connections and permissions between populations are never inferred.","hint"));
   const members = input(composition,"Profile version IDs (ordered)","",()=>{},true);
   const slots = input(composition,"Parallel slots","1",()=>{});slots.type="number";slots.min="1";slots.max=String(catalog.planning_limits.slots);
+  const includeWorkflows=element("input");includeWorkflows.type="checkbox";
+  const includeLabel=element("label");includeLabel.append(includeWorkflows," Include explicit one-claim report workflows and their bounded review policies");composition.append(includeLabel);
   const output = element("div");
   composition.append(button("Preview population composition",()=>versionWork(async current=>{
-    const args={versions:members.value.trim().split(/\s+/).filter(Boolean),slots:Number(slots.value)};
+    const args={versions:members.value.trim().split(/\s+/).filter(Boolean),slots:Number(slots.value),...(includeWorkflows.checked?{include_workflows:true}:{})};
     const data=await api("profile-compose",args);if(!current())return;
     output.replaceChildren(element("p",`${data.team.nodes.length} seats · ${data.components.length} independent populations`),
       element("pre",JSON.stringify(data.components,null,2)));
+    if(data.workflow)output.append(element("h4","Remapped workflow (not an approved run)"),element("pre",JSON.stringify(data.workflow,null,2)));
     output.append(button("Pin exact composition",()=>versionWork(async active=>{
       const saved=await api("profile-compose",{...args,approval:data.id});
       if(active()){await fetchVersions(active,false,saved.profile);$("version-message").textContent="Pinned independent population composition. Restore and edit a named copy to add explicit connections.";}

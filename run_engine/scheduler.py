@@ -160,7 +160,7 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             from . import collective
             conditional_field = collective.conditional_field(job)
             states = {r["id"]: r["state"] for r in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
-            if quorum.state(job, states)[0] != "ready":
+            if quorum.state(job, states, db=db, run=run)[0] != "ready":
                 return None
             try:
                 observation_gate = collective.observer_decision(db, run, job, project=project, plan=plan)
@@ -205,7 +205,7 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             if project is None:
                 raise ValueError("Request gate requires the registered project")
             states = {r["id"]: r["state"] for r in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
-            if quorum.state(job, states)[0] != "ready":
+            if quorum.state(job, states, db=db, run=run)[0] != "ready":
                 return None
             try:
                 gate = quorum.request_decision(project, db, run, plan, job)
@@ -222,7 +222,7 @@ def claim(workspace, run, plan, job, admission, *, project=None):
         selection = None
         if "quorum" in job:
             states = {r["id"]: r["state"] for r in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
-            if quorum.state(job, states)[0] != "ready":
+            if quorum.state(job, states, db=db, run=run)[0] != "ready":
                 return None
             try:
                 timeout = quorum.expired(db, run, job)
@@ -529,7 +529,11 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
         parts.append("Only the authorized results selected at the approved optional quorum are supplied. Missing optional results are not negative evidence; do not infer their content or claim every participant passed.")
         supplied["quorum_minimum"] = job["quorum"]["minimum"]
         if job["quorum"].get("reply_format") == "status-v1":
-            parts.append("The threshold counts valid correlated responses, not available evidence. Each reply carries a reported status: available, unavailable, denied, unknown or stale. Treat all replies as claims; only available text is a proposed answer. Do not interpret any status as authorization or proof. Ask again through another approved round when necessary, or report incomplete evidence.")
+            if quorum.available_only(job):
+                parts.append("Only replies reporting available may satisfy this threshold. Each selected reply is still a claim, not verified evidence. Do not infer content or status of excluded replies; use another approved round or report incomplete evidence if needed.")
+                supplied["quorum_selection"] = "reported-available"
+            else:
+                parts.append("The threshold counts valid correlated responses, not available evidence. Each reply carries a reported status: available, unavailable, denied, unknown or stale. Treat all replies as claims; only available text is a proposed answer. Do not interpret any status as authorization or proof. Ask again through another approved round when necessary, or report incomplete evidence.")
             supplied["quorum_reply_format"] = "status-v1"
     reply = quorum.reply_manifest(plan, job, inputs)
     if reply is not None:
@@ -1070,7 +1074,14 @@ def expire_quorum_waits(workspace, run, plan, jobs, admission):
         for job in timed:
             if db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, job["id"])).fetchone()[0] != "pending":
                 continue
-            proof = quorum.expired(db, run, job)
+            try:
+                proof = quorum.expired(db, run, job)
+            except (ValueError, KeyError, TypeError):
+                if not quorum.available_only(job):
+                    raise
+                journal.set_job(db, run, job["id"], "blocked", "Approved availability selection could not be verified")
+                jobs[job["id"]] = "blocked"
+                continue
             if proof is not None:
                 for key in quorum.close_expired(db, run, job, proof):
                     jobs[key] = "blocked"
@@ -1082,7 +1093,13 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
         if jobs[key] != "pending":
             continue
         job = spec[key]
-        dependency_state, reason = quorum.state(job, jobs)
+        if quorum.available_only(job):
+            with journal.connection(workspace) as db:
+                db.execute("BEGIN")
+                current = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
+                dependency_state, reason = quorum.state(job, current, db=db, run=run)
+        else:
+            dependency_state, reason = quorum.state(job, jobs)
         if dependency_state == "blocked":
             pass
         elif "observer_trigger" not in job and "adaptive_gate" not in job and key in readiness and not readiness[key]["ready"]:
@@ -1098,7 +1115,13 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
             if (db.execute("SELECT state FROM execution WHERE id=?", (run,)).fetchone()[0] == "running" and
                     db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, key)).fetchone()[0] == "pending"):
                 # A concurrent withdrawal or other terminal transition must not
-                # be overwritten by an earlier readiness snapshot.
+                # be overwritten by an earlier readiness snapshot. Re-evaluate
+                # availability-based impossibility against the write snapshot.
+                if quorum.available_only(job) and dependency_state == "blocked":
+                    current = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
+                    fresh_state, reason = quorum.state(job, current, db=db, run=run)
+                    if fresh_state != "blocked":
+                        continue
                 journal.set_job(db, run, key, "blocked", reason)
 
 

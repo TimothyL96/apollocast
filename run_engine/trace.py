@@ -431,7 +431,10 @@ class Projection:
                     return False
             if "quorum" in spec:
                 try:
-                    facts["quorum"] = visible["quorum"] = quorum.proof(self.db, self.run, spec, key)
+                    selection = quorum.proof(self.db, self.run, spec, key)
+                    if quorum.available_only(spec):
+                        quorum.verify_reports(self.project, self.db, self.run, selection, plan=self.plan)
+                    facts["quorum"] = visible["quorum"] = selection
                 except (ValueError, KeyError, TypeError):
                     self.clean = False
                     return False
@@ -568,6 +571,7 @@ class Projection:
             if state == "passed" and quorum.typed_reply(self.plan, spec):
                 try:
                     visible["typed_reply"] = quorum.response_proof(self.project, self.db, self.run, self.plan, spec, key)
+                    facts["typed_reply"] = visible["typed_reply"]
                 except (ValueError, KeyError, TypeError, OSError):
                     return False
             if "merge" in spec and state == "passed":
@@ -773,6 +777,8 @@ class Projection:
             if kind == "job-blocked" and "quorum_timeout" in details:
                 try:
                     visible["quorum_timeout"] = quorum.timeout_proof(self.db, self.run, spec, event)
+                    if quorum.available_only(spec):
+                        quorum.verify_reports(self.project, self.db, self.run, visible["quorum_timeout"], plan=self.plan)
                 except (ValueError, KeyError, TypeError):
                     self.clean = False
                     return None
@@ -841,7 +847,15 @@ class Projection:
             states = {name: info["state"] for name, info in self.jobs.items()}
             members = spec.get("quorum", {}).get("members", [])
             needs = [item for item in spec["needs"] if item not in members and (states[item] not in JOB_TERMINAL if "observer_trigger" in spec or "adaptive_gate" in spec else states[item] != "passed")]
-            if members and sum(states[item] == "passed" for item in members) < spec["quorum"]["minimum"]:
+            if quorum.available_only(spec):
+                # Only facts already observed at this cursor count, not future
+                # attempt state from the live database.
+                passing = {item["job"] for item in self.attempts.values() if item["state"] == "passed" and
+                           item.get("typed_reply", {}).get("status") == "available"}
+                count = sum(states[item] == "passed" and item in passing for item in members)
+            else:
+                count = sum(states[item] == "passed" for item in members)
+            if members and count < spec["quorum"]["minimum"]:
                 needs.extend(item for item in members if states[item] in ("pending", "running", None))
             reason = job["reason"]
             if job["state"] == "pending":

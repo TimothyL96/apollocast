@@ -8,7 +8,7 @@ import json
 import hashlib
 from datetime import datetime, timedelta
 
-from tool_catalog.checks import HASH, KEY, validate
+from tool_catalog.checks import HASH, KEY, digest, validate
 from . import journal
 
 MAX_MEMBERS = 32
@@ -17,7 +17,7 @@ REPLY_STATUSES = ("available", "unavailable", "denied", "unknown", "stale")
 
 
 def normalize(raw):
-    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel", "reply_format"}:
+    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel", "reply_format", "selection"}:
         raise ValueError("Quorum needs explicit members and minimum")
     members, minimum = raw["members"], raw["minimum"]
     if (not isinstance(members, list) or not 1 <= len(members) <= MAX_MEMBERS or
@@ -41,6 +41,10 @@ def normalize(raw):
         if raw["reply_format"] != "status-v1":
             raise ValueError("Unsupported quorum reply format")
         result["reply_format"] = "status-v1"
+    if "selection" in raw:
+        if raw["selection"] != "reported-available" or result.get("reply_format") != "status-v1":
+            raise ValueError("Availability selection requires exact typed responses")
+        result["selection"] = raw["selection"]
     return result
 
 
@@ -131,7 +135,11 @@ def validate_plan(plan, required):
     return members
 
 
-def state(job, states):
+def available_only(job):
+    return job.get("quorum", {}).get("selection") == "reported-available"
+
+
+def state(job, states, *, db=None, run=None):
     """Ready, waiting, or impossible. Only declared optional edges may fail."""
     if "observer_trigger" in job or "adaptive_gate" in job:
         if any(states[key] not in ("passed", "failed", "blocked", "cancelled", "interrupted", "skipped") for key in job["needs"]):
@@ -142,7 +150,26 @@ def state(job, states):
     hard = [states[key] for key in job["needs"] if key not in members]
     if any(value not in ("pending", "running", "passed") for value in hard):
         return "blocked", "A prerequisite did not pass"
-    if members:
+    if members and available_only(job):
+        # Availability is an explicit response selection rule, not evidence
+        # of truth. Evaluate from the same retained snapshot as readiness.
+        if any(value != "passed" for value in hard):
+            return "waiting", "Waiting for prerequisites"
+        if db is None or run is None:
+            raise ValueError("Availability selection needs retained journal evidence")
+        try:
+            selection = _selection(db, run, job, incomplete=True)
+            if selection is None:
+                raise ValueError("Missing wait anchor")
+            passed = len(selection["selected"])
+            possible = passed + sum(states[key] in ("pending", "running") for key in members)
+        except (ValueError, KeyError, TypeError):
+            return "blocked", "Approved availability selection could not be verified"
+        if possible < q["minimum"]:
+            return "blocked", "Approved reported-available quorum cannot be reached"
+        if passed < q["minimum"]:
+            return "waiting", "Waiting for reported-available optional replies"
+    elif members:
         passed = sum(states[key] == "passed" for key in members)
         possible = sum(states[key] in ("pending", "running", "passed") for key in members)
         if possible < q["minimum"]:
@@ -198,7 +225,7 @@ def _selection(db, run, job, *, before=None, incomplete=False):
     """Use journal order, not timestamps, model confidence, or completion guesses."""
     q = normalize(job["quorum"])
     members = set(q["members"])
-    starts, passed, seen = {}, [], set()
+    starts, passed, seen, considered = {}, [], set(), []
     window = deadline(db, run, job, before=before)
     if "timeout_seconds" in q and window is None:
         if incomplete:
@@ -228,10 +255,22 @@ def _selection(db, run, job, *, before=None, incomplete=False):
                     raise ValueError("Quorum result no longer matches its attempt")
             except (KeyError, TypeError, ValueError, RecursionError) as error:
                 raise ValueError("Quorum result no longer matches its attempt") from error
-            passed.append(dict(job=key, attempt=attempt, event=event["id"], candidate=candidate))
+            entry = dict(job=key, attempt=attempt, event=event["id"], candidate=candidate)
+            if available_only(job):
+                typed = event["details"].get("typed_reply")
+                if (not isinstance(typed, dict) or typed.get("status") not in REPLY_STATUSES or
+                        typed.get("response_sha256") != candidate or json.loads(row["result"]).get("typed_reply") != typed):
+                    raise ValueError("Availability selection requires exact retained status evidence")
+                considered.append(dict(entry, status=typed["status"], typed_reply_sha256=digest(typed)))
+                if typed["status"] != "available":
+                    continue
+            passed.append(entry)
     if len(passed) < q["minimum"] and not incomplete:
         raise ValueError("Approved optional quorum has not been reached")
     result = dict(minimum=q["minimum"], selected=passed[:q["minimum"]], policy="first-passing-journal-order")
+    if available_only(job):
+        result.update(policy="first-reported-available-journal-order", considered=considered,
+                      authority="reported-status-not-verified-fact")
     if window is not None:
         result["deadline"] = window
     return result
@@ -296,7 +335,7 @@ def closure_proof(db, run, plan, job, event):
 def verify_reports(project, db, run, selection, *, plan=None):
     # Verify even metadata-only participants, without disclosing report content.
     from .review import candidate_report_bytes
-    for item in selection["selected"]:
+    for item in selection.get("considered", selection["selected"]):
         row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=? AND state='passed'",
                          (run, item["attempt"], item["job"])).fetchone()
         try:
@@ -307,7 +346,10 @@ def verify_reports(project, db, run, selection, *, plan=None):
             if plan is not None:
                 spec = next(job for job in plan["jobs"] if job["id"] == item["job"])
                 if typed_reply(plan, spec):
-                    response_proof(project, db, run, plan, spec, item["attempt"])
+                    proof = response_proof(project, db, run, plan, spec, item["attempt"])
+                    if "considered" in selection and (item["status"] != proof["status"] or
+                            item["typed_reply_sha256"] != digest(proof)):
+                        raise ValueError("Availability decision status changed")
         except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
             raise ValueError("Selected quorum report could not be verified") from error
 

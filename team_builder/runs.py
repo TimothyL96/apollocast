@@ -760,7 +760,7 @@ def perform(project, action, args, *, expected_identity=None):
         "candidate-history": (("id",), ()),
         "candidate-checkpoint": (("id", "action"), ("parent", "approval")),
         "candidate-fork-preview": (("id", "checkpoint"), ()),
-        "candidate-merge": (("id", "checkpoints"), ("recheck",)),
+        "candidate-merge": (("id", "checkpoints"), ("recheck", "rollback_from")),
         "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
         "observer-retry": (("id", "observer"), ("approval",)),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
@@ -830,9 +830,11 @@ def perform(project, action, args, *, expected_identity=None):
             return lifecycle.fork_preview(project, args["id"], args["checkpoint"])
         if action == "candidate-merge":
             pool = args["checkpoints"]
-            if not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args["id"]:
-                raise ValueError("The first candidate checkpoint must belong to the selected run")
-            return lifecycle.merge_preview(project, pool, recheck=args.get("recheck", False))
+            rollback = args.get("rollback_from")
+            if (rollback != args["id"] if rollback is not None else
+                    not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args["id"]):
+                raise ValueError("The selected run must be the recovery origin or first checkpoint")
+            return lifecycle.merge_preview(project, pool, recheck=args.get("recheck", False), rollback_from=rollback)
         if "approval" in args:
             return lifecycle.save(project, args["id"], args["action"], parent=args.get("parent"), approval=args["approval"])
         return lifecycle.preview(project, args["id"], args["action"], parent=args.get("parent"))

@@ -258,6 +258,7 @@ def configure(parser, command):
         compose.add_argument("versions", nargs="+")
         compose.add_argument("--slots", type=int, required=True)
         compose.add_argument("--approval")
+        compose.add_argument("--include-workflows", action="store_true", help="compose compatible explicit one-claim report workflows")
         workflow = subs.add_parser("workflow", help="preview an exact saved report workflow against an assignment")
         workflow.add_argument("version_id")
         workflow.add_argument("--assignment", required=True)

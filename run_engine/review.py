@@ -247,6 +247,8 @@ def evidence_events(db, run):
 def context_observation(project, db, plan, run, job, attempt, combined):
     seat = next(seat for seat in plan["assignment"]["team"]["nodes"] if seat["id"] == job["seat"])
     context.require_manifest(seat, job)
+    if quorum.available_only(job):
+        quorum.verify_reports(project, db, run, quorum.proof(db, run, job, attempt), plan=plan)
     checks = {item["id"] for item in plan["jobs"] if item.get("candidate")}
     items = scheduler.read_dependency_results(db, run, plan, job, candidate_checks=checks, attempt=attempt)
     deps = scheduler.context_inputs(project, plan, run, job, items, combined)
@@ -327,6 +329,8 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
                 try:
                     timeout, = timeouts
                     info["quorum_timeout"] = quorum.timeout_proof(db, run, job, timeout)
+                    if quorum.available_only(job):
+                        quorum.verify_reports(project, db, run, info["quorum_timeout"], plan=plan)
                 except (ValueError, KeyError, TypeError):
                     issues.append(f"{key}: approved quorum timeout could not be verified")
         if key in quorum_owners and state == "blocked":

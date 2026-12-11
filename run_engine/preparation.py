@@ -347,8 +347,7 @@ def readiness(project, plan, *, only=None):
                 from . import candidate_lifecycle
                 try:
                     candidate_lifecycle.require_plan(plan)
-                    refs = [{k: item[k] for k in ("run", "checkpoint")} for item in job["merge"]["parents"]]
-                    if candidate_lifecycle.merge_preview(project, refs, recheck=job["merge"]["kind"] == "unverified-exact-recheck-preview") != job["merge"]:
+                    if candidate_lifecycle.reconstruct(project, job["merge"])[0] != job["merge"]:
                         raise ValueError("Merge preview changed")
                     report = dict(ready=True, status="ready", reason="Exact local reconstruction; no native launch",
                                   approval_blocked=False)

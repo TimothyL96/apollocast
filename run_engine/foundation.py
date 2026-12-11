@@ -51,7 +51,7 @@ def _read_run(project, workspace, db, run):
             claim_replay = "fail"
     through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
     records, complete = trace.trace_window(db, run, through)
-    projection = trace.Projection(db, run, plan, complete)
+    projection = trace.Projection(db, run, plan, complete, project)
     last, observed_events = {}, []
     for record in records:
         decoded = trace.decode(record, run, projection.specs)
@@ -290,6 +290,8 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
             archive_item("committed-source", dict(source_revision=plan["commit"], file=entry), text)
         from . import quorum
         attempt = journal.job_attempt(db, run, plan, job)[0] if "quorum" in job or "request_gate" in job else None
+        if attempt and quorum.available_only(job):
+            quorum.verify_reports(project, db, run, quorum.proof(db, run, job, attempt["id"]), plan=plan)
         released = set(quorum.dependencies(db, run, job, attempt["id"] if attempt else None))
         if "request_gate" in job:
             if attempt:

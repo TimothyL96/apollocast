@@ -487,6 +487,7 @@ function renderOverview(run, summary) {
     const channels = element("ul");
     for (const edge of run.plan.collective.channels) channels.append(element("li",edge.source+" → "+edge.target+" · "+edge.kind+" · "+edge.pass_on));
     topology.append(element("p","Configured routes only. Actual prepared and dispatched exchanges appear in Trace."),channels);
+    if(state.replay===null)topology.append(button("Inspect job and evidence graph",trigger=>openExecutionGraph(run.id,trigger),"execution-graph"));
     if (!run.plan.collective.channels.length) topology.append(element("p","No configured communication channels."));
     for (const observer of run.plan.collective.observers) {
       if (state.replay === null) topology.append(button("Inspect observer "+observer.seat, trigger=>openObserver(run.id,observer.seat,trigger), "observer-"+observer.seat));
@@ -1625,10 +1626,41 @@ async function openCandidateLifecycle(run, trigger) {
           }catch(error){if(current())result.replaceChildren(element("p",error.message));}
         }));
       }
+      const recoveryLabel=element("label","Retained alternatives (run ID and active checkpoint ID per line)");
+      const recoveryRefs=element("textarea");recoveryRefs.rows=3;recoveryLabel.append(recoveryRefs);body.append(recoveryLabel);
+      body.append(button("Preview retained candidate recovery",async()=>{
+        result.replaceChildren(element("p","Checking counterexample and retained alternatives…"));
+        try{
+          const lines=recoveryRefs.value.trim().split(/\n/).filter(line=>line.trim()).map(line=>line.trim().split(/\s+/));
+          if(lines.some(parts=>parts.length!==2))throw Error("Use one run ID and one checkpoint ID per line.");
+          const checkpoints=lines.map(([run,checkpoint])=>({run,checkpoint}));
+          const preview=await api("candidate-merge",{id:run,checkpoints,recheck:true,rollback_from:run});if(!current())return;
+          result.replaceChildren(element("p","Recovery reconstructs the one eligible retained tree in a fresh plan. It does not rewrite this run, restore a native session, or revert the working repository."),facts([["Recovery preview",preview.id],["Failed tree",preview.recovery.failed_tree],["Selected tree",preview.target],["Failed check receipts",preview.recovery.counterexamples.map(item=>item.receipt).join("\n")],["Executable text edit",preview.edit.blocked||"Within existing limits"]]));
+          if(!preview.edit.blocked)result.append(element("pre",JSON.stringify({kind:"edit",paths:preview.edit.write_paths,write_paths:preview.edit.write_paths,new_paths:preview.edit.new_paths,merge:{checkpoints,recheck:true,rollback_from:run,approval:preview.id}},null,2)));
+        }catch(error){if(current())result.replaceChildren(element("p",error.message));}
+      }));
       body.append(result);replaceDialog("Candidate checkpoints",body);
     }catch(error){if(current())replaceDialog("Candidate checkpoints",element("p",error.message));}
   }
   await load();
+}
+
+async function openExecutionGraph(run,trigger){
+  const ticket=++dialogTicket,selection=runSelection;
+  const current=()=>inspectIsCurrent(run,selection,ticket);
+  openDialog("Job and evidence graph",element("p","Replaying bounded journal metadata…"),trigger);
+  try{
+    const data=await api("collective",{id:run});if(!current())return;
+    const view=data.execution,body=element("div");
+    body.append(element("p","Frozen job ordering and approved disclosure are separate from observed exchanges. No report text or native access is inferred."),facts([["Journal cursor",view.through],["Planned coverage",view.planned.coverage],["Observed coverage",view.observed.coverage]]));
+    const jobs=element("ul");for(const node of view.nodes)jobs.append(element("li",`${node.job} · ${node.seat} · ${node.kind} · ${node.state||"unknown"} · ${node.source_files} frozen source files`));
+    body.append(element("h4","Jobs"),jobs,element("h4",`Ordering and disclosure (${view.planned.edges.length} of ${view.planned.total})`));
+    const edges=element("ul");for(const edge of view.planned.edges)edges.append(element("li",`${edge.source} → ${edge.target} · ${edge.ordering} · ${edge.disclosure}${edge.route?" · "+edge.route.kind:""}`));body.append(edges);
+    body.append(element("h4",`Observed exchanges (${view.observed.exchanges.length} of ${view.observed.exchange_total})`));
+    for(const entry of view.observed.exchanges)body.append(facts([["Route",`${entry.origin.job} → ${entry.recipient.job}`],["Kind",entry.kind],["Phase",entry.phase],["Event",entry.event],["Payload digest",entry.sha256],["Bytes",entry.bytes],["Truncated",entry.phase==="dispatched"?(entry.truncated?"Yes":"No"):null]]));
+    const references=element("details");references.append(element("summary",`Output references (${view.observed.references.length} of ${view.observed.reference_total})`),element("pre",JSON.stringify(view.observed.references,null,2)));body.append(references);
+    replaceDialog("Job and evidence graph",body);
+  }catch(error){if(current())replaceDialog("Job and evidence graph",element("p",error.message));}
 }
 
 async function openObserverRetry(run,seat,trigger){
@@ -2356,14 +2388,15 @@ function planPreview(result) {
       ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance)],
       ["Wait for tasks", job.needs.filter(key=>!job.quorum?.members.includes(key)).join(", ")],
       ["Request-gated report slot", job.request_gate ? `Selected only by ${job.request_gate} on the approved request/reply route${job.request_payload === "addressed" ? "; recipient-specific text only" : ""}` : null],
-      ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · first passing journal results only${job.quorum.timeout_seconds ? ` · ${job.quorum.timeout_seconds}s logical deadline` : ""}${job.quorum.max_parallel ? ` · ${job.quorum.max_parallel} concurrent optional reports` : ""}` : null],
+      ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · ${job.quorum.selection === "reported-available" ? "first reported-available journal results only (claims, not verified facts)" : "first passing journal results only"}${job.quorum.timeout_seconds ? ` · ${job.quorum.timeout_seconds}s logical deadline` : ""}${job.quorum.max_parallel ? ` · ${job.quorum.max_parallel} concurrent optional reports` : ""}` : null],
       ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null], ["Reviewed managed reply",job.managed_reply?.proposal],["Reply correlation",job.managed_reply?.correlation],
       ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null],
+      ["Measured pressure",(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) ? JSON.stringify(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) : null],
       ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
       ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
       ["Permissions", job.permissions.join("\n")],
       ["Deterministic merge",job.merge ? "Exact local reconstruction, no native dispatch · "+job.merge.id:null],
-      ["Merge target tree",job.merge?.target], ["Merge parent checkpoints",job.merge?.parents.map(item=>item.checkpoint).join("\n")],
+      ["Merge target tree",job.merge?.target], ["Recovery origin",job.merge?.recovery?.current], ["Recovery comparison",job.merge?.recovery?.comparison], ["Merge parent checkpoints",job.merge?.parents.map(item=>item.checkpoint).join("\n")],
       ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],
       ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));
