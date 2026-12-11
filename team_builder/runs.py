@@ -20,7 +20,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -768,6 +768,7 @@ def perform(project, action, args, *, expected_identity=None):
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
         "memory-load": (("id", "job", "view_id"), ()),
         "memory-remove": (("id", "job", "view_id"), ()),
+        "memory-list": (("id", "job"), ("after", "limit")),
         "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
         "review": (("id",), ()), "verdict": (("id", "handoff", "verdict", "by", "note"), ("jobs", "dispositions")),
         "amendment-preview": (("id", "handoff"), ("spec",)),
@@ -862,10 +863,12 @@ def perform(project, action, args, *, expected_identity=None):
                              policy_proposal=args["digest"])
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
-    if action in ("memory", "memory-save", "memory-load", "memory-remove"):
+    if action in ("memory", "memory-save", "memory-load", "memory-remove", "memory-list"):
         from run_engine import memory
         if action == "memory":
             return memory.inspect(project, args["id"], args["job"], query=args.get("query"), checkpoint=args.get("checkpoint"))
+        if action == "memory-list":
+            return memory.catalog(project, args["id"], args["job"], after=args.get("after"), limit=args.get("limit", 20))
         if action == "memory-save":
             return memory.save(project, args["id"], args["job"], approval=args["approval"], claims=args["claims"], query=args.get("query"))
         if action == "memory-load":

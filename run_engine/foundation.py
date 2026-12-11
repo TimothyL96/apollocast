@@ -6,7 +6,7 @@ execute tools/models, grant access, or assert native session portability.
 
 import ast
 import json
-from collections import Counter
+from collections import deque
 from pathlib import PurePosixPath
 
 from team_builder.run_evidence import display, preview
@@ -22,70 +22,139 @@ MAX_SYMBOLS = 128
 
 
 def read(project, run):
-    from . import bottlenecks
     workspace = journal.location(project)
     with journal.connection(workspace) as db:
         db.execute("BEGIN")
-        row = journal.get_run(db, project, workspace, run)
-        plan = json.loads(row["plan"])
-        contracts.require(plan)
-        contracts.verify_group_limits(db, run, plan)
-        through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
-        records, complete = trace.trace_window(db, run, through)
-        projection = trace.Projection(db, run, plan, complete)
-        last, observed_events = {}, []
-        for record in records:
-            decoded = trace.decode(record, run, projection.specs)
-            event = projection.observe(decoded)
-            if event:
-                observed_events.append(decoded)
-            if event and event.get("attempt"):
-                last[event["attempt"]] = event["id"]
-        states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
-        used = contracts.counts(db, run)
-        attempts = []
-        for key, observed in projection.attempts.items():
-            if observed["job"] not in projection.specs:
-                continue
-            claims = observed["claimed_at"]
-            dispatch = observed["dispatched_at"]
-            end = observed["ended_at"]
-            attempts.append(dict(id=key, **contracts.identity(plan, run, projection.specs[observed["job"]]),
-                                 state=observed["state"], preparation_ms=trace.elapsed(claims, dispatch),
-                                 execution_ms=trace.elapsed(dispatch, end), elapsed_ms=trace.elapsed(claims, end),
-                                 last_event=last.get(key), usage=observed["usage"], references=observed["references"],
-                                 native_session=None))
-        retained = {row[0]: (row[1], row[2]) for row in db.execute(
-            "SELECT id,job,state FROM attempts WHERE run=?", (run,))}
-        observed_states = {item["id"]: (item["job"], item["state"]) for item in attempts}
-        models, tools = projection.calls()
-        required = plan.get("work_contract", {}).get("required_jobs", [])
-        passed = [key for key in required if states.get(key) == "passed"]
-        full = projection.complete and projection.clean and retained == observed_states
-        result = dict(version=VERSION, run=run, through=through, revision=journal.revision(db, run),
-                      source_revision=plan["commit"], state=row["state"], contract=plan.get("work_contract"),
-                      identities=[contracts.identity(plan, run, job) for job in plan["jobs"]],
-                      participation=dict(required=required, passed=passed, missing=sorted(set(required)-set(passed)),
-                                         coverage=plan.get("work_contract", {}).get("participation", "legacy"),
-                                         optional=plan.get("work_contract", {}).get("optional_jobs", []),
-                                         optional_skipped=[key for key in plan.get("work_contract", {}).get("optional_jobs", []) if states.get(key) == "skipped"]),
-                      reservation=contracts.reservation(plan, used), claimed=sum(used.values()),
-                      **({"managed_children": contracts.managed_children(db, run, plan)} if "managed_child_limit" in plan.get("work_contract", {}) else {}),
-                      outstanding=db.execute("SELECT count(*) FROM attempts WHERE run=? AND state IN (?,?)",
-                                             (run, *scheduler.ACTIVE)).fetchone()[0],
-                      attempts=attempts, usage=projection.usage(models, tools),
-                      coverage="complete" if full else "partial",
-                      configuration_lineage=plan.get("configuration_lineage"),
-                      bottlenecks=bottlenecks.project(plan, observed_events, projection.attempts, states, full),
-                      mechanism_acceptance="not-evaluated", task_outcome="not-evaluated",
-                      lifecycle=dict(native_resume="unsupported", native_compact="unsupported",
-                                     native_fork="unsupported", native_steer="unsupported",
-                                     continuation="existing-approved-retry-or-resume"))
-        # Snapshot identity covers the recorded journal watermark and exact
-        # authorized plan; it is not a new approval or resume token.
-        result["checkpoint"] = digest({k: result[k] for k in ("run", "through", "revision", "source_revision",
-                                                             "state", "claimed", "outstanding", "participation")})
+        result = _read_run(project, workspace, db, run)
+        if "managed_child_limit" in (result["contract"] or {}):
+            plan = json.loads(journal.get_run(db, project, workspace, run)["plan"])
+            children = contracts.managed_children(db, run, plan)
+            result["managed_children"] = children
+            result["subtree_resources"] = subtree_resources(result, children, [
+                _read_run(project, workspace, db, child["run"]) for child in children["children"]])
         return result
+
+
+def _read_run(project, workspace, db, run):
+    from . import bottlenecks
+    row = journal.get_run(db, project, workspace, run)
+    plan = json.loads(row["plan"])
+    contracts.require(plan)
+    claim_replay = "not-applicable"
+    if "work_contract" in plan:
+        try:
+            contracts.verify_group_limits(db, run, plan)
+            claim_replay = "pass"
+        except (ValueError, KeyError, TypeError):
+            # Preserve inspectable task outcome, but never qualify an
+            # invalid mechanism or admit further work on its evidence.
+            claim_replay = "fail"
+    through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
+    records, complete = trace.trace_window(db, run, through)
+    projection = trace.Projection(db, run, plan, complete)
+    last, observed_events = {}, []
+    for record in records:
+        decoded = trace.decode(record, run, projection.specs)
+        event = projection.observe(decoded)
+        if event:
+            observed_events.append(decoded)
+        if event and event.get("attempt"):
+            last[event["attempt"]] = event["id"]
+    states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
+    used = contracts.counts(db, run)
+    attempts = []
+    for key, observed in projection.attempts.items():
+        if observed["job"] not in projection.specs:
+            continue
+        claims = observed["claimed_at"]
+        dispatch = observed["dispatched_at"]
+        end = observed["ended_at"]
+        attempts.append(dict(id=key, **contracts.identity(plan, run, projection.specs[observed["job"]]),
+                             state=observed["state"], preparation_ms=trace.elapsed(claims, dispatch),
+                             execution_ms=trace.elapsed(dispatch, end), elapsed_ms=trace.elapsed(claims, end),
+                             last_event=last.get(key), usage=observed["usage"], references=observed["references"],
+                             native_session=None))
+    retained = {row[0]: (row[1], row[2]) for row in db.execute(
+        "SELECT id,job,state FROM attempts WHERE run=?", (run,))}
+    observed_states = {item["id"]: (item["job"], item["state"]) for item in attempts}
+    models, tools = projection.calls()
+    required = plan.get("work_contract", {}).get("required_jobs", [])
+    passed = [key for key in required if states.get(key) == "passed"]
+    full = projection.complete and projection.clean and retained == observed_states and claim_replay != "fail"
+    projection.complete = full
+    result = dict(version=VERSION, run=run, through=through, revision=journal.revision(db, run),
+                  source_revision=plan["commit"], state=row["state"], contract=plan.get("work_contract"),
+                  identities=[contracts.identity(plan, run, job) for job in plan["jobs"]],
+                  participation=dict(required=required, passed=passed, missing=sorted(set(required)-set(passed)),
+                                     coverage=plan.get("work_contract", {}).get("participation", "legacy"),
+                                     optional=plan.get("work_contract", {}).get("optional_jobs", []),
+                                     optional_skipped=[key for key in plan.get("work_contract", {}).get("optional_jobs", []) if states.get(key) == "skipped"]),
+                  reservation=contracts.reservation(plan, used), claimed=sum(used.values()), claim_replay=claim_replay,
+                  outstanding=db.execute("SELECT count(*) FROM attempts WHERE run=? AND state IN (?,?)",
+                                         (run, *scheduler.ACTIVE)).fetchone()[0],
+                  attempts=attempts, usage=projection.usage(models, tools),
+                  coverage="complete" if full else "partial",
+                  configuration_lineage=plan.get("configuration_lineage"),
+                  resource_observation=resource_observation(models, full),
+                  bottlenecks=bottlenecks.project(plan, observed_events, projection.attempts, states, full),
+                  admission_time=bottlenecks.admission_time(observed_events, full, row["state"]),
+                  mechanism_acceptance="not-evaluated", task_outcome="not-evaluated",
+                  lifecycle=dict(native_resume="unsupported", native_compact="unsupported",
+                                 native_fork="unsupported", native_steer="unsupported",
+                                 continuation="existing-approved-retry-or-resume"))
+    # Snapshot identity covers the recorded journal watermark and exact
+    # authorized plan; it is not a new approval or resume token.
+    result["checkpoint"] = digest({k: result[k] for k in ("run", "through", "revision", "source_revision",
+                                                         "state", "claimed", "outstanding", "participation")})
+    return result
+
+
+def resource_observation(models, complete):
+    """Separate reported fields, missing fields and known zero; never sum
+    unlike provider fields or infer subscription charges."""
+    from .diagnostics import TOKEN_FIELDS
+    fields = {}
+    settled = complete and all(call.get("state") not in scheduler.ACTIVE for call in models)
+    for field in TOKEN_FIELDS:
+        values = [call["usage"]["tokens"][field] for call in models
+                  if call.get("usage") and call["usage"].get("tokens") and field in call["usage"]["tokens"]]
+        fields[field] = dict(reported=sum(values) if values else None, attempts_reported=len(values),
+                             attempts_missing=len(models)-len(values),
+                             coverage="complete" if settled and len(values) == len(models) and values else
+                             "not-applicable" if complete and not models else "partial" if values else "unknown")
+    return dict(fields=fields, observed_model_attempts=len(models),
+                attempt_population="complete" if complete else "partial-retained",
+                basis="provider-reported-per-field; cache-and-reasoning-may-be-subsets",
+                billable_cost="not-established", quota="unknown")
+
+
+def subtree_resources(root, children, descendants):
+    """One transaction, one verified descendant lineage, no second ledger.
+
+    Child approvals consume permanent capacity even before a child is started.
+    Root and child claims are distinct; unused child allowance is not refunded.
+    Reported usage remains per run to avoid treating unlike provider token
+    fields as a single comparable unit.
+    """
+    runs = [root, *descendants]
+    records = [dict(run=view["run"], checkpoint=view["checkpoint"], through=view["through"],
+                    state=view["state"], claimed=view["claimed"], outstanding=view["outstanding"],
+                    coverage=view["coverage"], claim_replay=view["claim_replay"],
+                    usage=view["usage"], resource_observation=view["resource_observation"],
+                    admission_time=view["admission_time"]) for view in runs]
+    claimed = sum(view["claimed"] for view in runs)
+    capacity = root["contract"]["max_activations"]
+    unclaimed_children = children["limit"] - children["claimed"]
+    if claimed != root["claimed"] + children["claimed"] or claimed + unclaimed_children > capacity:
+        raise ValueError("Managed subtree claims exceed the frozen root envelope")
+    return dict(checkpoint=digest(dict(root=root["checkpoint"], children=children,
+                                      runs=[r["checkpoint"] for r in records])),
+                max_activations=capacity, claimed=claimed,
+                outstanding=sum(view["outstanding"] for view in runs),
+                reserved_child_approvals=children["reserved"], protected_unclaimed_child_claims=unclaimed_children,
+                discretionary=root["reservation"]["discretionary"],
+                coverage="complete" if all(r["coverage"] == "complete" for r in records) else "partial",
+                usage_basis="per-run-reported-not-cross-provider-normalized", runs=records)
 
 
 def symbols(path, text):
@@ -95,34 +164,56 @@ def symbols(path, text):
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):
         return dict(coverage="parse-failed", items=[])
-    items = []
-    for node in ast.walk(tree):
+    items, calls = [], []
+    pending = deque([(tree, (), None)])
+    omitted_calls = 0
+    # Static syntactic evidence only: dynamic dispatch and alias rebinding
+    # are unresolved, never inferred from matching a method name alone.
+    while pending:
+        node, scope, enclosing = pending.popleft()
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            items.append(dict(kind="class" if isinstance(node, ast.ClassDef) else "function",
-                              name=display(node.name), line=node.lineno))
+            kind = "class" if isinstance(node, ast.ClassDef) else "method" if enclosing == "class" else "function"
+            scope = (*scope, node.name)
+            enclosing = kind
+            items.append(dict(kind=kind, name=display(node.name), qualified_name=display(".".join(scope)),
+                              line=node.lineno, end_line=getattr(node, "end_lineno", None)))
         elif isinstance(node, ast.Import):
             for name in node.names:
                 items.append(dict(kind="import", name=display(name.name), line=node.lineno))
         elif isinstance(node, ast.ImportFrom):
             items.append(dict(kind="import", name=display("." * node.level + (node.module or "")), line=node.lineno))
+        elif isinstance(node, ast.Call):
+            callee = node.func
+            parts = []
+            while isinstance(callee, ast.Attribute) and len(parts) < 8:
+                parts.append(callee.attr)
+                callee = callee.value
+            if isinstance(callee, ast.Name):
+                name = ".".join([callee.id, *reversed(parts)])
+            else:
+                name = None
+            if len(calls) < MAX_SYMBOLS:
+                calls.append(dict(line=node.lineno, scope=display(".".join(scope)) or None,
+                                  callee=display(name), resolution="unresolved-static-call"))
+            else:
+                omitted_calls += 1
         if len(items) >= MAX_SYMBOLS:
-            return dict(coverage="partial-static", items=items[:MAX_SYMBOLS])
-    return dict(coverage="static-only", items=items)
+            return dict(coverage="partial-static", items=items[:MAX_SYMBOLS], calls=calls,
+                        call_coverage="partial-static", omitted_calls=None)
+        pending.extend((child, scope, enclosing) for child in ast.iter_child_nodes(node))
+    return dict(coverage="static-only", items=items, calls=calls,
+                call_coverage="partial-static" if omitted_calls else "static-only", omitted_calls=omitted_calls)
+
+
+def lexical(text, query, remaining, *, incomplete=False):
+    from . import retrieval
+    if query is None:
+        return dict(status="not-requested", matches=[], omitted_matches=None, source_incomplete=incomplete)
+    return retrieval.select(text, query, remaining, incomplete=incomplete)
 
 
 def matches(text, query, remaining):
-    if query is None:
-        return []
-    # Redact whole text before matching; private blocks must not become visible
-    # because a query happened to select a line inside them.
-    safe = preview(text, limit=None)["text"]
-    found = []
-    for index, line in enumerate(safe.splitlines(), 1):
-        if query.casefold() in line.casefold():
-            found.append(dict(redacted_view_line=index, text=display(line)))
-            if len(found) >= remaining:
-                break
-    return found
+    return lexical(text, query, remaining)["matches"]
 
 
 def verify_origin(db, run, owner, item, *, state="passed"):
@@ -135,8 +226,8 @@ def verify_origin(db, run, owner, item, *, state="passed"):
             finished[0]["job"] != owner["id"]):
         raise ValueError("Dependency lifecycle evidence is missing or ambiguous")
     refs = journal.evidence_references(item)
-    for name in ("candidate", "receipt", "patch", "mcp", "context_proof"):
-        if name in refs and finished[0]["details"].get(name) != refs[name]:
+    for name, value in refs.items():
+        if finished[0]["details"].get(name) != value:
             raise ValueError("Dependency reference changed")
     return finished[0]["id"]
 
@@ -192,9 +283,10 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
         for entry in job["files"] if context.includes(job, "source") else []:
             source.safe_path(entry["path"])
             text = source.contents(project, entry).decode("utf-8")
-            hits = matches(text, query, MAX_MATCHES - found) if found < MAX_MATCHES else []
-            found += len(hits)
-            files.append(dict(**entry, symbols=symbols(entry["path"], text), matches=hits))
+            selection = lexical(text, query, MAX_MATCHES - found)
+            found += len(selection["matches"])
+            files.append(dict(**entry, symbols=symbols(entry["path"], text), matches=selection["matches"],
+                              lookup={k: v for k, v in selection.items() if k != "matches"}))
             archive_item("committed-source", dict(source_revision=plan["commit"], file=entry), text)
         from . import quorum
         attempt = journal.job_attempt(db, run, plan, job)[0] if "quorum" in job or "request_gate" in job else None
@@ -225,14 +317,19 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
                 if quorum.typed_reply(plan, owner):
                     record["typed_reply"] = quorum.response_proof(project, db, run, plan, owner, item["attempt"])
-                hits = matches(data["content"], query, MAX_MATCHES - found) if found < MAX_MATCHES else []
-                found += len(hits)
+                selection = lexical(data["content"], query, MAX_MATCHES - found, incomplete=data["excerpt"])
+                found += len(selection["matches"])
                 record.update(status="verified-retained", event=event, attempt=item["attempt"],
                               origin_run=item.get("origin_run", run), references=journal.evidence_references(item),
-                              matches=hits, truncated=data["excerpt"])
+                              matches=selection["matches"], truncated=data["excerpt"],
+                              lookup={k: v for k, v in selection.items() if k != "matches"},
+                              content_scope=data.get("selection", "authorized-report-or-receipt"))
                 archive_item("retained-handoff", dict(job=dep, holder=owner["seat"], event=event,
                     attempt=item["attempt"], run=item.get("origin_run", run), references=record["references"]),
                     data["content"], incomplete=data["excerpt"])
+            if "lookup" not in record:
+                record["lookup"] = dict(status="not-requested" if query is None else record["status"],
+                                        omitted_matches=None, source_incomplete=True)
             handoffs.append(record)
         # Check the mutable project revision again before returning a live view.
         preparation.require_head(project, plan)
@@ -240,6 +337,10 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                     source=files, handoffs=handoffs, order_only=context.manifest(seat, job)["order_only_dependencies"],
                     repository=repository_map.build(files, plan["commit"]),
                     coverage="approved-snapshot-only", match_limit=MAX_MATCHES, matches_returned=found,
+                    retrieval_coverage=dict(status="not-requested" if query is None else "partial" if any(
+                        item["lookup"]["source_incomplete"] or item["lookup"]["omitted_matches"] for item in files+handoffs)
+                        else "complete-within-authorized-lexical-snapshot",
+                        excluded_order_only=len(context.manifest(seat, job)["order_only_dependencies"])),
                     match_limit_reached=found >= MAX_MATCHES,
                     native_isolation="unverified", continuation="inspection-only",
                     **({"archive": archive} if include_archive else {}))

@@ -70,6 +70,38 @@ class FollowupContracts(TestCase):
         self.assertEqual(retrieval.select("needle", "needle", 0)["status"], "selection-budget-exhausted")
         self.assertEqual(retrieval.select("other", "needle", 1, incomplete=True)["status"], "unknown-incomplete-source")
 
+    def test_field_coverage_admission_intervals_and_static_calls(self):
+        models = [dict(state="passed", usage=dict(tokens=dict(input_tokens=9, cached_input_tokens=0))),
+                  dict(state="failed", usage=dict(tokens=dict(output_tokens=2)))]
+        fields = foundation.resource_observation(models, True)["fields"]
+        self.assertEqual(fields["cached_input_tokens"], dict(reported=0, attempts_reported=1,
+                         attempts_missing=1, coverage="partial"))
+        self.assertIsNone(fields["cache_creation_input_tokens"]["reported"])
+        self.assertEqual(fields["cache_creation_input_tokens"]["coverage"], "unknown")
+        self.assertEqual(foundation.resource_observation(models[:1], True)["fields"]["input_tokens"]["coverage"], "complete")
+        self.assertEqual(foundation.resource_observation(models[:1], False)["fields"]["input_tokens"]["coverage"], "partial")
+        self.assertEqual(foundation.resource_observation([], True)["fields"]["input_tokens"]["coverage"], "not-applicable")
+        def e(kind, second):
+            return dict(kind=kind, at="2026-01-01T00:00:%02d+00:00" % second)
+        events = [e("run-started", 1), e("run-paused", 3), e("run-started", 10), e("run-completed", 14)]
+        observed = bottlenecks.admission_time(events, True, "completed")
+        self.assertEqual(observed["total_ms"], 6000)
+        self.assertEqual(observed["observed_admissions"], 2)
+        self.assertIsNone(bottlenecks.admission_time(events[:-1], True, "running")["total_ms"])
+        self.assertIsNone(bottlenecks.admission_time(events, False, "completed")["total_ms"])
+        self.assertIsNone(bottlenecks.admission_time([e("run-started", 1), e("run-interrupted", 3),
+                                                   e("run-paused", 10)], True, "paused")["total_ms"])
+        parsed = foundation.symbols("pkg/main.py", "class Demo:\n def run(self):\n  self.worker.go()\n  getattr(self, 'other')()\n")
+        self.assertIn("Demo.run", [item.get("qualified_name") for item in parsed["items"]])
+        self.assertTrue(all(call["resolution"] == "unresolved-static-call" for call in parsed["calls"]))
+        view = repository_map.build([dict(path="pkg/main.py", blob="a"*40, symbols=parsed)], "b"*40)
+        self.assertIn("self.worker.go", [call["callee"] for call in view["calls"]])
+        self.assertNotEqual(view["analyzer_key"], repository_map.build(
+            [dict(path="pkg/main.py", blob="a"*40, symbols=parsed)], "c"*40)["analyzer_key"])
+        missing = foundation.lexical("needle", "needle", 0)
+        self.assertEqual(missing["status"], "selection-budget-exhausted")
+        self.assertEqual(missing["omitted_matches"], 1)
+
     def test_known_and_partial_timing_projection(self):
         plan = self.plan()
         def t(n):
@@ -197,6 +229,15 @@ else:
             opposing = dict(kind="counterexample",evidence=[dict(artifact=source["id"],line=1)],opposes=[digest(first)])
             saved = runs.perform(self.project,"memory-save",dict(id=run,job="reader",approval=view["id"],claims=[first,opposing]))
             self.assertEqual(memory.load(self.project,run,"reader",saved["id"])["claims"][1]["opposes"],[digest(first)])
+            page = runs.perform(self.project,"memory-list",dict(id=run,job="reader",limit=1))
+            self.assertEqual(page["records"],[dict(id=saved["id"],status="current")])
+            self.assertEqual(memory.catalog(self.project,run,"private")["records"],[])
+            self.assertEqual(memory.catalog(self.project,run,"reader",after=saved["id"])["records"],[])
+            self.assertEqual(self.run_cli(run,"--memory","reader","--list-memory")["records"],page["records"])
+            with self.assertRaises(ValueError):
+                memory.catalog(self.project,run,"unknown-job")
+            with self.assertRaises(ValueError):
+                memory.catalog(self.project,run,"reader",limit=0)
             with self.assertRaises(ValueError):
                 memory.load(self.project,run,"private",saved["id"])
             with self.assertRaises(ValueError):
@@ -212,6 +253,16 @@ else:
                 with self.assertRaisesRegex(ValueError, "history changed"):
                     continuation.require_checkpoint(self.project, db, run, plan, reader, forged)
                 self.assertEqual(sum(contracts.counts(db, run).values()), 3)
+            self.assertEqual(record["manifest"]["version"],2)
+            with journal.connection(journal.location(self.project),write=True) as db:
+                event = next(journal.matching_events(db,run,kind="plan-approved"))
+                original = journal.encoded(event)
+                event["details"]["unexpected"] = "changed-prefix"
+                db.execute("UPDATE events SET document=? WHERE id=?",(journal.encoded(event),event["id"]))
+                with self.assertRaisesRegex(ValueError,"journal prefix changed"):
+                    continuation.require_checkpoint(self.project,db,run,plan,reader,record)
+                db.execute("UPDATE events SET document=? WHERE id=?",(original,event["id"]))
+            self.assertEqual(memory.catalog(self.project,run,"reader")["records"],[dict(id=saved["id"],status="stale-or-unavailable")])
             restarted = dict(scheduler.execute(self.project,run,expected=queued["control"]["event"]), control=queued["control"])
             self.assertEqual(restarted["state"],"completed",restarted)
             self.assertEqual(restarted["control"]["structured_restart"]["manifest"]["previous"][0]["state"],"failed")
@@ -225,6 +276,7 @@ else:
             with self.assertRaises(ValueError):
                 memory.load(self.project,run,"reader",saved["id"])
             self.assertTrue(memory.remove(self.project,run,"reader",saved["id"])["removed"])
+            self.assertEqual(memory.catalog(self.project,run,"reader")["records"],[])
             with self.assertRaises(ValueError):
                 memory.load(self.project,run,"reader",saved["id"])
             current = self.run_cli(run,"--memory","reader","--query","NEEDLE")

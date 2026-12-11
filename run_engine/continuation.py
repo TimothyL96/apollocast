@@ -7,9 +7,9 @@ native output is not retained or recovered. Never reset cumulative claims.
 import json
 
 from tool_catalog.checks import digest
-from . import context, contracts, journal
+from . import context, contracts, journal, trace
 
-VERSION = 1
+VERSION = 2
 MAX_HISTORY = 64
 
 
@@ -50,8 +50,8 @@ def history(project, db, run, job, *, before=None, historical=False):
     return result
 
 
-def dependencies(db, run, plan, job):
-    from . import scheduler
+def dependencies(project, db, run, plan, job):
+    from . import foundation, scheduler
     keys = context.content_dependencies(job)
     if not keys:
         return []
@@ -59,18 +59,42 @@ def dependencies(db, run, plan, job):
     if any(owners[key].get("candidate") or owners[key]["kind"] == "edit" or "mcp" in owners[key] for key in keys):
         raise ValueError("Structured restart does not yet support candidate or native-tool handoffs")
     items = scheduler.read_dependency_results(db, run, plan, dict(job, needs=keys), candidate_checks=())
+    for item in items:
+        foundation.verify_origin(db, run, owners[item["job"]], item)
+    scheduler.dependency_content(project, plan, run, items, request_target=job)
     return [dict(job=item["job"], attempt=item["attempt"], origin_run=item.get("origin_run", run),
                  references=journal.evidence_references(item)) for item in items]
+
+
+def journal_pin(db, run, plan, *, through=None):
+    """Pin the exact bounded retained prefix, not just the latest control ID.
+
+    No transcript or provider reasoning is copied into the continuation.
+    The existing journal remains the canonical event source.
+    """
+    if through is None:
+        through = db.execute("SELECT max(cursor) FROM events WHERE run=?", (run,)).fetchone()[0] or 0
+    if type(through) is not int or through <= 0:
+        raise ValueError("Structured restart has no valid journal watermark")
+    rows, complete = trace.trace_window(db, run, through)
+    specs = {item["id"]: item for item in plan["jobs"]}
+    if (not complete or not rows or rows[-1]["cursor"] != through or
+            any(trace.decode(row, run, specs) is None for row in rows)):
+        raise ValueError("Structured restart journal prefix is incomplete")
+    return dict(through=through, count=len(rows), sha256=digest([
+        [row["cursor"], row["id"], row["document"]] for row in rows]))
 
 
 def capture(project, db, run, plan, job, *, revision, requeued):
     prior = history(project, db, run, job)
     if not prior or prior[-1]["state"] not in ("failed", "blocked", "interrupted", "passed"):
         raise ValueError("Structured restart needs retained, settled prior attempt evidence")
+    contracts.verify_group_limits(db, run, plan)
     used = contracts.counts(db, run)
     manifest = dict(version=VERSION, run=run, job=job["id"], input_sha256=digest(job),
                     source_revision=plan["commit"], revision=revision, previous=prior,
-                    dependencies=dependencies(db, run, plan, job), claims=dict(used),
+                    journal=journal_pin(db, run, plan),
+                    dependencies=dependencies(project, db, run, plan, job), claims=dict(used),
                     requeued=sorted(requeued), contract_sha256=digest(plan.get("work_contract")),
                     goal_sha256=digest({k: plan["assignment"][k] for k in ("title", "criteria")}))
     return dict(id=digest(manifest), manifest=manifest)
@@ -78,18 +102,35 @@ def capture(project, db, run, plan, job, *, revision, requeued):
 
 def require_checkpoint(project, db, run, plan, job, record, *, attempt=None, historical=False):
     manifest = record["manifest"]
-    if (record.get("id") != digest(manifest) or manifest["version"] != VERSION or manifest["run"] != run or
+    if (record.get("id") != digest(manifest) or manifest["version"] not in (1, VERSION) or manifest["run"] != run or
             manifest["job"] != job["id"] or manifest["input_sha256"] != digest(job) or
             manifest["source_revision"] != plan["commit"] or
             manifest["contract_sha256"] != digest(plan.get("work_contract")) or
             manifest["goal_sha256"] != digest({k: plan["assignment"][k] for k in ("title", "criteria")})):
         raise ValueError("Structured restart checkpoint changed")
+    if manifest["version"] == 1 and not historical:
+        raise ValueError("Legacy structured restart lacks a verified journal watermark; a new approved continuation is required")
     observed = history(project, db, run, job, before=attempt, historical=historical)
     prior = manifest["previous"]
     if observed[:len(prior)] != prior or any(item["state"] != "deferred" for item in observed[len(prior):]):
         raise ValueError("Structured restart attempt history changed")
-    if dependencies(db, run, plan, job) != manifest["dependencies"]:
+    if dependencies(project, db, run, plan, job) != manifest["dependencies"]:
         raise ValueError("Structured restart prerequisite evidence changed")
+    if manifest["version"] == VERSION:
+        pin = manifest.get("journal", {})
+        if journal_pin(db, run, plan, through=pin.get("through")) != pin:
+            raise ValueError("Structured restart journal prefix changed")
+        if attempt is None:
+            for row in db.execute("SELECT document FROM events WHERE run=? AND cursor>? ORDER BY cursor", (run, pin["through"])):
+                event = json.loads(row[0])
+                details = event["details"]
+                if event["kind"] in ("control-stale", "control-rejected"):
+                    continue
+                if (event["kind"] != "control-accepted" or event["job"] != job["id"] or
+                        details.get("action") != "retry" or details.get("structured_restart") != record or
+                        details.get("expected") != manifest["revision"]):
+                    raise ValueError("Structured restart journal changed before admission")
+    contracts.verify_group_limits(db, run, plan)
     used = contracts.counts(db, run)
     if any(used.get(key, 0) < count for key, count in manifest["claims"].items()):
         raise ValueError("Structured restart cumulative claims regressed")

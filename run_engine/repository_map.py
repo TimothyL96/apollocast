@@ -3,7 +3,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 from tool_catalog.checks import digest
 
-VERSION = 1
+VERSION = 2
 MAX_EDGES = 256
 BUILD_NAMES = {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "package.json",
                "go.mod", "cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts", "makefile", "cmakelists.txt"}
@@ -53,6 +53,22 @@ def build(files, revision):
                 edges.append(edge)
             else:
                 omitted += 1
+    # Keep import inference separate from unresolved static call evidence.
+    # Scope digest also includes analyzer version and the exact approved blobs.
+    calls, omitted_calls = [], 0
+    incomplete_calls = []
+    for entry in files:
+        parsed = entry["symbols"]
+        if parsed.get("call_coverage") != "static-only":
+            incomplete_calls.append(entry["path"])
+        for call in parsed.get("calls", []):
+            if len(calls) < MAX_EDGES:
+                calls.append(dict(source=entry["path"], **call))
+            else:
+                omitted_calls += 1
+        omitted_calls += parsed.get("omitted_calls") or 0
     return dict(version=VERSION, source_revision=revision, scope_sha256=digest(inventory), files=inventory,
+                analyzer_key=digest(dict(version=VERSION, revision=revision, inventory=inventory)),
+                calls=calls, omitted_calls=omitted_calls, incomplete_call_files=incomplete_calls,
                 edges=edges, omitted_edges=omitted, coverage="bounded-static-approved-scope",
                 runtime_resolution="unknown")

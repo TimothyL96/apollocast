@@ -13,6 +13,8 @@ VERSION = 1
 MAX_VIEW_BYTES = 32 * 1024
 MAX_ARTIFACT_BYTES = 8 * 1024
 MAX_CLAIMS = 64
+MAX_RECORD_BYTES = 256 * 1024
+MAX_PAGE = 50
 TABLE = "derived_evidence_views"
 
 
@@ -93,7 +95,8 @@ def stored(db, run, job, key):
     validate(HASH, key, "derived evidence view ID")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone():
         raise ValueError("Unknown derived view in this scope")
-    row = db.execute(f"SELECT document FROM {TABLE} WHERE id=? AND run=? AND job=?", (key, run, job)).fetchone()
+    row = db.execute(f"SELECT document FROM {TABLE} WHERE id=? AND run=? AND job=? AND length(CAST(document AS BLOB))<=?",
+                     (key, run, job, MAX_RECORD_BYTES)).fetchone()
     if row is None:
         raise ValueError("Unknown derived view in this scope")
     doc = json.loads(row[0])
@@ -112,6 +115,57 @@ def load(project, run, job, key):
     if normalize_claims(view, claims) != doc["claims"]:
         raise ValueError("Derived claim evidence changed")
     return dict(id=key, **doc, evidence=view["view"]["archive"], authority="operator-selected-not-verified-claim")
+
+
+def catalog(project, run, job, *, after=None, limit=20):
+    """Discover saved derived records without exposing stale evidence bodies.
+
+    The current view is validated once, and every returned record is scoped to
+    the exact approved run/job. A stale record can be removed but not loaded.
+    Pagination is by digest, not creation time, and is a local snapshot.
+    """
+    from . import journal
+    from tool_catalog.checks import KEY
+    validate(KEY, job, "job ID")
+    if after is not None:
+        validate(HASH, after, "memory page cursor")
+    if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
+        raise ValueError("Choose one to 50 memory records per page")
+    workspace = journal.location(project)
+    with journal.connection(workspace) as run_db:
+        plan = json.loads(journal.get_run(run_db, project, workspace, run)["plan"])
+        if not any(j["id"] == job and j["kind"] == "harness" and "acceptance" not in j for j in plan["jobs"]):
+            raise ValueError("Memory catalog requires an approved ordinary report job")
+    try:
+        view = inspect(project, run, job)
+    except (ValueError, OSError, KeyError, TypeError):
+        view = None
+    with database(project, read_only=True) as db:
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone():
+            keys = []
+        else:
+            keys = [row[0] for row in db.execute(
+                f"SELECT id FROM {TABLE} WHERE run=? AND job=? AND length(id)=64 AND id NOT GLOB '*[^0-9a-f]*' AND id>? ORDER BY id LIMIT ?",
+                (run, job, after or "", limit+1))]
+        records = []
+        for key in keys[:limit]:
+            status = "invalid-record"
+            try:
+                doc = stored(db, run, job, key)
+                if view is None or doc["manifest"] != view["manifest"]:
+                    status = "stale-or-unavailable"
+                else:
+                    claims = [{k: item[k] for k in ("kind", "evidence", "opposes")} for item in doc["claims"]]
+                    if normalize_claims(view, claims) == doc["claims"]:
+                        status = "current"
+            except (ValueError, KeyError, TypeError, RecursionError):
+                pass
+            records.append(dict(id=key, status=status))
+    return dict(version=VERSION, run=run, job=job, records=records,
+                next_after=keys[limit-1] if len(keys) > limit else None,
+                current_checkpoint=view["manifest"]["checkpoint"] if view else None,
+                authority="operator-metadata-only; load-revalidates-current-scope")
 
 
 def remove(project, run, job, key):

@@ -269,11 +269,22 @@ else:
             trials.inspect(self.workspace, dict(spec, max_activations=1))
         with self.assertRaises(ValueError):
             trials.inspect(self.workspace, dict(spec, pairs=[dict(pair, treatment=pair["baseline"])]))
+        # Legacy preview is preserved; the v2 route adds exact settings and
+        # environment metadata to the same ordinary local-check plans.
+        spec = dict(spec, version=2)
+        preview = trials.inspect(self.workspace, spec)
+        self.assertIn("git", preview["manifest"]["environment"])
+        self.assertIn("job_spec_sha256", preview["manifest"]["variants"][0])
+        with self.assertRaisesRegex(ValueError, "manifest changed"):
+            trials.inspect(self.workspace, spec, record=True, expected="0"*64)
         result = trials.inspect(self.workspace, spec, approval=preview["id"])
         self.assertEqual(result["count"], 2)
         self.assertEqual(result["task_pass"], 2, result)
         self.assertEqual(result["mechanism_pass"], 2, result)
-        self.assertEqual(result["rows"], trials.inspect(self.workspace, spec, record=True)["rows"])
+        replay = trials.inspect(self.workspace, spec, record=True, expected=preview["id"])
+        self.assertTrue(replay["manifest_revalidated"])
+        self.assertEqual(result["rows"], replay["rows"])
+        self.assertTrue(all(row["admission_time"]["coverage"] == "complete" for row in replay["rows"]))
         with self.assertRaises(ValueError):
             trials.inspect(self.workspace, spec, approval=preview["id"])
         self.assertEqual(sum(row["claimed"] for row in result["rows"]), 2)
@@ -288,6 +299,18 @@ else:
         item = dict(run=run, evaluator="scope", work_contract=plan["work_contract"],
                     repeat="fault", variant="treatment")
         self.assertEqual(trials.observation(self.project, item)["mechanism_outcome"], "pass")
+        with journal.connection(journal.location(self.project),write=True) as db:
+            event = next(e for e in journal.matching_events(db,run,kind="attempt-passed") if e["job"] == "second")
+            original = journal.encoded(event)
+            event["kind"] = "attempt-failed"
+            db.execute("UPDATE events SET document=? WHERE id=?",(journal.encoded(event),event["id"]))
+            with self.assertRaisesRegex(ValueError,"claims or occupancy"):
+                contracts.verify_group_limits(db,run,plan)
+        tampered = trials.observation(self.project,item)
+        self.assertEqual(tampered["task_outcome"],"pass")
+        self.assertEqual(tampered["mechanism_outcome"],"fail")
+        with journal.connection(journal.location(self.project),write=True) as db:
+            db.execute("UPDATE events SET document=? WHERE id=?",(original,event["id"]))
         # Explicit fault injection, not a supported way to create an attempt.
         with journal.connection(journal.location(self.project), write=True) as db:
             db.execute("INSERT INTO attempts(id,run,job,state) VALUES (?,?,?,?)",

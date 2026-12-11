@@ -104,3 +104,45 @@ def project(plan, events, attempts, states, complete):
                 preparation=series(preparation), execution=series(execution),
                 observed_active_peaks={scope: peaks.get(scope) for scope in ("run", "project", "workspace")},
                 blocked_dependencies=blocked, provider_queue="unknown", tool_contention="unknown")
+
+
+def admission_time(events, complete, state):
+    """Observed scheduler admission intervals, never CPU or provider time.
+
+    An interrupted admission without verified exit makes the aggregate unknown.
+    A cancelled-before-start run has zero admissions, not a timed execution.
+    """
+    began = None
+    known, unknown = [], 0
+    uncertain = False
+    starts = 0
+    for event in events:
+        kind = event["kind"]
+        if kind == "run-started":
+            if began is not None:
+                unknown += 1
+            began = event["at"]
+            starts += 1
+        elif kind == "run-interrupted":
+            if began is not None:
+                unknown += 1
+                began = None
+            uncertain = True
+        elif kind in ("run-completed", "run-failed", "run-blocked", "run-paused", "run-cancelled", "run-satisfied"):
+            if began is not None:
+                duration = trace.elapsed(began, event["at"])
+                if duration is None:
+                    unknown += 1
+                else:
+                    known.append(duration)
+                began = None
+            elif kind not in ("run-paused", "run-cancelled"):
+                uncertain = True
+    if began is not None:
+        unknown += 1
+    verified = complete and not uncertain and not unknown and state not in ("running", "pausing", "cancelling", "interrupted")
+    return dict(observed_admissions=starts, settled_intervals=len(known), unknown_intervals=unknown,
+                observed_settled_ms=sum(known) if known else None,
+                total_ms=sum(known) if verified and starts else None,
+                coverage="complete" if verified and starts else "not-started" if verified else "partial",
+                basis="sum-of-local-scheduler-admission-intervals; excludes-time-between-admissions")

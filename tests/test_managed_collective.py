@@ -305,7 +305,17 @@ else:
             over=proposal(root,'request-over','origin','extra','over-report')
             with self.assertRaisesRegex(ValueError,'allowance exhausted'):
                 delegation.preview(self.project,over)
-            usage=foundation.read(self.project,root)['managed_children']
+            envelope=foundation.read(self.project,root)
+            usage=envelope['managed_children']
+            subtree=envelope['subtree_resources']
+            self.assertEqual(subtree['claimed'],envelope['claimed']+3)
+            self.assertEqual(subtree['outstanding'],0)
+            self.assertEqual(subtree['protected_unclaimed_child_claims'],0)
+            self.assertEqual(subtree['reserved_child_approvals'],3)
+            self.assertEqual(len(subtree['runs']),4)
+            self.assertEqual(len({record['run'] for record in subtree['runs']}),4)
+            self.assertEqual(subtree['coverage'],'complete')
+            self.assertEqual(subtree['checkpoint'],foundation.read(self.project,root)['subtree_resources']['checkpoint'])
             self.assertEqual((usage['reserved'],usage['claimed']),(3,3))
             self.assertEqual(usage['active'],0)
             claims=[event['managed_capacity'] for event in trace.read(self.project,extra,limit=100)['events'] if 'managed_capacity' in event]

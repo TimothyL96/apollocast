@@ -96,6 +96,7 @@ def start_run(project, workspace, run, *, expected=None):
             project_db.execute("BEGIN IMMEDIATE")
             try:
                 current_inputs(project, plan, project_db, workspace_db=db)
+                contracts.verify_group_limits(db, run, plan)
                 if intent and intent["details"].get("structured_restart"):
                     from . import continuation
                     restart = intent["details"]["structured_restart"]
@@ -190,6 +191,7 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             journal.set_job(db, run, job["id"], "blocked", "Attempt limit reached")
             return None
         if "work_contract" in plan:
+            contracts.verify_group_limits(db, run, plan)
             problem = contracts.admission_problem(plan, contracts.counts(db, run), [job["id"]])
             if problem:
                 optional = job["id"] in plan["work_contract"].get("optional_jobs", [])

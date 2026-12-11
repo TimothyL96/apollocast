@@ -304,7 +304,7 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         contracts.managed_children(db, run, plan)
         contracts.require_child_allowance(db, plan, run)
     except (ValueError, KeyError, TypeError):
-        issues.append("Approved nested resource or managed child allowance could not be verified")
+        issues.append("Approved nested resource or managed child allowance could not be verified (including cumulative claim replay)")
     for job in plan["jobs"]:
         key = job["id"]
         state = states.get(key, "missing")

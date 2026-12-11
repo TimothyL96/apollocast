@@ -3,6 +3,21 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | G07 continuation (implementation checkpoint; acceptance open)
+
+**Base:** `ac5ff87`. All four authorized packets reviewed and extended on eligible routes. No native or paid execution, external authority change or remote push.
+
+| Packet | Implemented and reviewed |
+| --- | --- |
+| G07-A: contract/identity/admission | Existing pinned job and seat identities reconciled against all bounded historical starts, protected reserves, run/group slots, uncertain exits and terminal state. Verify at admission and review. |
+| G07-B: cumulative evidence | Same-transaction root and managed-child claim/occupancy/allowance view; per-field known/missing tokens, explicit unknown cost/quota, observed scheduler admission intervals, Office projection. |
+| G07-C: context/memory/lifecycle | Bounded per-artifact lexical coverage, static qualified Python symbols and unresolved calls, exact journal origin references, scoped paginated metadata-only memory catalog, v2 exact-prefix and dependency-validated fresh restart. Legacy v1 pending retries need a new approved continuation. |
+| G07-D: protected acceptance/trial | Opt-in v2 local-only pinned manifest with expected-digest record replay, independent evaluator vs mechanism outcome, required-job and retained-claim evidence, per-field and interval observations. Negative fixtures exercise tampered terminal, checkpoint and stale evidence. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Compile-first check passed; Python 3.8 grammar parsed 139 tracked Python files (not a runtime qualification). Final focused Python runs: foundation 17/17, managed collective 4/4, quorum 24/24, review 11/11, trace 13/13, research 6/6, API 21/21 (96/96 total; no skips). Node journey/graph 15/15 and Office syntax check passed. Broad compile-first Python regression was deliberately interrupted for handoff (exit 143): 137 completed pass markers, four skips, no completed failure/error markers; not a full suite pass. Chromium Office browser runner exited 1 before application assertions because DevToolsActivePort was absent; Node version is also below the documented browser-runner target of 24+. Builder browser suite, rendered screenshots, hosted CI, native routes and other platforms were not qualified. Exact acceptance-line comparison, local link path check, whitespace check and patch preflight against the supplied clean base passed. Final patch and archive must independently reproduce the committed tree.
+
+**Remaining:** Original 124 acceptance lines and two completed states are unchanged. Complete progressive work/identity/authority and amendments, actual time/spend/token enforcement, canonical memory retention/deletion, broader recipient/phase and handoff isolation, native lifecycle and context, wider candidate-aware repository analysis, protected progress/fault coverage, full trial/environment capture and native/browser/platform qualification. G08 continuation is recommended only for eligible dependent mechanisms; no different batch started.
+
 ## 2026-12-12 | Research and continuation reconciliation (documentation only)
 
 **Base:** source snapshot `4ea0321`, imported into a new local history because the supplied archive omitted Git objects. Reviewed current TODO, architecture, research/qualification guides, feature map, latest decisions/ledger and relevant runtime source boundaries. Consulted public Freehand preprint/project and repository documentation, Keycard authorization/revocation/network documentation, and Agent Baseline v1.0-draft public control catalogue. External findings are reported, not independently reproduced; the security crosswalk covers all 35 identifiers at design level, not normative compliance verification. Updated existing advanced research, target architecture, research index, Lab guide, TODO and project history. No new runtime path, provider request, native setup, credential change, or acceptance closure. G07 continuation is recommended next, subject to explicit authorization and applicable earlier dependency gates.

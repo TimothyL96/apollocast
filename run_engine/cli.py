@@ -74,6 +74,9 @@ def configure(parser, command):
     memory_actions.add_argument("--save-memory", metavar="VIEW_DIGEST", help="save evidence claims against an exact memory view")
     memory_actions.add_argument("--load-memory", metavar="DERIVED_DIGEST", help="revalidate a saved evidence view")
     memory_actions.add_argument("--remove-memory", metavar="DERIVED_DIGEST", help="remove only a derived evidence view")
+    memory_actions.add_argument("--list-memory", action="store_true", help="list metadata of saved scoped evidence views")
+    parser.add_argument("--memory-after", help="digest cursor for --list-memory")
+    parser.add_argument("--memory-limit", type=int, help="page size for --list-memory (1-50)")
     parser.add_argument("--claims", help="JSON array file for --save-memory")
     parser.add_argument("--checkpoint", help="expected scoped checkpoint digest for --context-map")
     parser.add_argument("--revision", help="apply the control to this revision from current status")
@@ -93,8 +96,10 @@ def execute(args, project):
             raise ValueError("--observer requires --collective")
         if (args.query is not None or args.checkpoint is not None) and args.context_map is None and args.memory is None:
             raise ValueError("--query and --checkpoint require --context-map or --memory")
-        if args.memory is None and any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.claims)):
+        if args.memory is None and (args.list_memory or any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.claims, args.memory_after, args.memory_limit))):
             raise ValueError("Memory controls require --memory JOB")
+        if not args.list_memory and (args.memory_after is not None or args.memory_limit is not None):
+            raise ValueError("Memory pagination requires --list-memory")
     if args.command == "plan":
         if args.workflow is not None:
             from . import workflows
@@ -225,7 +230,7 @@ def execute(args, project):
             raise ValueError("Memory inspection does not take run controls or trace pagination")
         if (args.save_memory is None) != (args.claims is None):
             raise ValueError("Use --save-memory with --claims")
-        if any(x is not None for x in (args.load_memory, args.remove_memory)) and (args.query is not None or args.checkpoint is not None):
+        if (args.list_memory or any(x is not None for x in (args.load_memory, args.remove_memory))) and (args.query is not None or args.checkpoint is not None):
             raise ValueError("Saved view controls use their own pinned checkpoint")
         if args.save_memory is not None:
             if args.checkpoint is not None:
@@ -236,6 +241,9 @@ def execute(args, project):
             result = memory.load(project, args.id, args.memory, args.load_memory)
         elif args.remove_memory is not None:
             result = memory.remove(project, args.id, args.memory, args.remove_memory)
+        elif args.list_memory:
+            result = memory.catalog(project, args.id, args.memory, after=args.memory_after,
+                                    limit=args.memory_limit if args.memory_limit is not None else 20)
         else:
             result = memory.inspect(project, args.id, args.memory, query=args.query, checkpoint=args.checkpoint)
         print(json.dumps(result, indent=2))

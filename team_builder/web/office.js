@@ -1326,7 +1326,8 @@ async function openResourceEnvelope(id, trigger) {
     body.append(element("p", "Counts journal claims, not model tokens or monetary spend. All approved child reservations remain charged."), facts([
       ["Total ceiling", reservation.max_activations], ["Root claims", reservation.claimed],
       ["Root discretionary claims", reservation.discretionary], ["Protected managed children", reservation.protected_managed_children], ["Protected conditional observers", reservation.protected_observers], ["Protected adaptive actions", reservation.protected_actions],
-      ["Evidence coverage", view.coverage]
+      ["Evidence coverage", view.coverage], ["Claim replay", view.claim_replay],
+      ["Observed scheduler admission (ms)", view.admission_time?.total_ms], ["Admission timing coverage", view.admission_time?.coverage]
     ]));
     for (const [id, group] of Object.entries(reservation.groups || {})) body.append(element("h4", id), facts([
       ["Members", group.jobs.join(", ")], ["Claims", group.claimed], ["Maximum claims", group.max_activations],
@@ -1337,6 +1338,22 @@ async function openResourceEnvelope(id, trigger) {
       body.append(element("h4", "Managed descendants"), facts([["Reserved approvals", children.reserved + " / " + children.limit],
         ["Remaining approvals", children.remaining], ["Actual child claims", children.claimed], ["Active descendants", children.active], ["Maximum concurrent descendants", children.max_parallel]]));
       for (const child of children.children) body.append(facts([["Run", child.run], ["Parent", child.parent], ["Depth", child.depth], ["Claims", child.claimed]]));
+    }
+    if (view.subtree_resources) {
+      const tree = view.subtree_resources;
+      body.append(element("h4", "Root and verified descendants"), facts([
+        ["Combined claims", tree.claimed + " / " + tree.max_activations], ["Outstanding claims", tree.outstanding],
+        ["Protected unclaimed child claims", tree.protected_unclaimed_child_claims], ["Coverage", tree.coverage],
+        ["Resource checkpoint", tree.checkpoint]
+      ]));
+    }
+    const observed = view.resource_observation;
+    if (observed) {
+      body.append(element("h4", "Reported usage fields"), element("p", "Fields may be subsets; totals are not normalized across providers. Missing values are not zero."));
+      for (const [name, field] of Object.entries(observed.fields)) body.append(facts([
+        ["Field", name], ["Reported", field.reported], ["Reporting attempts", field.attempts_reported],
+        ["Missing in observed attempts", field.attempts_missing], ["Coverage", field.coverage]
+      ]));
     }
     replaceDialog("Resource envelope", body);
   } catch (error) { if (inspectIsCurrent(id, selection, ticket)) replaceDialog("Resource envelope", element("p", error.message)); }

@@ -14,6 +14,7 @@ from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
 from . import contracts, foundation, journal, planner, review, scheduler, source
 
 VERSION = 1
+EXTENDED_VERSION = 2
 MAX_PAIRS = 8
 
 
@@ -79,8 +80,9 @@ def pin(path, run, evaluator_id, *, current=True, extended=False):
 
 def freeze(root, spec):
     planner.known_fields(spec, ("version", "pairs", "max_activations"), (), "trial specification")
-    if type(spec["version"]) is not int or spec["version"] != VERSION:
+    if type(spec["version"]) is not int or spec["version"] not in (VERSION, EXTENDED_VERSION):
         raise ValueError("Unsupported trial version")
+    extended = spec["version"] == EXTENDED_VERSION
     pairs = spec["pairs"]
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= MAX_PAIRS:
         raise ValueError("Provide one to eight paired fixtures")
@@ -110,7 +112,7 @@ def freeze(root, spec):
             seen_paths.append(path)
             seen_runs.add(item["run"])
             entry = dict(repeat=repeat, variant=variant, project=item["project"],
-                         **pin(path, item["run"], item["evaluator"]))
+                         **pin(path, item["run"], item["evaluator"], extended=extended))
             current.append(entry)
         if (current[0]["revision"] != current[1]["revision"] or
                 current[0]["evaluator_pin"] != current[1]["evaluator_pin"] or
@@ -121,12 +123,18 @@ def freeze(root, spec):
     maximum = spec["max_activations"]
     if type(maximum) is not int or not claimed <= maximum <= MAX_PAIRS * 2 * contracts.MAX_ACTIVATIONS:
         raise ValueError("Trial activation budget does not cover the approved plans")
-    return dict(version=VERSION, analysis_unit="paired-fixture-repeat", data="user-selected-local-no-paid-fixture",
-                environment=dict(system=platform.system(), python=list(sys.version_info[:3])),
+    environment = dict(system=platform.system(), python=list(sys.version_info[:3]))
+    if extended:
+        environment.update(machine=platform.machine(), python_implementation=sys.implementation.name,
+                           git=source.git(root, "--version").decode("utf-8").strip())
+    return dict(version=spec["version"], analysis_unit="paired-fixture-repeat", data="user-selected-local-no-paid-fixture",
+                environment=environment,
                 max_activations=maximum, reserved_activations=claimed, variants=rows,
                 applicable_mechanism_criteria=["journal-claim-bound", "verified-local-evaluator", "retained-journal-coverage",
-                                               "required-job-claims"],
-                native_qualification="not-applicable", comparison="descriptive-fixture-only")
+                                               "required-job-claims", *(["other-required-jobs-settled"] if extended else [])],
+                native_qualification="not-applicable", comparison="descriptive-fixture-only",
+                **({"execution_policy": "built-in-local-checks-only; sequential-pairs; no-native-or-retry",
+                    "seed": None, "repeat_policy": "distinct-project-and-approved-run"} if extended else {}))
 
 
 def observation(path, item, *, extended=False):
@@ -161,13 +169,14 @@ def observation(path, item, *, extended=False):
             raise ValueError("The trial journal changed during inspection")
     reserve = evidence["reservation"]
     contract = item["work_contract"]
-    cap_ok = (reserve["remaining"] >= 0 and reserve["remaining"] >= reserve["protected_unstarted"] and
+    cap_ok = (evidence.get("claim_replay") == "pass" and reserve["remaining"] >= 0 and reserve["remaining"] >= reserve["protected_unstarted"] + reserve.get("protected_verification", 0) +
+              reserve.get("protected_managed_children", 0) and
               all(value <= contract["max_attempts_per_job"] for value in reserve["by_job"].values()))
     terminal = evidence["state"] in ("completed", "failed")
     criteria = {"journal-claim-bound": "pass" if cap_ok else "fail",
                 "verified-local-evaluator": "fail" if issue else "pass" if receipt_ref else "unknown",
                 "retained-journal-coverage": "pass" if evidence["coverage"] == "complete" else "unknown",
-                "required-job-claims": "pass" if all(reserve["by_job"].values()) else "unknown"}
+                "required-job-claims": "pass" if all(reserve["by_job"].get(key, 0) for key in contract["required_jobs"]) else "unknown"}
     if extended:
         criteria["other-required-jobs-settled"] = ("pass" if all(required_states.get(key) == "passed" for key in contract["required_jobs"] if key != item["evaluator"]) else "unknown")
     mechanism = ("fail" if "fail" in criteria.values() else "pass" if terminal and evidence["outstanding"] == 0
@@ -175,7 +184,8 @@ def observation(path, item, *, extended=False):
     result = dict(repeat=item["repeat"], variant=item["variant"], run=item["run"], state=evidence["state"],
                 task_outcome=task, mechanism_outcome=mechanism, mechanism_criteria=criteria,
                 evaluator_receipt=receipt_ref, checkpoint=evidence["checkpoint"], issue=issue,
-                claimed=evidence["claimed"], outstanding=evidence["outstanding"], usage=evidence["usage"])
+                claimed=evidence["claimed"], outstanding=evidence["outstanding"], usage=evidence["usage"],
+                admission_time=evidence["admission_time"], resource_observation=evidence["resource_observation"])
     if extended:
         attempts = evidence["attempts"]
         complete = evidence["coverage"] == "complete" and terminal and evidence["outstanding"] == 0
@@ -192,9 +202,13 @@ def observation(path, item, *, extended=False):
     return result
 
 
-def inspect(root, spec, *, approval=None, record=False):
+def inspect(root, spec, *, approval=None, record=False, expected=None):
     manifest = freeze(root, spec)
     key = digest(manifest)
+    if expected is not None:
+        validate(HASH, expected, "retained trial manifest")
+        if not record or approval is not None or expected != key:
+            raise ValueError("The retained trial manifest changed or record mode was not selected")
     launches = []
     if approval is not None:
         validate(HASH, approval, "trial manifest approval")
@@ -225,11 +239,13 @@ def inspect(root, spec, *, approval=None, record=False):
                 break
     result = dict(id=key, manifest=manifest, execution_requested=approval is not None, launches=launches)
     if approval is not None or record:
-        rows = [observation(project_path(root, item["project"]), item) for item in manifest["variants"]]
+        rows = [observation(project_path(root, item["project"]), item, extended=manifest["version"] == EXTENDED_VERSION)
+                for item in manifest["variants"]]
         result.update(rows=rows, count=len(rows),
                       task_pass=sum(row["task_outcome"] == "pass" for row in rows),
                       mechanism_pass=sum(row["mechanism_outcome"] == "pass" for row in rows),
-                      interpretation="No model comparison or native qualification; replay does not run work")
+                      interpretation="No model comparison or native qualification; replay does not run work",
+                      manifest_revalidated=expected is not None)
     return result
 
 
@@ -238,9 +254,10 @@ def configure(parser, _command):
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--approve", help="execute fresh approved local plans for this exact manifest digest")
     action.add_argument("--record", action="store_true", help="read the retained comparison without execution")
+    parser.add_argument("--expect-manifest", help="require this exact retained trial manifest in record mode")
 
 
 def execute(args, project):
-    result = inspect(project, read_document(args.file, limit=64 * 1024), approval=args.approve, record=args.record)
+    result = inspect(project, read_document(args.file, limit=64 * 1024), approval=args.approve, record=args.record, expected=args.expect_manifest)
     print(json.dumps(result, indent=2))
     return 0

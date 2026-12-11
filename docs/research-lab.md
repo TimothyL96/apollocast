@@ -41,4 +41,6 @@ The [December 2026 research reconciliation](advanced-collective-research.md#27a-
 
 ## Qualification and remaining scope
 
+The existing G07 [paired headless fixture](cognitive-foundation.md#run-a-paired-no-paid-fixture) also supports opt-in v2 manifest pinning and exact-digest record replay. Historical claim failure is separate from evaluator success. Scheduler admission intervals and per-field token coverage are observations, not matched compute or provider wall time. These additions do not qualify a new Research Lab dispatch route.
+
 The no-paid [research fixtures](../tests/test_research.py) exercise actual scheduler receipts, paired/factorial analysis, replay, protected candidate evidence, scope, tamper and budget refusal. [HTTP tests](../tests/test_run_api.py) cover local authorization and registry persistence. Rendered browser and native provider/platform qualification remain separate. Wider real collective/native contrasts, actual compute and time matching, independent full/subset error studies, calibration and learned policy promotion remain open. See [TODO](../TODO.md) and [feature map](feature-map.md).

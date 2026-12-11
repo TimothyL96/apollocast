@@ -275,30 +275,48 @@ def group_parallel_wait(plan, states, job):
 
 
 def verify_group_limits(db, run, plan):
-    """Replay claims and exits, including cumulative charges without refunds."""
-    if not plan.get("work_contract", {}).get("group_limits"):
+    """Replay every bounded claim, not only plans with nested group limits.
+
+    Unconfirmed exit retains ownership until reconciliation. Reconcile terminal
+    state as well as attempt identity; the mutable attempt table alone cannot
+    establish historical compliance with protected reserves.
+    """
+    if "work_contract" not in plan:
         return
-    from . import journal
     require(plan)
-    active, started, used = {}, {}, Counter()
+    active, started, settled, used = {}, {}, {}, Counter()
+    owners = {job["id"]: job["seat"] for job in plan["jobs"]}
     terminal = {"attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled",
                 "attempt-interrupted", "attempt-deferred"}
-    for event in journal.matching_events(db, run):
+    uncertain = set()
+    for row in db.execute("SELECT id,document FROM events WHERE run=? ORDER BY cursor", (run,)):
+        event = json.loads(row["document"])
+        if event["run"] != run or event["id"] != row["id"]:
+            raise ValueError("Resource group journal identity changed")
         key, attempt, kind = event["job"], event["attempt"], event["kind"]
         if kind == "attempt-started":
-            if (not attempt or attempt in started or key in active.values() or
+            if (not attempt or attempt in started or key not in owners or key in active.values() or
+                    event["details"].get("seat") != owners[key] or
+                    owners[key] in {owners[member] for member in active.values()} or
                     admission_problem(plan, used, [key]) or
-                    group_parallel_wait(plan, {job: "running" for job in active.values()}, key)):
+                    group_parallel_wait(plan, {job: "running" for job in active.values()}, key) or
+                    len(active) >= plan["run_slots"]):
                 raise ValueError("Resource group claim exceeds approved limits or duplicates ownership")
             active[attempt] = started[attempt] = key
             used[key] += 1
+        elif kind == "attempt-lease-unconfirmed":
+            if attempt not in active or active[attempt] != key or attempt in uncertain:
+                raise ValueError("Resource group uncertain exit has no matching active claim")
+            uncertain.add(attempt)
         elif kind in terminal:
-            if active.get(attempt) != key or attempt not in active:
+            if attempt not in active or active[attempt] != key:
                 raise ValueError("Resource group terminal event has no matching claim")
             del active[attempt]
+            settled[attempt] = kind[len("attempt-"):]
     actual = {row["id"]: row for row in db.execute("SELECT id,job,state FROM attempts WHERE run=?", (run,))}
     if set(actual) != set(started) or any(started[key] != row["job"] or
-            (row["state"] in ("running", "lease-unconfirmed")) != (key in active) for key, row in actual.items()):
+            row["state"] != (settled[key] if key in settled else
+                             "lease-unconfirmed" if key in uncertain else "running") for key, row in actual.items()):
         raise ValueError("Resource group claims or occupancy do not match the journal")
 
 
@@ -343,6 +361,7 @@ def managed_children(db, run, plan):
                     child["assignment"]["id"] != plan["assignment"]["id"] or
                     child["assignment"]["revision"] != plan["assignment"]["revision"]):
                 raise ValueError("Managed child approval provenance changed")
+            verify_group_limits(db, child_run, child)
             claimed = sum(counts(db, child_run).values())
             if claimed > 1:
                 raise ValueError("Managed child exceeded its approved claim allowance")
