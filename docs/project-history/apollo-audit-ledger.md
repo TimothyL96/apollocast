@@ -3,6 +3,20 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | G10 (implementation checkpoint; acceptance open)
+
+**Base:** supplied `34a0d46` no-Git archive, imported locally as `3c7bbae`. All three authorized packets use the existing Research Lab registry and scoped CLI/API. No native, paid, or remote action.
+
+| Packet | Implemented and reviewed |
+| --- | --- |
+| G10-A | Fresh exact local-check strategy eligibility and active profile lineage; static order/economical preference, explicit default and override; task-cluster smoothed joint outcomes, exact evaluator and environment matching, observed claims/admission time and missing-data fallback. Experimental development fit revalidates source, dispatch and observation evidence. |
+| G10-B | Deterministic bounded static/random/focused allocation with distinct strategies and complete-coverage Pareto; declared conservative utility for eligible targeted checks/abstention, protected reserve/hard-requirement holds. Role-instruction extraction from explicit scoped configuration, immutable candidate/provenance and review history only. |
+| G10-C | Independent task/project held-out replay, frozen effect threshold, conservative effect bounds, complete matching/regression gates and Brier error; exact reviewed recommendation transitions, stale evidence fallback and rollback. Advisory UI with candidate picker and advanced exact request/review controls; no automatic Start, profile defaults or grants changed. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Seven focused G10 tests passed (including independent development/held-out replay of eight actual local-check runs, insufficient evidence refusal, stale receipt and retired profile refusal, declared utility and scoped procedures; positive/negative policy gate and persistence cases are synthetic). Research Lab 10/10 and HTTP API 21/21 passed on the final functional Python implementation. Node journey/graph 15/15, changed JavaScript syntax, compile-first and Python 3.8 grammar (142 files) passed. Full Python discovery bounded to 120 seconds: exit 124, 78 observed pass markers, one skip, no failure markers before interruption; not a full pass. Builder Chromium exit 1 before application assertions (DevToolsActivePort missing); the additional status-only browser assertion was added afterwards and is unexecuted. Rendered/native/cross-platform and hosted qualification remain open. All 124 original acceptance entries preserved, two closed. Delivery checks compare the incremental patch against the supplied exact base and the archive against the committed file tree.
+
+**Remaining:** Qualified native/collective strategy eligibility and transferable procedures, measured information acquisition and allocation comparisons, longitudinal drift/calibration, adequately powered independent held-out evidence, broader resource/capability coverage and complete rendered usability. The actual local fixture yields no promotion evidence; synthetic acceptance gates do not establish measured benefit. Recommend G01 reconciliation next; remaining P11.4 requirements are not waived. No next batch started.
+
 ## 2026-12-12 | G09 continuation (implementation checkpoint; acceptance open)
 
 **Base:** `4c6e18d`. Both authorized G09 packets extended within the existing research registry, journal, scheduler, protected evaluator and profile library. No native/paid execution, external authority expansion or remote push.

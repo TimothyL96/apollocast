@@ -22,7 +22,7 @@
       <label for="record-json">Record definition (JSON)</label><textarea id="record-json" rows="10" spellcheck="false"></textarea>
       <div id="registry-reference" hidden></div><button type="button" id="record-save">Save immutable version</button>
     </details>
-    <div class="lab-fields"><label>Filter records<select id="registry-filter"><option value="">All versions</option><option>source</option><option>task</option><option>suite</option><option>experiment</option></select></label><button type="button" id="registry-refresh">Refresh registry</button></div>
+    <div class="lab-fields"><label>Filter records<select id="registry-filter"><option value="">All versions</option><option>source</option><option>task</option><option>suite</option><option>experiment</option><option>strategy-policy</option><option>policy-evaluation</option><option>policy-transition</option><option>procedure-candidate</option><option>procedure-review</option></select></label><button type="button" id="registry-refresh">Refresh registry</button></div>
     <ul id="registry-list"></ul><button type="button" id="registry-more" hidden>More versions</button>
     <details id="record-details" hidden><summary>Selected record</summary><pre id="record-view"></pre></details>
   </section>
@@ -55,6 +55,27 @@
     <label>Trial filter<select id="trial-filter"><option value="">All trial cells</option><option value="unknown">Unknown outcome</option><option value="failed">Failed outcome</option><option value="pass">Joint pass</option><option value="unselected">Not selected for screening</option></select></label>
     <div id="trial-results"></div><details id="result-details" hidden><summary>Selected trial evidence</summary><pre id="trial-detail"></pre></details>
     <details id="export-details" hidden><summary>Sanitized JSON export (copy or save)</summary><pre id="export-view"></pre></details>
+  </section>
+  <section class="lab-card"><h2>4. Strategy advice and experimental optimization</h2>
+    <p>Recommendations are advisory. Only fresh, exactly approved local checks with saved configuration lineage are currently eligible. No operation below starts a run or changes a profile default.</p>
+    <div class="lab-fields">
+      <label>Benchmark task<select id="strategy-task"><option value="">Choose a task</option></select></label>
+      <label>Preference<select id="strategy-preference"><option value="ordered">Candidate order</option><option value="economical">Economical</option></select></label>
+      <label>Activation cap<input id="strategy-cap" type="number" min="1" value="4"></label>
+      <label>Policy<select id="strategy-policy"><option value="">Static</option><option value="promoted">Reviewed policy (or static fallback)</option></select></label>
+      <label>Candidate count<input id="strategy-count" type="number" min="1" max="8" value="2"></label>
+      <label>Explicit override (optional run digest)<input id="strategy-override" maxlength="64"></label>
+    </div>
+    <button type="button" id="strategy-build">Choose exact candidate plans</button><div id="strategy-candidates"></div>
+    <div class="lab-actions"><button id="strategy-recommend" type="button" disabled>Compare eligible strategies</button><button id="strategy-load-request" type="button" disabled>Copy request to advanced controls</button></div>
+    <div id="strategy-summary" role="status"></div><pre id="strategy-result" hidden></pre>
+    <details><summary>Advanced policy, search and procedural experiments</summary>
+      <p>Use immutable registry IDs and the documented request schema. Policy promotion, rollback and procedure changes require a second exact-preview review. Procedural candidates remain unevaluated until a qualified instruction-executing comparison exists.</p>
+      <div class="lab-fields"><label>Operation<select id="optimization-action"><option value="policy-status">Policy status</option><option value="policy-fit">Fit development policy</option><option value="policy-evaluate">Evaluate held-out policy</option><option value="policy-promote">Preview policy promotion</option><option value="policy-rollback">Preview rollback</option><option value="strategy-search">Propose bounded search</option><option value="information-value">Compare discretionary actions</option><option value="procedure-preview">Preview procedure extraction</option><option value="procedure-review">Preview procedure review</option><option value="recommend">Recommendation</option></select></label><button id="optimization-template" type="button">Load request template</button></div>
+      <label for="optimization-json">Operation request (JSON)</label><textarea id="optimization-json" rows="8" spellcheck="false">{}</textarea>
+      <div class="lab-actions"><button id="optimization-run" type="button">Inspect / evaluate request</button><button id="optimization-approve" type="button" disabled>Approve exact reviewed preview</button></div>
+      <pre id="optimization-result" hidden></pre>
+    </details>
   </section>
 </main>
 </body></html>

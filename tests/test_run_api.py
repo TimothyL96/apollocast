@@ -150,6 +150,11 @@ class RunApiTests(unittest.TestCase):
         self.assertEqual(self.post("research-get", {"id":saved["id"]}),saved)
         self.assertEqual(len(self.post("research-catalogue", {})["versions"]),1)
         self.assertEqual(self.post("list", {})["runs"], [])
+        self.assertEqual(self.post("research-policy-status", {})["state"], "static")
+        self.post("research-policy-status", {}, expected=403, token="incorrect-token")
+        self.post("research-policy-promote", {"evaluation": "0"*64}, expected=400)
+        self.post("research-policy-fit", {"experiments": ["0"*64], "max_activations": 2}, expected=400)
+        self.assertEqual(self.post("list", {})["runs"], [])
 
     def test_graph_workflow_http_preview_does_not_save_or_approve(self):
         ticket = perform(self.project, "create", dict(title="Investigate independently", criteria="Retain evidence", profile="Graph / Discovery"))

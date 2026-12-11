@@ -1656,6 +1656,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await send("Page.navigate", {url:labUrl.href});
   await wait('document.querySelector("#lab-status")?.textContent.includes("Registry ready")');
   assert.equal(await js('document.querySelector("#experiment-start").disabled'),true);
+  assert.equal(await js('document.querySelector("#optimization-approve").disabled'),true);
+  await js('document.querySelector("#optimization-run").click()');
+  await wait('document.querySelector("#optimization-result")?.textContent.includes("static")');
+  assert.equal(await js('document.querySelector("#experiment-start").disabled'),true);
   for (const width of [375,305]) {
     await send("Emulation.setDeviceMetricsOverride", {width,height:844,deviceScaleFactor:1,mobile:false});
     await assertNoDocumentOverflow();

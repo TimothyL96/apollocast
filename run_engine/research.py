@@ -24,9 +24,13 @@ MAX_RECORDS = 2048
 TABLE = 'research_versions'
 STARTS = 'research_execution_intents'
 LAUNCHES = 'research_dispatch_receipts'
-KINDS = ('source', 'task', 'suite', 'experiment')
+# G10 records use this same immutable project registry.
+KINDS = ('source', 'task', 'suite', 'experiment', 'strategy-policy', 'policy-evaluation',
+         'policy-transition', 'procedure-candidate', 'procedure-review')
 TIERS = ('smoke', 'representative', 'focused', 'full', 'held-out')
-ACTIONS = {'catalogue', 'get', 'put', 'preview', 'register', 'execute', 'inspect', 'export', 'reuse', 'subset'}
+ACTIONS = {'catalogue', 'get', 'put', 'preview', 'register', 'execute', 'inspect', 'export', 'reuse', 'subset',
+           'recommend', 'policy-fit', 'policy-evaluate', 'policy-status', 'policy-promote', 'policy-rollback',
+           'strategy-search', 'information-value', 'procedure-preview', 'procedure-register', 'procedure-review'}
 CONTRASTS = (
     ('local-check', 'Controlled built-in check fixtures', 'eligible'),
     ('retained-candidate', 'Existing protected engineering candidates', 'read-only-observational'),
@@ -652,6 +656,9 @@ def perform(root,projects,action,args):
                 project_for(projects,cell['project'])
         elif doc['kind']=='task':
             project_for(projects,doc['definition']['reference']['project'])
+        elif doc['kind'] not in ('source', 'suite'):
+            from . import optimization
+            optimization.scope(projects,doc['definition'])
         return doc
     if action=='put':
         fields(args,('kind','definition')); return put(root,projects,args['kind'],args['definition'])
@@ -673,6 +680,9 @@ def perform(root,projects,action,args):
         fields(args,('id','suite')); return subset(root,projects,args['id'],args['suite'])
     if action=='reuse':
         fields(args,('id','run'),('approval',)); return reuse(root,projects,args['id'],args['run'],args.get('approval'))
+    from . import optimization
+    if action in optimization.ACTIONS:
+        return optimization.perform(root, projects, action, args)
     raise ValueError('Unknown research operation')
 
 
