@@ -222,6 +222,7 @@ def expected_version(harness):
 def overview():
     """Public inventory with a revision-bound opt-in version-check token."""
     from .capabilities import route_manifest
+    from . import adapters
 
     result = inventory()
     for row in result['harnesses']:
@@ -233,7 +234,76 @@ def overview():
         row['version_compatibility'] = 'not-checked'
         row['capability_check_available'] = bool(stamp and row['harness'] in ACP_CANDIDATES)
         row['capability_manifest'] = route_manifest(row)
+        row['runtime_contract'] = adapters.runtime_contract(row['harness'])
+        row['readiness'] = readiness_metadata(row)
     return result
+
+
+def readiness_metadata(row):
+    """Metadata-only dimensions; a configured route never means ready to run."""
+    return dict(installation=row['state'], protocol=row['protocol'],
+                version='not-checked', account='not-checked', credential='not-checked',
+                inference='not-verified', permissions='per-job-approval-required',
+                managed='checks-required' if row['state'] == 'check-required' else 'blocked')
+
+
+def runtime_preview(settings, job_kind='harness'):
+    """Check an explicit hypothetical seat request against the active route.
+
+    No native launch, config file parsing, credential retrieval, persistence or
+    approval. Return separate requested-setting and installation dispositions.
+    """
+    from . import adapters
+
+    fields = ('harness', 'provider', 'model', 'reasoning')
+    if (not isinstance(settings, dict) or set(settings).difference(fields) or
+            any(not isinstance(value, str) or len(value) > 160 or not value.strip() or
+                any(ord(c) < 32 or ord(c) == 127 for c in value) for value in settings.values())):
+        raise ValueError('Choose valid runtime settings.')
+    if job_kind not in ('harness', 'edit'):
+        raise ValueError('Choose report or scoped edit for a native runtime check.')
+    requested = {key: settings[key].strip() if key in settings else None for key in fields}
+    kind = requested['harness']
+    problem = adapters.runtime_problem(requested, job_kind=job_kind)
+    row = next((item for item in overview()['harnesses'] if item['harness'] == kind), None)
+    route_problem = None
+    if row:
+        if row['state'] != 'check-required':
+            route_problem = row['reason']
+        elif job_kind not in row['job_types']:
+            route_problem = 'The current Apollo route does not implement this job type.'
+    else:
+        route_problem = 'No supported local route selected.'
+    return dict(schema_version=1, harness=kind if row else None, job_kind=job_kind,
+                settings_state='blocked' if problem else 'compatible-request', settings_reason=problem,
+                route_state=row['state'] if row else 'unsupported', route_reason=route_problem,
+                protocol=row['protocol'] if row else None, expected_version=row['expected_version'] if row else None,
+                executable_revision=row['version_stamp'] if row else None,
+                status='blocked' if problem or route_problem else 'checks-required',
+                readiness=row['readiness'] if row else None,
+                observed=dict(provider=None, model=None, reasoning=None, account=None),
+                note='Request and installation metadata only. No account, model access, native permissions or inference verified; approve and check the actual job separately.')
+
+
+def credential_check(project, harness, approved, *, expected_identity=None):
+    """An explicit metadata-only check of the existing restricted API route.
+
+    Other native accounts are not inferred from environment variables. Never
+    select ciphertext, decrypt a key, query native accounts or launch a CLI.
+    """
+    from . import claude, provider_keys
+
+    if harness != 'claude' or approved is not True:
+        raise ValueError('Approve a metadata check of the restricted Claude API credential route.')
+    try:
+        source, _ = claude.credential_selection(project, expected_identity=expected_identity)
+    except provider_keys.ProviderKeyUnavailable:
+        state, source = 'unavailable', None
+    else:
+        state = 'present' if source else 'missing'
+    return dict(harness=harness, credential_state=state, source=source,
+                account='not-checked', inference='not-verified',
+                note='Credential metadata only. Presence does not verify key validity, account, entitlement or billing.')
 
 
 def diagnostic_environment(root):
@@ -309,24 +379,32 @@ def version_check(harness, stamp, approved):
     executable = info['executable']
     if not executable or executable_stamp(executable) != stamp or not process.capabilities()['probe_available']:
         raise ValueError('The installation or host capability changed. Refresh Integrations before checking.')
+    expected = expected_version(harness)
+    protocol = route_for(harness).active_protocol
     # No native home/config or inherited provider environment for an explicit
     # version-only diagnostic. This does not sandbox a trusted executable.
+    drift = False
     try:
         with tempfile.TemporaryDirectory(prefix='apollo-version-') as directory:
             root = Path(directory).resolve(strict=True)
             work = root / 'work'
             work.mkdir(mode=0o700)
-            check = adapters._probe([executable, '--version'], work,
-                                    env=diagnostic_environment(root), trusted_posix=True)
+            env = diagnostic_environment(root)
+            if discover(harness)['executable'] != executable or executable_stamp(executable) != stamp:
+                drift = True
+                raise ValueError('The installation changed before the check. Refresh Integrations.')
+            check = adapters._probe([executable, '--version'], work, env=env, trusted_posix=True)
     except (OSError, ValueError):
         check = None
-    if executable_stamp(executable) != stamp or discover(harness)['executable'] != executable:
+    if drift or executable_stamp(executable) != stamp or discover(harness)['executable'] != executable:
         raise ValueError('The installation changed during the check. Refresh Integrations.')
     version = observed_version(harness, check)
-    expected = expected_version(harness)
+    if expected_version(harness) != expected or route_for(harness).active_protocol != protocol:
+        raise ValueError('The route changed during the check. Refresh Integrations.')
     compatibility = ('unknown' if not version else 'unqualified' if not expected else
                      'matches-pin' if version == expected else 'mismatch')
     return dict(harness=harness, version_stamp=stamp, version=version,
+                expected_version=expected, protocol=protocol,
                 version_status='observed' if version else 'unknown', version_compatibility=compatibility,
                 note='CLI version only; authentication, model access and managed readiness remain unverified.')
 
@@ -348,6 +426,7 @@ def capability_check(harness, stamp, approved):
     values = observation.capabilities if observation.state == 'initialized' else None
     return dict(schema_version=capabilities.SCHEMA_VERSION, harness=harness, version_stamp=stamp,
                 protocol='acp-v1', observed_version=None, checked_at=capabilities.timestamp(),
+                probe_state=observation.state,
                 state='observed' if isinstance(values, dict) else 'unknown',
                 advertisements=capabilities.acp_advertisement(values if isinstance(values, dict) else {}),
                 completeness='initialize-only',

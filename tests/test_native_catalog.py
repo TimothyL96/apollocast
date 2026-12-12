@@ -108,6 +108,30 @@ enabled = false
         self.assertNotIn(('provider', 'invalid'), names)
         self.assertNotIn('fixture-private', json.dumps(data))
 
+    def test_runtime_model_suggestions_are_consented_current_and_not_entitlements(self):
+        source = 'opencode-project-settings'
+        path = self.write(source, '{"providers":{"gateway":{"models":{"model-one":{},"model-two":{}}}},"model":"gateway/model-one"}')
+        request = dict(settings=dict(harness='opencode', provider='native'), include_declarations=True)
+        self.assertEqual(runs.perform(self.project, 'integration-runtime', request)['model_declarations']['models'], [])
+        self.inspect(source)
+        with mock.patch.object(native_catalog, 'file_scan', wraps=native_catalog.file_scan) as scan:
+            result = runs.perform(self.project, 'integration-runtime', request)
+            self.assertTrue(all(call.kwargs.get('metadata_only') for call in scan.call_args_list))
+        models = result['model_declarations']['models']
+        self.assertEqual([item['model'] for item in models], ['gateway/model-one','gateway/model-two'])
+        self.assertTrue(all(item['state'] == 'declared-unverified' for item in models))
+        self.assertEqual(len(models[0]['sources']), 1)
+        self.assertIsNone(result['observed']['model'])
+        self.assertNotIn('model_declarations', runs.perform(self.project, 'integration-runtime', dict(settings=request['settings'])))
+        path.write_text('{"model":"gateway/changed-model"}')
+        self.assertEqual(runs.perform(self.project, 'integration-runtime', request)['model_declarations']['models'], [])
+        with self.assertRaises(ValueError):
+            runs.perform(self.project, 'integration-runtime', dict(request, include_declarations=1))
+        with mock.patch.object(native_catalog, 'perform', side_effect=ValueError('private cache failure')):
+            result = runs.perform(self.project, 'integration-runtime', request)
+            self.assertEqual(result['model_declarations']['state'], 'unavailable')
+            self.assertNotIn('private', json.dumps(result))
+
     def test_source_revision_and_confirmed_relationship(self):
         codex = 'codex-user-settings'; claude = 'claude-user-settings'
         path = self.write(codex, '[model_providers.shared]\nbase_url = "https://fixture.invalid"\n')

@@ -47,6 +47,7 @@
         element("li", dataRow.discovery === "launcher-only" ? "Launcher found; native execution unavailable" :
           dataRow.discovery === "invalid-override" ? "Check the explicit executable location" :
           dataRow.discovered ? "Installation found" : "Installation not found"));
+      if (dataRow.route_reason) facts.append(element("li", dataRow.route_reason));
       row.append(element("h3", name), facts, element("span", "Unverified", "readiness-label"));
       harnesses.append(row);
     }
@@ -219,6 +220,9 @@
       integrationFact(facts, "Version", row.version ? row.version + (versionNote ? " · " + versionNote : "") :
         (row.version_status === "unknown" ? "Could not verify" : "Not checked"));
       integrationFact(facts, "Account", "Use native setup · not checked");
+      integrationFact(facts, "Credentials", row.credential_observation ?
+        ({present:"Metadata present", missing:"Metadata missing", unavailable:"Metadata unavailable"}[row.credential_observation.credential_state] || "Unknown") :
+        "Not checked · native setup or Provider access");
       integrationFact(facts, "Apollo route", row.job_types.length ? row.job_types.map(key => jobLabels[key] || key).join(" · ") + (row.protocol === "acp-v1" ? " (opt-in native ACP)" : " (restricted)") : "Discovery only");
       integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : "Inventory not implemented");
       card.append(facts);
@@ -229,6 +233,7 @@
         check.dataset.versionCheck = row.harness;
         actions.append(check);
       }
+      if (row.harness === "claude") actions.append(button("Check credential metadata", () => checkIntegrationCredential(row)));
       card.append(actions);
       const details = element("details", undefined, "integration-details");
       details.append(element("summary", "Installation & route details"), element("p", row.setup));
@@ -281,6 +286,30 @@
       integrationsContent.inert = false;
     }
   }
+  async function checkIntegrationCredential(row) {
+    if (integrationBusy || !integrationSnapshot || row.harness !== "claude") return;
+    if (!window.confirm("Check whether the selected project has saved credential metadata or a runtime environment variable for this restricted API route? No secret value, native account or model request will be read or sent.")) return;
+    integrationBusy = true;
+    integrationsRefresh.disabled = true;
+    integrationsContent.inert = true;
+    integrationsMessage.textContent = "Checking credential metadata…";
+    try {
+      const observed = await api("runs-integration-credential", {harness:row.harness, approved:true});
+      if (observed.harness !== row.harness) throw Error("Observation changed");
+      row.credential_observation = observed;
+      renderIntegrations(integrationSnapshot);
+      integrationsMessage.textContent = observed.note;
+    } catch {
+      delete row.credential_observation;
+      renderIntegrations(integrationSnapshot);
+      integrationsMessage.textContent = "Could not check credential metadata. Use Provider access or refresh.";
+    } finally {
+      integrationBusy = false;
+      integrationsRefresh.disabled = false;
+      integrationsContent.inert = false;
+      if (!$('integrations-page').hidden) integrationsRefresh.focus();
+    }
+  }
   async function checkIntegrationVersion(row) {
     if (integrationBusy || !integrationSnapshot || !row.version_stamp) return;
     if (!window.confirm("Run the installed " + row.label + " CLI with --version? Only continue if you trust this executable. The check uses a temporary configuration; no model prompt or login is requested.\n\n" + row.installation.executable)) return;
@@ -290,7 +319,8 @@
     integrationsMessage.textContent = "Checking " + row.label + " version…";
     try {
       const observed = await api("runs-integration-version", {harness:row.harness, stamp:row.version_stamp, approved:true});
-      if (observed.version_stamp !== row.version_stamp || observed.harness !== row.harness) throw Error("Observation changed");
+      if (observed.version_stamp !== row.version_stamp || observed.harness !== row.harness ||
+          observed.expected_version !== row.expected_version || observed.protocol !== row.protocol) throw Error("Observation changed");
       row.version = observed.version;
       row.version_status = observed.version_status;
       row.version_compatibility = observed.version_compatibility;

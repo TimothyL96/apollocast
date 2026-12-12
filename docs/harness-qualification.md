@@ -23,6 +23,10 @@ For Codex, choose `codex` as **Harness** and set **Provider** to `chatgpt`. Leav
 
 For Claude Code, see the [Claude Code report route](#claude-code-report-route) for seat settings and provider requirements. For experimental Copilot ACP, use the [explicit local opt-in and report-only instructions](platform-support.md#managed-copilot-acp-report-experimental-opt-in).
 
+## Metadata-only runtime check
+
+Use [Integrations and runtime request checks](platform-support.md#g02-reconciliation) before preparing a job. Request syntax, observed CLI version, credential metadata and actual job readiness are separate. Current consented model declarations provide suggestions only; no automatic provider choice, model availability claim or native settings change. The shared request validator is used again by adapter preflight; the exact approved plan, permission profile and final launch checks remain mandatory. Freehand remains an unqualified optional candidate.
+
 ## Shared guidance and native extension qualification
 
 The implemented managed fallback supplies exact approved local user-turn text. It is intentionally not a qualified system-prompt append, native skill activation or extension grant. The existing restricted native MCP CSV grant remains separate; unexpected ACP tool activity or permission requests still prevent report acceptance. ACP refusal evidence is partial and is not an independent tool receipt. Native setup previews are read-only; no automatic links, configuration changes, reload or account transfer are supported.

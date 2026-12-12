@@ -23,6 +23,7 @@ CODEX_PROFILE = "apollo-report"
 MCP_SERVER = "apollo_cast"
 MCP_ENTRY = Path(__file__).resolve().parents[1] / "tool_catalog" / "_attempt_mcp.py"
 REASONING = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+CLINE_REASONING = ("none", "low", "medium", "high", "xhigh")
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}")
 PROBE_TIMEOUT = 5
 PROBE_OUTPUT_LIMIT = 32 * 1024
@@ -347,35 +348,68 @@ def _requested_settings(seat):
     return {key: effective.get(key) or None for key in ("harness", "provider", "model", "reasoning")}
 
 
+def runtime_contract(kind):
+    """Describe accepted requested values, never a native entitlement catalog.
+
+    Keep this description beside the validators and command builders. A valid
+    request is only a prerequisite; it cannot grant tools or start a job.
+    """
+    if kind == "codex":
+        return dict(providers=[CODEX_PROVIDER], provider_required=False,
+                    reasoning=list(REASONING), model_format="native-id", model_catalog="unverified")
+    if kind == "claude":
+        return dict(providers=[claude.PROVIDER], provider_required=True,
+                    reasoning=[], model_format="exact-native-id", model_catalog="unverified")
+    if integration.native_acp(kind):
+        return dict(providers=["native"], provider_required=True,
+                    reasoning=list(CLINE_REASONING) if kind == "cline" else [],
+                    model_format="provider/model" if kind == "opencode" else "native-id",
+                    model_catalog="unverified")
+    return None
+
+
+def runtime_problem(requested, *, job_kind=None, native_mcp=False, tools=()):
+    """Shared pure request validation; does not check native accounts or launch.
+
+    Existing preparation and dispatch still perform their exact plan, profile,
+    credential, policy, tool and process checks independently.
+    """
+    kind = requested["harness"]
+    if kind not in integration.ROUTES:
+        return "Choose an explicit supported harness for this seat."
+    if integration.native_acp(kind) and (job_kind == "edit" or native_mcp):
+        return "The opt-in native ACP route supports reports only, without native tool grants."
+    if native_mcp and (kind != "codex" or CSV_ROWS not in tools):
+        return "Native MCP requires a Codex seat that grants the pinned CSV check."
+    if tools and not native_mcp:
+        return "This seat requires an explicit per-attempt MCP grant."
+    if integration.native_acp(kind):
+        if requested["provider"] != "native":
+            return "Choose provider native to use the configured account/provider."
+        model = requested["model"]
+        if model and (not MODEL_NAME.fullmatch(model) or
+                (kind == "opencode" and ("/" not in model or not all(model.split("/"))))):
+            return "Use a valid native model ID (provider/model for OpenCode)."
+        if requested["reasoning"] and (kind != "cline" or requested["reasoning"] not in CLINE_REASONING):
+            return "This ACP route requires native reasoning defaults (Cline supports explicit none/low/medium/high/xhigh)."
+    elif kind == "claude":
+        return claude.EDIT_UNSUPPORTED if job_kind == "edit" else claude.setting_problem(requested)
+    elif kind == "codex":
+        if requested["provider"] not in (None, CODEX_PROVIDER):
+            return "The Codex route accepts only the chatgpt provider."
+        if requested["model"] and not MODEL_NAME.fullmatch(requested["model"]):
+            return "The Codex model identifier is invalid."
+        if requested["reasoning"] not in (None, *REASONING):
+            return "The requested Codex reasoning setting is invalid."
+    return None
+
+
 def probe_seat(seat, *, cwd=None, native_mcp=False, job_kind=None, route_reports=None, include_credential_revision=False):
     """Return local readiness and requested settings without sending a model prompt."""
     requested = _requested_settings(seat)
     kind = requested["harness"]
-    permission_problem = None
-    if integration.native_acp(kind) and (job_kind == "edit" or native_mcp):
-        permission_problem = "The opt-in native ACP route supports reports only, without native tool grants."
-    elif native_mcp and (kind != "codex" or CSV_ROWS not in seat.get("tools", [])):
-        permission_problem = "Native MCP requires a Codex seat that grants the pinned CSV check."
-    elif seat.get("tools") and not native_mcp:
-        permission_problem = "This seat requires an explicit per-attempt MCP grant."
-    elif integration.native_acp(kind):
-        if requested["provider"] != "native":
-            permission_problem = "Choose provider native to use the configured account/provider."
-        elif requested["model"] and (not MODEL_NAME.fullmatch(requested["model"]) or
-                (kind == "opencode" and "/" not in requested["model"])):
-            permission_problem = "Use a valid native model ID (provider/model for OpenCode)."
-        elif requested["reasoning"] and (kind != "cline" or requested["reasoning"] not in
-                ("none", "low", "medium", "high", "xhigh")):
-            permission_problem = "This ACP route requires native reasoning defaults (Cline supports explicit none/low/medium/high/xhigh)."
-    elif kind == "claude":
-        permission_problem = (claude.EDIT_UNSUPPORTED if job_kind == "edit" else claude.setting_problem(requested))
-    elif kind == "codex":
-        if requested["provider"] not in (None, CODEX_PROVIDER):
-            permission_problem = "The Codex route accepts only the chatgpt provider."
-        elif requested["model"] and not MODEL_NAME.fullmatch(requested["model"]):
-            permission_problem = "The Codex model identifier is invalid."
-        elif requested["reasoning"] not in (None, *REASONING):
-            permission_problem = "The requested Codex reasoning setting is invalid."
+    permission_problem = runtime_problem(requested, job_kind=job_kind, native_mcp=native_mcp,
+                                         tools=seat.get("tools", ()))
     if permission_problem:
         result = _readiness(kind, reason=permission_problem)
     elif route_reports is None:

@@ -96,9 +96,29 @@ Set each relevant variable to the exact operator-reviewed version (not a guessed
 
 Consult the [Cline ACP documentation](https://github.com/cline/cline/blob/main/docs/usage/acp.mdx), [Cline CLI reference](https://github.com/cline/cline/blob/main/docs/cli/cli-reference.mdx), [OpenCode config](https://opencode.ai/docs/config), [permissions](https://opencode.ai/docs/permissions), and [policies](https://opencode.ai/docs/policies). The OpenCode policy vocabulary and the `websearch.use` rule require the selected V2 version. The [reported OpenCode tool-policy defect](https://github.com/anomalyco/opencode/issues/56349) and [configuration precedence report](https://github.com/anomalyco/opencode/issues/45492) are reasons to verify the effective restrictions, not proof that any selected version is safe or that these issues are fixed. Inline config and empty ACP MCP lists are not a sandbox. Native extensions, hooks, account/config identity, managed settings and unobserved native actions are not independently proven. Never override company policy. No global settings are rewritten. Cline's approval flag and OpenCode's requested policy must be tested against the real installation before using sensitive material. A denied tool or observed unexpected activity fails the restricted report.
 
+## G02 reconciliation
+
+The same inventory feeds doctor, project setup, Integrations and seat runtime request checking. Metadata discovery does not run a native executable. Request options describe the existing route's accepted syntax and job types, not a model entitlement list. Select **Check request** in the runtime editor to test the effective inherited settings for report or scoped edit; this does not alter the draft or grant authority. Previously consented current declarations can supply up to 32 model IDs, retaining distinct source provenance. Historical declarations and unavailable caches do not imply missing native models. An exact matching locally observed version mismatch blocks the editor's advisory result; the actual job always rechecks its own route.
+
+Headless equivalents (use the actual selected harness and settings):
+
+```sh
+python -I -B orchestrate.py integrations
+python -I -B orchestrate.py runtime-check --harness codex --job-kind edit --include-declarations
+python -I -B orchestrate.py integration-version --harness codex --approve-local-probe
+python -I -B orchestrate.py integration-check --harness copilot --approve-local-probe
+python -I -B orchestrate.py integration-credential --harness claude --approve-metadata-check
+```
+
+The executable diagnostics accept an optional `--stamp` from inventory and refuse stale identity; when omitted, explicit CLI consent selects the current discovered revision. ACP initialize-only and version results are sanitized and do not establish session or account readiness. The credential check is available only for the existing restricted API route and uses the exact project key metadata or environment-variable presence, without reading key values or returning revisions. Presence does not establish validity; refresh after changing Provider access. No credential metadata is automatically checked on entry.
+
+### Freehand integration assessment
+
+The upstream [security model](https://github.com/microsoft/FreeHand/blob/main/docs/security.md) describes `freehand acp` as a trusted local interface with no ACP permission prompts or sandbox, and native shell/MCP execution with the account's access. An initialize-only advertisement or empty MCP list cannot enforce Apollo's report-only scope. Keep Freehand as an optional research/integration candidate, not an active route, and do not launch it automatically or read its credentials. A future exact-version adapter must establish an independently enforceable job and tool boundary (for example a qualified external isolation environment), inspect actual config/instruction/credential exposure, and prove cancellation, session accounting, denied actions and protected acceptance through the existing scheduler. No mandatory container or separate inference gateway is introduced.
+
 ## Next managed implementation boundary
 
-G02-C was the final planned G02 implementation checkpoint. Later G03 checkpoints add native extension inventory, shared resources and approved user-turn guidance using these shared integration contracts; see the [current feature map](feature-map.md) and [TODO](../TODO.md) for present status. Native qualification, true account/model readiness, permission enforcement, Windows/macOS execution and cross-harness concurrency remain open in P01.5/P02/P07. Do not treat synthetic protocol fixtures as native evidence or add another inference engine. External session observation stays optional.
+G02-C and the subsequent G02 reconciliation are implementation checkpoints, not acceptance closure. Later G03 checkpoints add native extension inventory, shared resources and approved user-turn guidance using these shared integration contracts; see the [current feature map](feature-map.md) and [TODO](../TODO.md) for present status. Native qualification, true account/model readiness, permission enforcement, Windows/macOS execution and cross-harness concurrency remain open in P01.5/P02/P07. Do not treat synthetic protocol fixtures as native evidence or add another inference engine. External session observation stays optional.
 
 ## Local verification handoff
 

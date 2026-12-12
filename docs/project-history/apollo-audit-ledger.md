@@ -3,6 +3,21 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | G02 reconciliation (implementation checkpoint; acceptance open)
+
+**Base:** supplied `66c4522` no-Git snapshot, imported locally as `ec4a54c`. P02.1-P02.6 reconciliation uses existing integration, adapter, native catalog and provider metadata paths. No native inference, installation, account mutation, external authority or remote push.
+
+| Area | Implemented and reviewed |
+| --- | --- |
+| Discovery/setup | Shared inventory for doctor and project setup, existing Integrations navigation retained; route and readiness dimensions explicitly separated. |
+| Runtime selection | Shared request validator, provider/model-format/reasoning request contract, report/edit check with inherited settings in editor and headless CLI; current consented model suggestions (bounded, source/revision provenance, stale exclusion), no default changes or entitlement claims. |
+| Diagnostics and credentials | Shared revision-bound version and sanitized ACP startup CLI/API, recheck executable after diagnostic environment setup and refuse version result on route drift. Explicit restricted API credential metadata selection reuses project precedence without decryption; no native account check. |
+| Candidate evaluation | Upstream Freehand security assessment; no active adapter because native shell/MCP authority is not independently constrained by ACP. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Completed focused suites during the batch: integration and native catalog 20/20 on final functional changes; HTTP 22/22; onboarding 9/9; capability 5/5; harness adapters 18 pass/3 skips; Claude 15 pass/1 skip; ACP contract 10/10 and stdio 8/8; provider access 4 pass/2 skips; provider keys 13 pass/1 skip; platform 23 pass/1 skip on isolated rerun; job readiness 11/11. Total 158 passes and 8 skips across these suites (not one complete regression or all final-tree reruns). Initial concurrent platform run failed the leftover-descendant expected failure reason with a deadline failure; isolated rerun passed without relaxing the assertion. Individual isolated catalog/provider-key discovery initially lacked the checkout import path; explicit checkout bootstrap passed, no source-test weakening. Full discovery interrupted after 23 pass markers, no recorded skips or failure markers before interruption; not a full-suite pass. Separate sequential Team Builder sweep did not reach its second module before interruption. Node journey/graph 15/15, compile-first, changed JavaScript syntax and Python 3.8 grammar (142 files) passed. Browser exit 1 before application assertions (`DevToolsActivePort` missing); new narrow runtime check is unqualified. Acceptance lines unchanged (124 entries, two closed). No actual Windows/macOS, native or hosted qualification. Delivery verifies incremental patch and ZIP against exact base/target.
+
+**Remaining:** Real native account/permission/model/usage and setup qualification, native option catalogs and actual provider mapping, scoped ACP edits/tools and session lifecycle, actual platform and browser verification, optional Freehand enforceable isolation/authority assessment. No managed Freehand route and no inferred entitlements. Recommend G03 reconciliation next; do not waive P02 acceptance.
+
 ## 2026-12-12 | G01 reconciliation (implementation checkpoint; acceptance open)
 
 **Base:** supplied `b2bb903` no-Git snapshot, imported locally as `0fe7f37` (not recovered original history). P01.1-P01.4 and P02.5 reconciliation; no live provider or native setup action.

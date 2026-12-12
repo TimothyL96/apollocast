@@ -6,6 +6,7 @@ not discovery. These source-specific projections are deliberately partial.
 import json
 import os
 import re
+import sqlite3
 import stat
 import uuid
 from pathlib import Path
@@ -507,6 +508,41 @@ def snapshot(project, key, db):
                            relationship='operator-confirmed-gateway-only', account='unknown', billing='unknown'))
     return dict(schema_version=capabilities.SCHEMA_VERSION, sources=rows, connections=list(connections.values()), groups=groups,
                 completeness='partial', native_process_catalog='not-qualified')
+
+
+def model_candidates(project, harness, *, expected_identity=None):
+    """Suggest only syntactically compatible, previously consented declarations.
+
+    No new source inspection, credential read, entitlement claim or native
+    provider mapping. Keep distinct scope/source provenance for equal IDs.
+    """
+    from run_engine import adapters
+
+    contract = adapters.runtime_contract(harness)
+    if contract is None:
+        return dict(models=[], truncated=False, state='unsupported')
+    try:
+        data = perform(project, 'native-catalog', {}, expected_identity=expected_identity)
+    except (OSError, ValueError, sqlite3.Error):
+        return dict(models=[], truncated=False, state='unavailable')
+    models = {}
+    for row in data['sources']:
+        if row['harness'] != harness or row['freshness'] != 'current':
+            continue
+        for record in row['records']:
+            if record['kind'] not in ('model', 'model-selection'):
+                continue
+            model = safe_label(record['name'], model=True)
+            if not model or adapters.runtime_problem(dict(harness=harness, provider=contract['providers'][0],
+                                                           model=model, reasoning=None)):
+                continue
+            source = dict(id=row['id'], scope=row['scope'], observation_revision=row['observation']['revision'])
+            sources = models.setdefault(model, [])
+            if source not in sources:
+                sources.append(source)
+    return dict(models=[dict(model=model, sources=models[model], state='declared-unverified')
+                        for model in sorted(models)[:32]], truncated=len(models) > 32,
+                state='declared-unverified' if models else 'no-current-declarations')
 
 
 def perform(project, action, args, *, expected_identity=None):

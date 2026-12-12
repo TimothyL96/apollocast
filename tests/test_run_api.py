@@ -336,6 +336,23 @@ class RunApiTests(unittest.TestCase):
             time.sleep(.03)
         self.fail(f"Timed out at state {result['state']!r}")
 
+    def test_runtime_metadata_api_and_credential_consent(self):
+        from run_engine import adapters, claude, provider_keys
+        request = dict(settings=dict(harness="codex", provider="native"), job_kind="harness")
+        with mock.patch.object(adapters, "probe_adapter", side_effect=AssertionError("No process")), \
+                mock.patch.object(provider_keys, "status", return_value=dict(stored=True, revision="private")) as saved:
+            self.post("integration-runtime", request, 403, token="wrong")
+            self.assertEqual(self.post("integration-runtime", request)["settings_state"], "blocked")
+            self.post("integration-runtime", dict(request, approved=True), 400)
+            self.post("integration-runtime", dict(settings=dict(harness=[])), 400)
+            self.post("integration-credential", dict(harness="claude", approved=False), 400)
+            self.post("integration-credential", dict(harness="claude", approved=True), 403, token="wrong")
+            saved.assert_not_called()
+            result = self.post("integration-credential", dict(harness="claude", approved=True))
+            self.assertEqual(result["source"], claude.SAVED_CREDENTIAL)
+            self.assertNotIn("private", json.dumps(result))
+            self.assertEqual(result["account"], "not-checked")
+
     def test_scope_setup_and_approval_are_explicit(self):
         self.post("projects", {}, 403, origin="http://example.invalid")
         self.post("projects", {}, 403, token="wrong")

@@ -140,6 +140,8 @@ def native_handshake(harness, *, approved=False, expected_stamp=None):
         work = root / 'work'
         work.mkdir(mode=0o700)
         env = integration.diagnostic_environment(root)
+        if discover(harness)['executable'] != executable or integration.executable_stamp(executable) != stamp:
+            return Observation('failed', reason='The executable changed before the startup trial.')
         result = trusted_trial([executable, *integration.ACP_CANDIDATES[harness]], cwd=work, env=env, timeout=15)
     if discover(harness)['executable'] != executable or integration.executable_stamp(executable) != stamp:
         return Observation('failed', reason='The executable changed during the startup trial.')

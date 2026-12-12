@@ -14,6 +14,8 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `integrations` | Empty object | Local native route discovery and schema-v1 `capability_manifest` per route; no process launch. |
 | `integration-version` | `harness`, `stamp`, `approved: true` | Exact executable revision-bound version diagnostic; no readiness claim. |
 | `integration-capabilities` | `harness`, `stamp`, `approved: true` | Trusted ACP initialize-only diagnostic, sanitized fixed advertisements and timestamp; no model prompt or grant. |
+| `integration-runtime` | `settings` (harness/provider/model/reasoning subset), optional `job_kind` (`harness` or `edit`), optional `include_declarations: true` | Metadata-only shared request validator; separates syntax, installation and route from actual observed settings. Optional current previously consented model IDs with source provenance, bounded to 32; no launch or approval. |
+| `integration-credential` | `harness: "claude"`, `approved: true` | Exact selected project restricted API credential metadata; saved-project precedence then environment-name presence. No ciphertext, value, revision, sign-in or inference verification. |
 | `native-catalog` | Empty object | Project-bound partial native configuration/guidance observations, provenance, freshness, provider declarations and operator-confirmed gateway groups. No new source reads or process launch on uninspected sources. |
 | `native-catalog-inspect` | Listed `source`, `approved: true` | Bounded local metadata projection of that source; replaces its observation. No native command, endpoint probe or permission grant. |
 | `native-catalog-forget` | Listed `source`, saved `revision` | Removes only the matching observation. Stale revisions conflict. |

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run_engine import adapters, integration, process
+from run_engine import acp_stdio, adapters, claude, integration, process, provider_keys
 from team_builder import runs
 
 
@@ -71,6 +71,119 @@ class IntegrationTests(unittest.TestCase):
             ):
                 self.assertFalse(adapters.probe_seat({'effective':dict(harness=harness, **settings)},
                     job_kind=kind, native_mcp=mcp)['ready'])
+
+    def test_request_contract_and_actual_preflight_agree_without_vendor_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory).resolve() / 'fixture'
+            exe.write_text('fixture')
+            with mock.patch.object(integration, 'discover', return_value=installation(str(exe))), \
+                    mock.patch.object(process, 'capabilities', return_value=dict(host(True), backend='posix-process-group')), \
+                    mock.patch.dict(os.environ, {'APOLLO_CLINE_ACP_VERSION':'1.2.3',
+                                               'APOLLO_OPENCODE_ACP_VERSION':'2.2.6'}), \
+                    mock.patch.object(adapters, 'probe_adapter', side_effect=AssertionError('No native launch')), \
+                    mock.patch.object(provider_keys, 'status', side_effect=AssertionError('No credential inspection')):
+                data = integration.overview()
+                rows = {row['harness']:row for row in data['harnesses']}
+                self.assertEqual(rows['cline']['runtime_contract']['reasoning'], list(adapters.CLINE_REASONING))
+                self.assertTrue(rows['claude']['runtime_contract']['provider_required'])
+                self.assertFalse(rows['codex']['runtime_contract']['provider_required'])
+                valid = integration.runtime_preview({'harness':'cline','provider':'native','reasoning':'high'})
+                self.assertEqual(valid['status'], 'checks-required')
+                self.assertEqual(valid['settings_state'], 'compatible-request')
+                self.assertTrue(all(value is None for value in valid['observed'].values()))
+                self.assertEqual(valid['readiness']['permissions'], 'per-job-approval-required')
+                for settings, kind in (({'harness':'cline','provider':'native'},'edit'),
+                                       ({'harness':'cline','provider':'wrong'},'harness'),
+                                       ({'harness':'claude','provider':'anthropic','reasoning':'high'},'harness'),
+                                       ({'harness':'codex','provider':'native'},'harness'),
+                                       ({'harness':'opencode','provider':'native','model':'provider/'},'harness'),
+                                       ({'harness':'opencode','provider':'native','model':'provider//model'},'harness'),
+                                       ({'harness':'unknown'},'harness')):
+                    with self.subTest(settings=settings, kind=kind):
+                        preview = integration.runtime_preview(settings, kind)
+                        self.assertEqual(preview['status'], 'blocked')
+                        actual = adapters.probe_seat({'effective':settings}, job_kind=kind)
+                        self.assertEqual(preview['settings_reason'], actual['reason'])
+                self.assertEqual(integration.runtime_preview({'harness':'codex '})['settings_state'], 'compatible-request')
+                for value in ({'harness':[]}, {'harness':'codex','model':'a\nb'}, {'harness':'codex','model':'x'*161},
+                              {'harness':'codex','extra':'foo'}, None):
+                    with self.assertRaises(ValueError):
+                        integration.runtime_preview(value)
+                with self.assertRaises(ValueError):
+                    integration.runtime_preview({'harness':'codex'}, 'arbitrary-command')
+                with mock.patch.dict(os.environ, {'APOLLO_CLINE_ACP_VERSION':''}):
+                    preview = integration.runtime_preview({'harness':'cline','provider':'native'})
+                    self.assertEqual(preview['settings_state'], 'compatible-request')
+                    self.assertEqual(preview['route_state'], 'discovery-only')
+                    self.assertEqual(preview['status'], 'blocked')
+
+    def test_explicit_credential_metadata_has_same_precedence_without_decryption(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory).resolve()
+            with mock.patch.object(provider_keys, 'status') as saved, \
+                    mock.patch.object(provider_keys, 'credential_for_run', side_effect=AssertionError('No decryption')), \
+                    mock.patch.object(adapters, 'probe_adapter', side_effect=AssertionError('No native launch')), \
+                    mock.patch.dict(os.environ, {claude.CREDENTIAL:'fixture-private-value'}):
+                for harness, approved in (('claude', False), ('claude', 1), ('codex', True)):
+                    with self.assertRaises(ValueError):
+                        integration.credential_check(project, harness, approved)
+                saved.assert_not_called()
+                saved.return_value = {'stored':True, 'revision':'private-revision'}
+                result = integration.credential_check(project, 'claude', True, expected_identity=(1,2))
+                saved.assert_called_once_with(project, expected_identity=(1,2))
+                self.assertEqual(result['source'], claude.SAVED_CREDENTIAL)
+                self.assertEqual(result['credential_state'], 'present')
+                self.assertNotIn('private', json.dumps(result))
+                self.assertEqual(result['inference'], 'not-verified')
+                saved.return_value = {'stored':False,'revision':None}
+                self.assertEqual(integration.credential_check(project,'claude',True)['source'], claude.ENVIRONMENT_CREDENTIAL)
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    self.assertEqual(integration.credential_check(project,'claude',True)['credential_state'], 'missing')
+                saved.side_effect = provider_keys.ProviderKeyUnavailable('fixture-private-value')
+                result = integration.credential_check(project,'claude',True)
+                self.assertEqual(result['credential_state'], 'unavailable')
+                self.assertNotIn('private', json.dumps(result))
+
+    def test_route_drift_and_prelaunch_replacement_refuse_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory).resolve() / 'fixture'
+            exe.write_text('fixture')
+            stamp = integration.executable_stamp(str(exe))
+            with mock.patch.object(integration, 'discover', return_value=installation(str(exe))), \
+                    mock.patch.object(process, 'capabilities', return_value=host()), \
+                    mock.patch.dict(os.environ, {'APOLLO_CLINE_ACP_VERSION':'1.2.3'}), \
+                    mock.patch.object(adapters, '_probe') as probe:
+                def change_pin(*args, **kwargs):
+                    os.environ['APOLLO_CLINE_ACP_VERSION'] = '1.2.4'
+                    return subprocess.CompletedProcess([], 0, '1.2.3', '')
+                probe.side_effect = change_pin
+                with self.assertRaisesRegex(ValueError, 'route changed'):
+                    integration.version_check('cline', stamp, True)
+                probe.reset_mock()
+                def replace(root):
+                    exe.write_text('changed executable')
+                    return {}
+                with mock.patch.object(integration, 'diagnostic_environment', side_effect=replace):
+                    with self.assertRaisesRegex(ValueError, 'installation changed'):
+                        integration.version_check('codex', stamp, True)
+                probe.assert_not_called()
+
+    def test_acp_startup_refuses_replaced_executable_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory).resolve() / 'fixture'
+            exe.write_text('fixture')
+            stamp = integration.executable_stamp(str(exe))
+            def replace(root):
+                exe.write_text('replacement executable')
+                return {}
+            with mock.patch('harness_discovery.discover', return_value=installation(str(exe))), \
+                    mock.patch.object(acp_stdio.posix_process, 'supported', return_value=True), \
+                    mock.patch.object(process, 'available', return_value=True), \
+                    mock.patch.object(integration, 'diagnostic_environment', side_effect=replace), \
+                    mock.patch.object(acp_stdio, 'trusted_trial', side_effect=AssertionError('No launch')):
+                result = acp_stdio.native_handshake('copilot', approved=True, expected_stamp=stamp)
+                self.assertEqual(result.state, 'failed')
+                self.assertIn('changed before', result.reason)
 
     def test_inventory_states_and_desktop_boundary(self):
         found = {name: installation('/fixture/' + name) for name in integration.ROUTES}

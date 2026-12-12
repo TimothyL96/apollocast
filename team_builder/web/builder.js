@@ -945,6 +945,40 @@ function runtimeFields(area, settings, inherited, onChange = () => {}) {
     if (!lists[key]) return;
     lists[key].replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
   }
+  const job = select([["harness", "Report"], ["edit", "Scoped edit"]], "harness");
+  const checkResult = element("p", "", "runtime-hint");
+  checkResult.setAttribute("role", "status");
+  checkResult.dataset.runtimeCheckResult = "true";
+  let checkGeneration = 0;
+  const declarations = element("p", "", "runtime-hint");
+  job.onchange = () => refreshHints();
+  const checkButton = button("Check request", async () => {
+    const generation = ++checkGeneration;
+    const effective = {...inherited, ...settings};
+    const request = Object.fromEntries(runtime.filter(key => effective[key]).map(key => [key, effective[key]]));
+    checkButton.disabled = true;
+    checkResult.textContent = "Checking route metadata…";
+    try {
+      const result = await api("runs-integration-runtime", {settings:request, job_kind:job.value, include_declarations:true});
+      if (generation !== checkGeneration || !area.isConnected) return;
+      const reason = [result.settings_reason, result.route_reason].filter(Boolean).join(" ");
+      const row = choices().find(item => item.harness === result.harness);
+      const mismatch = row?.version_compatibility === "mismatch" && row.version_stamp === result.executable_revision &&
+        row.expected_version === result.expected_version && row.protocol === result.protocol;
+      checkResult.textContent = (result.status === "blocked" ? "Blocked: " + reason : mismatch ?
+        "Blocked by the last observed version mismatch. Recheck in Integrations." : "Request compatible; local checks and approval still required.") +
+        " " + result.note;
+      const models = result.model_declarations?.models || [];
+      optionsFor("model", models.map(item => [item.model, "Declared · " + item.sources.map(source => source.id).join(", ") + " · unverified"]));
+      declarations.textContent = models.length ? "Model suggestions from previously inspected sources only; not available-model or provider entitlement evidence." +
+        (result.model_declarations.truncated ? " Showing the first 32." : "") : result.model_declarations?.state === "unavailable" ? "Retained model declarations unavailable. Refresh Integrations." : "No current compatible model declarations inspected. Enter a known native model ID or use the route default.";
+    } catch (error) {
+      if (generation === checkGeneration && area.isConnected) checkResult.textContent = "Could not check the requested runtime. Refresh Integrations and try again.";
+    } finally {
+      if (generation === checkGeneration && area.isConnected) checkButton.disabled = false;
+    }
+  });
+  checkButton.dataset.runtimeCheck = "true";
   function refreshHints() {
     const harness = settings.harness || inherited.harness;
     const row = choices().find(item => item.harness === harness);
@@ -952,18 +986,23 @@ function runtimeFields(area, settings, inherited, onChange = () => {}) {
       (item.version_compatibility === "mismatch" ? "version incompatible" :
        item.state === "check-required" ? "checks required" : item.state === "host-blocked" ? "host blocked" :
         item.state === "discovery-only" ? "execution pending" : item.state === "missing" ? "not detected" : "check setup")]));
-    // These are current route constraints, not a live model/effort catalog.
-    optionsFor("provider", harness === "codex" ? [["chatgpt", "Existing restricted route"]] :
-      harness === "claude" ? [["anthropic", "Explicit Anthropic API billing"]] :
-      ["copilot", "cline", "opencode"].includes(harness) ? [["native", "Native account or configured provider"]] : []);
-    optionsFor("reasoning", harness === "codex" ? ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(value => [value, value]) : harness === "cline" ? ["none", "low", "medium", "high", "xhigh"].map(value => [value, value]) : []);
+    // These suggestions come from the same route validator as dispatch, not a
+    // native model/effort catalog. Preserve overrides even when unsupported.
+    const contract = row?.runtime_contract;
+    optionsFor("provider", (contract?.providers || []).map(value => [value, value]));
+    optionsFor("reasoning", (contract?.reasoning || []).map(value => [value, value]));
     guidance.textContent = !harness ? "Choose a harness or inherit a team setting. No provider or model will be selected for you." :
       (row ? row.reason : "This runtime has not been recognized by local discovery.") +
       (row?.version_compatibility === "mismatch" ? " The observed version is incompatible with the current route pin." : "") +
-      (harness === "codex" ? " Existing route: ChatGPT; explicit reasoning values are shown as suggestions, not verified model capabilities." :
-       harness === "claude" ? " Existing route: explicit Anthropic API billing; reasoning override is unsupported." :
-       ["copilot", "cline", "opencode"].includes(harness) ? " For the opt-in ACP report route, select provider native. Leave model blank to inherit native defaults, or enter a native model ID. Only Cline has explicit reasoning options; selections remain unverified until native qualification." : "") +
+      (contract ? " Provider: " + contract.providers.join(", ") + (contract.provider_required ? " (explicit selection required)." : " (route default if omitted).") +
+        " Model format: " + contract.model_format + "." +
+        (contract.reasoning.length ? " Reasoning values are request options, not verified capabilities." : " Explicit reasoning is unsupported.") : "") +
       " Native model lists are not queried; requested settings still require job readiness checks.";
+    checkGeneration++;
+    checkResult.textContent = "";
+    declarations.textContent = "";
+    optionsFor("model", []);
+    checkButton.disabled = false;
   }
   for (const key of runtime) {
     const el = input(area, key[0].toUpperCase() + key.slice(1), settings[key], val => {
@@ -976,7 +1015,7 @@ function runtimeFields(area, settings, inherited, onChange = () => {}) {
     el.maxLength = 160; el.placeholder = inherited[key] || "Use runtime default";
     el.dataset.setting = key;
     el.setAttribute("aria-describedby", guidance.id);
-    if (key !== "model") {
+    {
       const list = element("datalist");
       list.id = guidance.id + "-" + key;
       el.setAttribute("list", list.id);
@@ -984,7 +1023,9 @@ function runtimeFields(area, settings, inherited, onChange = () => {}) {
       area.append(list);
     }
   }
-  area.append(guidance, button("Manage integrations", () => $("integrations-setup").click()));
+  area.append(guidance);
+  field(area, "Check job type", job);
+  area.append(checkButton, checkResult, declarations, button("Manage integrations", () => $("integrations-setup").click()));
   // Effective inheritance may change while the inspector stays open.
   area.refreshRuntimeHints = values => { if (values !== undefined) inherited = values; refreshHints(); };
   refreshHints();

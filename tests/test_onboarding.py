@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import stat
@@ -69,6 +70,19 @@ class OnboardingTests(unittest.TestCase):
         preview = self.cli("prepare", "--select", "claude")
         self.assertIn("claude.enabled", preview)
         self.assertNotIn("codex.enabled", preview)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_headless_integration_inventory_and_request_do_not_launch(self):
+        before = snapshot(self.root)
+        result = json.loads(self.cli("integrations"))
+        codex = next(row for row in result["harnesses"] if row["harness"] == "codex")
+        self.assertEqual(codex["readiness"]["inference"], "not-verified")
+        self.assertEqual(codex["runtime_contract"]["providers"], ["chatgpt"])
+        blocked = json.loads(self.cli("runtime-check", "--harness", "codex", "--provider", "native", expected=1))
+        self.assertEqual(blocked["settings_state"], "blocked")
+        self.cli("integration-version", "--harness", "codex", expected=2)
+        self.cli("integration-check", "--harness", "copilot", expected=2)
+        self.cli("integration-credential", "--harness", "claude", expected=2)
         self.assertEqual(before, snapshot(self.root))
 
     def test_project_env_file_does_not_override_process_settings(self):

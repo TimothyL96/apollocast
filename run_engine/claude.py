@@ -106,7 +106,7 @@ def setting_problem(settings):
     if settings["provider"] != PROVIDER:
         return "Choose the anthropic provider to approve the Claude Code report route and its Anthropic API billing."
     if settings["model"] is not None and not MODEL.fullmatch(settings["model"]):
-        return "Claude Code requires an exact Anthropic model ID, such as claude-sonnet-4-6."
+        return "Claude Code requires an exact Anthropic model ID."
     if settings["reasoning"] is not None:
         return "Explicit reasoning is unsupported because the Claude Code headless stream cannot verify applied effort."
     return None
@@ -181,10 +181,11 @@ def managed_policy_problem():
     return None
 
 
-def credential_selection(project):
+def credential_selection(project, *, expected_identity=None):
     """Check local credential metadata and environment names."""
     if project is not None:
-        saved = provider_keys.status(project)
+        saved = (provider_keys.status(project) if expected_identity is None else
+                 provider_keys.status(project, expected_identity=expected_identity))
         if saved["stored"]:
             return SAVED_CREDENTIAL, saved["revision"]
     if any(name == CREDENTIAL for name in os.environ):

@@ -49,8 +49,7 @@ def exists_as(project, relative, kind):
 
 def doctor(project):
     # `python -I orchestrate.py doctor` must import only this checkout.
-    from harness_discovery import discover
-    from run_engine import integration, process
+    from run_engine import integration
 
     print(f"verified: Python {sys.version.split()[0]} is running")
     git_status = "executable detected" if shutil.which("git") else "executable not detected"
@@ -65,9 +64,11 @@ def doctor(project):
         print("workspace: not prepared; preview with prepare --select workspace")
 
     blocked = False
-    for harness in integration.ROUTES:
+    inventory = integration.inventory()
+    for row in inventory["harnesses"]:
+        harness = row["harness"]
         selected = present.get(marker(harness), False)
-        installation = discover(harness)
+        installation = row["installation"]
         detected = installation["detected"]
         requirement = "selected" if selected else "optional"
         discovery = "executable detected" if detected else "executable not detected"
@@ -79,7 +80,8 @@ def doctor(project):
             print("  Shell launcher detected; no supported native execution route.")
         elif installation["status"] == "invalid-override":
             print("  The explicit executable location is invalid; no PATH fallback was used.")
-    host = process.capabilities()
+        print(f"  Route: {row['state']}. {row['reason']}")
+    host = inventory["host"]
     print(f"Process lifecycle: {host['backend']}; managed containment " +
           ("available" if host["available"] else "unqualified"))
     if host["reason"]:
@@ -138,7 +140,24 @@ def main():
     trial.add_argument("--harness", required=True, choices=("copilot", "cline", "opencode"))
     trial.add_argument("--approve-local-probe", action="store_true",
                        help="trust the installed executable for a disposable-home startup probe; not a sandbox")
-    interfaces = [check, setup, trial]
+    version = commands.add_parser("integration-version", help="explicit local CLI version check (no prompt)",
+                                  allow_abbrev=False)
+    version.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode"))
+    version.add_argument("--approve-local-probe", action="store_true",
+                         help="trust the installed executable for a disposable version probe")
+    for diagnostic in (trial, version):
+        diagnostic.add_argument("--stamp", help="optional exact executable revision from integrations inventory")
+    inventory = commands.add_parser("integrations", help="metadata-only local integration inventory", allow_abbrev=False)
+    runtime = commands.add_parser("runtime-check", help="metadata-only native runtime request check", allow_abbrev=False)
+    runtime.add_argument("--harness", required=True)
+    for key in ("provider", "model", "reasoning"):
+        runtime.add_argument("--" + key)
+    runtime.add_argument("--job-kind", choices=("harness", "edit"), default="harness")
+    runtime.add_argument("--include-declarations", action="store_true", help="include current previously consented model declarations")
+    credential = commands.add_parser("integration-credential", help="explicit project credential metadata check", allow_abbrev=False)
+    credential.add_argument("--harness", choices=("claude",), required=True)
+    credential.add_argument("--approve-metadata-check", action="store_true")
+    interfaces = [check, setup, trial, version, inventory, runtime, credential]
     for name, help_text in (("assignment", "create and edit local assignments"),
                             ("ticket", "compatibility alias for assignment"),
                             ("profile", "save and reuse team templates"),
@@ -187,8 +206,10 @@ def main():
                        help="repeat for each desired change (preview defaults to workspace)")
     setup.add_argument("--apply", action="store_true", help="create the selected entries")
     args = parser.parse_args()
-    if args.command == "integration-check" and not args.approve_local_probe:
-        trial.error("--approve-local-probe is required; this launches the trusted installed executable")
+    if args.command in ("integration-check", "integration-version") and not args.approve_local_probe:
+        (trial if args.command == "integration-check" else version).error("--approve-local-probe is required; this launches the trusted installed executable")
+    if args.command == "integration-credential" and not args.approve_metadata_check:
+        credential.error("--approve-metadata-check is required")
     if args.command == "prepare" and args.apply and not args.select:
         setup.error("--apply requires at least one explicit --select")
     try:
@@ -202,15 +223,46 @@ def main():
             args.command = "ticket"
         if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "research", "amend", "review", "patch-check", "intake", "mcp"):
             return execute(args, project) or 0
-        if args.command == "integration-check":
+        if args.command in ("integrations", "runtime-check", "integration-check", "integration-version", "integration-credential"):
             import json
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             sys.dont_write_bytecode = True
-            from run_engine.acp_stdio import native_handshake
-            result = native_handshake(args.harness, approved=args.approve_local_probe)
-            print(json.dumps(dict(harness=args.harness, state=result.state, capabilities=result.capabilities,
-                                  reason=result.reason, managed_execution="not-qualified", native_auth="not-checked")))
-            return 0 if result.state == "initialized" else 1
+            from run_engine import integration
+            if args.command == "integrations":
+                result = integration.overview()
+                code = 0
+            elif args.command == "integration-credential":
+                result = integration.credential_check(project, args.harness, args.approve_metadata_check)
+                code = int(result["credential_state"] != "present")
+            elif args.command == "runtime-check":
+                settings = {key: getattr(args, key) for key in ("harness", "provider", "model", "reasoning")
+                            if getattr(args, key) is not None}
+                result = integration.runtime_preview(settings, args.job_kind)
+                if args.include_declarations:
+                    from team_builder import native_catalog
+                    result["model_declarations"] = native_catalog.model_candidates(project, result["harness"])
+                code = int(result["status"] == "blocked")
+            else:
+                row = next(item for item in integration.overview()["harnesses"] if item["harness"] == args.harness)
+                stamp = args.stamp if args.stamp is not None else row["version_stamp"]
+                if not stamp:
+                    raise ValueError("No supported executable revision. Check integrations first.")
+                if args.command == "integration-version":
+                    result = integration.version_check(args.harness, stamp, args.approve_local_probe)
+                    code = int(result["version_status"] != "observed" or result["version_compatibility"] == "mismatch")
+                else:
+                    result = integration.capability_check(args.harness, stamp, args.approve_local_probe)
+                    # Preserve the CLI's historical state field, while exposing
+                    # the exact same sanitized advertisement as the web UI.
+                    result["observation_state"] = result["state"]
+                    result["state"] = result["probe_state"]
+                    result.update(managed_execution="not-qualified", native_auth="not-checked",
+                                  capabilities={key: {"advertised": True, "not-advertised": False}.get(item["state"])
+                                                for key, item in result["advertisements"].items()} if result["state"] == "initialized" else None,
+                                  reason=None if result["state"] == "initialized" else "Local ACP startup not verified.")
+                    code = int(result["state"] != "initialized")
+            print(json.dumps(result))
+            return code
         print(f"Project: {project}")
         if args.command == "doctor":
             sys.path.insert(0, str(Path(__file__).resolve().parent))

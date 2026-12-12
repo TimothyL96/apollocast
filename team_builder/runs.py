@@ -7,7 +7,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from harness_discovery import discover
 from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
 from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
 from run_engine import acceptance, amendment, context, contracts, graph, review, scheduler, quorum, trace
@@ -19,7 +18,7 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"integrations", "integration-version", "integration-capabilities", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
+ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
            "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
@@ -70,12 +69,15 @@ def project_setup(project, args, apply):
         if result.returncode:
             raise ValueError("Could not apply project setup. Inspect the prepared entries.")
         return project_setup(project, {"selections": selected}, False)
-    installations = {name: discover(name) for name in HARNESSES}
+    inventory = integration.inventory()
+    installations = {row["harness"]: row for row in inventory["harnesses"]}
     return dict(project=project.name, git=dict(discovered=shutil.which("git") is not None),
-                process_containment=process.capabilities(),
+                process_containment=inventory["host"],
                 harnesses={name: dict(configured=exists_as(project, marker(name), "empty file"),
-                                      discovered=installations[name]["detected"],
-                                      discovery=installations[name]["status"],
+                                      discovered=installations[name]["installation"]["detected"],
+                                      discovery=installations[name]["installation"]["status"],
+                                      route_state=installations[name]["state"],
+                                      route_reason=installations[name]["reason"],
                                       readiness="unverified") for name in HARNESSES},
                 selections=selected, changes=changes, digest=approval)
 
@@ -742,6 +744,8 @@ def perform(project, action, args, *, expected_identity=None):
     shapes = {
         "integrations": ((), ()), "integration-version": (("harness", "stamp", "approved"), ()),
         "integration-capabilities": (("harness", "stamp", "approved"), ()),
+        "integration-runtime": (("settings",), ("job_kind", "include_declarations")),
+        "integration-credential": (("harness", "approved"), ()),
         "projects": ((), ("before", "limit")), "list": ((), ("assignment", "before", "limit")),
         "setup": ((), ("selections",)), "setup-apply": (("selections", "digest"), ()),
         "plan": (("assignment", "revision"), PLAN_OPTIONS),
@@ -784,6 +788,16 @@ def perform(project, action, args, *, expected_identity=None):
         return integration.version_check(args["harness"], args["stamp"], args["approved"])
     if action == "integration-capabilities":
         return integration.capability_check(args["harness"], args["stamp"], args["approved"])
+    if action == "integration-runtime":
+        include = args.get("include_declarations", False)
+        if type(include) is not bool:
+            raise ValueError("Choose whether to include previously inspected model declarations.")
+        result = integration.runtime_preview(args["settings"], args.get("job_kind", "harness"))
+        if include:
+            result["model_declarations"] = native_catalog.model_candidates(project, result["harness"], expected_identity=expected_identity)
+        return result
+    if action == "integration-credential":
+        return integration.credential_check(project, args["harness"], args["approved"], expected_identity=expected_identity)
     if action == "projects":
         return project_assignments(project, args)
     if action in ("setup", "setup-apply"):
