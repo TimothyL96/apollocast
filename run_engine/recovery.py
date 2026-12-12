@@ -31,8 +31,19 @@ def cancel_pending(db, run):
         journal.set_job(db, run, row["id"], "cancelled", "Cancelled before dispatch")
 
 
-def proven_stopped(attempt):
+def proven_stopped(attempt, dispatches):
     evidence = attempt["evidence"]
+    # A durable dispatch cannot be reconciled as a never-dispatched claim.
+    # Legacy events without the new pin still require real lifecycle evidence.
+    if dispatches:
+        if (len(dispatches) != 1 or dispatches[0]["job"] != attempt["job"] or
+                not process.valid_attempt_evidence(attempt["id"], evidence)):
+            return False
+        details = dispatches[0]["details"]
+        if "lifecycle" in details and details["lifecycle"] != process.evidence_pin(attempt["id"], evidence):
+            return False
+    elif process.valid_attempt_evidence(attempt["id"], evidence):
+        return False  # lifecycle and dispatch are written in the same transaction
     if evidence in (None, "process-free"):
         return True
     return process.attempt_stopped(attempt["id"], evidence)
@@ -52,7 +63,14 @@ def reconcile(db, project, run, row, admission):
 
     attempts = db.execute("SELECT id,job,evidence FROM attempts WHERE run=? AND state IN (?,?) ORDER BY rowid",
                           (run, *scheduler.ACTIVE)).fetchall()
-    unknown = [attempt["id"] for attempt in attempts if not proven_stopped(attempt)]
+    try:
+        dispatches = {attempt["id"]: [] for attempt in attempts}
+        for event in journal.matching_events(db, run, kind="attempt-dispatched"):
+            if event["attempt"] in dispatches:
+                dispatches[event["attempt"]].append(event)
+        unknown = [attempt["id"] for attempt in attempts if not proven_stopped(attempt, dispatches[attempt["id"]])]
+    except (ValueError, TypeError, KeyError):
+        unknown = [attempt["id"] for attempt in attempts]
     if unknown:
         reason = "Recorded process lifecycle could not be reconciled for the listed attempts"
         change_state(db, run, "cancelling" if state == "cancelling" else "interrupted", reason=reason)

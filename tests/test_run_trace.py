@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from orchestrate import RUNS
-from run_engine import journal, trace
+from run_engine import journal, process, trace
 from team_builder import runs
 from team_builder.store import Missing, database
 from tool_catalog.checks import CSV_ROWS, digest
@@ -144,6 +144,24 @@ class TraceTests(unittest.TestCase):
                           for route in full["routes"]["items"]},
                          {("dispatch", None, "writer", 1), ("dispatch", None, "reviewer", 1),
                           ("handoff-item", "writer", "reviewer", 1), ("tool-call", "local-check", None, 1)})
+
+    def test_dispatch_lifecycle_pin_is_verified_and_private(self):
+        with journal.connection(self.workspace, write=True) as db:
+            attempt, _ = self.start(db, self.source)
+            evidence = f"posix-group-v1:{attempt}:123:fixture-private-identity"
+            pin = process.evidence_pin(attempt, evidence)
+            db.execute("UPDATE attempts SET evidence=? WHERE id=?", (evidence, attempt))
+            cursor = self.dispatch(db, self.source, attempt, lifecycle=pin)
+        result = trace.read(self.project, self.run, through=cursor)
+        self.assertEqual(result["events"][-1]["lifecycle"],
+                         dict(backend="posix-process-group", coverage="recorded-dispatch-bound"))
+        self.assertNotIn(evidence, json.dumps(result))
+        self.assertNotIn(pin["sha256"], json.dumps(result))
+        with journal.connection(self.workspace, write=True) as db:
+            db.execute("UPDATE attempts SET evidence=? WHERE id=?", ("windows-job", attempt))
+        corrupted = trace.read(self.project, self.run, through=cursor)
+        self.assertEqual(corrupted["summary"]["coverage"], "partial")
+        self.assertFalse(any(e["kind"] == "attempt-dispatched" for e in corrupted["events"]))
 
     def test_historical_trace_identifies_project_capacity_with_a_larger_run_limit(self):
         run = self.approve(dict(self.plan, run_slots=500, project_slots=1))

@@ -205,7 +205,7 @@ def dispatch_credential(project, source, revision):
             return saved
     if source == ENVIRONMENT_CREDENTIAL:
         fallback = os.environ.get(CREDENTIAL, "")
-        if fallback.strip():
+        if provider_keys._valid_key(fallback):
             return fallback
     raise ValueError("The Anthropic API credential is unavailable at dispatch.")
 

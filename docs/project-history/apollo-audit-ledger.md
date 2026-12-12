@@ -3,6 +3,20 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-12 | G01 reconciliation (implementation checkpoint; acceptance open)
+
+**Base:** supplied `b2bb903` no-Git snapshot, imported locally as `0fe7f37` (not recovered original history). P01.1-P01.4 and P02.5 reconciliation; no live provider or native setup action.
+
+| Area | Implemented and reviewed |
+| --- | --- |
+| Portable lifecycle | Restricted finite Windows CLI uses existing Job Object bounded duplex supervisor, asynchronous bounded writer, combined stdout/stderr cap, candidate-size check, cancellation/deadline before payload and fail-closed cleanup. POSIX checks complete input and diagnostic ordinary descendants; isolated bootstrap startup. No new backend or sandbox. |
+| Launch and credentials | Canonical regular-file metadata revision, post-probe and final-gate checks; applicable local instruction/policy and allowlisted environment drift; selected Claude key metadata/rotation without another decrypted read. Metadata-only ACP preflight does not read inherited provider secret values. Preserve native credential ownership, Windows DPAPI and explicit environment fallback. |
+| Admission and recovery | Commit attempt lifecycle record and digest-bound dispatch together; check matching record before reconciliation, hold inconsistent leases, retain legacy compatible evidence requirement and redact private identity/digest in trace. Existing journal, scheduler and registry remain authoritative. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Focused completed suites: platform/harness/Claude plus two new engine negatives 63 tests (58 pass, 5 platform skips); ACP transport 8/8; native MCP fixture 4/4; trace/provider-key/integration suites 37 tests (36 pass, one skip); synthetic Codex/Copilot/Cline/OpenCode scheduler reports 3/3. Total 109 passes and six skips in 115 focused tests. Final review also preserved the Windows containment-refusal disposition and tested trace pin privacy/mismatch. The final Windows-only change is unexecuted on Linux. Node journey/graph 15/15, compile-first and Python 3.8 grammar (142 tracked Python files) passed. Wider sequential regression was interrupted at 200 seconds in the engine module after seven additional passes and five skips; no failure markers before interruption, API/quorum modules in that sequence did not run. Builder browser exit 1 before application assertions (`DevToolsActivePort` missing). No actual macOS/Windows/native/hosted qualification. All 124 acceptance entries preserved (two closed). Delivery compares the patch and archive byte-for-byte with the exact base and committed target.
+
+**Remaining:** P01 and P02.5 stay open. Actual Windows finite-input lifecycle, macOS process identity/cleanup, native configuration/permission/account proof, actual runtime credential attenuation/revocation, secure storage where required, and wider regression/hosted evidence are not established. Executable metadata and a final local recheck are not atomic executable binding or active revocation; lifecycle digest is consistency evidence, not tamper-resistant external attestation. G02 reconciliation recommended next; no G02 implementation started.
+
 ## 2026-12-12 | G10 (implementation checkpoint; acceptance open)
 
 **Base:** supplied `34a0d46` no-Git archive, imported locally as `3c7bbae`. All three authorized packets use the existing Research Lab registry and scoped CLI/API. No native, paid, or remote action.

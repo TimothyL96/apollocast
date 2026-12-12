@@ -119,9 +119,12 @@ class NativeMcpTests(unittest.TestCase):
         self.assertEqual(receipt["plan_revision"], run)
         self.assertEqual([path.name for path in grant_root.iterdir()], [native_mcp.AUDIT_FILE])
 
-    @staticmethod
-    def ready_route():
-        return adapters._readiness("codex", "codex.exe", adapters.CODEX_VERSION, local_login=adapters.CODEX_PROVIDER)
+    def ready_route(self):
+        executable = self.project.parent / "codex-fixture.exe"
+        executable.write_text("synthetic executable", encoding="utf-8")
+        path = str(executable.resolve())
+        return dict(adapters._readiness("codex", path, adapters.CODEX_VERSION, local_login=adapters.CODEX_PROVIDER),
+                    executable_revision=adapters.integration.executable_stamp(path))
 
     def test_cleanup_failure_keeps_the_unconfirmed_process_lease(self):
         plan = self.plan()
@@ -140,6 +143,7 @@ class NativeMcpTests(unittest.TestCase):
             return unlink(path, **opts)
 
         with mock.patch.object(adapters, "probe_adapter", return_value=self.ready_route()), \
+                mock.patch.object(adapters, "_executable", return_value=str((self.project.parent / "codex-fixture.exe").resolve())), \
                 mock.patch.object(process, "available", return_value=True), \
                 mock.patch.object(process, "execute", side_effect=lost), mock.patch.object(Path, "unlink", held):
             status = scheduler.execute(self.project, run)
@@ -208,6 +212,7 @@ class NativeMcpTests(unittest.TestCase):
             return "passed", None
 
         with mock.patch.object(adapters, "probe_adapter", return_value=self.ready_route()), \
+                mock.patch.object(adapters, "_executable", return_value=str((self.project.parent / "codex-fixture.exe").resolve())), \
                 mock.patch.object(process, "available", return_value=True), \
                 mock.patch.object(process, "execute", side_effect=vendor):
             status = scheduler.execute(self.project, run)

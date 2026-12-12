@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import os
 import re
+import stat
 import tempfile
 
 from harness_discovery import discover, search_directories
@@ -201,7 +202,8 @@ def executable_stamp(path):
     try:
         target = Path(path)
         info = target.stat()
-        if target.resolve(strict=True) != target:
+        if (not target.is_absolute() or not stat.S_ISREG(info.st_mode) or
+                target.resolve(strict=True) != target):
             return None
         identity = [str(target), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
     except (OSError, RuntimeError, ValueError):

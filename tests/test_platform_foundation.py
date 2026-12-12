@@ -94,6 +94,60 @@ class DiscoveryTests(unittest.TestCase):
             probe.assert_not_called()
 
 
+@unittest.skipUnless(process.available(), 'managed local lifecycle')
+class PortableDispatchTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix='apollo portable dispatch ')
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.marker = self.root / 'vendor-started'
+        self.argv = [sys.executable, '-I', '-S', '-B', '-c',
+                     f"from pathlib import Path; Path({str(self.marker)!r}).touch(); print('candidate')"]
+
+    def invoke(self, *, argv=None, text='approved input', timeout=5, started=lambda _: True, cancel=lambda: False):
+        invocation = SimpleNamespace(argv=argv or self.argv, cwd=self.root, env=dict(os.environ),
+                                     stdin=text, capture_stdout=True)
+        chunks = []
+        result = process.execute(invocation, output=self.root / 'output', stdout=chunks.append,
+                                 cancel=cancel, timeout=timeout, started=started, attempt='portable-fixture')
+        return result, b''.join(chunks)
+
+    def test_admission_deadline_and_cancel_do_not_release_payload(self):
+        def late(_):
+            time.sleep(.25)
+            return True
+        result, _ = self.invoke(started=late, timeout=.15)
+        self.assertEqual(result, ('failed', 'Harness reached its approved time limit'))
+        self.assertFalse(self.marker.exists())
+        cancelled = []
+        result, _ = self.invoke(started=lambda _: cancelled.append(True) or True,
+                                cancel=lambda: bool(cancelled))
+        self.assertEqual(result[0], 'cancelled')
+        self.assertFalse(self.marker.exists())
+
+    def test_large_finite_input_and_combined_output_are_bounded(self):
+        argv = [sys.executable, '-I', '-S', '-B', '-c', 'import time; time.sleep(20)']
+        begin = time.monotonic()
+        result, _ = self.invoke(argv=argv, text='x' * (512 * 1024), timeout=.6)
+        self.assertEqual(result, ('failed', 'Harness reached its approved time limit'))
+        self.assertLess(time.monotonic() - begin, 15)
+        argv[-1] = "import os,time; os.write(1,b'a'*200000); os.write(2,b'b'*200000); time.sleep(20)"
+        result, observed = self.invoke(argv=argv)
+        self.assertEqual(result, ('failed', 'Harness output exceeded its byte limit'))
+        self.assertLessEqual(len(observed), process.OUTPUT_LIMIT)
+        with self.assertRaisesRegex(ValueError, 'supervision limits'):
+            self.invoke(text='x' * (2 * 1024 * 1024), started=lambda _: self.fail('oversize dispatch'))
+
+    def test_finite_payload_completes_with_attempt_bound_evidence(self):
+        evidence = []
+        argv = [sys.executable, '-I', '-S', '-B', '-c', 'import sys; print(len(sys.stdin.read()))']
+        result, observed = self.invoke(argv=argv, text='x' * 200000, started=lambda e: evidence.append(e) or True)
+        self.assertEqual(result, ('passed', None))
+        self.assertEqual(observed.strip(), b'200000')
+        self.assertTrue(process.attempt_stopped('portable-fixture', evidence[0]))
+        self.assertNotEqual(process.evidence_pin('portable-fixture', evidence[0])['sha256'], evidence[0])
+
+
 @unittest.skipUnless(os.name == 'posix' and sys.platform in ('darwin', 'linux'), 'POSIX supervision')
 class PosixTests(unittest.TestCase):
     def setUp(self):
@@ -212,6 +266,13 @@ class PosixTests(unittest.TestCase):
         self.assertTrue(process.attempt_stopped('a-fixture', recorded[0]))
         before = marker.read_bytes(); time.sleep(.15)
         self.assertEqual(marker.read_bytes(), before)
+
+    def test_diagnostic_probe_refuses_leftover_ordinary_descendants(self):
+        argv = [sys.executable, '-I', '-B', '-c',
+                "import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'],"
+                "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); print('version')"]
+        self.assertIsNone(process.probe(argv, cwd=self.root, env=dict(os.environ), timeout=5,
+                                        output_limit=1024, trusted_posix=True))
 
     def test_managed_cleanup_uncertainty_is_not_a_success(self):
         with mock.patch.object(posix_process, 'group_live', return_value=None):

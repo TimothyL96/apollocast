@@ -75,6 +75,8 @@ class AdapterInvocation:
     permission_profile: str
     protocol: str = "restricted-cli"
     executable_revision: str = ""
+    credential_source: object = field(default=None, repr=False)
+    credential_revision: object = field(default=None, repr=False)
 
 
 def _vendor_env():
@@ -100,7 +102,7 @@ NATIVE_SECRETS = {"copilot": COPILOT_SECRETS, "cline": _CLINE_SECRETS, "opencode
 _NATIVE_COMMON = {"DBUS_SESSION_BUS_ADDRESS", "XDG_STATE_HOME", "LANG", "LC_ALL", "LC_CTYPE"}
 
 
-def native_environment(kind, requested=None):
+def native_environment(kind, requested=None, *, include_credentials=True):
     requested = requested or {}
     env = _vendor_env()
     env.pop("CODEX_HOME", None)
@@ -112,7 +114,10 @@ def native_environment(kind, requested=None):
         allowed |= {"CLINE_PROVIDER", "CLINE_MODEL"}
     # Native OpenCode config/credentials are discovered by its ordinary home
     # and XDG paths. Do not inherit inline config, permission or server flags.
-    env.update({key: value for key, value in os.environ.items() if key in allowed})
+    if not include_credentials:
+        allowed = allowed - NATIVE_SECRETS[kind]
+    # Iterate names first: os.environ.items() would read unrelated secret values.
+    env.update({key: os.environ[key] for key in os.environ if key in allowed})
     if kind == "copilot":
         env["COPILOT_AUTO_UPDATE"] = "false"
         for key in ("COPILOT_HOME", "COPILOT_PROVIDERS_CONFIG"):
@@ -177,7 +182,9 @@ def _probe_claude(executable, project):
     problem = claude.managed_policy_problem()
     if problem:
         return _readiness("claude", executable, reason=problem)
-    stamp = integration.executable_stamp(executable) if os.name == "posix" else None
+    stamp = integration.executable_stamp(executable)
+    if not stamp:
+        return _readiness("claude", executable, reason="The native executable identity could not be verified.")
     try:
         root = claude.scratch_root(project)
     except ValueError as error:
@@ -191,8 +198,7 @@ def _probe_claude(executable, project):
         return _readiness("claude", executable, reason="Claude Code could not use its isolated probe directory.")
     if check is None or check.returncode != 0:
         return _readiness("claude", executable, reason="Claude Code could not report its CLI version.")
-    if os.name == "posix" and (not stamp or stamp != integration.executable_stamp(executable)
-                              or _executable("claude") != executable):
+    if stamp != integration.executable_stamp(executable) or _executable("claude") != executable:
         return _readiness("claude", executable, reason="The native executable changed during preflight.")
     version = integration.observed_version("claude", check)
     if version != claude.VERSION:
@@ -206,8 +212,7 @@ def _probe_claude(executable, project):
         return report
     problem = None if source else "Save an Anthropic Console API key for this project or supply ANTHROPIC_API_KEY."
     report = _readiness("claude", executable, version, problem)
-    if stamp:
-        report["executable_revision"] = stamp
+    report["executable_revision"] = stamp
     report["credential"] = "present" if source else "missing"
     report["credential_source"] = source
     report["credential_revision"] = revision
@@ -230,7 +235,7 @@ def probe_adapter(kind, *, cwd=None):
         if process.backend() not in ("posix-process-group", "windows-job"):
             return _readiness(kind, executable, reason="Native ACP report execution needs a supported local lifecycle.")
         try:
-            native_environment(kind)
+            native_environment(kind, include_credentials=False)
         except AdapterUnavailable as error:
             return _readiness(kind, executable, reason=str(error))
         stamp = integration.executable_stamp(executable)
@@ -254,6 +259,9 @@ def probe_adapter(kind, *, cwd=None):
         return _probe_claude(executable, cwd)
     # Look up the user's installed CLI without loading the assignment workspace.
     probe_cwd = Path(tempfile.gettempdir())
+    stamp = integration.executable_stamp(executable)
+    if not stamp:
+        return _readiness(kind, executable, reason="The native executable identity could not be verified.")
     check = _probe([executable, "--version"], probe_cwd, trusted_posix=True)
     if check is None or check.returncode != 0:
         return _readiness(kind, executable, reason="The discovered executable could not report its CLI version.")
@@ -261,18 +269,77 @@ def probe_adapter(kind, *, cwd=None):
     if version != CODEX_VERSION:
         return _readiness(kind, executable, version,
                           f"The restricted Codex route is qualified against codex-cli {CODEX_VERSION} only.")
-    auth_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    if not auth_home.is_absolute():
-        return _readiness(kind, executable, version, "CODEX_HOME must use an absolute path.")
-    instructions = (auth_home / filename for filename in ("AGENTS.md", "AGENTS.override.md"))
-    if any(path.is_symlink() or path.exists() for path in instructions):
-        return _readiness(kind, executable, version,
-                          "Global Codex instructions could enter an isolated report session.")
+    if stamp != integration.executable_stamp(executable) or _executable(kind) != executable:
+        return _readiness(kind, executable, version, "The native executable changed during preflight.")
+    problem = codex_instruction_problem()
+    if problem:
+        return _readiness(kind, executable, version, problem)
     login = _probe([executable, "login", "status"], probe_cwd, trusted_posix=True)
     login_status = None if login is None else login.stdout + "\n" + login.stderr
     if login is None or login.returncode != 0 or "Logged in using ChatGPT" not in login_status.splitlines():
         return _readiness(kind, executable, version, "Existing ChatGPT sign-in could not be verified.")
-    return _readiness(kind, executable, version, local_login=CODEX_PROVIDER)
+    if stamp != integration.executable_stamp(executable) or _executable(kind) != executable:
+        return _readiness(kind, executable, version, "The native executable changed during preflight.")
+    problem = codex_instruction_problem()
+    if problem:
+        return _readiness(kind, executable, version, problem)
+    return dict(_readiness(kind, executable, version, local_login=CODEX_PROVIDER), executable_revision=stamp)
+
+
+def codex_instruction_problem():
+    """Refuse known or unreadable global instruction locations, not their text."""
+    try:
+        auth_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        if not auth_home.is_absolute():
+            return "CODEX_HOME must use an absolute path."
+        for filename in ("AGENTS.md", "AGENTS.override.md"):
+            try:
+                (auth_home / filename).lstat()
+            except FileNotFoundError:
+                continue
+            return "Global Codex instructions could enter an isolated report session."
+    except (OSError, RuntimeError, ValueError):
+        return "Global Codex instruction sources could not be inspected."
+    return None
+
+
+def dispatch_problem(invocation, *, project=None):
+    """Recheck selected local launch inputs just before releasing the bootstrap.
+
+    Credentials and environment snapshots are in-memory only. This is not
+    atomic OS identity binding, native auth attestation or active revocation.
+    """
+    try:
+        revision = getattr(invocation, "executable_revision", "")
+        # Production prepare_adapter always supplies the observed revision.
+        if revision:
+            if (_executable(invocation.kind) != invocation.argv[0] or
+                    integration.executable_stamp(invocation.argv[0]) != revision):
+                return "The native executable changed before dispatch."
+            if invocation.kind == "codex":
+                return codex_instruction_problem() or (None if _vendor_env() == invocation.env else
+                        "The native launch environment changed before dispatch.")
+            if invocation.kind == "claude":
+                problem = claude.managed_policy_problem()
+                if problem:
+                    return problem
+                selected = claude.credential_selection(project)
+                if selected != (invocation.credential_source, invocation.credential_revision):
+                    return claude.SAVED_CREDENTIAL_CHANGED
+                credential = invocation.env.get(claude.CREDENTIAL)
+                if (selected[0] == claude.ENVIRONMENT_CREDENTIAL and
+                        os.environ.get(claude.CREDENTIAL) != credential):
+                    return "The runtime API credential changed before dispatch."
+                if claude.environment(invocation.cwd, credential=credential) != invocation.env:
+                    return "The native launch environment changed before dispatch."
+            elif integration.native_acp(invocation.kind):
+                if native_environment(invocation.kind, invocation.requested) != invocation.env:
+                    return "The native launch environment changed before dispatch."
+    except provider_keys.ProviderKeyUnavailable:
+        return claude.SAVED_CREDENTIAL_UNAVAILABLE
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return "The native launch inputs could not be revalidated."
+    return None
 
 
 def _requested_settings(seat):
@@ -336,6 +403,8 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
     report = probe_seat(seat, **options)
     if not report["ready"]:
         raise AdapterUnavailable(report["reason"])
+    if not report.get("executable_revision"):
+        raise AdapterUnavailable("The native executable identity could not be verified.")
     if source_blind and (report["harness"] != "codex" or mcp_root is not None or seat.get("tools")):
         raise AdapterUnavailable("Source-blind acceptance requires a Codex seat with no tool access.")
     if not isinstance(prompt, str) or not prompt.strip():
@@ -371,7 +440,9 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
         return AdapterInvocation("claude", claude.command(report["executable"], requested["model"]),
                                  cwd, claude.environment(cwd, credential=credential), True, prompt,
                                  requested, report["confirmed"], report["version"], claude.PROFILE,
-                                 executable_revision=report.get("executable_revision", ""))
+                                 executable_revision=report["executable_revision"],
+                                 credential_source=report.get("credential_source"),
+                                 credential_revision=report.get("credential_revision"))
     if mcp_root is not None:
         mcp_root = Path(mcp_root)
         parent = output_path.parent if isolated_context else cwd.parent
@@ -405,7 +476,8 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
     argv.append("-")
     return AdapterInvocation(report["harness"], argv, cwd, _vendor_env(), False, prompt,
                              requested, report["confirmed"], report["version"],
-                             ACCEPTANCE_PROFILE if source_blind else REPORT_PROFILE)
+                             ACCEPTANCE_PROFILE if source_blind else REPORT_PROFILE,
+                             executable_revision=report["executable_revision"])
 
 
 def mcp_config(cwd, root):

@@ -71,6 +71,10 @@ In Crew Portrait, choose **Scoped edit** and fill in the separate fields for rep
 
 Open an attempt's **Source patch** in Live Office or from its recorded replay event. The CLI writes that attempt's verified patch bytes to standard output with `run RUN_ID --project PROJECT --patch ATTEMPT_ID --sha256 RECEIPT_ID`. Find the attempt and `result.patch.id` with `run --status`. For a reviewed combined delivery, use the [approved patch export](issue-intake.md#export-an-approved-handoff).
 
+## Managed launch and recovery evidence
+
+A managed native attempt rechecks its observed executable revision, selected launch environment and applicable policy/credential state just before releasing the supervised bootstrap. A stale or unavailable input blocks that dispatch; the scheduler does not substitute a different executable or credential route. This is a local pre-dispatch check, not proof of native permissions, active credential revocation or a sandbox. New dispatch events bind the attempt's private lifecycle evidence in the same journal transaction. An interrupted lease can be released only when its retained evidence is consistent and the backend confirms ordinary process cleanup; otherwise it remains occupied. Legacy records remain readable but cannot bypass the lifecycle requirement. [Platform limits](platform-support.md#g01-reconciliation).
+
 ## Pause, retry, and recover
 
 Read `run PLAN_DIGEST --status` and include `--revision REVISION` from the response with each command. A stale revision is rejected. Repeating an already recorded control with the same arguments and revision returns its recorded decision.

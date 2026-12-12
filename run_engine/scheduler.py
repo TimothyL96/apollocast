@@ -677,7 +677,8 @@ def dispatch_started(workspace, run, job, attempt, admission, details, *, eviden
         if db.execute("UPDATE attempts SET evidence=? WHERE id=? AND state='running' AND evidence='preparing'",
                       (evidence, attempt)).rowcount != 1:
             raise ValueError("Attempt is no longer preparing for dispatch")
-        journal.event(db, run, "attempt-dispatched", job=job["id"], attempt=attempt, seat=job["seat"], **details)
+        journal.event(db, run, "attempt-dispatched", job=job["id"], attempt=attempt, seat=job["seat"],
+                      lifecycle=process.evidence_pin(attempt, evidence), **details)
         registration.save_checkpoint(db, admission)
         return True
 
@@ -730,11 +731,12 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
     prompt = instruction(project, plan, job, seat, deps, snapshot, restart=restart, observation=observation, adaptive=adaptive)
     dispatched = False
     profile_drift = False
+    launch_problem = None
     guidance_drift = False
     reply_drift = False
 
     def started(evidence="windows-job"):
-        nonlocal dispatched, profile_drift, guidance_drift, reply_drift
+        nonlocal dispatched, profile_drift, launch_problem, guidance_drift, reply_drift
         if "managed_reply" in job or "fresh_action" in job or bound_origin:
             try:
                 managed_requests.require_admitted_origin(project, plan)
@@ -755,6 +757,9 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
                     (invocation.kind == "claude" and claude.managed_policy_problem())):
                 profile_drift = True
                 return False
+        launch_problem = adapters.dispatch_problem(invocation, project=project if scratch else None)
+        if launch_problem:
+            return False
         dispatched = dispatch_started(workspace, run, job, attempt, admission,
                                       dict(details, communications=communications), evidence=evidence)
         return dispatched
@@ -861,6 +866,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         return "blocked", {}, "Shared guidance changed before dispatch. Preview and approve again."
     if profile_drift:
         return "blocked", {}, "The approved native executable, version or policy changed before dispatch"
+    if launch_problem:
+        return "blocked", {}, launch_problem
     if state == "cancelled" and reason == "Cancelled before dispatch" and not cancel():
         return "deferred", {}, "Paused before dispatch"
     details["usage"] = diagnostics.observed_usage(None) if structured else stream.usage

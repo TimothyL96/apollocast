@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from team_builder.run_evidence import display
 from team_builder.store import Missing
 from tool_catalog.checks import HASH, digest, validate
-from . import contracts, context, diagnostics, journal, quorum
+from . import contracts, context, diagnostics, journal, process, quorum
 from .limits import MAX_JOBS, MAX_SLOTS
 
 
@@ -445,6 +445,14 @@ class Projection:
                     details.get("seat") != spec["seat"] or
                     (spec["kind"] == "tool" and details.get("tool") != spec.get("tool"))):
                 return False
+            if "lifecycle" in details:
+                recorded = self.db.execute("SELECT evidence FROM attempts WHERE run=? AND id=? AND job=?",
+                                           (self.run, key, spec["id"])).fetchone()
+                if (not recorded or not process.valid_attempt_evidence(key, recorded["evidence"]) or
+                        details["lifecycle"] != process.evidence_pin(key, recorded["evidence"])):
+                    self.clean = False
+                    return False
+                visible["lifecycle"] = dict(backend=details["lifecycle"]["backend"], coverage="recorded-dispatch-bound")
             facts["dispatched_at"], facts["dispatch_cursor"] = event["at"], event["cursor"]
             visible["recipient"] = seat
             harness = details.get("harness")

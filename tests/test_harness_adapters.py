@@ -27,6 +27,7 @@ class HarnessAdapterTests(unittest.TestCase):
 
     def codex_probe(self, login="Logged in using ChatGPT", version=adapters.CODEX_VERSION):
         executable = str(self.area / "codex.exe")
+        Path(executable).write_text("native executable fixture", encoding="utf-8")
         completed_version = subprocess.CompletedProcess([executable, "--version"], 0,
                                                         f"codex-cli {version}\n", "")
         completed_login = subprocess.CompletedProcess([executable, "login", "status"], 0, "", login)
@@ -82,6 +83,53 @@ class HarnessAdapterTests(unittest.TestCase):
         self.assertFalse(result["ready"])
         self.assertIn("Global Codex instructions", result["reason"])
         self.assertEqual(probe.call_count, 1)
+
+    def test_codex_probe_and_dispatch_revalidate_executable_and_instruction_sources(self):
+        probe = self.codex_probe()
+        completed_version, completed_login = list(probe.side_effect)
+        executable = self.area / "codex.exe"
+        def swapped(*args, **kwargs):
+            if args[0][1] == "--version":
+                return completed_version
+            executable.write_text("replacement with different identity", encoding="utf-8")
+            return completed_login
+        probe.side_effect = swapped
+        report = adapters.probe_seat(self.seat)
+        self.assertFalse(report["ready"])
+        self.assertIn("changed during preflight", report["reason"])
+
+        probe = self.codex_probe()
+        invocation = adapters.prepare_adapter(self.seat, prompt="fixture", cwd=self.cwd, output_path=self.output)
+        self.assertIsNone(adapters.dispatch_problem(invocation))
+        (self.area / "AGENTS.override.md").touch()
+        self.assertIn("Global Codex instructions", adapters.dispatch_problem(invocation))
+        (self.area / "AGENTS.override.md").unlink()
+        executable.write_text("another replacement", encoding="utf-8")
+        self.assertIn("executable changed", adapters.dispatch_problem(invocation))
+
+    def test_executable_revision_requires_a_canonical_regular_file(self):
+        self.assertIsNone(adapters.integration.executable_stamp(self.area))
+        self.assertIsNone(adapters.integration.executable_stamp("relative.exe"))
+        self.assertIsNone(adapters.integration.executable_stamp(self.area / "missing"))
+
+    def test_native_preflight_reads_only_noncredential_allowlisted_values(self):
+        from collections.abc import Mapping
+        class MetadataOnlyEnvironment(Mapping):
+            def __iter__(self):
+                return iter(("PATH", "CLINE_MODEL", "ANTHROPIC_API_KEY", "OTHER_SECRET"))
+            def __len__(self):
+                return 4
+            def __getitem__(self, name):
+                if name in ("ANTHROPIC_API_KEY", "OTHER_SECRET"):
+                    raise AssertionError("Preflight read a secret value")
+                return str(self_area) if name == "PATH" else "fixture"
+        self_area = self.area
+        with mock.patch.object(adapters.os, "environ", MetadataOnlyEnvironment()), \
+                mock.patch.object(adapters, "search_directories", return_value=[self.area]):
+            env = adapters.native_environment("cline", include_credentials=False)
+        self.assertEqual(env["CLINE_MODEL"], "fixture")
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertNotIn("OTHER_SECRET", env)
 
     def test_settings_and_native_pins_fail_before_cli_probe(self):
         with mock.patch.object(adapters, "probe_adapter") as probe:

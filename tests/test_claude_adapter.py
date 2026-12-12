@@ -145,6 +145,28 @@ class ClaudeAdapterTests(unittest.TestCase):
                         adapters.prepare_adapter(self.seat, prompt="fixture", cwd=self.cwd, output_path=self.output,
                                                  project=project)
 
+    def test_final_dispatch_checks_credential_metadata_and_policy_without_second_decryption(self):
+        self.probe()
+        revision = "2" * 32
+        with mock.patch.object(provider_keys, "status", return_value=dict(supported=True, stored=True, revision=revision)) as metadata, \
+                mock.patch.object(provider_keys, "credential_for_run", return_value=SAVED_KEY) as read:
+            invocation = adapters.prepare_adapter(self.seat, prompt="fixture", cwd=self.cwd, output_path=self.output,
+                                                  project=self.area)
+            self.assertIsNone(adapters.dispatch_problem(invocation, project=self.area))
+            metadata.return_value = dict(supported=True, stored=False, revision=None)
+            self.assertIn("changed before dispatch", adapters.dispatch_problem(invocation, project=self.area))
+            metadata.return_value = dict(supported=True, stored=True, revision="3" * 32)
+            self.assertIn("changed before dispatch", adapters.dispatch_problem(invocation, project=self.area))
+            read.assert_called_once_with(self.area, expected_revision=revision)
+        invocation = adapters.prepare_adapter(self.seat, prompt="fixture", cwd=self.cwd, output_path=self.output,
+                                              project=self.area)
+        with patched_environment({claude.CREDENTIAL: "new-runtime-key"}):
+            problem = adapters.dispatch_problem(invocation, project=self.area)
+            self.assertIn("runtime API credential changed", problem)
+            self.assertNotIn("new-runtime-key", problem)
+        with mock.patch.object(claude, "managed_policy_problem", return_value="New managed policy"):
+            self.assertEqual(adapters.dispatch_problem(invocation, project=self.area), "New managed policy")
+
     def test_local_probe_reads_only_allowlisted_environment_values(self):
         probe = self.probe()
         names = ("PATH", claude.CREDENTIAL, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN")

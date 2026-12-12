@@ -1,6 +1,7 @@
 """Manage trusted native workloads using the supported host lifecycle."""
 
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -286,9 +287,20 @@ def _parse_posix_evidence(attempt, evidence):
 
 
 def valid_attempt_evidence(attempt, evidence):
+    if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", attempt):
+        return False
     if evidence == "windows-job":
         return True
     return _parse_posix_evidence(attempt, evidence) is not None
+
+
+def evidence_pin(attempt, evidence):
+    """Bind the private lifecycle identity to the exact dispatch without publishing it."""
+    if not valid_attempt_evidence(attempt, evidence):
+        raise ValueError("Invalid managed lifecycle evidence")
+    data = json.dumps(["apollo-lifecycle-v1", attempt, evidence], ensure_ascii=True).encode("ascii")
+    return dict(backend="windows-job" if evidence == "windows-job" else "posix-process-group",
+                sha256=hashlib.sha256(data).hexdigest())
 
 
 def attempt_stopped(attempt, evidence):
@@ -339,7 +351,7 @@ def managed_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, sta
 
 
 def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, started,
-                   attempt, exchange, cancel_exchange):
+                   attempt, exchange=None, cancel_exchange=None, within_space=lambda: True, stdout_sink=None):
     """Job-assigned bootstrap, bounded duplex pipes, no blocking scheduler writes.
 
     The writer owns stdin; terminating the Job closes its readers before we
@@ -348,12 +360,9 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
     """
     import queue
     import threading
-    from .posix_process import Observation
+    from .posix_process import Observation, validate_limits
 
-    if (not isinstance(payload, bytes) or len(payload) > 2 * 1024 * 1024 + 1 or
-            type(timeout) not in (int, float) or not 0 < timeout <= 3600 or
-            type(output_limit) is not int or not 0 < output_limit <= 2 * 1024 * 1024):
-        raise ValueError("Invalid stdio limits")
+    validate_limits(payload, timeout, output_limit)
     if cancel():
         return Observation("cancelled", None, b"", b"")
     deadline = time.monotonic() + timeout
@@ -370,11 +379,11 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
         nonlocal sent, input_closed, pending_writes
         if input_closed:
             if data:
-                raise ValueError("ACP input is closed")
+                raise ValueError("Managed input is closed")
             return
         sent += len(data)
-        if sent > 2 * 1024 * 1024 + 1:
-            raise ValueError("ACP input exceeded its byte limit")
+        if sent > 2 * 1024 * 1024:
+            raise ValueError("Managed input exceeded its byte limit")
         if data:
             with write_lock:
                 pending_writes += 1
@@ -398,7 +407,7 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                 while view:
                     count = os.write(bootstrap.stdin.fileno(), view)
                     if not count:
-                        raise OSError("ACP pipe write failed")
+                        raise OSError("Managed pipe write failed")
                     view = view[count:]
                 with write_lock:
                     pending_writes -= 1
@@ -418,8 +427,11 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                 received = True
                 streams[index].extend(chunk)
                 if index == 0:
-                    replies, done = exchange(chunk)
-                    enqueue(replies, done)
+                    if stdout_sink is not None:
+                        stdout_sink(chunk)
+                    if exchange is not None:
+                        replies, done = exchange(chunk)
+                        enqueue(replies, done)
         return "read" if received else "idle"
 
     state, exit_status = "failed", None
@@ -432,14 +444,23 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                 job.assign(bootstrap.pid)
             except OSError:
                 bootstrap.kill()
-                return Observation("failed", None, b"", b"")
+                return Observation("uncontained", None, b"", b"")
             try:
-                if cancel() or not (started("windows-job") if attempt is not None else started()):
+                if cancel():
+                    return Observation("cancelled", None, b"", b"")
+                if time.monotonic() >= deadline:
+                    return Observation("timeout", None, b"", b"")
+                if not (started("windows-job") if attempt is not None else started()):
                     return Observation("deferred", None, b"", b"")
-                enqueue(payload)
-                input_thread = threading.Thread(target=write_input, name="apollo-acp-writer", daemon=True)
+                if cancel():
+                    return Observation("cancelled", None, b"", b"")
+                if time.monotonic() >= deadline:
+                    return Observation("timeout", None, b"", b"")
+                enqueue(payload, close=exchange is None)
+                input_thread = threading.Thread(target=write_input, name="apollo-stdin-writer", daemon=True)
                 input_thread.start()
                 writer = input_thread
+                next_space_check = 0
                 while True:
                     if cancel():
                         if cancel_exchange is not None and not input_pending() and not input_closed:
@@ -454,6 +475,12 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                         break
                     if failed.is_set():
                         break
+                    now = time.monotonic()
+                    if now >= next_space_check:
+                        if not within_space():
+                            state = "work-limit"
+                            break
+                        next_space_check = now + 0.05
                     read = read_output()
                     if read == "output-limit":
                         state = read
@@ -469,6 +496,8 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                 leftovers = job.drain(settling=0.1 if bootstrap.poll() is not None else 0)
                 if state == "exit" and leftovers:
                     state = "left-processes"
+                elif state == "exit" and not within_space():
+                    state = "work-limit"
             if state == "exit":
                 # Observe bytes emitted before process-tree termination, even
                 # if the bootstrap's exit became visible first.
@@ -485,7 +514,7 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                 outgoing.put(None)
                 writer.join(timeout=2)
                 if writer.is_alive():
-                    raise ContainmentLost("ACP input pipe cleanup could not be verified")
+                    raise ContainmentLost("Managed input pipe cleanup could not be verified")
             else:
                 bootstrap.stdin.close()
             bootstrap.stdout.close()
@@ -494,6 +523,8 @@ def _windows_stdio(argv, *, cwd, env, payload, timeout, output_limit, cancel, st
                 bootstrap.wait(timeout=2)
             except subprocess.TimeoutExpired as error:
                 raise ContainmentLost("Harness bootstrap exit could not be verified") from error
+    if state == "exit" and failed.is_set():
+        state = "failed"
     return Observation(state, exit_status, bytes(streams[0]), bytes(streams[1]))
 
 
@@ -501,11 +532,17 @@ def _execute_posix(invocation, *, output, stdout, cancel, timeout, started, atte
     if not available():
         return "blocked", "Local process lifecycle is unavailable"
     stream_limit = OUTPUT_LIMIT if invocation.capture_stdout else TELEMETRY_LIMIT
-    result = _posix_managed([sys.executable, "-I", "-B", str(BOOTSTRAP)],
+    result = _posix_managed([sys.executable, "-I", "-S", "-B", str(BOOTSTRAP)],
                             cwd=invocation.cwd, env=invocation.env, payload=execution_data(invocation),
                             timeout=timeout, output_limit=stream_limit, cancel=cancel, started=started,
                             attempt=attempt, stdout_sink=stdout,
                             within_space=lambda: invocation.capture_stdout or file_size(output) <= OUTPUT_LIMIT)
+    return _execution_result(invocation, output, result)
+
+
+def _execution_result(invocation, output, result):
+    if result.state == "uncontained":
+        return "blocked", "The host refused containment before harness dispatch"
     if result.state == "deferred":
         return "cancelled", "Cancelled before dispatch"
     if result.state == "cancelled":
@@ -542,68 +579,6 @@ def execution_data(invocation):
                            stdin=invocation.stdin), ensure_ascii=True).encode("ascii")
 
 
-def run_bootstrap(job, bootstrap, invocation, output, stdout, cancel, timeout, started):
-    stream_limit = OUTPUT_LIMIT if invocation.capture_stdout else TELEMETRY_LIMIT
-    received = 0
-
-    def read_stdout():
-        nonlocal received
-        remaining_bytes = stream_limit - received
-        chunk = _read_pipe(bootstrap.stdout, min(32 * 1024, remaining_bytes + 1))
-        if chunk:
-            stdout(chunk[:remaining_bytes])
-            received += len(chunk)
-        return bool(chunk)
-
-    def overflow():
-        return received > stream_limit or (not invocation.capture_stdout and file_size(output) > OUTPUT_LIMIT)
-
-    try:
-        job.assign(bootstrap.pid)
-    except OSError:
-        bootstrap.kill()
-        return "blocked", "The host refused containment before harness dispatch"
-    try:
-        if cancel() or not started():
-            return "cancelled", "Cancelled before dispatch"
-        with bootstrap.stdin:
-            bootstrap.stdin.write(execution_data(invocation))
-        dead = time.monotonic() + timeout
-        reason = None
-        state = "failed"
-        while True:
-            done = bootstrap.poll() is not None
-            read = read_stdout()
-            if overflow():
-                reason = "Harness output exceeded its byte limit"
-                break
-            if done and not read:
-                break
-            if cancel():
-                state, reason = "cancelled", "Cancellation requested"
-                break
-            if time.monotonic() >= dead:
-                reason = "Harness reached its approved time limit"
-                break
-            if not read:
-                time.sleep(0.025)
-    finally:
-        remaining = job.drain(settling=0.1 if bootstrap.poll() is not None else 0)
-    while not overflow() and read_stdout():
-        pass  # Observe bytes queued before cancellation or process-tree drain.
-    if reason:
-        return state, reason
-    if overflow():
-        return "failed", "Harness output exceeded its byte limit"
-    if remaining:
-        return "failed", "Harness left child processes that had to be stopped"
-    if bootstrap.returncode:
-        return "failed", f"Harness exited with code {bootstrap.returncode}"
-    if not (received if invocation.capture_stdout else file_size(output)):
-        return "failed", "Harness did not produce a usable candidate output"
-    return "passed", None
-
-
 def execute(invocation, *, output, stdout, cancel, timeout, started, attempt=None):
     if cancel():
         return "cancelled", "Cancelled before dispatch"
@@ -612,23 +587,14 @@ def execute(invocation, *, output, stdout, cancel, timeout, started, attempt=Non
                               started=started, attempt=attempt)
     if os.name != "nt":
         return "blocked", "Local process lifecycle is unavailable"
-    bootstrap = None
-    try:
-        with Job(job_name(attempt) if attempt else None) as job:
-            # No vendor process can start until the bootstrap receives stdin after assignment.
-            bootstrap = subprocess.Popen([sys.executable, "-I", "-B", str(BOOTSTRAP)], stdin=subprocess.PIPE,
-                                         cwd=invocation.cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                         creationflags=subprocess.CREATE_NO_WINDOW)
-            return run_bootstrap(job, bootstrap, invocation, output, stdout, cancel, timeout, started)
-    finally:
-        if bootstrap is not None:
-            # The job's kill-on-close handle is already closed, even if draining failed.
-            bootstrap.stdin.close()
-            bootstrap.stdout.close()
-            try:
-                bootstrap.wait(timeout=2)
-            except subprocess.TimeoutExpired as error:
-                raise ContainmentLost("Harness bootstrap exit could not be verified") from error
+    # Use the existing Job-assigned bounded transport for finite JSON input,
+    # too. Never block the scheduler on a pipe write or ignore stderr floods.
+    result = _windows_stdio([sys.executable, "-I", "-S", "-B", str(BOOTSTRAP)],
+                            cwd=invocation.cwd, env=invocation.env, payload=execution_data(invocation),
+                            timeout=timeout, output_limit=OUTPUT_LIMIT if invocation.capture_stdout else TELEMETRY_LIMIT,
+                            cancel=cancel, started=started, attempt=attempt, stdout_sink=stdout,
+                            within_space=lambda: invocation.capture_stdout or file_size(output) <= OUTPUT_LIMIT)
+    return _execution_result(invocation, output, result)
 
 
 def _read_pipe(pipe, limit):
@@ -675,7 +641,7 @@ def probe(argv, *, cwd, env, timeout, output_limit, trusted_posix=False):
         if not posix_process.supported():
             return None
         try:
-            result = posix_process.supervise([sys.executable, "-I", "-B", str(BOOTSTRAP), "--probe", *argv],
+            result = posix_process.supervise([sys.executable, "-I", "-S", "-B", str(BOOTSTRAP), "--probe", *argv],
                                              cwd=cwd, env=env, payload=b"\x01", timeout=timeout,
                                              output_limit=output_limit)
         except (OSError, ValueError, posix_process.GroupCleanupError):
@@ -690,7 +656,7 @@ def probe(argv, *, cwd, env, timeout, output_limit, trusted_posix=False):
         try:
             with Job() as job:
                 deadline = time.monotonic() + timeout
-                bootstrap = subprocess.Popen([sys.executable, "-I", "-B", str(BOOTSTRAP), "--probe", *argv],
+                bootstrap = subprocess.Popen([sys.executable, "-I", "-S", "-B", str(BOOTSTRAP), "--probe", *argv],
                                              cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=subprocess.PIPE, bufsize=0,
                                              creationflags=subprocess.CREATE_NO_WINDOW)

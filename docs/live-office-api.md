@@ -94,6 +94,8 @@ When pausing or cancelling an active run, Live Office sends `allow_attempt_progr
 
 ## Page through a trace
 
+A new validated managed `attempt-dispatched` event may include `lifecycle: {"backend": "posix-process-group" | "windows-job", "coverage": "recorded-dispatch-bound"}`. It attests consistency with the recorded attempt lifecycle evidence, not exit, isolation or native permission enforcement. Private process identity and its digest are not projected. Legacy dispatches may omit this field; a conflicting retained lifecycle record is excluded and coverage becomes partial. See [G01 lifecycle contract](platform-support.md#g01-reconciliation).
+
 Request `trace` with the run ID for its first page. To read the rest of that same frame, repeat the request with the original `through` and the returned `next_after` as `after`. Stop when `next_after` is null. An explicit `through` also fixes the summary and usage to that point. Inspect each metric's coverage before comparing totals across runs. [Reading the trace in Live Office](live-office.md#read-a-run-trace)
 
 ## Cognitive foundation inspection and reusable versions

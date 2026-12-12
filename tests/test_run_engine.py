@@ -388,6 +388,64 @@ class RunEngineTests(unittest.TestCase):
                             for event in result["events"]))
 
     @unittest.skipUnless(os.name == "posix" and process.available(), "trusted POSIX lifecycle")
+    def test_codex_final_gate_refuses_policy_drift_before_vendor_payload(self):
+        ticket = self.assignment(profile="Delivery")
+        ticket["team"]["nodes"][1]["settings"] = dict(harness="codex", provider="chatgpt")
+        ticket = perform(self.project, "update", ticket)
+        cli = self.workspace / "codex"
+        marker = self.workspace / "vendor-received-input"
+        cli.write_text(f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+                       "if sys.argv[1:] == ['--version']:\n print('codex-cli " + adapters.CODEX_VERSION + "')\n"
+                       "elif sys.argv[1:] == ['login', 'status']:\n print('Logged in using ChatGPT')\n"
+                       f"else:\n Path({str(marker)!r}).touch()\n", encoding="utf-8")
+        cli.chmod(0o700)
+        home = self.workspace / "codex-home"
+        home.mkdir()
+        job = dict(id="report", seat="worker-2", kind="harness", instruction="Review approved source",
+                   paths=["source.txt"], timeout_seconds=8)
+        original = process.execute
+        def changed(invocation, **options):
+            (home / "AGENTS.md").touch()
+            return original(invocation, **options)
+        with patched_environment({"APOLLO_CODEX_EXECUTABLE": str(cli), "CODEX_HOME": str(home)}), \
+                mock.patch.object(process, "execute", side_effect=changed):
+            run = self.approve(self.preview(ticket, [job]))
+            result = scheduler.execute(self.project, run)
+        self.assertEqual(result["jobs"]["report"]["state"], "blocked", result)
+        self.assertIn("Global Codex instructions", result["jobs"]["report"]["reason"])
+        self.assertFalse(marker.exists())
+        self.assertFalse(any(e["kind"] == "attempt-dispatched" for e in result["events"]))
+
+    def test_interrupted_dispatch_pin_mismatch_retains_lease(self):
+        ticket = self.assignment(profile="Delivery")
+        ticket["team"]["nodes"][1]["settings"] = dict(harness="codex")
+        ticket = perform(self.project, "update", ticket)
+        job = dict(id="report", seat="worker-2", kind="harness", instruction="Review approved source", paths=["source.txt"])
+        run = self.approve(self.preview(ticket, [job]))
+        workspace = journal.location(self.project)
+        plan, admission = scheduler.start_run(self.project, workspace, run)
+        attempt = scheduler.claim(workspace, run, plan, plan["jobs"][0], admission)
+        scheduler.begin_work(workspace, attempt, plan["jobs"][0], admission)
+        self.assertTrue(scheduler.dispatch_started(workspace, run, plan["jobs"][0], attempt, admission, {}))
+        scheduler.close_run(workspace, run, "interrupted", admission)
+        with journal.transaction(workspace) as db:
+            event, = journal.matching_events(db, run, attempt=attempt, kind="attempt-dispatched")
+            original = journal.encoded(event)
+            event["details"]["lifecycle"]["sha256"] = "0" * 64
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
+        status = journal.status(self.project, run)
+        with mock.patch.object(process, "owner_state", return_value="stopped"), \
+                mock.patch.object(process, "attempt_stopped", return_value=True) as exited:
+            blocked = recovery.control(self.project, run, "recover", revision=status["revision"], dispatch=False)
+            self.assertEqual(blocked["control"]["outcome"], "unknown")
+            exited.assert_not_called()
+            with journal.transaction(workspace) as db:
+                db.execute("UPDATE events SET document=? WHERE id=?", (original, event["id"]))
+            restored = recovery.control(self.project, run, "recover", revision=blocked["revision"], dispatch=False)
+        self.assertEqual(restored["control"]["outcome"], "accepted")
+        self.assertEqual(restored["state"], "paused")
+
+    @unittest.skipUnless(os.name == "posix" and process.available(), "trusted POSIX lifecycle")
     def test_managed_copilot_acp_report_through_scheduler(self):
         from run_engine import integration
         from tests.test_acp_stdio import FIXTURE
@@ -508,6 +566,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
         auth_error = json.dumps(dict(type="assistant", error="authentication_failed", message=saved_key))
         echo = fixture.replace("Keep --format as a supported export flag.", saved_key)
         cli = str(self.workspace / "claude.exe")
+        Path(cli).write_text("synthetic native executable", encoding="utf-8")
         version = subprocess.CompletedProcess([cli, "--version"], 0, f"{claude.VERSION} (Claude Code)\n", "")
         original_data = process.execution_data
         remove_scratch = claude.shutil.rmtree
@@ -622,6 +681,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                       paths=["source.txt"])
         run = self.approve(self.preview(ticket, [report]))
         cli = str(self.workspace / "claude.exe")
+        Path(cli).write_text("synthetic native executable", encoding="utf-8")
         version = subprocess.CompletedProcess([cli, "--version"], 0, f"{claude.VERSION} (Claude Code)\n", "")
 
         def containment_lost(_invocation, *, stdout, started, **_):
@@ -711,7 +771,9 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
         codex_complete = {"type": "turn.completed", "usage": {"input_tokens": 18, "output_tokens": 8,
                                                               "cached_input_tokens": False, "secret": secret}}
 
-        with mock.patch.object(adapters, "_executable", side_effect=lambda kind: kind + ".exe"), \
+        for kind in ("codex", "claude"):
+            (self.workspace / (kind + ".exe")).write_text("synthetic executable", encoding="utf-8")
+        with mock.patch.object(adapters, "_executable", side_effect=lambda kind: str(self.workspace / (kind + ".exe"))), \
                 mock.patch.object(adapters, "_probe", side_effect=codex_executable), \
                 mock.patch.object(claude, "managed_policy_problem", return_value=None), \
                 mock.patch.object(process, "probe", return_value=subprocess.CompletedProcess(

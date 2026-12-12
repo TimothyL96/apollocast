@@ -30,6 +30,13 @@ def supported():
             hasattr(os, 'set_blocking'))
 
 
+def validate_limits(payload, timeout, output_limit):
+    if (not isinstance(payload, bytes) or len(payload) > 2 * 1024 * 1024 or
+            type(timeout) not in (int, float) or not 0 < timeout <= 3600 or
+            type(output_limit) is not int or not 0 < output_limit <= 2 * 1024 * 1024):
+        raise ValueError('Invalid supervision limits')
+
+
 def supervise(argv, *, cwd, env, payload, timeout, output_limit, cancel=lambda: False,
               started=lambda: True, within_space=lambda: True, stdout_sink=None, exchange=None,
               managed_start=None, cancel_exchange=None):
@@ -48,9 +55,7 @@ def supervise(argv, *, cwd, env, payload, timeout, output_limit, cancel=lambda: 
     """
     if not supported():
         raise ValueError('POSIX process-group supervision is unavailable')
-    if (not isinstance(payload, bytes) or len(payload) > 2 * 1024 * 1024 or type(timeout) not in (int, float) or not 0 < timeout <= 3600
-            or type(output_limit) is not int or not 0 < output_limit <= 2 * 1024 * 1024):
-        raise ValueError('Invalid supervision limits')
+    validate_limits(payload, timeout, output_limit)
     if cancel():
         return Observation('cancelled', None, b'', b'')
     deadline = time.monotonic() + timeout
@@ -82,6 +87,8 @@ def supervise(argv, *, cwd, env, payload, timeout, output_limit, cancel=lambda: 
         elif (managed_start(child.pid) if managed_start is not None else started()):
             if cancel():
                 state = 'cancelled'
+            elif time.monotonic() >= deadline:
+                state = 'timeout'
             else:
                 pending = payload
                 outgoing = len(payload)
@@ -130,11 +137,11 @@ def supervise(argv, *, cwd, env, payload, timeout, output_limit, cancel=lambda: 
                                 break
                             next_space_check = now + 0.05
                         if not open_outputs and status_closed:
-                            state = 'failed' if exchange is not None and (pending or not close_input) else 'exit'
+                            state = 'failed' if pending or not close_input else 'exit'
                             exit_status = struct.unpack('!i', completion)[0]
                             if state == 'exit' and not within_space():
                                 state, exit_status = 'work-limit', None
-                            if state == 'exit' and managed_start is not None:
+                            if state == 'exit':
                                 live = group_live(child.pid, ignore=child.pid)
                                 if live is None:
                                     raise GroupCleanupError('Could not observe remaining process group')
@@ -163,10 +170,9 @@ def supervise(argv, *, cwd, env, payload, timeout, output_limit, cancel=lambda: 
                                 except BlockingIOError:
                                     continue
                                 except BrokenPipeError:
-                                    if exchange is not None:
-                                        state = 'failed'
-                                        break
-                                    pending = b''
+                                    # Partial input is not a completed invocation.
+                                    state = 'failed'
+                                    break
                                 if not pending:
                                     selector.unregister(key.fileobj)
                                     input_registered = False
@@ -212,7 +218,7 @@ def supervise(argv, *, cwd, env, payload, timeout, output_limit, cancel=lambda: 
     finally:
         try:
             if child is not None:
-                _stop_group(child, verify=managed_start is not None)
+                _stop_group(child, verify=True)
         finally:
             os.close(write_guard)
             os.close(read_status)

@@ -91,7 +91,7 @@ def trusted_trial(argv, *, cwd, env, timeout=10, prompt=None, cancel=lambda: Fal
     if cancel():
         return Observation('cancelled', reason='Cancelled before launch.')
     try:
-        args = [sys.executable, '-I', '-B', str(process.BOOTSTRAP), '--stdio', *argv]
+        args = [sys.executable, '-I', '-S', '-B', str(process.BOOTSTRAP), '--stdio', *argv]
         options = dict(cwd=cwd, env=env, payload=b'\x01' + exchange.start(), timeout=timeout,
                        output_limit=acp.MAX_WIRE, cancel=cancel, exchange=exchange.receive)
         if os.name == 'nt':
@@ -175,7 +175,7 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
         return current() and started(evidence)
     try:
         observation = process.managed_stdio(
-            [sys.executable, '-I', '-B', str(process.BOOTSTRAP), '--stdio', *invocation.argv],
+            [sys.executable, '-I', '-S', '-B', str(process.BOOTSTRAP), '--stdio', *invocation.argv],
             cwd=invocation.cwd, env=invocation.env, payload=b'\x01' + exchange.start(),
             timeout=timeout, output_limit=acp.MAX_WIRE, cancel=cancel, started=admit,
             attempt=attempt, exchange=exchange.receive, cancel_exchange=exchange.cancel)
