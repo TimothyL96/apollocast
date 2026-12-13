@@ -223,10 +223,11 @@ const OfficeTrace = (() => {
 
     function toolCall(context, event, call) {
       const target = call.tool || (call.kind === "acp-permission" ? "ACP authority request" : call.kind === "acp-tool" ? "ACP activity (identity unverified)" : title(call.kind));
-      const state = call.state === "refused" ? "Client refusal response produced" : title(call.state);
+      const state = call.state === "refused" ? "Client refusal response produced" :
+        call.state === "permitted" ? "Reported permitted (check receipt evidence)" : title(call.state);
       const row = element("li", party(event.origin) + " → " + target + " · " + state);
       if (!call.receipt) return row;
-      const observed = element("p", "Observed receipt digest ");
+      const observed = element("p", "Observed receipt digest " + (call.receipt_state === "unverified-terminal" ? "(no matching terminal receipt) " : ""));
       observed.append(element("code", call.receipt, "hash"));
       row.append(observed);
       const key = receiptKey(event.attempt, call.receipt);

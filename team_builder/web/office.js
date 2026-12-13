@@ -2402,6 +2402,9 @@ function planPreview(result) {
     ]));
     if (job.guidance) {
       const guidance = element("details"); guidance.append(element("summary", "Exact shared guidance · approved text delivery"), element("p", job.guidance.precedence));
+      for (const selection of job.guidance.selection) {
+        guidance.append(element("p", `${selection.layer} · ${selection.ref} · revision ${selection.revision}`, "readiness-paths"));
+      }
       for (const resource of job.guidance.resources) {
         guidance.append(element("h4", resource.name + " · " + resource.origin));
         for (const file of resource.files) guidance.append(element("p", file.path + " · " + file.sha256), element("pre", file.text ?? "Content unavailable", "readiness-paths"));

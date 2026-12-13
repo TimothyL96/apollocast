@@ -139,6 +139,8 @@ In the CLI, edit the seat in the JSON returned by `assignment show` and pass the
 
 In **Integrations -> Shared setup**, register explicit existing local text files or author private instruction/skill resources. Do not put credentials in guidance. Choose team-wide resources in defaults, seat-specific resources in **Context & instructions**, and optional additional resources in a task. The approval preview shows exact frozen text and order; the permission scope remains independent. Resources are supplied as ordinary approved user-turn text, not native skill activation. Source-blind acceptance and deterministic checks do not receive the text. Reinspect any changed reference, then preview and approve again. See [shared guidance and native setup](tools.md#shared-guidance-and-native-setup).
 
+Use **Inspect guidance composition** in the seat inspector to verify which current team/seat references are supplied once or deduplicated. The plan review includes task additions. Headless users can inspect the same selection using `capability shared-guidance-compose`; see [G03 reconciliation](tools.md#g03-reconciliation). Job readiness explains selected pins, grant status, omitted tools and unknown ambient native capabilities separately from guidance. Setup previews are not native installation or activation.
+
 Profiles with shared guidance use JSON version 4: they contain only opaque resource IDs, not local source paths or file contents. In another project, register the intended sources and replace unresolved IDs with those local selections. Profiles without shared guidance retain the existing v1-v3 formats. No native installation or config mutation is performed by selecting a resource.
 
 ## Save and reuse a team

@@ -125,7 +125,16 @@
       badge.textContent = report.ready ? "Ready at preview" : "Held";
       badge.dataset.ready = String(Boolean(report.ready));
       reason.textContent = [report.reason, report.remediation].filter(Boolean).join(" ");
-      pinDetails.replaceChildren(facts([["Tool pins", report.tools?.map(describePin).join("\n\n")]]));
+      const effective = report.effective_capabilities;
+      const toolStates = effective?.tools.map(tool => [tool.identity.ref, tool.implementation,
+        ...Object.entries(tool.availability).map(([key, item]) => `${key}: ${item.state}`)].join(" · ")).join("\n");
+      const controls = effective && Object.entries(effective.controls).map(([key, item]) => `${key}: ${item.state}`).join(" · ");
+      pinDetails.replaceChildren(facts([["Tool pins", report.tools?.map(describePin).join("\n\n")],
+        ["Effective availability", toolStates], ["Additional Apollo authority", controls],
+        ["Ambient native capabilities", effective?.ambient_native],
+        ["Omitted seat tools", effective?.omitted_seat_tools?.join(", ")],
+        ["Guidance delivery", effective && `${effective.guidance.delivery || "None"} · ${effective.guidance.native_activation} native activation`],
+        ["Authority boundary", effective?.plan_authority]]));
       if (action) action.textContent = report.can_prepare ? "Preview scoped grant" : "Recheck grant";
     }
 

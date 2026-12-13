@@ -544,9 +544,13 @@ class Projection:
                     return False
                 summary = progress.pop("tool_calls")
                 calls = []
+                permitted = sum(call["state"] == "permitted" for call in summary["calls"])
+                inconsistent = permitted > 1  # The exact CSV attempt grant is single-use.
                 for call in summary["calls"]:
                     state = call["state"]
-                    if call["kind"] == "native-mcp" and "mcp" not in spec:
+                    if call["kind"] == "native-mcp" and ("mcp" not in spec or permitted > 1):
+                        if state in ("permitted", "retry-denied", "rejected"):
+                            inconsistent = True
                         state = "pending" if state == "pending" else "unclassified"
                     entry = dict(kind=call["kind"], state=state)
                     if call["kind"] == "native-mcp" and state in ("permitted", "retry-denied", "rejected"):
@@ -554,7 +558,10 @@ class Projection:
                     if state == "permitted":
                         entry["receipt"] = call["receipt"]
                     calls.append(entry)
-                facts["tool_calls"] = visible["tool_calls"] = dict(coverage=summary["coverage"], calls=calls)
+                if inconsistent:
+                    self.clean = False
+                facts["tool_calls"] = visible["tool_calls"] = dict(
+                    coverage="partial" if inconsistent else summary["coverage"], calls=calls)
         elif kind[8:] in ATTEMPT_TERMINAL:
             state = kind[8:]
             if facts["state"] != "running" and not (facts["state"] == "lease-unconfirmed" and
@@ -573,6 +580,15 @@ class Projection:
                 self.day_events.append((event["at"], "attempt", key, "ended"))
             facts.update(ended_at=event["at"] if state != "lease-unconfirmed" else None, state=state, terminal_event=event["id"],
                          references=self.attempt_output(key, spec, state, details))
+            summary = facts.get("tool_calls")
+            if state != "lease-unconfirmed" and summary and any(
+                    call.get("state") == "permitted" and call.get("receipt") != facts["references"].get("receipt")
+                    for call in summary["calls"]):
+                # A reported permitted call remains an observation, not a
+                # verified use, if its settled attempt lacks a matching receipt.
+                summary["coverage"] = "partial"
+                if state == "passed":
+                    self.clean = False
             self.change_job(event["job"], "pending" if state == "deferred" else state, visible["reason"], event)
             visible.update(state=state, next_action=RECOMMENDATIONS.get(state),
                            references=self.events_for(facts["references"], self.run, event["job"], key))
@@ -1023,10 +1039,15 @@ class Projection:
             # Its link is available only if this frame includes the verified finish.
             attempt = self.attempts.get(event["attempt"])
             verified = attempt and attempt["references"].get("receipt")
-            if verified:
-                for call in calls["calls"]:
-                    if call.get("receipt") == verified:
-                        call["reference"] = reference(self.run, event["job"], event["attempt"], "receipt", verified)
+            for call in calls["calls"]:
+                if "receipt" not in call:
+                    continue
+                if verified and call["receipt"] == verified:
+                    call["reference"] = reference(self.run, event["job"], event["attempt"], "receipt", verified)
+                    call["receipt_state"] = "receipt-linked"
+                else:
+                    call["receipt_state"] = ("unverified-terminal" if attempt and attempt.get("ended_at") is not None
+                                             else "awaiting-terminal-evidence")
 
 
 def read(project, run, *, after=0, through=None, limit=50, timezone_name="UTC", utc_offset_minutes=None):

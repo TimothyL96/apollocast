@@ -183,8 +183,55 @@ def mcp_manifest(sources):
             records.append(item)
             by_name.setdefault((source['harness'], name), []).append(item)
     for items in by_name.values():
-        peers = [item['identity']['source'] for item in items]
         for item in items:
-            item['possible_conflicts'] = [peer for peer in peers if peer != item['identity']['source']]
+            peers = [peer for peer in items if peer['identity']['source'] != item['identity']['source']]
+            item['possible_conflicts'] = [peer['identity']['source'] for peer in peers
+                if item['provenance']['freshness'] == peer['provenance']['freshness'] == 'current']
+            item['historical_overlaps'] = [peer['identity']['source'] for peer in peers
+                if item['provenance']['freshness'] != 'current' or peer['provenance']['freshness'] != 'current']
     return dict(schema_version=SCHEMA_VERSION, coverage=coverage, registrations=records,
+                completeness='partial')
+
+
+def job_manifest(job, seat, report):
+    """Explain the frozen selection and existing preflight; never grant access.
+
+    Catalog identities are not native registration names. A prepared grant
+    is not a dispatch, and a native report preflight is not observed use.
+    """
+    native = job['kind'] != 'tool' and 'merge' not in job
+    route = ('native' if native else 'catalog' if job['kind'] == 'tool' else 'reconstruction')
+    selected = []
+    for pin in report.get('tools', []):
+        grant = pin.get('grant')
+        state = ('saved-seat' if grant == 'saved-seat' else 'prepared-job' if grant == 'prepared-job' else
+                 'exact-input-pending-plan-approval' if grant == 'exact attempt input' else
+                 'not-granted' if grant in ('missing', 'native route unavailable') else 'unknown')
+        selected.append(dict(identity=dict(kind='catalog-tool', ref=pin['ref'], sha256=pin.get('sha256')),
+            implementation='native-scoped-mcp' if native and job.get('mcp', {}).get('tool') == pin['ref'] else
+                           'local-catalog' if not native else 'native-unavailable',
+            input_sha256=pin.get('input_sha256'),
+            availability=dict(configured=fact('yes' if pin.get('status') == 'verified' else 'unknown', 'catalog-pin'),
+                enabled=fact('eligible' if report.get('ready') and state not in ('not-granted', 'unknown') else 'blocked', 'job-preflight'),
+                connected=fact('unknown' if native else 'not-applicable', 'no-native-session' if native else 'local-catalog'),
+                model_visible=fact('unknown' if native else 'not-applicable', 'no-native-session' if native else 'local-catalog'),
+                authorized=fact(state, 'job-grant-check'), observed=fact('unknown', 'no-attempt-in-preview'))))
+    controls = dict(external_mcp=fact('not-granted', 'no-attachable-inventory-grant'),
+                    native_skill=fact('not-granted', 'no-native-skill-grant'),
+                    arbitrary_command=fact('not-granted', 'no-arbitrary-command-grant'),
+                    git_push=fact('not-granted', 'no-push-grant'))
+    guidance = job.get('guidance') if native else None
+    return dict(schema_version=SCHEMA_VERSION, route=route, job=job['id'], seat=job['seat'],
+                harness=seat.get('effective', {}).get('harness') if native else None,
+                readiness='eligible' if report.get('ready') else 'held',
+                plan_authority='approval-required; dispatch rechecks current inputs', tools=selected,
+                controls=controls, ambient_native='unknown' if native else 'not-applicable',
+                omitted_seat_tools=[ref for ref in seat.get('tools', [])
+                    if ref not in {pin['identity']['ref'] for pin in selected}],
+                guidance=dict(delivery=guidance['delivery'] if guidance else None,
+                    resources=len(guidance['resources']) if guidance else 0,
+                    native_activation='unverified' if guidance else 'not-selected',
+                    role_text='selected' if native and ('role_instructions' in job.get('context', {}).get('effective', []) or
+                        bool(job.get('seat_instructions'))) else 'not-established',
+                    precedence='native-policy-not-resolved'),
                 completeness='partial')

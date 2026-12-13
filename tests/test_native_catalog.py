@@ -108,6 +108,23 @@ enabled = false
         self.assertNotIn(('provider', 'invalid'), names)
         self.assertNotIn('fixture-private', json.dumps(data))
 
+    def test_competing_model_selections_are_source_scoped_and_current(self):
+        self.write('claude-project-settings', '{"model":"model-one"}')
+        self.inspect('claude-project-settings')
+        path = self.write('claude-local-settings', '{"model":"model-two"}')
+        data = self.inspect('claude-local-settings')
+        def model(data):
+            return next(r for r in self.row(data, 'claude-project-settings')['records']
+                        if r['kind'] == 'model-selection')
+        row = model(data)
+        self.assertEqual(row['identity']['source'], 'claude-project-settings')
+        self.assertEqual(row['source_evidence']['freshness'], 'current')
+        self.assertEqual(row['possible_conflicts'], ['claude-local-settings'])
+        self.assertEqual(row['competing_declarations'][0]['name'], 'model-two')
+        self.assertEqual(row['precedence'], 'unknown')
+        path.write_text('{"model":"model-three"}')
+        self.assertEqual(model(self.call())['possible_conflicts'], [])
+
     def test_runtime_model_suggestions_are_consented_current_and_not_entitlements(self):
         source = 'opencode-project-settings'
         path = self.write(source, '{"providers":{"gateway":{"models":{"model-one":{},"model-two":{}}}},"model":"gateway/model-one"}')

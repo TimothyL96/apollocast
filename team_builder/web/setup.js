@@ -410,7 +410,8 @@
       for (const item of row.records) {
         const value = item.value && row.freshness === "current" ? ` · ${item.value}` : "";
         const conflict = item.possible_conflicts?.length ? ` · Possible overlap: ${item.possible_conflicts.join(", ")}` : "";
-        list.append(element("li", `${item.kind}: ${item.name}${value} · ${catalogRecordState(item)}${conflict}`));
+        const competing = item.competing_declarations?.length ? ` · Competing declarations: ${item.competing_declarations.map(peer => `${peer.source}: ${peer.name}${peer.value ? " = " + peer.value : ""}`).join(", ")}` : "";
+        list.append(element("li", `${item.kind}: ${item.name}${value} · ${catalogRecordState(item)}${conflict}${competing}`));
       }
       content.append(list, element("p", row.records[0].precedence_note));
     } else content.append(element("p", "No retained declarations from this source. This is not proof that native resources are absent."));
@@ -551,11 +552,19 @@
       for (const name of ["user", "project"]) scope.add(new Option(name, name));
       harness.setAttribute("aria-label", "Native harness"); scope.setAttribute("aria-label", "Native scope");
       const route = {ref:item.ref, revision:item.revision};
+      let previewGeneration = 0;
+      for (const select of [harness, scope]) select.addEventListener("change", () => {
+        previewGeneration++; target.replaceChildren();
+      });
       card.append(harness, scope, button("Preview native setup", () => sharedWork(async () => {
+        const generation = ++previewGeneration;
         const preview = await api("runs-shared-guidance-setup", {...route, harness:harness.value, scope:scope.value, approved:true});
+        if (!target.isConnected || generation !== previewGeneration) return;
         target.replaceChildren(element("p", "Candidate path: " + (preview.target || "Unsupported") + " · " + preview.state),
           element("p", "Selected source root: " + preview.source_root), element("p", preview.precedence),
-          element("p", preview.authentication), element("p", preview.reload), element("p", preview.action));
+          element("p", preview.authentication), element("p", preview.reload),
+          element("p", preview.dependency_coverage + " · " + preview.link_scope),
+          element("p", "Native activation: " + preview.native_activation), element("p", preview.action));
       })), target);
       if (item.origin === "owned" && item.state === "registered") card.append(button("Revise owned text", () => sharedWork(async () => {
         const view = await api("runs-shared-guidance-view", {...route, approved:true});
@@ -694,6 +703,7 @@
         element("p", "Configured and enabled describe this source only. Endpoint checks do not verify native connectivity, model visibility or managed calls."));
       capabilityFacts(details, manifest.availability);
       if (manifest.possible_conflicts.length) details.append(element("p", "Possible name conflict with " + manifest.possible_conflicts.join(", ") + ". Native precedence is unknown; registrations remain separate."));
+      if (manifest.historical_overlaps?.length) details.append(element("p", "Historical name overlap with " + manifest.historical_overlaps.join(", ") + ". Not a current conflict."));
       card.append(details);
     }
     if (!current) card.append(element("p", "Historical observation only. Inspect again before relying on these details or checking the endpoint.", "inventory-meta"));
@@ -705,12 +715,18 @@
         target.setAttribute("aria-label", "Native MCP configuration target");
         for (const item of options) target.add(new Option(item.label + " · " + item.harness, item.id));
         const result = element("div");
+        let generation = 0;
+        target.addEventListener("change", () => { generation++; result.replaceChildren(); });
         setup.append(element("summary", "Preview registration in another native surface"), target,
           button("Preview selected target", async () => {
+            const request = ++generation;
             try {
               const data = await api("runs-mcp-setup-preview", {source:source.id, server:name, revision:source.inspection.revision, target:target.value, approved:true});
-              result.replaceChildren(element("p", data.target.label + " · " + data.state), element("p", data.precedence), element("p", data.authentication), element("p", data.action));
-            } catch (error) { result.textContent = error.message; }
+              if (!result.isConnected || request !== generation) return;
+              result.replaceChildren(element("p", data.target.label + " · " + data.state),
+                element("p", "Target observation: " + data.target_observation.freshness),
+                element("p", data.precedence), element("p", data.authentication), element("p", data.action));
+            } catch (error) { if (result.isConnected && request === generation) result.textContent = error.message; }
           }), result);
         card.append(setup);
       }

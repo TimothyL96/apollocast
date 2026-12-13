@@ -1266,7 +1266,26 @@ function openContext(node) {
   const shared = $("seat-shared-guidance"); shared.replaceChildren();
   if (draft.team.guidance?.length) shared.append(element("p", "Team-wide: " + draft.team.guidance.map(guidanceLabel).join("; "), "hint"));
   contextGuidance = [...(node.guidance || [])];
-  guidanceChoices(shared, "Additional seat guidance", contextGuidance, values => { contextGuidance = values; });
+  const composition = element("div");
+  guidanceChoices(shared, "Additional seat guidance", contextGuidance, values => {
+    contextGuidance = values; composition.replaceChildren();
+  });
+  const selection = () => ({team:[...(draft.team.guidance || [])], seat:[...contextGuidance], task:[], approved:true});
+  const inspect = button("Inspect guidance composition", async () => {
+    const request = selection();
+    inspect.disabled = true;
+    composition.textContent = "Checking selected revisions…";
+    try {
+      const result = await api("runs-shared-guidance-compose", request);
+      if (!composition.isConnected || contextSeat !== node || JSON.stringify(selection()) !== JSON.stringify(request)) return;
+      composition.replaceChildren(element("p", result.guidance ? "Text composition only; native activation and dependency coverage unverified." : "No selected shared guidance."));
+      for (const layer of result.layers) composition.append(element("p", `${layer.layer} · ${guidanceLabel(layer.ref)} · ${layer.disposition} · ${layer.revision.slice(0,12)}`));
+      if (result.digest) composition.append(element("p", "Composition digest: " + result.digest, "readiness-paths"));
+    } catch (error) {
+      if (composition.isConnected && contextSeat === node && JSON.stringify(selection()) === JSON.stringify(request)) composition.textContent = error.message;
+    } finally { inspect.disabled = false; }
+  });
+  shared.append(inspect, composition);
   instructionText.value = node.instructions_override?.text || "";
   instructionText.maxLength = 2 * catalog.seat_defaults.override_limit;
   $("seat-context-mode-field").hidden = node.role !== "reviewer";

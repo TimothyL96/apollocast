@@ -71,7 +71,13 @@ class InventoryTests(unittest.TestCase):
         self.assertFalse(result["apply_supported"])
         self.assertEqual(result["state"], "unknown-target")
         self.execute("inspect", source=target, approved=True)
-        self.assertEqual(self.execute("setup-preview", **args)["state"], "possible-name-conflict")
+        preview = self.execute("setup-preview", **args)
+        self.assertEqual(preview["state"], "possible-name-conflict")
+        self.assertEqual(preview["target_observation"]["freshness"], "current")
+        self.revision.side_effect = lambda project, source, locator: "changed" if source == target else "fixture-revision"
+        preview = self.execute("setup-preview", **args)
+        self.assertEqual(preview["state"], "unknown-target")
+        self.assertEqual(preview["target_observation"]["freshness"], "stale")
         self.probe.assert_not_called()
 
     def test_listing_and_permission_do_not_open_files_start_processes_or_contact_servers(self):

@@ -98,7 +98,12 @@ class CapabilityTests(unittest.TestCase):
         result = capabilities.mcp_manifest([source('one', 'codex'), source('two', 'codex', 'stale'),
                                             source('three', 'claude'), dict(id='four', harness='claude', scope='user', inspection=None)])
         one, two, three = result['registrations']
-        self.assertEqual(one['possible_conflicts'], ['two'])
+        self.assertEqual(one['possible_conflicts'], [])
+        self.assertEqual(one['historical_overlaps'], ['two'])
+        self.assertEqual(two['historical_overlaps'], ['one'])
+        current = capabilities.mcp_manifest([source('one', 'codex'), source('two', 'codex')])
+        self.assertEqual(current['registrations'][0]['possible_conflicts'], ['two'])
+        self.assertEqual(current['registrations'][0]['historical_overlaps'], [])
         self.assertEqual(three['possible_conflicts'], [])
         self.assertEqual(one['availability']['configured']['state'], 'yes')
         self.assertEqual(two['availability']['configured']['state'], 'unknown')

@@ -478,18 +478,28 @@ def snapshot(project, key, db):
         row = dict(source._asdict(), observation=observation,
                    freshness='current' if fresh else 'historical' if observation else 'uninspected')
         row['records'] = []
+        row['source_state'] = observation['state'] if observation else 'uninspected'
         for record in observation.get('records', []) if observation else ():
             item = dict(record, enabled=record.get('enabled') if fresh else None, source=source.id, scope=source.scope, harness=source.harness,
                         provenance='consented-native-file-metadata', precedence='unknown',
                         precedence_note=precedence_note(source),
                         availability={dimension: capabilities.fact('unknown', 'not-qualified') for dimension in capabilities.DIMENSIONS})
+            item['identity'] = dict(harness=source.harness, surface='cli', scope=source.scope,
+                                    source=source.id, kind=record['kind'], name=record['name'])
+            item['source_evidence'] = dict(revision=observation.get('source_revision'),
+                                           observation_revision=observation.get('revision'),
+                                           inspected_at=observation.get('inspected_at'), freshness=row['freshness'])
             item['availability']['configured'] = capabilities.fact('yes' if fresh else 'unknown', source.id)
             if fresh and record.get('enabled') is not None:
                 item['availability']['enabled'] = capabilities.fact('yes' if record['enabled'] else 'disabled', source.id)
             item['availability']['authorized'] = capabilities.fact('not-granted', 'inventory-only')
             row['records'].append(item)
             if fresh:
-                conflicts.setdefault((source.harness, record['kind'], record['name']), []).append(item)
+                # A selected model/provider is one setting per source, even
+                # when two sources declare different identifiers. Other records
+                # overlap by kind/name, never by name alone across harnesses.
+                name = None if record['kind'] in ('model-selection', 'provider-selection') else record['name']
+                conflicts.setdefault((source.harness, record['kind'], name), []).append(item)
             if fresh and record['kind'] == 'provider':
                 # A project-local Codex provider table is not an eligible native connection.
                 if source.harness == 'codex' and source.scope != 'user':
@@ -500,7 +510,12 @@ def snapshot(project, key, db):
         rows.append(row)
     for items in conflicts.values():
         for item in items:
-            item['possible_conflicts'] = [peer['source'] for peer in items if peer['source'] != item['source']]
+            peers = [peer for peer in items if peer['source'] != item['source']]
+            item['possible_conflicts'] = sorted({peer['source'] for peer in peers})
+            item['competing_declarations'] = [dict(source=peer['source'], name=peer['name'],
+                value=peer.get('value'), enabled=peer.get('enabled')) for peer in peers
+                if (peer['name'], peer.get('value'), peer.get('enabled')) !=
+                   (item['name'], item.get('value'), item.get('enabled'))]
     groups = []
     for group, members in documents(db, key, 'native_gateway_groups').items():
         groups.append(dict(id=group, connections=[member['id'] for member in members], members=members,

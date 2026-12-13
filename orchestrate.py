@@ -160,6 +160,7 @@ def main():
     interfaces = [check, setup, trial, version, inventory, runtime, credential]
     for name, help_text in (("assignment", "create and edit local assignments"),
                             ("ticket", "compatibility alias for assignment"),
+                            ("capability", "inspect native metadata and manage explicitly selected shared guidance"),
                             ("profile", "save and reuse team templates"),
                             ("ui", "open the visual Team Builder"),
                             ("tool", "inspect, prepare, verify or run pinned project tools"),
@@ -194,6 +195,8 @@ def main():
                 from run_engine.amendment import configure, execute
             elif name == "patch-check":
                 from run_engine.delivery import configure, execute
+            elif name == "capability":
+                from team_builder.capability_cli import configure, execute
             elif name == "intake":
                 from issue_intake.cli import configure, execute
             else:
@@ -221,7 +224,7 @@ def main():
             raise ValueError("the selected project must be an existing directory")
         if args.command == "assignment":
             args.command = "ticket"
-        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "research", "amend", "review", "patch-check", "intake", "mcp"):
+        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "research", "amend", "review", "patch-check", "intake", "mcp", "capability"):
             return execute(args, project) or 0
         if args.command in ("integrations", "runtime-check", "integration-check", "integration-version", "integration-credential"):
             import json

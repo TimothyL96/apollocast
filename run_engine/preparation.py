@@ -8,7 +8,7 @@ from team_builder.store import Conflict, database, matches_ticket
 from tool_catalog import project_checks
 from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
 from tool_catalog.registry import lookup, stored
-from . import acceptance, adapters, claude, contracts, context, integration, journal, planner, process, source
+from . import acceptance, adapters, capabilities, claude, contracts, context, integration, journal, planner, process, source
 
 
 TABLE = "execution_tool_grants"
@@ -360,7 +360,8 @@ def readiness(project, plan, *, only=None):
             if problem:
                 report.update(blocked(problem), can_prepare=False, approval_blocked=True)
                 report["remediation"] = "Add the prerequisite to the plan or update this job's dependencies."
-            reports[job["id"]] = dict(report, scope=scope(job))
+            reports[job["id"]] = dict(report, scope=scope(job),
+                effective_capabilities=capabilities.job_manifest(job, seats.get(job["seat"], {}), report))
     for job in jobs:
         reports[job["id"]]["dependencies"] = [
             dict(job=key, status=("unresolved" if key not in reports else
@@ -374,6 +375,7 @@ def preview_change(db, plan, job, plan_id, seats, draft_revision, input_problem)
     problem = unresolved(job)
     if problem:
         report.update(blocked(problem), can_prepare=False, approval_blocked=True)
+    report["effective_capabilities"] = capabilities.job_manifest(job, seats.get(job["seat"], {}), report)
     item = dict(selection=SELECTION, grant=grant(plan, job, plan_id))
     approval = digest(dict(item=item, draft_revision=draft_revision))
     possible = report.get("can_prepare", False)
@@ -416,5 +418,6 @@ def prepare(project, plan, job_id, *, approval=None, selection=None, draft_revis
             report.update(ready=True, status="verified", reason=reason, can_prepare=False, approval_blocked=False,
                           remediation=None)
             report["tools"][0]["grant"] = "prepared-job"
+            report["effective_capabilities"] = capabilities.job_manifest(job, seats.get(job["seat"], {}), report)
             result.update(ready=True, changes=[], applied=[item], reason=reason)
         return result

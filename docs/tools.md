@@ -54,6 +54,28 @@ The current delivery method is `approved-user-turn-text-v1`: selected text in an
 
 **Preview native setup** maps a resource to a selected user/project scope in a harness. It shows a documented default path candidate, missing/conflicting/linked/unknown/unsupported metadata, and manual auth/reload guidance. A link is only a path observation, not proof the native harness recognizes the skill. Environment overrides and effective precedence remain unknown. MCP inventory also offers a source-revision-bound preview of one registration in a different listed native target, without copying raw endpoint, command or credentials or connecting to the target. Existing names are possible conflicts, not equivalent registrations. All native apply routes remain unavailable until qualified. Managed text delivery does not require a permanent native setup change.
 
+## G03 reconciliation
+
+Current native declarations retain harness, surface, scope, source identity and observation revision. Differing selected model/provider IDs in the same harness can be competing declarations even when their names differ. Current name overlaps and historical MCP overlaps are shown separately; neither is proof of effective native precedence or authority.
+
+In **Context & instructions**, choose **Inspect guidance composition** to check the selected team and seat revisions, order and deduplication before saving. Task additions are included in the exact plan review, or can be supplied explicitly to the same headless composition operation. This preview is metadata-only; it reuses the existing frozen guidance manifest and does not change its format, register a resource, grant a tool or start a run. For example, save an explicit JSON request as `composition.json` (replace empty lists with registered local resource IDs as needed):
+
+```json
+{"team": [], "seat": [], "task": [], "approved": true}
+```
+
+```sh
+python -I orchestrate.py capability --project PROJECT shared-guidance-compose --file composition.json
+python -I orchestrate.py capability --project PROJECT native-catalog
+python -I orchestrate.py capability --project PROJECT mcp-inventory
+```
+
+`capability --help` lists the existing catalog, shared-guidance and MCP metadata/registration actions. Actions with fields require an exact JSON request; explicit consent and revision checks are identical to HTTP. Register/author/forget/group actions can modify Apollo's local records or owned text, not native configuration. The headless command does not expose the network endpoint probe or start native executables. Use the existing separately approved diagnostic path for those operations.
+
+Job readiness distinguishes catalog pins, exact prepared or saved grants, a pending plan's exact native input, unavailable native routes, omitted seat tools and additional Apollo authority. Native connectivity, ambient capabilities and model visibility remain unknown unless separately evidenced. A prepared grant is not dispatch. Shared setup previews recheck source identities, show target observation freshness and selected-file coverage, and warn that directory links would expose unselected files. There is still no native apply, recursive dependency discovery or verified native activation. Metadata rechecks close ordinary observed drift, not atomic filesystem races.
+
+Live Office distinguishes reported permitted activity from a receipt linked at the current replay cursor. A duplicate permitted observation for a single-use grant is unclassified and partial; a settled attempt with an unmatched receipt remains partial rather than verified native use. See the existing [native qualification gates](harness-qualification.md#shared-guidance-and-native-extension-qualification).
+
 ## See MCP usage in Live Office
 
 In **Live Office**, select the run and the job's seat. Under **Assigned work**, find the job and choose **Inspect attempts**, then **Open receipt** on the attempt you want to inspect, if available. For a job carried forward by an amendment, use **Original receipt** on the job. [Find a seat in Live Office](live-office.md#follow-active-work)

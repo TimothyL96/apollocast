@@ -101,6 +101,10 @@ class JobReadinessTests(unittest.TestCase):
         before = database_file.read_bytes()
         pending = self.plan_cli("--prepare-job", "rows")
         self.assertEqual(pending["readiness"]["rows"]["tools"][0]["grant"], "missing")
+        effective = pending["readiness"]["rows"]["effective_capabilities"]
+        self.assertEqual(effective["tools"][0]["availability"]["authorized"]["state"], "not-granted")
+        self.assertEqual(effective["readiness"], "held")
+        self.assertEqual(effective["ambient_native"], "not-applicable")
         change, = pending["preparation"]["changes"]
         grant = change["grant"]
         self.assertEqual(grant["scope"]["files"], ["rows.csv"])
@@ -120,6 +124,9 @@ class JobReadinessTests(unittest.TestCase):
         self.assertEqual(prepared["preparation"]["applied"], [change])
         self.assertEqual(prepared["id"], pending["id"])
         self.assertTrue(prepared["readiness"]["rows"]["ready"])
+        effective = prepared["readiness"]["rows"]["effective_capabilities"]
+        self.assertEqual(effective["tools"][0]["availability"]["authorized"]["state"], "prepared-job")
+        self.assertEqual(effective["tools"][0]["availability"]["observed"]["state"], "unknown")
         applied = database_file.read_bytes()
         self.assertEqual(self.plan_cli("--prepare-job", "rows")["preparation"]["changes"], [])
         self.assertEqual(self.plan_cli(*args)["preparation"]["applied"], [])
@@ -130,6 +137,14 @@ class JobReadinessTests(unittest.TestCase):
         self.assertEqual(actual["state"], "completed")
         self.assertEqual(actual["jobs"]["rows"]["attempts"][0]["result"]["receipt"]["input_sha256"],
                          grant["input_sha256"])
+
+    def test_capability_cli_uses_exact_metadata_actions(self):
+        request = dict(team=[], seat=[], task=[], approved=True)
+        self.assertEqual(self.cli("capability", "shared-guidance-compose", "--file", "-", spec=request),
+                         runs.perform(self.project, "shared-guidance-compose", request))
+        self.cli("capability", "shared-guidance-compose", "--file", "-", spec=dict(request, approved=False), exit_code=1)
+        self.cli("capability", "shared-guidance-compose", "--file", "-", spec=dict(request, extra=True), exit_code=1)
+        self.assertFalse(self.account.exists())
 
     def test_unregistered_pin_and_unresolved_prerequisite_stay_held(self):
         jobs = [dict(self.job, tool="unregistered@1.0.0"), dict(self.job, id="second", needs=["unplanned"])]

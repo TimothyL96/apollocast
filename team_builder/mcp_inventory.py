@@ -132,10 +132,18 @@ def perform(project, action, args, *, expected_identity=None):
         with cache() as db:
             saved = snapshots(db, key).get(target["id"])
         state = "unknown-target"
-        if saved and freshness(project, target["id"], saved[1]) == "current":
+        target_freshness = freshness(project, target["id"], saved[1] if saved else None)
+        if saved and target_freshness == "current":
             state = "possible-name-conflict" if any(row["name"] == server["name"] for row in saved[1]["servers"]) else "not-declared-in-inspected-target"
+        with cache() as db:
+            latest = snapshots(db, key)
+        if (latest.get(source) != original or latest.get(target["id"]) != saved or
+                freshness(project, source, original[1]) != "current" or
+                freshness(project, target["id"], saved[1] if saved else None) != target_freshness):
+            raise Conflict("Source or target observation changed. Refresh before previewing setup.")
         check_project(project, expected_identity)
         return dict(source=source, revision=original[1]["revision"], server=server["name"], transport=server["transport"],
+                    target_observation=dict(freshness=target_freshness, revision=saved[1]["revision"] if saved else None),
                     configured_tools=server.get("declared_tools"), enabled=server.get("enabled"), target=target, state=state, apply_supported=False,
                     precedence="Native effective precedence and equivalent server identity are unverified.",
                     authentication="Use the selected client's own sign-in or native credential configuration; no secrets copied.",

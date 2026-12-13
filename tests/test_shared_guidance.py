@@ -166,6 +166,35 @@ class SharedGuidanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.perform(self.project, 'import', dict(name='Old version', profile=dict(version=3, team=ticket['team'])))
 
+    def test_composition_preview_deduplicates_across_layers_and_refuses_drift(self):
+        saved = self.register()
+        alias = self.register(dict(self.args, name='alias'))
+        args = dict(team=[saved['ref']], seat=[alias['ref']], task=[saved['ref']], approved=True)
+        with self.assertRaises(ValueError):
+            self.call('-compose', **dict(args, approved=False))
+        result = self.call('-compose', **args)
+        self.assertEqual([row['disposition'] for row in result['layers']],
+                         ['supplied-once', 'deduplicated', 'deduplicated'])
+        self.assertEqual(len(result['guidance']['resources']), 1)
+        self.assertNotIn('Review the approved interface', repr(result))
+        with store.database(self.project, read_only=True) as db:
+            manifest = sg.freeze(db, {'guidance': args['team']}, {'guidance': args['seat']}, args['task'])
+        self.assertEqual(result['digest'], sg.digest(manifest))
+        self.file.write_text('Changed', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            self.call('-compose', **args)
+
+    def test_selected_set_rechecks_earlier_file(self):
+        (self.source / 'later.md').write_text('Later selected text', encoding='utf-8')
+        original = sg.text_content
+        def drift(raw):
+            if raw == b'Later selected text':
+                self.file.write_text('Changed while reading another file', encoding='utf-8')
+            return original(raw)
+        with mock.patch.object(sg, 'text_content', side_effect=drift):
+            with self.assertRaisesRegex(ValueError, 'changed during inspection'):
+                sg.read_selected(self.source, ['notes.md', 'later.md'])
+
     def test_no_guidance_for_tool_or_source_blind_route(self):
         saved = self.register()
         plan = dict(assignment=dict(team=dict(guidance=[saved['ref']])))

@@ -31,6 +31,7 @@ SENSITIVE = {'.git', '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.env', '.netr
 DELIVERY = 'approved-user-turn-text-v1'
 REQUESTS = {
     'shared-guidance': (),
+    'shared-guidance-compose': ('team', 'seat', 'task', 'approved'),
     'shared-guidance-inspect': ('root', 'kind', 'name', 'files', 'approved'),
     'shared-guidance-register': ('root', 'kind', 'name', 'files', 'digest', 'approved'),
     'shared-guidance-author': ('kind', 'name', 'files', 'ref', 'revision', 'approved'),
@@ -124,6 +125,11 @@ def read_selected(root, paths):
                 raise ValueError('Selected resource exceeds 24 KiB')
             entries.append(dict(path=rel, bytes=len(data), sha256=hashlib.sha256(data).hexdigest(),
                                 identity=digest(before), text=text_content(data)))
+        # Check the entire explicitly selected set, including earlier files.
+        for entry in entries:
+            with os.fdopen(ms._open_local(root / entry["path"]), "rb", buffering=0) as handle:
+                if digest(stamp(os.fstat(handle.fileno()))) != entry["identity"]:
+                    raise ValueError("Guidance changed during inspection")
     except (OSError, ms.Unavailable):
         raise ValueError('Selected guidance is missing, linked, changed or inaccessible') from None
     return entries
@@ -244,6 +250,27 @@ def projection(manifest):
                 native_activation='unverified', precedence='user-turn text only; ambient native policy/precedence is route-specific')
 
 
+def composition(manifest):
+    """A metadata-only explanation of exact selection and deduplication.
+
+    Keep the frozen v1 manifest/projection unchanged: historical approval and
+    dispatch digests must remain readable. Duplicate aliases retain provenance.
+    """
+    if manifest is None:
+        return dict(digest=None, guidance=None, layers=[], native_activation='not-selected')
+    # resolve() has already validated each ref; repeated selections are listed
+    # even when only one payload is actually delivered.
+    retained = {resource['ref'] for resource in manifest['resources']}
+    seen = set()
+    layers = []
+    for item in manifest['selection']:
+        key = item['ref']
+        layers.append(dict(item, disposition='supplied-once' if key in retained and key not in seen else 'deduplicated'))
+        seen.add(key)
+    return dict(digest=digest(manifest), guidance=projection(manifest), layers=layers,
+                native_activation='unverified', coverage='selected-files-only; dependencies and native recognition unverified')
+
+
 def prompt(manifest):
     return [dict(name=r['name'], kind=r['kind'], files={f['path']: f['text'] for f in r['files']})
             for r in manifest['resources']]
@@ -338,7 +365,7 @@ def native_target_state(target, selected, *, skill):
 def setup_preview(project, doc, harness, scope):
     if scope not in ('user', 'project') or harness not in ('codex', 'claude', 'copilot', 'opencode', 'cline'):
         raise ValueError('Choose a listed native harness and scope')
-    resolve(doc)
+    entries = resolve(doc)
     # Documented candidates only, no automatic native mutation or reload.
     user_skill = {'codex': '~/.agents/skills', 'claude': '~/.claude/skills', 'copilot': '~/.agents/skills',
                   'opencode': '~/.config/opencode/skills'}
@@ -360,8 +387,13 @@ def setup_preview(project, doc, harness, scope):
         state = native_target_state(native, source, skill=doc['kind'] == 'skill')
     elif harness == 'opencode' and scope == 'user' and doc['kind'] == 'instruction':
         target, state = '~/.config/opencode/opencode.json (instructions references)', 'manual-configuration'
+    resolve(doc)  # Recheck the source after inspecting the target.
     return dict(resource=public(doc), harness=harness, scope=scope, target=target, state=state,
                 source_root=doc['root'], apply_supported=False,
+                selected_files=metadata(entries),
+                dependency_coverage='explicit selected files only; no recursive dependency discovery',
+                native_activation='unverified',
+                link_scope='whole directory; unselected files would not be confined' if doc['kind'] == 'skill' else 'single instruction file',
                 authentication='native account only; no credential transfer',
                 precedence='Default path candidate only; environment overrides, native load order and mandatory policy remain unverified.',
                 reload='Review the selected native client and its documented reload requirements; Apollo does not reload sessions.',
@@ -387,6 +419,11 @@ def perform(project, action, args, *, expected_identity=None):
         result = [dict(public(doc, check=True), source_root=doc['root']) for doc in saved.values()]
         mcp_inventory.check_project(project, expected_identity)
         return dict(resources=result, delivery=DELIVERY, author_supported=os.name == 'posix' and hasattr(os, 'O_NOFOLLOW'))
+    if action == 'shared-guidance-compose':
+        with database(project, read_only=True) as db:
+            manifest = freeze(db, {'guidance': refs(args['team'])}, {'guidance': refs(args['seat'])}, refs(args['task']))
+        mcp_inventory.check_project(project, expected_identity)
+        return composition(manifest)
     if action in ('shared-guidance-inspect', 'shared-guidance-register'):
         paths = shape(args['kind'], args['name'], args['files'])
         doc, _ = snapshot(root_path(args['root']), args['kind'], args['name'], paths)

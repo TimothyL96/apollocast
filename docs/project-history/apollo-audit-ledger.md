@@ -3,6 +3,21 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-13 | G03 reconciliation (implementation checkpoint; acceptance open)
+
+**Base:** exact supplied `0d18b31` no-Git archive, local import `5b95fc4`. All four packets reviewed; P03.1-P03.7 acceptance open.
+
+| Packet | Implemented |
+| --- | --- |
+| A | Source-scoped native catalog identity, competing model/provider declarations and explicit current versus historical MCP overlaps. |
+| B | Metadata-only guidance composition with exact existing manifest digest and layer dispositions; bounded selected-file set rechecks; inspector and headless/HTTP parity. |
+| C | Job capability projection separates pinned implementation, input, grant status, omitted tools, unknown ambient native capability and supplied text. Trace marks duplicate permitted single-use observations unclassified and unmatched settled receipts partial; cursor-bounded receipt link. |
+| D | Revision/freshness-bound MCP setup preview, selected guidance source recheck, explicit dependency/link-scope limits and stale asynchronous response handling. No native apply. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Initial 54-test focused run recorded one failure because the previous assertion expected a stale MCP overlap to be a current possible conflict. Updated that test to assert both current and historical behavior separately, and added positive/negative tests; no permission or safety assertion relaxed. Final focused capability/catalog/guidance/MCP inventory/trace suite 48/48. Job readiness 12/12 and HTTP 22/22 completed with OK before the last trace/UI refinement (82 passing focused tests across these runs, not a single final-tree full regression). Adjacent sweep interrupted during Team Builder after 57 passes, including five repeated capability tests; no observed failures before interruption. Full compile-first discovery bounded to 20 seconds exited 124 after 19 pass markers, no skips or failure markers before cutoff. Node journey/graph 15/15; changed JS syntax, compile-first, Python 3.8 grammar 143 files and diff whitespace passed. Chromium exit 1 before application assertions (`DevToolsActivePort` missing); changed UI not rendered-qualified. No actual native inference, external endpoint contact, account/config mutation or cross-host qualification. Preserve original acceptance lines (124, two checked); independently verify incremental patch and ZIP against exact source/target.
+
+**Remaining:** Native catalog command/API/connector breadth, actual effective instruction/extension precedence, per-route tool/skill activation and permission isolation, native usage identity beyond existing scoped receipts, safe reference/apply and Windows authoring/target traversal, rendered/browser and hosted regression. No acceptance closure. Next G05 reconciliation subject to existing authority prerequisites.
+
 ## 2026-12-12 | G02 reconciliation (implementation checkpoint; acceptance open)
 
 **Base:** supplied `66c4522` no-Git snapshot, imported locally as `ec4a54c`. P02.1-P02.6 reconciliation uses existing integration, adapter, native catalog and provider metadata paths. No native inference, installation, account mutation, external authority or remote push.

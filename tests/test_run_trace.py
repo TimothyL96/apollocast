@@ -355,10 +355,44 @@ class TraceTests(unittest.TestCase):
         before = trace.read(self.project, run, after=observed - 1, through=observed)["events"][0]["tool_calls"]["calls"][0]
         self.assertEqual(before["receipt"], key)
         self.assertNotIn("reference", before)
+        self.assertEqual(before["receipt_state"], "awaiting-terminal-evidence")
         after = trace.read(self.project, run, after=observed - 1, through=closed)
         call = after["events"][0]["tool_calls"]["calls"][0]
         self.assertEqual(call["reference"], dict(id=run, attempt=attempt, kind="receipt", job="source", sha256=key))
         self.assertIn(call["reference"], after["events"][-1]["references"])
+        self.assertEqual(call["receipt_state"], "receipt-linked")
+
+    def test_unlinked_permitted_call_stays_partial_at_terminal(self):
+        native = dict(self.source, mcp=dict(tool=CSV_ROWS))
+        run = self.approve(dict(self.plan, jobs=[native, self.check, self.reader]))
+        with journal.connection(self.workspace, write=True) as db:
+            attempt, _ = self.start(db, native, run=run)
+            self.dispatch(db, native, attempt, run=run)
+            observed = self.record(db, "attempt-progress", run=run, job="source", attempt=attempt,
+                                   stage="tool-observations", tool_calls=dict(coverage="complete", calls=[
+                                       dict(kind="native-mcp", state="permitted", receipt="1" * 64)]))[1]
+            closed = self.finish(db, native, attempt, "failed", run=run)
+        frame = trace.read(self.project, run, after=observed - 1, through=closed)
+        call = frame["events"][0]["tool_calls"]["calls"][0]
+        self.assertEqual(call["receipt_state"], "unverified-terminal")
+        self.assertNotIn("reference", call)
+        self.assertEqual(frame["events"][0]["tool_calls"]["coverage"], "partial")
+        self.assertEqual(frame["usage"]["tool_calls"]["coverage"], "partial")
+
+    def test_multiple_permitted_native_calls_cannot_be_complete_evidence(self):
+        native = dict(self.source, mcp=dict(tool=CSV_ROWS))
+        run = self.approve(dict(self.plan, jobs=[native, self.check, self.reader]))
+        with journal.connection(self.workspace, write=True) as db:
+            attempt, _ = self.start(db, native, run=run)
+            self.dispatch(db, native, attempt, run=run)
+            cursor = self.record(db, "attempt-progress", run=run, job="source", attempt=attempt,
+                                 stage="tool-observations", tool_calls=dict(coverage="complete", calls=[
+                                     dict(kind="native-mcp", state="permitted", receipt="1" * 64),
+                                     dict(kind="native-mcp", state="permitted", receipt="2" * 64)]))[1]
+        result = trace.read(self.project, run, after=cursor - 1, through=cursor)
+        summary = result["events"][0]["tool_calls"]
+        self.assertEqual(summary["coverage"], "partial")
+        self.assertTrue(all(call["state"] == "unclassified" and "receipt" not in call for call in summary["calls"]))
 
     def test_shared_guidance_dispatch_binding_and_acp_refusal_projection(self):
         from team_builder.shared_guidance import projection, DELIVERY
