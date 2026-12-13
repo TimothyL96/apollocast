@@ -3,6 +3,20 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-13 | G06 reconciliation (implementation checkpoint; acceptance open)
+
+**Base:** exact supplied `a3dc4e6` no-Git archive, fresh local Git import `f454085` (283 files). P06.1-P06.5 reviewed together; related P07 verification remains open.
+
+| Scope | Implemented |
+| --- | --- |
+| P06.1-P06.2 | Keep the existing identity and quick start; label the illustrative target and concise current workflow boundaries, including bounded Research Lab advice. Preserve the already closed vocabulary criterion. |
+| P06.3-P06.4 | Reconcile directed coordination examples, current architecture rationale, evidence and native limitations; update real compile-first example commands. |
+| P06.5/P07 | Standard isolated-import runner, compile all shipped Python roots including discovery, fail empty selection, current guide local links/anchors, Node fixture startup/argument/environment checks. Share isolated registry across browser CLI/server/worker; prevent undeclared native dispatch, validate readiness announcements without logging bearer, retain host browser policy. Office is attempted even after a failed Builder step if setup reached execution. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Completed targeted catalog 8/8 (before browser fixture/docs edits), documentation 2/2, runner 2/2 and actual compile-first baseline examples 2/2 (14 completed focused Python cases, not full final-tree coverage). Node projections and new fixture checks 31/31. An isolated onboarding run was interrupted during its sixth case after five passes. Full compile-first discovery found 479 cases; outer tool interrupted the command and its bounded timeout ended the process after 44 pass markers and one skip, no recorded failure markers. Not a complete regression. Both actual browser scripts reached fixture launch and Chromium exited 1 before `DevToolsActivePort`/application assertions; no screenshot or rendered evidence produced. Current hosted width and browser failures remain unverified. Browser fixture changes after startup, including the new worker's rendered end-to-end behavior, are not qualified here. Compile and grammar, local guide link checks and whitespace reviewed; verify exact source/target tree and archive at delivery. All original acceptance entries retained.
+
+**Limits:** No runtime code or production security changes, live native calls, remote push or release. The allowlist is fixture hygiene, not a sandbox or proof of native isolation. Link validation covers ordinary inline local links and Markdown heading anchors, not remote references or full Markdown rendering. Full hosted suite, actual macOS/Windows and native qualification, current product screenshots, and outstanding implementation requirements remain open. Next G11 full reconciliation, not a CI-only release gate.
+
 ## 2026-12-13 | G04 reconciliation (implementation checkpoint; acceptance open)
 
 **Base:** supplied `132165c` no-Git snapshot, imported locally as `5c59378`. P04.1-P04.4 and P05.1-P05.4 reviewed together.

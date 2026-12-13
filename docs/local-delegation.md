@@ -128,7 +128,7 @@ The entire reviewed report is bounded; duplicates, unselected slots and unrelate
 ## Reproduce the local evidence
 
 ```sh
-python -I -B -m unittest discover -s tests -p test_delegation_mcp.py -v
+python -I -B tests/verify.py --pattern test_delegation_mcp.py
 ```
 
 Disposable fixture tests cover real stdio submission/reconnect/result retrieval, local-check scheduling and independent human approval, distinct requester/recipient, duplicate and invalid requests, absent pre-approval run, stale source/draft, revoked/expired and cross-project credentials, lease handling, credential storage and read-only registration previews. They use no external inference or native configuration mutation. Native identity/registration, actual cross-harness review, managed attempt-issued credentials, arbitrary descendant/adaptive requests, richer proposal UX, general result-content transfer beyond the opt-in excerpt route, real crash/platform qualification and retention of grant history are still open. The [progressive disclosure fixture](../tests/test_collective_completion.py) additionally uses a real local report subprocess and reconnects the scoped MCP session, with pre-release denial, private-line exclusion, tamper and revocation cases. General typed graph communication belongs to G08. These tests do not establish P08.3 or full P08 acceptance.

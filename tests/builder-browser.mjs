@@ -5,9 +5,9 @@ import {once} from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {createInterface} from "node:readline";
 import {fileURLToPath} from "node:url";
 import {startBrowser} from "./browser-startup.mjs";
+import {fixtureEnvironment, fixtureCliArgs, waitForFixtureUrl} from "./browser-fixture.mjs";
 
 const browser = process.env.BROWSER_BIN;
 if (!browser) throw Error("Set BROWSER_BIN to a local Chromium browser");
@@ -17,6 +17,10 @@ const fixture = await fs.mkdtemp(path.join(temp, "team-builder-browser-"));
 const project = path.join(fixture, "Billing exports");
 const otherProject = path.join(fixture, "Catalog indexing");
 const profile = path.join(fixture, "browser-profile");
+const home = path.join(fixture, "home");
+const account = path.join(fixture, "account");
+const worker = path.join(fixture, "worker.py");
+const env = fixtureEnvironment(home);
 const python = process.env.PYTHON_BIN || "python";
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function bounded(promise, label, ms = 10000) {
@@ -36,7 +40,7 @@ async function until(check, label) {
   throw Error("Timed out waiting for " + label);
 }
 
-const running = child => child && child.exitCode === null && child.signalCode === null;
+const running = child => child && child.pid !== undefined && child.exitCode === null && child.signalCode === null;
 async function stop(child, closed, label) {
   if (!running(child)) return;
   child.kill();
@@ -45,8 +49,8 @@ async function stop(child, closed, label) {
 
 let server, chromium, ws, closingBrowser, testError;
 try {
-  await Promise.all([fs.mkdir(project), fs.mkdir(otherProject)]);
-  const cliAt = (cwd, ...args) => execFileSync(python, ["-I", script, ...args], {cwd,timeout:10000});
+  await Promise.all([fs.mkdir(project), fs.mkdir(otherProject), fs.mkdir(home)]);
+  const cliAt = (cwd, ...args) => execFileSync(python, fixtureCliArgs(path.dirname(script), account, args), {cwd, env, timeout:10000, windowsHide:true});
   const cli = (...args) => cliAt(project, ...args);
   cli("prepare", "--select", "workspace", "--apply");
   cliAt(otherProject, "prepare", "--select", "workspace", "--apply");
@@ -83,13 +87,29 @@ disabled_tools = ["publish_release"]
       type:"sse", url:"https://docs.example.org/events", tools:["*"],
     }}})),
   ]);
+  await fs.writeFile(worker, `import sys
+from pathlib import Path
+sys.path.insert(0, ${literal(path.dirname(script))})
+from run_engine import adapters, registration, process
+from team_builder.run_launch import work
+registration.account_state_dir = lambda: Path(${literal(account)})
+adapters.probe_adapter = lambda kind, **options: adapters._readiness(kind, reason="Native preflight is disabled in this fixture")
+def refuse_native(*args, **kwargs):
+    raise AssertionError("Unexpected native execution in the local-check fixture")
+adapters.prepare_adapter = refuse_native
+process.execute = refuse_native
+project, run, expected = sys.argv[1:]
+sys.exit(work(Path(project), run, expected))
+`);
   const bootstrap = `import os, runpy, secrets, sys
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, ${literal(path.dirname(script))})
-from run_engine import provider_keys, registration
-from team_builder import mcp_check, mcp_inventory
-registration.account_state_dir = lambda: Path(${literal(path.join(fixture, "account"))})
+from run_engine import adapters, provider_keys, registration
+from team_builder import mcp_check, mcp_inventory, run_launch
+registration.account_state_dir = lambda: Path(${literal(account)})
+adapters.probe_adapter = lambda kind, **options: adapters._readiness(kind, reason="Native preflight is disabled in this fixture")
+run_launch.WORKER = Path(${literal(worker)})
 mcp_inventory.shutil = SimpleNamespace(which=lambda name: name if name == "codex" else None)
 mcp_inventory.observed_at = lambda: "2026-11-27T10:05:00Z"
 os.environ["ANTHROPIC_API_KEY"] = secrets.token_hex(16)
@@ -110,14 +130,18 @@ def probe_fixture(endpoint):
 mcp_check.check_endpoint = probe_fixture
 sys.argv = [${literal(script)}, "ui", "--include-project", ${literal(otherProject)}]
 runpy.run_path(sys.argv[0], run_name="__main__")`;
-  server = spawn(python, ["-I", "-B", "-c", bootstrap], {cwd:project, windowsHide:true});
-  const [url] = await bounded(once(createInterface({input:server.stdout}), "line"), "Team Builder URL");
+  server = spawn(python, ["-I", "-B", "-X", "utf8", "-c", bootstrap], {cwd:project, env, windowsHide:true, stdio:["ignore", "pipe", "inherit"]});
+  const url = await waitForFixtureUrl(server);
   const launched = startBrowser(browser, profile, url, "1400,1000");
   chromium = launched.child;
   closingBrowser = launched.closed;
   ws = await launched.ready;
   const pending = new Map(), errors = [];
   let serial = 0, dragged;
+  ws.addEventListener("close", () => {
+    for (const {reject} of pending.values()) reject(Error("Browser debugging connection closed"));
+    pending.clear();
+  });
   ws.addEventListener("message", event => {
     const msg = JSON.parse(event.data);
     if (msg.id && pending.has(msg.id)) {
@@ -148,9 +172,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   async function wait(expr) {
     try { return await until(() => js(expr), expr); }
     catch (error) {
-      const page = await js(`({url:location.href,title:document.title,ready:document.readyState,
-        notice:document.querySelector("#notice")?.textContent, body:document.body?.innerText.slice(0,500)})`).catch(() => null);
-      throw Error(`${error.message}; page=${JSON.stringify(page)}; browser errors=${JSON.stringify(errors)}`, {cause:error});
+      const page = await js(`({path:location.pathname,ready:document.readyState,
+        hasApplication:!!document.querySelector("#notice")})`).catch(() => null);
+      throw Error(`${error.message}; page=${JSON.stringify(page)}; browser exception count=${errors.length}`, {cause:error});
     }
   }
   async function assertNoDocumentOverflow() {
@@ -803,11 +827,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await assertNoDocumentOverflow();
   await pointerClick("#close-seat");
   await send("Emulation.clearDeviceMetricsOverride");
-  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("GIT_")));
-  gitEnv.GIT_CONFIG_NOSYSTEM = "1";
-  gitEnv.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
   const git = (...args) => execFileSync("git", ["-c", "user.name=Apollo Fixture",
-    "-c", "user.email=fixture@example.invalid", ...args], {cwd:project, env:gitEnv, timeout:10000}).toString().trim();
+    "-c", "user.email=fixture@example.invalid", ...args], {cwd:project, env, timeout:10000}).toString().trim();
   git("init", "-q", "--template=");
   await fs.writeFile(path.join(project, "export.csv"), "member,label\nm01,First\n");
   await fs.writeFile(path.join(project, "options.json"), '{"before":["--quiet"],"after":["--quiet","--verbose"]}\n');
@@ -1367,7 +1388,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
 
   const gitOther = (...args) => execFileSync("git",
     ["-c","user.name=Apollo Fixture","-c","user.email=fixture@example.invalid",...args],
-    {cwd:otherProject,env:gitEnv,timeout:10000});
+    {cwd:otherProject,env,timeout:10000});
   await fs.writeFile(path.join(otherProject, "index.csv"), "id\na01\na02\n");
   gitOther("init", "-q", "--template=");
   gitOther("add", "index.csv");
@@ -1704,7 +1725,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   }
   await send("Target.closeTarget", {targetId});
   assert.deepEqual(errors, []);
-  await Promise.race([send("Browser.close"), closingBrowser]);
+  const closeBrowser = send("Browser.close").catch(error => {
+    if (ws.readyState === WebSocket.OPEN) throw error;
+  });
+  await Promise.all([bounded(closingBrowser, "browser shutdown"), closeBrowser]);
 } catch (error) {
   testError = error;
 } finally {

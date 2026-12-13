@@ -56,7 +56,7 @@ exercised the normal CLI entry point against the exact candidate tree.
 For a portable no-account reproduction of the recorded patch (not a repeat of the historical live trial), run from the Apollo Cast checkout:
 
 ```sh
-python -I -B -m unittest discover -s tests -p test_baseline_journey.py -v
+python -I -B tests/verify.py --pattern test_baseline_journey.py
 ```
 
 The test creates and cleans up its own fixture, checks the exact base and target tree, independently applies the patch, validates all five observations and rejects a different base. It also runs the first CSV check. The documented manual procedure follows for inspecting the fixture yourself. Use `python3` or `py -3` if appropriate.

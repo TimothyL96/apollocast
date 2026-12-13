@@ -5,9 +5,9 @@ import {once} from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {createInterface} from "node:readline";
 import {fileURLToPath} from "node:url";
 import {startBrowser} from "./browser-startup.mjs";
+import {fixtureEnvironment, fixtureCliArgs, waitForFixtureUrl} from "./browser-fixture.mjs";
 
 const browser = process.env.BROWSER_BIN;
 if (!browser) throw Error("Set BROWSER_BIN to a local Chromium browser");
@@ -22,6 +22,8 @@ const publicDocument = path.join(fixture, "public-issue.json");
 const release = path.join(fixture, "release-check");
 const diagnosticRelease = path.join(fixture, "release-diagnostics");
 const profile = path.join(fixture, "browser-profile");
+const home = path.join(fixture, "home");
+const env = fixtureEnvironment(home);
 const python = process.env.PYTHON_BIN || "python";
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const literal = value => JSON.stringify(value);
@@ -50,7 +52,7 @@ async function until(check, label) {
 }
 
 async function stop(child, label) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (!child || child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, "exit");
   child.kill();
   await bounded(exited, label + " shutdown", 12000);
@@ -59,11 +61,12 @@ async function stop(child, label) {
 try {
   await fs.mkdir(project);
   await fs.mkdir(second);
+  await fs.mkdir(home);
   if (captured) await fs.mkdir(captured, {recursive: true});
   const exec = (binary, args) => execFileSync(binary, args,
-    {cwd: project, encoding: "utf8", timeout: 10000, windowsHide: true}).trim();
-  const cli = (...args) => execFileSync(python, ["-I", "-B", path.join(root, "orchestrate.py"), ...args],
-    {cwd: project, timeout: 15000, windowsHide: true});
+    {cwd: project, env, encoding: "utf8", timeout: 10000, windowsHide: true}).trim();
+  const cli = (...args) => execFileSync(python, fixtureCliArgs(root, account, args),
+    {cwd: project, env, timeout: 15000, windowsHide: true});
   const appendTraceRecords = (run, kind, count = 1) => exec(python, ["-I", "-B", "-c", `
 import sys
 from pathlib import Path
@@ -76,7 +79,7 @@ with journal.connection(journal.location(Path(root)), write=True) as db:
 `, root, project, run, kind, String(count)]);
   const git = (...args) => exec("git", ["-c", "user.name=Apollo Test", "-c", "core.autocrlf=false",
     "-c", "user.email=test@example.invalid", ...args]);
-  exec(python, ["-I", "-B", path.join(root, "orchestrate.py"), "prepare", "--select", "workspace", "--apply"]);
+  cli("prepare", "--select", "workspace", "--apply");
   cli("prepare", "--project", second, "--select", "workspace", "--apply");
   git("init", "-q", "--template=");
   const expected = Array.from({length: 33}, (_, index) => "m" + String(index + 1).padStart(2, "0"));
@@ -102,10 +105,11 @@ with journal.connection(journal.location(Path(root)), write=True) as db:
   const bootstrap = `import sys
 from pathlib import Path
 sys.path.insert(0, ${literal(root)})
-from run_engine import process, registration
+from run_engine import adapters, process, registration
 from issue_intake import sources
 from team_builder import app, run_launch
 registration.account_state_dir = lambda: Path(${literal(account)})
+adapters.probe_adapter = lambda kind, **options: adapters._readiness(kind, reason="Native preflight is disabled in this fixture")
 process.available = lambda: True
 run_launch.WORKER = Path(${literal(worker)})
 def public_fixture(repository, number):
@@ -126,7 +130,8 @@ def wait_at_check(project, plan, run, job, attempt, **options):
         time.sleep(.03)
     return real_tool(project, plan, run, job, attempt, **options)
 scheduler.run_tool = wait_at_check
-real_probe, real_prepare, real_execute = adapters.probe_seat, adapters.prepare_adapter, process.execute
+adapters.probe_adapter = lambda kind, **options: adapters._readiness(kind, reason="Native preflight is disabled in this fixture")
+real_probe = adapters.probe_seat
 claude_costs = {"claude-sonnet-4-6": b"0.01", "claude-zero-fixture-1": b"0", "claude-small-fixture-1": b"1.25e-10"}
 fixture_models = {"gpt-apollo-diagnostics", "gpt-apollo-delivery", "gpt-apollo-preflight"} | set(claude_costs)
 def probe_fixture(seat, **options):
@@ -137,7 +142,7 @@ def probe_fixture(seat, **options):
 def prepare_fixture(seat, *, cwd, prompt, **options):
     requested = adapters._requested_settings(seat)
     if requested["model"] not in fixture_models:
-        return real_prepare(seat, cwd=cwd, prompt=prompt, **options)
+        raise adapters.AdapterUnavailable("Native execution is disabled outside the declared fixture models")
     if requested["model"] == "gpt-apollo-preflight":
         raise adapters.AdapterUnavailable("Fixture permission profile is unavailable")
     kind = requested["harness"]
@@ -146,7 +151,7 @@ def prepare_fixture(seat, *, cwd, prompt, **options):
                                       claude.VERSION if kind == "claude" else adapters.CODEX_VERSION, "fixture")
 def execute_fixture(invocation, *, started, stdout, **options):
     if invocation.requested.get("model") not in fixture_models:
-        return real_execute(invocation, started=started, stdout=stdout, **options)
+        raise AssertionError("Unexpected native execution in Office fixture")
     assert started()
     if invocation.requested["model"] == "gpt-apollo-delivery":
         options["output"].write_text(json.dumps({"changes": [
@@ -177,8 +182,8 @@ adapters.probe_seat, adapters.prepare_adapter, process.execute = probe_fixture, 
 project, run, revision = sys.argv[1:]
 sys.exit(work(Path(project), run, revision))
 `);
-  server = spawn(python, ["-I", "-B", "-c", bootstrap], {cwd: project, windowsHide: true, stdio: ["ignore", "pipe", "inherit"]});
-  const [address] = await bounded(once(createInterface({input: server.stdout}), "line"), "server URL");
+  server = spawn(python, ["-I", "-B", "-X", "utf8", "-c", bootstrap], {cwd: project, env, windowsHide: true, stdio: ["ignore", "pipe", "inherit"]});
+  const address = await waitForFixtureUrl(server);
   const url = new URL(address);
   const office = url.origin + "/office" + url.search + url.hash;
   async function response(action, body = {}, projectId = url.searchParams.get("project")) {

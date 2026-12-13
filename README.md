@@ -43,11 +43,11 @@ We're building Apollo as a **fully customizable and adaptive system** to get mor
 
 ## Meet Apollo
 
-**Imagine a stubborn bug.**
+**Imagine a stubborn bug.** (Target workflow)
 
 One team reproduces it; another challenges the diagnosis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist. An independent reviewer checks the fix.
 
-Start with a ready-made or saved profile, let Apollo recommend a strategy, or design your own. Keep it fixed or let it evolve within your limits. Work from your terminal or steer progress in Apollo HQ.
+Start with a ready-made or saved profile, or design your own. Keep the team fixed or opt into the supported bounded adaptive policies. Work from your terminal or follow recorded progress in Apollo HQ.
 
 <p align="center">
   <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
@@ -98,7 +98,15 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 
 *Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
 
-**Available now:** guided local checks, saved teams and scoped native report/edit routes, frozen plans, Live Office trace/replay, reviewed patch export, and bounded collective workflows with editable typed graphs, scoped observers, candidate lifecycle, static exchanges, scoped local MCP delegation, reviewed deferred managed requests, and preapproved multi-round in-run request slots with addressed messages, optional result quorums, durable deadlines, per-quorum concurrency limits and operator withdrawal of unstarted optional slots and exact-attempt cancellation of active optional slots, plus explicitly approved automatic settled-leaf retry, conflict-aware protected candidate comparison, nested group resource caps, a protected allowance and shared concurrency cap for reviewed managed descendants, conditional metadata observers, bounded multi-stage preapproved report actions with scoped advisory councils, correlated typed missing-information replies, reviewed runtime-authored addressed questions and bounded multi-target child-template selection, exact-tree rechecks with fresh distinguishing-check adjudication, reusable subgraph composition and pinned executable report workflows, and an optional oscillation circuit breaker. These mechanisms have specific route, policy and qualification limits. The [Research Lab](docs/research-lab.md) now supports immutable research/benchmark records, bounded local-check experiments, retained protected-candidate comparisons, paired/factorial analysis and explicit profile reuse. General in-run asynchronous coordination, complete Custom authoring, full native research routes and qualification, and intelligent strategy optimization remain open end-goal work. [Current capability map](docs/feature-map.md) · [Native qualification](docs/harness-qualification.md).
+**What you can use today**
+
+| Workflow | Current boundary |
+| --- | --- |
+| Guided checks and delivery | Saved assignments, exact plan approval, separate Start, local checks and receipts; scoped native reports/edits and reviewed patch export on supported routes. |
+| Custom teams and Live Office | Typed graphs, nested groups, directed disclosures, bounded request/reply, observers, candidate review and replay. Only explicitly approved adaptive actions and managed descendant allowances can run. |
+| Research Lab | Immutable benchmark records, paired/multi-arm/factorial local-check experiments, retained candidate comparisons, screened tasks and experimental strategy advice with reviewed promotion and fallback. |
+
+The first check does not require native inference. Native execution, broader adaptive coordination, procedural learning and full cross-platform/browser acceptance still have [qualification limits](docs/harness-qualification.md) and [open requirements](TODO.md). The illustrations above are concepts, not captured product screens or measured performance. [Current capability map](docs/feature-map.md).
 
 <br>
 
