@@ -6,9 +6,7 @@
 !/.env.example
 
 # Clone-local onboarding choices and run data.
-/.orchestrate/harnesses/*.enabled
-/.orchestrate/runs/
-/.orchestrate/builder.sqlite3*
+/.orchestrate/
 
 # Playwright MCP scratch dir (session traces, console logs from one-off runs)
 .playwright-mcp/
@@ -19,6 +17,3 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
-
-# Private Apollo-authored guidance revisions.
-/.orchestrate/shared-guidance/

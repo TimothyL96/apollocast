@@ -31,9 +31,17 @@ def clustered(values, seed):
     return result
 
 
+def attributed(row):
+    # Retained-only and legacy metric fixtures without a dispatch field are
+    # descriptive observations. Local controlled rows must carry a binding.
+    return row.get('dispatch_evidence', 'verified-initial-dispatch') == 'verified-initial-dispatch'
+
+
 def resource_value(row, metric):
     # No aggregate for unsettled or partially retained executions, even if
     # individual values have been reported. Zero is distinct from unknown.
+    if not attributed(row):
+        return None
     if row['coverage']!='complete' or row['outstanding']!=0 or row['state'] not in ('completed','failed','blocked','satisfied','cancelled'):
         return None
     if metric=='claims':
@@ -94,7 +102,7 @@ def summarize(manifest, rows):
         token_fields=defaultdict(Counter)
         for row in group:
             for field,report in row.get('resource_observation',{}).get('fields',{}).items():
-                token_fields[field][report['coverage']]+=1
+                token_fields[field][report['coverage'] if attributed(row) else 'unknown']+=1
         estimates=[]
         for k in range(1,design['repeats']+1):
             values=[1-(comb(len(v)-sum(v),k)/comb(len(v),k) if len(v)-sum(v)>=k else 0)
@@ -115,8 +123,8 @@ def summarize(manifest, rows):
                             claim_duration_ms=dict(known=len(durations), mean=average(durations)),
                             admission_ms=dict(known=len(resources['admission_ms']),mean=average(resources['admission_ms'])),
                             token_field_coverage={k:dict(v) for k,v in sorted(token_fields.items())},
-                            telemetry=dict(tokens=dict(Counter(r['usage']['tokens']['coverage'] for r in group)),
-                                           cost=dict(Counter(r['usage']['cost']['coverage'] for r in group))),
+                            telemetry=dict(tokens=dict(Counter(r['usage']['tokens']['coverage'] if attributed(r) else 'unknown' for r in group)),
+                                           cost=dict(Counter(r['usage']['cost']['coverage'] if attributed(r) else 'unknown' for r in group))),
                             native_cost='reported-coverage-only' if manifest.get('execution_mode')=='retained-only' else 'not-applicable', actual_wall_time='unknown'))
     contrasts = []
     for variant in variants[1:]:

@@ -10,8 +10,8 @@ import sys
 
 from team_builder.app import read_document
 from team_builder.store import database
-from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
-from . import contracts, foundation, journal, planner, review, scheduler, source
+from tool_catalog.checks import HASH, KEY, digest, validate
+from . import contracts, foundation, journal, planner, review, scheduler, source, trace
 
 VERSION = 1
 EXTENDED_VERSION = 2
@@ -40,15 +40,7 @@ def pin(path, run, evaluator_id, *, current=True, extended=False):
         db.execute("BEGIN")
         row = journal.get_run(db, path, workspace, run)
         plan = json.loads(row["plan"])
-        contracts.require(plan)
-        if ("work_contract" not in plan or plan["work_contract"]["participation"] != "exact" or
-                any(key in plan for key in ("review", "delivery", "amendment")) or
-                any(job["kind"] != "tool" or job.get("candidate") or
-                    job["tool"] not in (SCOPE, CSV_ROWS) for job in plan["jobs"])):
-            raise ValueError("No-paid trials require bounded built-in local check plans only")
-        if extended and (any(key in plan for key in ("delegation", "managed_request", "managed_reply", "fresh_action", "retry_policy")) or
-                         "managed_child_limit" in plan["work_contract"]):
-            raise ValueError("Research local fixtures cannot carry external authority or retry policies")
+        scheduler.require_trial_plan(plan, strict=extended)
         evaluator = next((job for job in plan["jobs"] if job["id"] == evaluator_id), None)
         if evaluator is None:
             raise ValueError("The approved evaluator is missing")
@@ -164,6 +156,29 @@ def observation(path, item, *, extended=False):
                     task, receipt_ref = receipt["disposition"], receipt["id"]
             except (OSError, ValueError, KeyError, TypeError, UnicodeError):
                 issue = "invalid evaluator provenance"
+        # Decode the same journal snapshot, using the existing event contract;
+        # never export an arbitrary value injected into a trial tag.
+        starts, settlement = [], None
+        records, complete = trace.trace_window(db, item["run"], evidence["through"])
+        jobs = {j["id"] for j in plan["jobs"]}
+        for raw in records:
+            event = trace.decode(raw, item["run"], jobs)
+            if event is None:
+                complete = False
+                continue
+            if event["kind"] == "run-started":
+                starts.append(event)
+            if event["id"] == evidence["revision"]:
+                settlement = event
+        initial_dispatch = None
+        if (complete and len(starts) == 1 and settlement and settlement["kind"] == "run-" + evidence["state"] and
+                evidence["state"] in ("completed", "failed", "blocked", "satisfied", "cancelled", "paused", "interrupted")):
+            try:
+                tag = starts[0]["details"].get("trial_dispatch")
+                validate(HASH, tag, "trial dispatch")
+                initial_dispatch = dict(start=starts[0]["id"], trial=tag)
+            except ValueError:
+                pass
         required_states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (item["run"],))) if extended else {}
         if evidence["through"] != (db.execute("SELECT max(cursor) FROM events WHERE run=?", (item["run"],)).fetchone()[0] or 0):
             raise ValueError("The trial journal changed during inspection")
@@ -185,13 +200,14 @@ def observation(path, item, *, extended=False):
                 task_outcome=task, mechanism_outcome=mechanism, mechanism_criteria=criteria,
                 evaluator_receipt=receipt_ref, checkpoint=evidence["checkpoint"], issue=issue,
                 claimed=evidence["claimed"], outstanding=evidence["outstanding"], usage=evidence["usage"],
-                admission_time=evidence["admission_time"], resource_observation=evidence["resource_observation"])
+                admission_time=evidence["admission_time"], resource_observation=evidence["resource_observation"],
+                initial_dispatch=initial_dispatch, run_revision=evidence["revision"])
     if extended:
         attempts = evidence["attempts"]
         complete = evidence["coverage"] == "complete" and terminal and evidence["outstanding"] == 0
         durations = [attempt["elapsed_ms"] for attempt in attempts]
         result.update(coverage=evidence["coverage"], through=evidence["through"],
-                      run_revision=evidence["revision"], participation=evidence["participation"],
+                      participation=evidence["participation"],
                       reservation=reserve, claim_duration_ms=sum(durations) if complete and
                       all(value is not None for value in durations) else None,
                       claim_duration_basis="sum-of-claim-durations-not-wall-time",
@@ -200,6 +216,24 @@ def observation(path, item, *, extended=False):
                                      "mechanism-failed" if mechanism == "fail" else
                                      "incomplete-or-unknown" if task == "unknown" or mechanism == "unknown" else "none"))
     return result
+
+
+def dispatch_key(manifest, ordinal, run):
+    return digest(dict(manifest=manifest, ordinal=ordinal, run=run))
+
+
+def dispatch_status(manifest, ordinal, row, receipt, requested):
+    if not requested or not receipt:
+        return "not-dispatched-by-experiment"
+    if receipt["status"] != "scheduler-returned":
+        return receipt["status"]
+    if not all(field in receipt for field in ("trial", "start", "settlement")):
+        return "legacy-unbound-dispatch"
+    if (receipt["trial"] != dispatch_key(manifest, ordinal, row["run"]) or
+            row["initial_dispatch"] != dict(start=receipt["start"], trial=receipt["trial"]) or
+            row["run_revision"] != receipt["settlement"]):
+        return "dispatch-evidence-changed"
+    return "verified-initial-dispatch"
 
 
 def inspect(root, spec, *, approval=None, record=False, expected=None):
@@ -219,22 +253,24 @@ def inspect(root, spec, *, approval=None, record=False, expected=None):
         for item in manifest["variants"]:
             path = project_path(root, item["project"])
             with journal.connection(journal.location(path)) as db:
+                db.execute("BEGIN")
                 row = journal.get_run(db, path, journal.location(path), item["run"])
-                if row["state"] != "approved" or journal.revision(db, item["run"]) != item["initial_approval"] or contracts.counts(db, item["run"]):
-                    raise ValueError("Trial execution requires fresh approved runs, not prior attempts")
-        for item in manifest["variants"]:
+                scheduler.fresh_trial(db, item["run"], row, item["initial_approval"])
+        for ordinal, item in enumerate(manifest["variants"]):
             path = project_path(root, item["project"])
             current = path.stat()
             if [current.st_dev, current.st_ino] != item["project_identity"]:
                 raise ValueError("Trial project identity changed before dispatch")
             # Retain every result; a failed/cancelled task is not silently removed.
             try:
-                scheduler.execute(path, item["run"], expected=item["initial_approval"])
-                launches.append(dict(run=item["run"], status="scheduler-returned"))
+                binding = scheduler.execute_initial_trial(path, item["run"], expected=item["initial_approval"],
+                                                          trial=dispatch_key(key, ordinal, item["run"]))
+                launches.append(dict(run=item["run"], status="scheduler-returned", **binding))
             except (ValueError, OSError):
                 # The ordinary journal remains canonical; the record below will
                 # identify unstarted/interrupted runs rather than fabricate a result.
                 launches.append(dict(run=item["run"], status="dispatch-refused-or-failed"))
+                break
             if foundation.read(path, item["run"])["state"] == "cancelled":
                 break
     result = dict(id=key, manifest=manifest, execution_requested=approval is not None, launches=launches)
@@ -246,6 +282,13 @@ def inspect(root, spec, *, approval=None, record=False, expected=None):
                       mechanism_pass=sum(row["mechanism_outcome"] == "pass" for row in rows),
                       interpretation="No model comparison or native qualification; replay does not run work",
                       manifest_revalidated=expected is not None)
+        if approval is not None:
+            by_run = {receipt["run"]: receipt for receipt in launches}
+            attributed = [row for ordinal, row in enumerate(rows) if dispatch_status(
+                key, ordinal, row, by_run.get(row["run"]), True) == "verified-initial-dispatch"]
+            result.update(attributed_count=len(attributed),
+                          attributed_task_pass=sum(row["task_outcome"] == "pass" for row in attributed),
+                          attributed_mechanism_pass=sum(row["mechanism_outcome"] == "pass" for row in attributed))
     return result
 
 

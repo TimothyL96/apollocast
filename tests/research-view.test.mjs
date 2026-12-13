@@ -42,3 +42,12 @@ test("trial filters preserve unknown, failed and unselected rows distinctly",()=
   assert.deepEqual(view.trialRows(record,"screening","unselected"),[]);
   assert.deepEqual(view.trialRows(record,"screening",""),[fresh]);
 });
+
+test("controlled dispatch attribution is distinct from retained outcomes",()=>{
+  assert.equal(view.dispatchLabel({dispatch_evidence:"verified-initial-dispatch"}),"Bound initial dispatch");
+  assert.match(view.dispatchLabel({dispatch_evidence:"legacy-unbound-dispatch"}),/no dispatch binding/);
+  assert.match(view.dispatchLabel({dispatch_evidence:"dispatch-evidence-changed"}),/changed/);
+  const row={...omitted,task_outcome:"unknown",mechanism_outcome:"unknown",retained_outcome:{task:"pass",mechanism:"pass"},dispatch_evidence:"not-dispatched-by-experiment"};
+  assert.deepEqual(view.trialRows({...record,rows:[row]},"full","pass"),[]);
+  assert.deepEqual(view.trialRows({...record,rows:[row]},"full","unknown"),[row]);
+});

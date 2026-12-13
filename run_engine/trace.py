@@ -630,6 +630,9 @@ class Projection:
             self.launch_failed = False
             self.recovery_blocker = None
             self.recovery_jobs.clear()
+            trial = details.get("trial_dispatch")
+            if bounded_id(trial, SHA256):
+                visible["trial_dispatch"] = trial
             intent = details.get("intent")
             if bounded_id(intent) and intent in self.requests:
                 requested = self.requests[intent]

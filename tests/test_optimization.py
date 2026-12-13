@@ -1,5 +1,6 @@
 """G10: bounded advisory optimization, actual registry evidence and failure gates."""
 import copy
+import json
 import sys
 from pathlib import Path
 from unittest import TestCase, mock
@@ -115,6 +116,17 @@ class OptimizationTests(TestCase):
             opt.checked_policy(self.workspace,scope,before['id'])
         with self.assertRaises(ValueError):
             call('policy-evaluate',dict(policy=policy['id'],experiments=[key],smallest_effect=.1))
+        # A legacy scheduler return with a real successful retained run is
+        # still not controlled training evidence.
+        first=run['launches'][0]
+        with database(self.workspace) as db:
+            db.execute('UPDATE '+research.LAUNCHES+' SET document=? WHERE experiment=? AND ordinal=0',
+                       (json.dumps(dict(run=first['run'],status='scheduler-returned')),key))
+        data=opt.dataset(self.workspace,scope,[key],'development')
+        self.assertIsNone(data['rows'][0]['outcome'])
+        self.assertIsNone(data['rows'][0]['claims'])
+        with self.assertRaises(ValueError):
+            opt.checked_policy(self.workspace,scope,policy['id'])
         with database(self.workspace) as db:
             db.execute('DELETE FROM '+research.LAUNCHES+' WHERE experiment=? AND ordinal=0',(key,))
         with self.assertRaises(ValueError):

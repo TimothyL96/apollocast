@@ -15,7 +15,7 @@ from pathlib import Path
 from orchestrate import RUNS, exists_as
 from team_builder.store import database, matches_ticket
 from team_builder import shared_guidance
-from tool_catalog.checks import BUILTINS, digest
+from tool_catalog.checks import BUILTINS, CSV_ROWS, HASH, SCOPE, digest, validate
 from tool_catalog import project_checks
 from tool_catalog.registry import evaluate, initialize, lookup, publish
 from . import acceptance, claude, contracts, context, delivery, edits, journal, planner, process, registration, source, quorum
@@ -70,10 +70,38 @@ def dispatch_ready(db, run, state, expected):
     return allowed and not journal.superseded_by(db, run), intent
 
 
-def start_run(project, workspace, run, *, expected=None):
+def require_trial_plan(plan, *, strict=True):
+    contracts.require(plan)
+    if ("work_contract" not in plan or plan["work_contract"]["participation"] != "exact" or
+            any(key in plan for key in ("review", "delivery", "amendment")) or
+            any(job["kind"] != "tool" or job.get("candidate") or job["tool"] not in (SCOPE, CSV_ROWS)
+                for job in plan["jobs"])):
+        raise ValueError("No-paid trials require bounded built-in local check plans only")
+    if strict and (any(key in plan for key in ("delegation", "managed_request", "managed_reply", "fresh_action", "retry_policy")) or
+                   "managed_child_limit" in plan["work_contract"]):
+        raise ValueError("Research local fixtures cannot carry external authority or retry policies")
+
+
+def fresh_trial(db, run, record, expected):
+    # Called again under the ordinary workspace admission transaction. A
+    # preflight alone cannot distinguish our dispatch from a racing Start.
+    require_trial_plan(json.loads(record["plan"]))
+    approvals = list(journal.matching_events(db, run, kind="plan-approved"))
+    if (record["state"] != "approved" or record["owner"] is not None or
+            len(approvals) != 1 or approvals[0]["id"] != expected or
+            journal.revision(db, run) != expected or contracts.counts(db, run) or
+            journal.superseded_by(db, run) or
+            journal.dispatch_intent(db, run, record["state"], expected)):
+        raise ValueError("Trial requires fresh initial admission for the exact approval")
+
+
+def start_run(project, workspace, run, *, expected=None, trial=None):
     with journal.connection(workspace) as db:
         record = journal.get_run(db, project, workspace, run)
         plan = json.loads(record["plan"])
+        if trial is not None:
+            validate(HASH, trial, "trial dispatch reference")
+            fresh_trial(db, run, record, expected)
         allowed, _ = dispatch_ready(db, run, record["state"], expected)
         if not allowed:
             return plan, False
@@ -82,6 +110,8 @@ def start_run(project, workspace, run, *, expected=None):
         record = journal.get_run(db, project, workspace, run)
         key, signature, admissions = registration.inspect(db, workspace, run)
         registration.require_tracked(admissions)
+        if trial is not None:
+            fresh_trial(db, run, record, expected)
         allowed, intent = dispatch_ready(db, run, record["state"], expected)
         if not allowed or any(a.run == run for a in admissions):
             return plan, False
@@ -117,7 +147,9 @@ def start_run(project, workspace, run, *, expected=None):
                         journal.set_job(db, run, key_to_retry, "pending", "Requeued by retry")
             db.execute("UPDATE execution SET state='running',owner=?,reason=NULL WHERE id=?", (owner, run))
             admission = registration.reserve(db, run, key, signature, owner, identity)
-            journal.event(db, run, "run-started", owner=owner, pid=os.getpid(), **({"intent": intent["id"]} if intent else {}))
+            journal.event(db, run, "run-started", owner=owner, pid=os.getpid(),
+                          **({"intent": intent["id"]} if intent else {}),
+                          **({"trial_dispatch": trial} if trial is not None else {}))
             db.commit()
     return plan, admission
 
@@ -1231,9 +1263,9 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
         time.sleep(0.05)
 
 
-def _execute_once(project, run, *, expected=None):
+def _execute_once(project, run, *, expected=None, trial=None):
     workspace = journal.location(project)
-    plan, admission = start_run(project, workspace, run, expected=expected)
+    plan, admission = start_run(project, workspace, run, expected=expected, trial=trial)
     if not admission:
         return journal.status(project, run), None, plan
     stopping = threading.Event()
@@ -1280,3 +1312,18 @@ def execute(project, run, *, expected=None):
         if not step or step["outcome"] != "accepted":
             return journal.status(project, run)
         expected = step["event"]
+
+
+def execute_initial_trial(project, run, *, expected, trial):
+    """Strict initial-only dispatch over the existing scheduler, not a new route.
+
+    Ordinary Start is deliberately idempotent. Trials must not interpret that
+    idempotent return (or an automatic retry) as an independent observation.
+    """
+    validate(HASH, trial, "trial dispatch reference")
+    result, settlement, _ = _execute_once(project, run, expected=expected, trial=trial)
+    starts = [e for e in result["events"] if e["kind"] == "run-started"]
+    if (not settlement or result["revision"] != settlement or len(starts) != 1 or
+            starts[0]["details"].get("trial_dispatch") != trial):
+        raise ValueError("Trial admission or settlement could not be attributed to this dispatch")
+    return dict(trial=trial, start=starts[0]["id"], settlement=settlement)

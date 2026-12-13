@@ -185,7 +185,7 @@ def dataset(root, projects, ids, split, *, smallest_effect=None):
             if profile:
                 active_profile(projects, cell)
             criteria = row['mechanism_criteria']
-            verified = (data['execution_requested'] and i in dispatched and row['coverage'] == 'complete' and row['outstanding'] == 0
+            verified = (data['execution_requested'] and i in dispatched and row.get('dispatch_evidence')=='verified-initial-dispatch' and row['coverage'] == 'complete' and row['outstanding'] == 0
                         and row['state'] in ('completed', 'failed') and bool(row['evaluator_receipt'])
                         and criteria['journal-claim-bound'] == 'pass' and criteria['verified-local-evaluator'] == 'pass')
             rows.append(dict(task=tasks[cell['task']], task_version=cell['task'], repeat=cell['repeat'], variant=cell['variant'],

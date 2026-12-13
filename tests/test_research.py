@@ -3,10 +3,10 @@ import copy
 import json
 import sys
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run_engine import foundation, journal, planner, research, research_metrics, trials
+from run_engine import foundation, journal, planner, research, research_metrics, scheduler, trials, trace
 from team_builder import configurations
 from team_builder.store import database
 from tests import test_run_engine
@@ -150,6 +150,85 @@ class ResearchTests(TestCase):
         self.git(paths[0],'commit','--allow-empty','-qm','unrelated later source')
         self.assertEqual(result['rows'],research.inspect(self.workspace,scope,registered['id'])['rows'])
 
+    def test_competing_start_cannot_be_attributed_to_experiment(self):
+        scope, paths, task, suite, spec = self.setup_matrix()
+        key = research.register(self.workspace, scope, spec,
+                                research.preview(self.workspace, scope, spec)['id'])['id']
+        manifest = research.manifest_for(self.workspace, key)
+        first = manifest['cells'][0]
+        path = research.project_for(scope, first['project'])
+        original = journal.require_workspace_registration
+        competed = []
+
+        def racing_registration(workspace):
+            # Competing ordinary Start after initial read, before admission.
+            if not competed:
+                competed.append(first['run'])
+                self.assertEqual(scheduler.execute(path, first['run'])['state'], 'completed')
+            return original(workspace)
+
+        with mock.patch.object(journal, 'require_workspace_registration', side_effect=racing_registration):
+            result = research.execute_experiment(self.workspace, scope, key, key)
+        self.assertEqual(result['dispatch_coverage']['verified_initial_dispatches'], 0)
+        self.assertEqual(result['launches'], [dict(ordinal=0, run=first['run'], status='dispatch-refused-or-failed')])
+        self.assertEqual(result['rows'][0]['retained_outcome'], dict(task='pass', mechanism='pass'))
+        self.assertEqual(result['rows'][0]['task_outcome'], 'unknown')
+        self.assertEqual(result['rows'][1]['claimed'], 0)
+        self.assertTrue(all(v['known']==0 and v['claims']['known']==0 for v in result['analysis']['variants']))
+        self.assertEqual(journal.status(path, first['run'])['state'], 'completed')
+        self.assertEqual(scheduler.execute(path, first['run'])['state'], 'completed')
+        with self.assertRaisesRegex(ValueError, 'fresh initial'):
+            scheduler.execute_initial_trial(path, first['run'], expected=first['initial_approval'],
+                                            trial=trials.dispatch_key(key, 0, first['run']))
+
+    def test_dispatch_binding_replay_and_legacy_receipts(self):
+        scope, paths, task, suite, spec = self.setup_matrix()
+        key = research.register(self.workspace, scope, spec,
+                                research.preview(self.workspace, scope, spec)['id'])['id']
+        result = research.execute_experiment(self.workspace, scope, key, key)
+        self.assertEqual(result['dispatch_coverage']['verified_initial_dispatches'], 2)
+        first = result['launches'][0]
+        original = {k:v for k,v in first.items() if k!='ordinal'}
+        exported = research.export(self.workspace, scope, key)
+        self.assertEqual(exported['design']['smallest_effect'], spec['design']['smallest_effect'])
+        self.assertEqual(exported['environment'], result['manifest']['environment'])
+        self.assertEqual(exported['launches'], result['launches'])
+        first_path=research.project_for(scope,result['manifest']['cells'][0]['project'])
+        event=next(e for e in trace.read(first_path,first['run'],limit=100)['events'] if e['id']==first['start'])
+        self.assertEqual(event['trial_dispatch'],first['trial'])
+        self.assertNotIn('pid',event)
+        self.assertNotIn('owner',event)
+        for changed, expected in ((dict(run=first['run'], status='scheduler-returned'), 'legacy-unbound-dispatch'),
+                                  (dict(original, trial='0'*64), 'dispatch-evidence-changed'),
+                                  (dict(original, settlement='e-'+'0'*32), 'dispatch-evidence-changed')):
+            with database(self.workspace) as db:
+                db.execute('UPDATE '+research.LAUNCHES+' SET document=? WHERE experiment=? AND ordinal=0',
+                           (json.dumps(changed),key))
+            replay = research.inspect(self.workspace, scope, key)
+            self.assertEqual(replay['rows'][0]['dispatch_evidence'], expected)
+            self.assertEqual(replay['rows'][0]['task_outcome'], 'unknown')
+            self.assertEqual(replay['rows'][0]['retained_outcome']['task'], 'pass')
+            self.assertEqual(replay['dispatch_coverage']['verified_initial_dispatches'], 1)
+            self.assertNotEqual(replay['record_sha256'], result['record_sha256'])
+        # The sanitized export must never carry an arbitrary string as an event ID.
+        with database(self.workspace) as db:
+            db.execute('UPDATE '+research.LAUNCHES+' SET document=? WHERE experiment=? AND ordinal=0',
+                       (json.dumps(dict(original, settlement='unvalidated-value')),key))
+        with self.assertRaisesRegex(ValueError, 'Invalid dispatch journal event'):
+            research.export(self.workspace, scope, key)
+        with database(self.workspace) as db:
+            db.execute('UPDATE '+research.LAUNCHES+' SET document=? WHERE experiment=? AND ordinal=0',
+                       (json.dumps(original),key))
+        self.assertEqual(research.inspect(self.workspace, scope, key)['rows'], result['rows'])
+        # A new journal revision cannot be counted as the earlier settlement.
+        cell=result['manifest']['cells'][0]
+        path=research.project_for(scope,cell['project'])
+        with journal.connection(journal.location(path),write=True) as db:
+            journal.event(db,cell['run'],'run-recovered',reason='fixture: changed retained revision')
+        replay=research.inspect(self.workspace,scope,key)
+        self.assertEqual(replay['rows'][0]['dispatch_evidence'],'dispatch-evidence-changed')
+        self.assertEqual(replay['rows'][0]['task_outcome'],'unknown')
+
     def test_registry_source_versions_split_and_scope_refusals(self):
         scope,paths,task,suite,spec=self.setup_matrix()
         source=dict(title='Reference',citation='Example research identifier',date='2026-01-01',status='checked',method='method',sample='sample',comparator='comparison',route_settings='unknown',resources='unknown',findings='finding',limitations='limited',applicability='fixture only')
@@ -285,7 +364,7 @@ class RetainedResearchTests(TestCase):
         spec=dict(version=1,title='Candidate comparison',question='Compare retained trees',suite=suite['id'],contrast='retained-candidate',design=dict(kind='paired',variants=[dict(id='a',label='A'),dict(id='b',label='B')],seed=0,repeats=1,order='balanced',smallest_effect=.1),max_activations=4,cells=[dict(task=task['id'],repeat=1,variant=variant,reference=ref) for variant,ref in zip(('a','b'),refs)])
         pre=research.preview(first,scope,spec)
         registered=research.register(first,scope,spec,pre['id'])
-        with mock.patch.object(scheduler,'execute',side_effect=AssertionError('retained route must never start')):
+        with mock.patch.object(scheduler,'execute_initial_trial',side_effect=AssertionError('retained route must never start')):
             result=research.inspect(first,scope,registered['id'])
             self.assertEqual(result['manifest']['execution_mode'],'retained-only')
             self.assertIn('past execution not randomized',result['manifest']['order_evidence'])

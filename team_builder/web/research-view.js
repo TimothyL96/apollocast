@@ -36,6 +36,12 @@
       return filter==="pass"?passed:filter==="unknown"?unknown:filter==="failed"?failed:filter==="unselected"?r.screening_selected===false:true;
     });
   }
-  const api={matrixKey,stillCurrent,manifestSummary,startBlock,trialRows};
+  function dispatchLabel(row) {
+    const labels={"verified-initial-dispatch":"Bound initial dispatch", "not-dispatched-by-experiment":"Not dispatched by this experiment",
+      "legacy-unbound-dispatch":"Historical receipt has no dispatch binding", "dispatch-evidence-changed":"Dispatch or settlement evidence changed",
+      "dispatch-requested":"Dispatch requested; settlement unverified", "dispatch-refused-or-failed":"Dispatch refused or failed"};
+    return row.dispatch_evidence ? (labels[row.dispatch_evidence] || "Dispatch attribution unknown") : "";
+  }
+  const api={matrixKey,stillCurrent,manifestSummary,startBlock,trialRows,dispatchLabel};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.ApolloResearchView=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

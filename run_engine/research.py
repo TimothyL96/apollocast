@@ -14,7 +14,7 @@ from random import Random
 from team_builder import configurations
 from team_builder.store import database
 from tool_catalog.checks import HASH, KEY, digest, validate
-from . import contracts, journal, planner, registration, research_candidates, research_metrics, scheduler, trials
+from . import contracts, journal, planner, registration, research_candidates, research_metrics, scheduler, trials, trace
 
 VERSION = 1
 MAX_CELLS = 32
@@ -418,9 +418,20 @@ def inspect(root,projects,key):
         launches=[]
         if configurations.exists(db,LAUNCHES):
             for ordinal, document in db.execute('SELECT ordinal,document FROM '+LAUNCHES+' WHERE experiment=? ORDER BY ordinal',(key,)):
-                receipt=json.loads(document)
-                if not 0<=ordinal<len(manifest['cells']) or receipt.get('run')!=manifest['cells'][ordinal]['run'] or not selected_for_dispatch(manifest,manifest['cells'][ordinal]) or receipt.get('status') not in ('dispatch-requested','scheduler-returned','dispatch-refused-or-failed'):
+                receipt=json.loads(document,object_pairs_hook=trace.unique_fields)
+                if not isinstance(receipt,dict) or not 0<=ordinal<len(manifest['cells']) or receipt.get('run')!=manifest['cells'][ordinal]['run'] or not selected_for_dispatch(manifest,manifest['cells'][ordinal]) or receipt.get('status') not in ('dispatch-requested','scheduler-returned','dispatch-refused-or-failed'):
                     raise ValueError('Research dispatch receipt changed')
+                # Old receipts remain inspectable, but only a bound start and
+                # settlement can contribute to controlled evidence.
+                allowed = {'run','status','trial','start','settlement'}
+                if (set(receipt)-allowed or not {'run','status'} <= set(receipt) or
+                        (set(receipt) != {'run','status'} and (set(receipt) != allowed or receipt['status']!='scheduler-returned'))):
+                    raise ValueError('Research dispatch receipt has unexpected fields')
+                if set(receipt)==allowed:
+                    validate(HASH,receipt['trial'],'trial dispatch')
+                    for field in ('start','settlement'):
+                        if not trace.bounded_id(receipt[field]) or not receipt[field].startswith('e-'):
+                            raise ValueError('Invalid dispatch journal event')
                 launches.append(dict(ordinal=ordinal,**receipt))
         source_status=[]
         source_pins=manifest.get('source_versions',[])
@@ -439,10 +450,23 @@ def inspect(root,projects,key):
             source_status.append(dict(source_pin,superseded=bool(successors),successors=successors,
                                       origin='operator-entered; not independently verified'))
     dispatched={r['ordinal'] for r in launches if r['status']=='scheduler-returned'}
+    if manifest['execution_mode']=='approved-local-check':
+        by_ordinal={r['ordinal']:r for r in launches}
+        for ordinal,row in enumerate(rows):
+            status=trials.dispatch_status(key,ordinal,row,by_ordinal.get(ordinal),requested)
+            row['dispatch_evidence']=status
+            if status!='verified-initial-dispatch':
+                # Keep the retained observation inspectable, but it is not an
+                # outcome of the declared controlled dispatch. Do not let an
+                # independently started or later retried run improve the fit.
+                row['retained_outcome']=dict(task=row['task_outcome'],mechanism=row['mechanism_outcome'])
+                row['task_outcome']=row['mechanism_outcome']='unknown'
+                row['failure_class']='unattributed-dispatch'
+    verified=sum(row.get('dispatch_evidence')=='verified-initial-dispatch' for row in rows)
     result=dict(id=key,manifest=manifest,execution_requested=requested,launches=launches,rows=rows,
                 dispatch_coverage=dict(selected=sum(selected_for_dispatch(manifest,x) for x in manifest['cells']),
-                                       scheduler_returned=len(dispatched),full_matrix=len(rows),
-                                       meaning='dispatch receipts, not proof of independent execution or causal effects'),
+                                       scheduler_returned=len(dispatched),verified_initial_dispatches=verified,full_matrix=len(rows),
+                                       meaning='bound initial dispatch and current settlement; not proof of statistical independence or causal effects'),
                 source_status=source_status,
                 analysis=research_metrics.summarize(manifest,rows),record_sha256=digest(rows))
     if 'screening' in manifest:
@@ -467,9 +491,9 @@ def execute_experiment(root,projects,key,approval):
         if not selected:
             continue
         with journal.connection(journal.location(path)) as db:
+            db.execute('BEGIN')
             row=journal.get_run(db,path,journal.location(path),item['run'])
-            if row['state']!='approved' or journal.revision(db,item['run'])!=item['initial_approval'] or contracts.counts(db,item['run']):
-                raise ValueError('Execution requires fresh approved runs, not retries or previously observed attempts')
+            scheduler.fresh_trial(db,item['run'],row,item['initial_approval'])
     # Explicit, durable one-shot intent. A crash leaves inspectable partial rows;
     # no automatic resume or silent rerun can spend the experiment again.
     with database(root) as db:
@@ -479,17 +503,18 @@ def execute_experiment(root,projects,key,approval):
             raise ValueError('Experiment execution was already requested; inspect or prepare fresh runs')
         db.execute('INSERT INTO '+STARTS+' VALUES (?)',(key,))
         db.execute('CREATE TABLE IF NOT EXISTS '+LAUNCHES+' (experiment TEXT NOT NULL, ordinal INTEGER NOT NULL, document TEXT NOT NULL, PRIMARY KEY(experiment,ordinal))')
-    def receipt(ordinal, item, status):
+    def receipt(ordinal, item, status, **binding):
         with database(root) as db:
-            db.execute('INSERT INTO '+LAUNCHES+' VALUES (?,?,?) ON CONFLICT(experiment,ordinal) DO UPDATE SET document=excluded.document',(key,ordinal,json.dumps(dict(run=item['run'],status=status))))
+            db.execute('INSERT INTO '+LAUNCHES+' VALUES (?,?,?) ON CONFLICT(experiment,ordinal) DO UPDATE SET document=excluded.document',(key,ordinal,json.dumps(dict(run=item['run'],status=status,**binding))))
     for ordinal,item in enumerate(manifest['cells']):
         if not selected_for_dispatch(manifest,item):
             continue
         receipt(ordinal,item,'dispatch-requested')
         try:
             path=checked_cell(projects,item,current=True)
-            scheduler.execute(path,item['run'],expected=item['initial_approval'])
-            receipt(ordinal,item,'scheduler-returned')
+            binding=scheduler.execute_initial_trial(path,item['run'],expected=item['initial_approval'],
+                                                    trial=trials.dispatch_key(key,ordinal,item['run']))
+            receipt(ordinal,item,'scheduler-returned',**binding)
             with journal.connection(journal.location(path)) as db:
                 state=journal.get_run(db,path,journal.location(path),item['run'])['state']
             if state=='cancelled':
@@ -536,18 +561,21 @@ def export(root,projects,key):
     # raw output and provider identifiers. Retain only digest/metric evidence.
     return dict(version=VERSION,id=key,suite=manifest['suite'],tier=manifest['tier'],split=manifest['split'],
                 design=dict(kind=manifest['design']['kind'],variants=[dict(id=v['id'],**({'levels':v['levels']} if 'levels' in v else {})) for v in manifest['design']['variants']],
-                            repeats=manifest['design']['repeats'],seed=manifest['design']['seed'],order=manifest['design']['order']),
+                            repeats=manifest['design']['repeats'],seed=manifest['design']['seed'],order=manifest['design']['order'],
+                            smallest_effect=manifest['design']['smallest_effect'],
+                            **({'selected_variant':manifest['design']['selected_variant']} if 'selected_variant' in manifest['design'] else {})),
+                environment=manifest['environment'],
                 execution_mode=manifest['execution_mode'],order_evidence=manifest['order_evidence'],
                 max_activations=manifest['max_activations'],reserved_activations=manifest['reserved_activations'],
                 record_sha256=record['record_sha256'],analysis=sanitized_analysis(record['analysis']),
                 **({'comparison_basis':manifest['comparison_basis']} if 'comparison_basis' in manifest else {}),
                 **({'screening':manifest['screening'],'screening_analysis':sanitized_analysis(record['screening_analysis'])} if 'screening' in manifest else {}),
                 **({'source_versions':record['source_status']} if 'source_versions' in manifest else {}),
-                dispatch_coverage=record['dispatch_coverage'],
+                dispatch_coverage=record['dispatch_coverage'], launches=record['launches'],
                 rows=[{k:row[k] for k in ('task','repeat','variant','run','state','task_outcome','mechanism_outcome','mechanism_criteria',
                       'evaluator_receipt','checkpoint','claimed','outstanding','coverage','through','run_revision','claim_duration_ms','failure_class',
                       'protected_checks','required_check_count','handoff','candidate_tree','human_verdict','false_approval',
-                      'admission_time','resource_observation','screening_selected') if k in row} for row in record['rows']],
+                      'admission_time','resource_observation','screening_selected','dispatch_evidence','retained_outcome','initial_dispatch') if k in row} for row in record['rows']],
                 data=manifest['data'],sanitized='no free text, paths, prompts, raw reports or credentials; stable local evidence identifiers retained')
 
 
@@ -632,8 +660,11 @@ def discovery(root,projects,args):
         for run in page['runs']:
             with journal.connection(journal.location(path)) as db:
                 plan=json.loads(journal.get_run(db,path,journal.location(path),run['id'])['plan'])
-            eligible=(plan.get('work_contract',{}).get('participation')=='exact' and not any(k in plan for k in ('review','delivery','amendment','delegation','managed_request','managed_reply','fresh_action','retry_policy')) and
-                      'managed_child_limit' not in plan.get('work_contract',{}) and all(j['kind']=='tool' and j['tool'] in (trials.SCOPE,trials.CSV_ROWS) and not j.get('candidate') for j in plan['jobs']))
+            try:
+                scheduler.require_trial_plan(plan)
+                eligible=True
+            except ValueError:
+                eligible=False
             retained=research_candidates.eligible(plan)
             items.append(dict(**run,eligible=eligible or retained,route=research_candidates.ROUTE if retained else 'local-catalog',
                               evaluators=[research_candidates.EVALUATOR] if retained else [j['id'] for j in plan['jobs']] if eligible else [],
