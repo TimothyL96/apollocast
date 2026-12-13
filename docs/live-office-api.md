@@ -4,7 +4,7 @@ Start the loopback UI and select the project before making requests. Each browse
 
 Use the address and fragment token printed by `ui`. Send JSON to `POST /api/runs-<action>` with `Content-Type: application/json` and `X-Builder-Token`. The host and browser origin must match the loopback server. An authenticated `POST /api/projects` with an empty JSON object returns the project names, their opaque IDs and the current project ID. Send that project's ID in `X-Builder-Project` for subsequent requests. A server with several projects requires this header on run requests. CLI commands read and write the same project databases without a running server.
 
-For an admitted delegated run, the existing plan projection optionally includes `delegation` with proposal ID, hashed correlation, requester, target, recipient, assignment/draft identity and authority metadata. This is operator-visible run metadata, not a new permission or evidence grant. External MCP clients use the separate [stdio capability interface](local-delegation.md), never this browser token. Pending proposals remain CLI-only.
+For an admitted delegated run, the existing plan projection optionally includes `delegation` with proposal ID, hashed correlation, requester, target, recipient, assignment/draft identity and authority metadata. This is operator-visible run metadata, not a new permission or evidence grant. External MCP clients use the separate [stdio capability interface](local-delegation.md), never this browser token. The project-wide Delegation inbox uses the same authenticated project-bound API, even before an approved run exists. These delegation requests have a 4 KiB body limit. Omitting `approval` previews an exact action; supplying its matching digest confirms only that action. No credential issuance or rotation is exposed here.
 
 | Action | JSON fields | Result |
 | --- | --- | --- |
@@ -43,6 +43,11 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `collective` | Run `id`; optional `observer`, `after`, `through`, `limit` | Planned topology plus bounded job/evidence graph (prepared vs dispatched metadata), or scope-filtered recorded lifecycle metadata and advisory inspection proposals. Operator-only, no native dispatch. |
 | `candidate-compare` | Run `id`, `alternatives` (1–7 distinct other run IDs) | Revalidates same-project compatible protected evaluator and reviewed candidate evidence, reports eligibility/abstention. No approval, merge or export. |
 | `candidate-ballot-input` | Run `id`, `alternatives` | Exact metadata-only instruction for separately reviewed voter jobs. No execution or ballot acceptance. |
+| `delegation-queue` | Optional `before`, `limit` (1-25) | Paged project grant/proposal metadata and admitted-run references; no raw question text, credentials or lease identifiers. Current state is not execution readiness. |
+| `delegation-proposal` | `proposal`, optional `approval` | Reconstruct exact eligible plan/readiness or approve it with the normal journal; does not start. |
+| `delegation-revoke` | `grant`, optional `approval` | Exact revoke preview or confirmation; existing approved runs unchanged. |
+| `delegation-evidence-list` | `proposal` | Scoped evidence requests for operator inspection. |
+| `delegation-evidence-release` | `query`, optional `approval` | Reviewed redacted lexical excerpt preview or exact release; revalidates source at commit, no new activation. |
 | `managed-inbox` | Source run `id` | Latest scoped bound grants/proposals and child admission references. No bearer credentials or report text. |
 | `managed-collect` / `managed-child` | Source run `id`, `grant`; optional `approval` | Preview/confirm exact reviewed request collection or child plan approval; no execution. |
 | `fresh-action` | Origin run `id`, `options` (kind, job, target; optional instruction, paths, query) | Generate editable, separately budgeted report spec with pinned settled origin; no save, approval or start. |

@@ -472,7 +472,8 @@ pre {
 }
 @media (max-width: 680px) {
   .office, .empty { display: block; }
-  .page-title { margin-top: 19px; }
+  .page-title { margin-top: 19px; flex-wrap: wrap; }
+  .page-title > .controls { flex-wrap: wrap; }
   #inspector { margin-top: 21px; padding-top: 14px; border-top: 1px solid var(--rule); }
   .run-status { padding-block: 7px 11px; }
   .trace-overview { grid-template-columns: 1fr; gap: 9px; }

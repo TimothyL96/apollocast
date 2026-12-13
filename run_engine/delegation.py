@@ -1,7 +1,7 @@
 """G05: operator-issued, project-local delegation proposals over existing plans.
 
 A capability allows requests for one exact saved review draft, not execution.
-Only the operator-facing CLI can preview/approve a proposal. The existing
+Only the operator-facing CLI or authenticated local UI can preview/approve a proposal. The existing
 journal owns every admitted run, attempt, result and resource reservation.
 """
 
@@ -21,6 +21,8 @@ VERSION = 1
 MAX_GRANTS = 32
 MAX_TTL = 86400
 MAX_PROPOSALS = 1
+MAX_QUEUE_PAGE = 25
+MAX_CURSOR = (1 << 63) - 1
 
 
 def initialize(db):
@@ -248,15 +250,59 @@ def issue(project, assignment, *, requester, target, recipient, ttl, approval=No
                 credential_notice="One-time display. Supply only to the selected external session; never commit or log.")
 
 
-def revoke(project, grant_id):
+def revoke(project, grant_id, *, approval=None, preview_only=False):
     validate(KEY, grant_id, "grant ID")
-    with database(project) as db:
-        db.execute("BEGIN IMMEDIATE")
-        grant, _ = load_grant(db, grant_id)
+    with database(project, read_only=preview_only) as db:
+        db.execute("BEGIN" if preview_only else "BEGIN IMMEDIATE")
+        grant, revoked = load_grant(db, grant_id)
         if grant["root"] != root_identity(project):
             raise ValueError("Delegation project identity changed")
+        pin = digest(dict(action="revoke-grant", grant=grant))
+        if preview_only:
+            return dict(id=pin, grant=grant_id, revoked=revoked, existing_approved_runs="unchanged")
+        if approval is not None:
+            validate(HASH, approval, "revocation digest")
+            if approval != pin:
+                raise Conflict("Delegation revocation preview changed")
         db.execute("UPDATE delegation_grants SET revoked=1 WHERE id=?", (grant_id,))
     return dict(id=grant_id, revoked=True, existing_approved_runs="unchanged")
+
+
+def rotate(project, grant_id, actor, *, approval=None):
+    """Recover/rotate one actor credential without renewing the grant or proposal.
+
+    A preview binds the existing credential revision and lease; no hash or
+    lease identifier is returned. An old process loses authority at its next
+    check, but rotation does not attest that the process has exited.
+    """
+    validate(KEY, grant_id, "grant ID")
+    validate(KEY, actor, "delegation actor")
+    if approval is not None:
+        validate(HASH, approval, "credential rotation digest")
+    with database(project, read_only=approval is None) as db:
+        db.execute("BEGIN" if approval is None else "BEGIN IMMEDIATE")
+        grant, revoked = load_grant(db, grant_id)
+        current(project, db, grant, revoked)
+        if actor not in {grant["requester"], grant["recipient"]}:
+            raise ValueError("Actor is outside the issued grant")
+        rows = db.execute("SELECT hash,lease FROM delegation_credentials WHERE grant_id=? AND actor=?",
+                          (grant_id, actor)).fetchall()
+        if len(rows) != 1:
+            raise ValueError("Expected one existing credential for the selected actor")
+        prior, lease = rows[0]
+        pin = digest(dict(action="rotate-credential", grant=grant, actor=actor, prior=prior, lease=lease))
+        result = dict(id=pin, grant=grant_id, actor=actor, expires=grant["expires"],
+                      lease_recorded=lease is not None, rotated=False, existing_approved_runs="unchanged")
+        if approval is not None:
+            if approval != pin:
+                raise Conflict("Credential rotation preview changed")
+            replacement = secrets.token_urlsafe(32)
+            db.execute("DELETE FROM delegation_credentials WHERE hash=?", (prior,))
+            db.execute("INSERT INTO delegation_credentials(hash,grant_id,actor) VALUES (?,?,?)",
+                       (token_hash(replacement), grant_id, actor))
+            result.update(rotated=True, credential=replacement,
+                          credential_notice="One-time display. Supply only to the selected session; never commit or log.")
+        return result
 
 
 def proposal_for(db, grant_id):
@@ -293,19 +339,54 @@ def proposal_metadata(grant, correlation, kind, *, origin=None, question=None):
                 **({"admit_on_collect": True} if grant.get("admit_on_collect") else {}))
 
 
-def approved_run(project, grant, proposal):
+def approved_run(project, grant, proposal, *, db=None):
     # This mapping is written atomically alongside ordinary plan approval.
     workspace = Path(grant["workspace"])
-    with journal.connection(workspace) as db:
-        if not journal.exists_table(db, "delegation_admissions"):
-            return None
-        row = db.execute("SELECT run FROM delegation_admissions WHERE proposal=?", (proposal["id"],)).fetchone()
-        if row is None:
-            return None
-        run = journal.get_run(db, project, workspace, row[0])
-        if json.loads(run["plan"]).get("delegation") != proposal:
-            raise ValueError("Delegation admission changed")
-        return dict(id=run["id"], state=run["state"], superseded=bool(journal.superseded_by(db, run["id"])))
+    if db is None:
+        with journal.connection(workspace) as connection:
+            connection.execute("BEGIN")
+            return approved_run(project, grant, proposal, db=connection)
+    if not journal.exists_table(db, "delegation_admissions"):
+        return None
+    row = db.execute("SELECT run FROM delegation_admissions WHERE proposal=?", (proposal["id"],)).fetchone()
+    if row is None:
+        return None
+    run = journal.get_run(db, project, workspace, row[0])
+    plan = json.loads(run["plan"])
+    if (plan.get("delegation") != proposal or
+            digest({key: value for key, value in plan.items() if key != "delegation"}) != grant["plan_sha256"]):
+        raise ValueError("Delegation admission changed")
+    return dict(id=run["id"], state=run["state"], superseded=bool(journal.superseded_by(db, run["id"])))
+
+
+def reviewed_job(project, grant, proposal, *, db, project_db):
+    """One journal/project snapshot for all reviewed-result routes.
+
+    Return None for an unreviewed or no-longer-passing outcome; an invalid
+    ownership/provenance proof is an error, never a usable result reference.
+    """
+    workspace = Path(grant["workspace"])
+    binding = project_db.execute("SELECT workspace FROM execution_binding WHERE id=1").fetchone() if journal.exists_table(project_db, "execution_binding") else None
+    if binding is None or Path(binding[0]) != workspace:
+        raise ValueError("Delegation workspace changed")
+    if "managed_source" in grant:
+        from . import managed_requests
+        managed_requests.require_collection(project_db, grant, proposal)
+        # build_handoff below verifies the immutable managed origin.
+    admitted = approved_run(project, grant, proposal, db=db)
+    if not admitted or admitted["superseded"] or admitted["state"] not in review.REVIEW_STATES:
+        return None
+    row = journal.get_run(db, project, workspace, admitted["id"])
+    report = review.build_handoff(project, db, project_db, admitted["id"], row)
+    handoff, verdict = report["handoff"], report["verdict"]
+    if (report.get("superseded_by") or handoff["issues"] or not verdict or verdict["verdict"] != "approved" or
+            verdict["handoff"] != report["handoff_id"]):
+        return None
+    job = handoff["jobs"][grant["job"]]
+    evidence = job["observation"] or {}
+    if job["state"] != "passed" or not job["attempt"] or not ({"receipt", "report"} & evidence.keys()):
+        return None
+    return report, job
 
 
 def list_proposals(project):
@@ -315,6 +396,50 @@ def list_proposals(project):
         return [dict(grant=grant_view(grant), revoked=bool(revoked), proposal=proposal_for(db, grant["id"]))
                 for raw, revoked in db.execute("SELECT document,revoked FROM delegation_grants ORDER BY rowid DESC LIMIT 100")
                 for grant in (json.loads(raw),) if grant["root"] == root_identity(project)]
+
+
+def operator_queue(project, *, before=MAX_CURSOR, limit=MAX_QUEUE_PAGE):
+    """Bounded project-wide operator inbox, including pre-approval proposals.
+
+    Page over grant creation order, not just the latest 100 or existing runs.
+    Do not return credentials, private report questions or scope internals.
+    """
+    if type(before) is not int or not 0 <= before <= MAX_CURSOR or type(limit) is not int or not 1 <= limit <= MAX_QUEUE_PAGE:
+        raise ValueError("Invalid delegation queue cursor or page size")
+    entries = []
+    selected = []
+    root = root_identity(project)
+    with database(project, read_only=True) as db:
+        db.execute("BEGIN")
+        if not journal.exists_table(db, "delegation_grants"):
+            return dict(entries=[], next_before=None, authority="operator-only")
+        rows = db.execute("SELECT rowid,id FROM delegation_grants WHERE rowid<? ORDER BY rowid DESC LIMIT ?",
+                          (before, limit + 1)).fetchall()
+        for _, key in rows[:limit]:
+            grant, revoked = load_grant(db, key)
+            if grant["root"] != root:
+                continue
+            proposal = proposal_for(db, key)
+            if proposal:
+                _, _, proposal = load_proposal(db, proposal["id"])
+            try:
+                current(project, db, grant, revoked)
+                state = "current"
+            except (OSError, ValueError, Conflict):
+                state = "revoked" if revoked else "expired" if grant["expires"] <= time.time() else "stale"
+            selected.append((grant, proposal, state))
+    # Do not hold the project read lock while looking into the journal. The
+    # queue is a metadata projection, not an atomic admission/approval view.
+    binding = journal.binding(project)
+    for grant, proposal, state in selected:
+        admitted = None
+        if proposal and binding and binding[0] == Path(grant["workspace"]):
+            admitted = approved_run(project, grant, proposal)
+        if proposal and "question" in proposal:
+            proposal = dict(proposal, question={k: v for k, v in proposal["question"].items() if k != "text"})
+        entries.append(dict(grant=grant_view(grant), proposal=proposal, state=state, admitted=admitted))
+    return dict(entries=entries, next_before=rows[limit-1][0] if len(rows)>limit else None,
+                authority="operator-only", coverage="paged-project-grants")
 
 
 def load_proposal(db, proposal_id):
@@ -350,6 +475,8 @@ def preview(project, proposal_id, *, approval=None):
         grant, revoked, proposal = load_proposal(db, proposal_id)
         current(project, db, grant, revoked)
         from . import managed_requests
+        if "managed_source" in grant:
+            managed_requests.require_collection(db, grant, proposal)
         managed_requests.require_origin(project, grant, proposal, project_db=db)
     base = grant_plan(project, grant)
     plan = dict(base, delegation=proposal)
@@ -422,6 +549,8 @@ class Connection:
                 raise ValueError("Unknown or already connected delegation credential")
             self.grant_id, self.actor = row[:2]
             grant, revoked = load_grant(db, self.grant_id)
+            if self.actor not in {grant["requester"], grant["recipient"]}:
+                raise ValueError("Credential actor is outside the issued grant")
             current(project, db, grant, revoked)
             db.execute("UPDATE delegation_credentials SET lease=? WHERE hash=?", (self.lease, self.key))
 
@@ -439,6 +568,8 @@ class Connection:
         if row != (self.grant_id, self.actor, self.lease):
             raise ValueError("Delegation session no longer authorized")
         grant, revoked = load_grant(db, self.grant_id)
+        if self.actor not in {grant["requester"], grant["recipient"]}:
+            raise ValueError("Credential actor is outside the issued grant")
         current(self.project, db, grant, revoked)
         return grant
 
@@ -485,13 +616,16 @@ class Connection:
             if actual_grant != grant or verified != proposal:
                 raise ValueError("Delegation proposal changed")
             from . import managed_requests
+            if "managed_source" in grant:
+                managed_requests.require_collection(db, grant, verified)
             managed_requests.require_origin(self.project, grant, verified, project_db=db)
             return grant, verified
 
     def status(self, proposal_id):
         grant, proposal = self.lookup(proposal_id)
         admitted = approved_run(self.project, grant, proposal)
-        self.lookup(proposal_id)  # check revocation again after the journal read
+        if self.lookup(proposal_id) != (grant, proposal):
+            raise ValueError("Delegation authority changed during status lookup")
         return dict(proposal=proposal, state=admitted["state"] if admitted else "awaiting-human-approval",
                     run=admitted["id"] if admitted else None, superseded=admitted["superseded"] if admitted else False)
 
@@ -499,16 +633,20 @@ class Connection:
         grant, proposal = self.lookup(proposal_id)
         if self.actor != grant["recipient"]:
             raise ValueError("Result recipient not authorized")
-        admitted = approved_run(self.project, grant, proposal)
-        if not admitted or admitted["superseded"] or admitted["state"] not in review.REVIEW_STATES:
+        if journal.binding(self.project) is None:
             return dict(proposal=proposal_id, state="not-reviewed")
-        report = review.inspect(self.project, admitted["id"])
-        handoff, verdict = report["handoff"], report["verdict"]
-        self.lookup(proposal_id)
-        if (report.get("superseded_by") or handoff["issues"] or not verdict or verdict["verdict"] != "approved" or
-                verdict["handoff"] != report["handoff_id"]):
+        with journal.connection(Path(grant["workspace"])) as db, database(self.project, read_only=True) as project_db:
+            db.execute("BEGIN")
+            project_db.execute("BEGIN")
+            if self.authorized(project_db) != grant:
+                raise ValueError("Delegation authority changed during result lookup")
+            selected = reviewed_job(self.project, grant, proposal, db=db, project_db=project_db)
+        if self.lookup(proposal_id) != (grant, proposal):
+            raise ValueError("Delegation authority changed during result lookup")
+        if selected is None:
             return dict(proposal=proposal_id, state="not-reviewed")
-        observation = handoff["jobs"][grant["job"]]
+        report, observation = selected
+        handoff = report["handoff"]
         evidence = observation["observation"] or {}
         refs = {"attempt": observation["attempt"]}
         for field, key in (("receipt", "id"), ("report", "sha256")):
@@ -517,6 +655,6 @@ class Connection:
         # No report text, candidate paths, input values, verdict notes, native
         # configuration, prompts or arbitrary evidence lookup are returned.
         return dict(proposal=proposal_id, correlation=proposal["correlation"], state="reviewed",
-                    run=admitted["id"], handoff=report["handoff_id"],
+                    run=handoff["run"], handoff=report["handoff_id"],
                     evidence_revision=handoff["evidence_revision"], job=grant["job"],
                     criteria=[dict(id=c["id"], state=c["state"]) for c in handoff["criteria"]], evidence=refs)

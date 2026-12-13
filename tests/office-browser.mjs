@@ -307,6 +307,11 @@ sys.exit(work(Path(project), run, revision))
   await navigate(office);
   await wait(text("#empty-title") + " === 'Set up your first assignment.'");
   await capture("apollo-cast-office-empty");
+  await click("#delegation-open");
+  await wait(text("#dialog-title") + " === 'Delegation inbox'");
+  await wait("document.querySelector('#dialog-body').textContent.includes('No grants on this page.')");
+  await click("#inspect-dialog .dialog-close");
+  await wait("!document.querySelector('#inspect-dialog').open && document.activeElement.id === 'delegation-open'");
   const scopeTicket = await api("create", {title: "Verify the source scope", profile: "Delivery"});
   scopeTicket.team.nodes.find(seat => seat.id === "worker-2").tools = ["csv-rows@1.0.0"];
   const scopeReviewer = scopeTicket.team.nodes.find(seat => seat.role === "reviewer");

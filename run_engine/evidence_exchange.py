@@ -5,6 +5,8 @@ one reviewed report. The operator approves the exact redacted lexical result.
 No arbitrary report lookup, model activation, new task or automatic disclosure.
 """
 import json
+from pathlib import Path
+from contextlib import ExitStack
 
 from team_builder.run_evidence import preview as redact
 from team_builder.store import database, Conflict
@@ -107,24 +109,26 @@ def list_requests(project, proposal_id):
                                       (grant["id"], MAX_QUERIES))]
 
 
-def selection(project, doc, grant, proposal):
-    admitted = delegation.approved_run(project, grant, proposal)
-    if not admitted or admitted["superseded"] or admitted["state"] not in review.REVIEW_STATES:
-        raise ValueError("Evidence query awaits a current reviewed report")
-    report = review.inspect(project, admitted["id"])
-    handoff, verdict = report["handoff"], report["verdict"]
-    if (report.get("superseded_by") or handoff["issues"] or not verdict or verdict["verdict"] != "approved" or
-            verdict["handoff"] != report["handoff_id"]):
-        raise ValueError("Evidence query awaits a current approved report")
-    job = handoff["jobs"][grant["job"]]
-    evidence = job["observation"] or {}
-    if job["state"] != "passed" or "report" not in evidence or "mcp" in evidence:
-        raise ValueError("Evidence query requires the exact ordinary passing report")
-    # Reopen the verified artifact; never load a path supplied by a requester.
-    raw = review.candidate_report_bytes(project, admitted["id"], job["attempt"], evidence["report"])
-    excerpt = retrieval.select(raw.decode("utf-8"), doc["query"], retrieval.MAX_PER_ARTIFACT)
-    return dict(run=admitted["id"], handoff=report["handoff_id"], attempt=job["attempt"],
-                report_sha256=evidence["report"]["sha256"], selection=excerpt)
+def selection(project, doc, grant, proposal, *, db=None, project_db=None):
+    with ExitStack() as stack:
+        if db is None:
+            db = stack.enter_context(journal.connection(Path(grant["workspace"])))
+            db.execute("BEGIN")
+        if project_db is None:
+            project_db = stack.enter_context(database(project, read_only=True))
+            project_db.execute("BEGIN")
+        selected = delegation.reviewed_job(project, grant, proposal, db=db, project_db=project_db)
+        if selected is None:
+            raise ValueError("Evidence query awaits a current reviewed report")
+        report, job = selected
+        evidence = job["observation"] or {}
+        if "report" not in evidence or "mcp" in evidence:
+            raise ValueError("Evidence query requires the exact ordinary passing report")
+        run = report["handoff"]["run"]
+        raw = review.candidate_report_bytes(project, run, job["attempt"], evidence["report"])
+        excerpt = retrieval.select(raw.decode("utf-8"), doc["query"], retrieval.MAX_PER_ARTIFACT)
+        return dict(run=run, handoff=report["handoff_id"], attempt=job["attempt"],
+                    report_sha256=evidence["report"]["sha256"], selection=excerpt)
 
 
 def release_document(key, doc, evidence):
@@ -140,6 +144,8 @@ def preview(project, key, *, approval=None):
         doc, grant, revoked, proposal = require_request(db, key)
         delegation.current(project, db, grant, revoked)
         from . import managed_requests
+        if "managed_source" in grant:
+            managed_requests.require_collection(db, grant, proposal)
         managed_requests.require_origin(project, grant, proposal, project_db=db)
     evidence = selection(project, doc, grant, proposal)
     release = release_document(key, doc, evidence)
@@ -148,12 +154,18 @@ def preview(project, key, *, approval=None):
         validate(HASH, approval, "evidence release digest")
         if approval != pin:
             raise Conflict("Evidence release preview changed")
-        with database(project) as db:
+        # Lock the journal before the project, as in managed collection.
+        # Recompute the exact approved selection inside the write boundary;
+        # a concurrent review change must not leave a stale release record.
+        with journal.connection(Path(grant["workspace"]), write=True) as journal_db, database(project) as db:
             db.execute("BEGIN IMMEDIATE")
-            current_doc, current_grant, revoked, _ = require_request(db, key)
+            current_doc, current_grant, revoked, current_proposal = require_request(db, key)
             delegation.current(project, db, current_grant, revoked)
-            if current_doc != doc or current_grant != grant:
+            if current_doc != doc or current_grant != grant or current_proposal != proposal:
                 raise Conflict("Evidence query changed")
+            fresh = selection(project, doc, grant, proposal, db=journal_db, project_db=db)
+            if release_document(key, doc, fresh) != release:
+                raise Conflict("Evidence release changed; preview again")
             initialize(db)
             db.execute(f"INSERT OR IGNORE INTO {RELEASES} VALUES (?,?)", (key, journal.encoded(release)))
             row = db.execute(f"SELECT document FROM {RELEASES} WHERE query_id=?", (key,)).fetchone()
@@ -182,6 +194,7 @@ def fetch(connection, key):
     if approved != release_document(key, doc, evidence):
         raise ValueError("Released evidence changed or is stale")
     # Recheck lease, scope and revocation after reading the canonical report.
-    connection.lookup(doc["proposal"])
+    if connection.lookup(doc["proposal"]) != (grant, proposal):
+        raise ValueError("Delegation authority changed during evidence lookup")
     return dict(id=key, state="released", correlation=doc["correlation"],
                 task_correlation=doc["task_correlation"], release=digest(approved), **evidence)

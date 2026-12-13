@@ -37,8 +37,8 @@ def load_plan(project, run, job, db, workspace, *, managed=False):
     return row, plan, selected
 
 
-def strict_object(raw):
-    if not 0 < len(raw) <= MAX_BYTES:
+def strict_object(raw, *, max_bytes=MAX_BYTES):
+    if not 0 < len(raw) <= max_bytes:
         raise ValueError("Structured report exceeds its bounded size")
 
     def unique(pairs):

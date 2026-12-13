@@ -19,7 +19,7 @@ Open **Inspect attempts** to see available milestones, elapsed time, and provide
 
 Use **Pause** to settle active attempts and stop dispatch, **Resume** to continue, or **Cancel run** to request cancellation. **Reconcile** checks ownership after an interruption. **Retry launch** resends a recorded launch request while admission is pending. If your control was based on a stale run revision, inspect the refreshed state before issuing a new request. [Control and recovery details](run-engine.md#pause-retry-and-recover)
 
-For an admitted [external delegation request](local-delegation.md), open run details to see the requester, target, result recipient, correlation and proposal. Ordinary approval, start, scheduler and review remain separate. Pending proposals are currently managed through the operator CLI, not this view.
+For an admitted [external delegation request](local-delegation.md), open run details to see the requester, target, result recipient, correlation and proposal. Ordinary approval, start, scheduler and review remain separate. Use **Delegation inbox** for project-wide pending proposals, including before a run exists. Page grants, inspect exact proposals, approve without starting, collect reviewed managed requests, inspect/release scoped evidence and revoke with explicit confirmation. Credential issuance/rotation remain CLI-only. The queue is metadata, not a readiness or native identity attestation. Rendered qualification remains open.
 
 ## Inspect a collective architecture
 

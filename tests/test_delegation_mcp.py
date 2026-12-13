@@ -202,6 +202,81 @@ class DelegationTests(unittest.TestCase):
         self.assertTrue(call(requester, "apollo_list_team").get("error"))
         self.assertFalse(call(reopened, "apollo_list_team")["isError"])
 
+    def test_rotation_recovers_one_lease_without_new_proposal_or_expiry(self):
+        ticket, _ = self.saved()
+        issued = self.grant(ticket)
+        key = issued["grant"]["id"]
+        requester = self.connect(issued)
+        receiver = self.connect(issued, "consumer")
+        proposal = self.propose(requester)
+        with self.assertRaises(ValueError):
+            delegation.rotate(self.project, key, "outsider")
+        pin = delegation.rotate(self.project, key, "requester")
+        self.assertTrue(pin["lease_recorded"])
+        self.assertNotIn("credential", pin)
+        requester.connection.close()
+        with self.assertRaisesRegex(ValueError, "preview changed"):
+            delegation.rotate(self.project, key, "requester", approval=pin["id"])
+        old = self.connect(issued)
+        pin = delegation.rotate(self.project, key, "requester")
+        rotated = delegation.rotate(self.project, key, "requester", approval=pin["id"])
+        self.assertEqual(rotated["expires"], issued["grant"]["expires"])
+        self.assertNotEqual(rotated["credential"], issued["credentials"]["requester"])
+        self.assertIn("error", old.reply(request(3, "tools/list")))
+        with self.assertRaises(ValueError):
+            delegation.Connection(self.project, issued["credentials"]["requester"])
+        with self.assertRaises(ValueError):
+            delegation.rotate(self.project, key, "requester", approval=pin["id"])
+        new = self.connect(dict(credentials={"requester": rotated["credential"]}))
+        old.connection.close()  # Cannot clear the replacement lease.
+        self.assertEqual(self.propose(new), proposal)
+        self.assertEqual(receiver.connection.status(proposal["id"])["state"], "awaiting-human-approval")
+        self.assertIsNone(journal.binding(self.project))
+        with database(self.project, read_only=True) as db:
+            self.assertNotIn(rotated["credential"], repr(list(db.execute("SELECT * FROM delegation_credentials"))))
+            self.assertEqual(db.execute("SELECT count(*) FROM delegation_credentials").fetchone()[0], 2)
+        delegation.revoke(self.project, key)
+        with self.assertRaises(ValueError):
+            delegation.rotate(self.project, key, "requester")
+
+    def test_operator_queue_pages_and_does_not_admit_or_disclose_credentials(self):
+        ticket, _ = self.saved()
+        grant = self.grant(ticket)
+        session = self.connect(grant)
+        proposal = self.propose(session)
+        delegation.revoke(self.project, grant["grant"]["id"])
+        second = self.grant(ticket)
+        page = delegation.operator_queue(self.project, limit=1)
+        self.assertEqual(page["entries"][0]["grant"]["id"], second["grant"]["id"])
+        old = delegation.operator_queue(self.project, before=page["next_before"], limit=1)
+        self.assertEqual(old["entries"][0]["proposal"], proposal)
+        self.assertEqual(old["entries"][0]["state"], "revoked")
+        self.assertIsNone(old["next_before"])
+        self.assertIsNone(journal.binding(self.project))
+        for token in [*grant["credentials"].values(), *second["credentials"].values()]:
+            self.assertNotIn(token, json.dumps([page, old]))
+        self.assertEqual(delegation.operator_queue(self.new_project("empty"))["entries"], [])
+        with self.assertRaises(ValueError):
+            delegation.operator_queue(self.project, limit=1000)
+
+    def test_ambiguous_stdio_frames_cannot_create_proposals(self):
+        ticket, _ = self.saved()
+        grant = self.grant(ticket, recipient="requester")
+        messages = [request(1, "initialize", protocolVersion=VERSION, capabilities={}, clientInfo={}),
+                    dict(jsonrpc="2.0", method="notifications/initialized")]
+        payload = "".join(json.dumps(item) + "\n" for item in messages)
+        payload += '{"jsonrpc":"2.0","id":2,"method":"ping","method":"tools/call","params":{"name":"apollo_propose_task","arguments":{"correlation":"duplicate"}}}\n'
+        payload += '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"apollo_propose_task","arguments":{"correlation":"ambiguous","correlation":"second"}}}\n'
+        payload += '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"apollo_propose_task","arguments":{"correlation":"nan"},"_meta":{"value":NaN}}}\n'
+        env = dict(os.environ, APOLLO_MCP_TOKEN=grant["credentials"]["requester"])
+        child = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "orchestrate.py"), "mcp", "--project", str(self.project), "serve"],
+                               input=payload, text=True, capture_output=True, env=env, timeout=20)
+        self.assertEqual(child.returncode, 0, child.stderr)
+        replies = [json.loads(line) for line in child.stdout.splitlines()]
+        self.assertEqual(len(replies), 4)
+        self.assertTrue(all(item["error"]["code"] == -32700 for item in replies[1:]))
+        self.assertIsNone(delegation.list_proposals(self.project)[0]["proposal"])
+
     def test_actual_stdio_cli_and_eof_lease(self):
         ticket, _ = self.saved()
         grant = self.grant(ticket, recipient="requester")

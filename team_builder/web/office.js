@@ -122,7 +122,7 @@ function facts(fields) {
 }
 
 async function api(action, values = {}, signal) {
-  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
+  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
   const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     background: action === "status" || action === "trace",
@@ -1270,6 +1270,7 @@ async function init() {
   try {
     await ApolloProjects.init(() => state.busy ? "Wait for the current operation before switching projects." : "");
     await Promise.all([loadAssignments(), loadRuns()]);
+    $("delegation-open").hidden = false;
     if (state.runs.length) {
       const last = planLink.get("run") || sessionStorage.getItem(ApolloProjects.key("office-run")) || state.runs[0].id;
       await chooseRun(last);
@@ -1430,6 +1431,87 @@ function openFreshAction(run, trigger) {
     }catch(error){if(current())setText(status,error.message);}finally{prepare.disabled=false;}
   });
   body.append(prepare,status,output);openDialog("Prepare fresh action",body,trigger);
+}
+
+// Project-scoped operator queue also works before any run has been approved.
+// No bearer credentials are issued, stored or shown by this UI.
+async function openDelegationQueue(trigger) {
+  const ticket=++dialogTicket, selection=runSelection;
+  const current=()=>dialogTicket===ticket && runSelection===selection && $("inspect-dialog").open;
+  const body=element("div"), entries=element("section"), status=element("p");
+  status.setAttribute("role","status");
+  body.append(element("p","Inspect requests for this project. Preview and approve exact plans, release exact reviewed excerpts, or revoke future grant access. Approval never starts execution. Issue or rotate credentials privately using the CLI."),status,entries);
+  openDialog("Delegation inbox",body,trigger);
+  let pageCursor=null, loading=false, pageGeneration=0;
+  async function load(before=null){
+    if(!current()||loading)return;loading=true;setText(status,"Checking grants…");
+    const generation=++pageGeneration, active=()=>current()&&generation===pageGeneration;
+    entries.replaceChildren();
+    try{
+      const page=await api("delegation-queue",before===null?{}:{before});if(!active())return;
+      pageCursor=before;setText(status,page.entries.length?"":"No grants on this page.");
+      const refresh=button("Refresh inbox",()=>{if(!state.busy)load(pageCursor);});entries.append(refresh);
+      for(const entry of page.entries){
+        const g=entry.grant,p=entry.proposal, item=element("section",null,"candidate-item"), panel=element("div"), note=element("p");
+        note.setAttribute("role","status");
+        item.append(element("h3",g.requester+" → "+g.target),facts([["Grant",g.id],["Recipient",g.recipient],["Assignment",g.assignment],["Source run",g.managed_source?.run],["Source job",g.managed_source?.job],["Target job",g.job],["Channel",g.request_kind||"delegate"],["Expires",new Date(g.expires*1000).toLocaleString()],["Grant status",entry.state],["Proposal",p?.id],["Correlation",p?.correlation],["Run",entry.admitted?.state|| (p?"Awaiting approval": "Not proposed or collected")]]));
+        // Each new preview invalidates earlier pending confirmations in this item.
+        let operation=0;
+        function previewAction(label,action,args,confirmLabel,onSuccess){
+          const control=button(label,async()=>{
+            if(!active()||state.busy)return;
+            const op=++operation;panel.replaceChildren();setText(note,"Checking exact preview…");control.disabled=true;
+            try{
+              const data=await api(action,args);if(!active()||op!==operation)return;
+              setText(note,"");panel.replaceChildren(element("pre",JSON.stringify(data,null,2),"readiness-paths"));
+              const approve=button(confirmLabel,async()=>{
+                if(!active()||op!==operation||state.busy)return;approve.disabled=true;state.busy=true;
+                try{const result=await api(action,{...args,approval:data.id});if(active()&&op===operation){++operation;await onSuccess(result);}}
+                catch(error){if(active()&&op===operation){setText(note,error.message);approve.disabled=false;}}
+                finally{state.busy=false;}
+              });panel.append(approve);
+            }catch(error){if(active()&&op===operation)setText(note,error.message);}finally{control.disabled=false;}
+          });item.append(control);
+        }
+        if(entry.admitted)item.append(button("Open approved run",()=>openRelatedRun(entry.admitted.id)));
+        if(entry.state==="current"&&!entry.admitted){
+          if(p)previewAction("Preview proposed plan","delegation-proposal",{proposal:p.id},"Approve exact plan (do not start)",()=>load(pageCursor));
+          else if(g.managed_source)previewAction("Preview reviewed request","managed-collect",{id:g.managed_source.run,grant:g.id},g.admit_on_collect?"Collect and approve exact child (do not start)":"Collect exact request",()=>load(pageCursor));
+        }
+        if(entry.state==="current"&&p&&g.evidence_queries){
+          const queries=button("Evidence requests",async()=>{
+            if(!active()||state.busy)return;
+            const op=++operation;queries.disabled=true;panel.replaceChildren();setText(note,"Checking requested excerpts…");
+            try{
+              const list=await api("delegation-evidence-list",{proposal:p.id});if(!active()||op!==operation)return;
+              setText(note,list.length?"":"No evidence requests.");
+              for(const q of list){
+                const query=element("section",null,"candidate-item"), qstatus=element("p"), detail=element("div");qstatus.setAttribute("role","status");
+                query.append(facts([["Query",q.query],["ID",q.id],["State",q.state]]));
+                const prepare=button("Preview exact redacted excerpt",async()=>{
+                  if(!active()||op!==operation)return;prepare.disabled=true;detail.replaceChildren();
+                  try{const data=await api("delegation-evidence-release",{query:q.id});if(!active()||op!==operation)return;
+                    detail.append(element("pre",JSON.stringify(data,null,2),"readiness-paths"));
+                    const release=button("Release exact excerpt",async()=>{
+                      if(!active()||op!==operation||state.busy)return;release.disabled=true;state.busy=true;
+                      try{await api("delegation-evidence-release",{query:q.id,approval:data.id});if(active()&&op===operation)await load(pageCursor);}
+                      catch(error){if(active()&&op===operation){setText(qstatus,error.message);release.disabled=false;}}finally{state.busy=false;}
+                    });detail.append(release);
+                  }catch(error){if(active()&&op===operation)setText(qstatus,error.message);}finally{prepare.disabled=false;}
+                });query.append(prepare,qstatus,detail);panel.append(query);
+              }
+            }catch(error){if(active()&&op===operation)setText(note,error.message);}finally{queries.disabled=false;}
+          });item.append(queries);
+        }
+        if(entry.state!=="revoked")previewAction("Preview revoke grant","delegation-revoke",{grant:g.id},"Revoke access (approved runs unchanged)",()=>load(pageCursor));
+        item.append(note,panel);entries.append(item);
+      }
+      if(before!==null)entries.append(button("Newest grants",()=>{if(!state.busy)load();}));
+      if(page.next_before!==null)entries.append(button("Older grants",()=>{if(!state.busy)load(page.next_before);}));
+    }catch(error){if(active()){setText(status,error.message);entries.append(button("Retry inbox",()=>load(before)));}}
+    finally{loading=false;}
+  }
+  await load();
 }
 
 async function openManagedInbox(run, trigger) {
@@ -2558,6 +2640,7 @@ $("replay-next").addEventListener("click", () => { stopReplay(); seek(state.repl
 $("replay-play").addEventListener("click", playReplay);
 $("replay-frame").addEventListener("input", event => { stopReplay(); seek(Number(event.target.value), false); });
 $("plan-open").addEventListener("click", event => openPlan(event.currentTarget));
+$("delegation-open").addEventListener("click", event => openDelegationQueue(event.currentTarget));
 $("empty-plan").addEventListener("click", event => openPlan(event.currentTarget));
 $("plan-preview").addEventListener("click", previewPlan);
 $("plan-fields").addEventListener("input", invalidatePlan);

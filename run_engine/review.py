@@ -663,12 +663,12 @@ def build_handoff(project, db, project_db, run, row, *, historical=False):
                 issues.append("stale assignment revision")
         except (OSError, ValueError):
             issues.append("The current project inputs could not be verified")
-    if plan.get("delegation", {}).get("question") is not None:
+    if "origin" in plan.get("delegation", {}):
         from . import managed_requests
         try:
             managed_requests.require_admitted_origin(project, plan, db=db, project_db=project_db)
         except (ValueError, OSError, KeyError, TypeError):
-            issues.append("Reviewed managed question origin could not be verified")
+            issues.append("Reviewed managed request origin could not be verified")
     for entry in review["candidates"]:
         try:
             candidate_bytes(project, entry)

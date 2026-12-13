@@ -138,6 +138,43 @@ class RunApiTests(unittest.TestCase):
         return dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=self.spec,
                     workspace_slots=1)
 
+    def test_delegation_operator_queue_approval_and_revocation_http(self):
+        from run_engine import delegation
+        from team_builder import plan_drafts
+        plan_drafts.save(self.project, self.ticket["id"], self.ticket["revision"], 0, self.spec)
+        params = dict(requester="external", target="local-check", recipient="reviewer", ttl=300)
+        pin = delegation.issue(self.project, self.ticket["id"], **params)
+        grant = delegation.issue(self.project, self.ticket["id"], **params, approval=pin["digest"])
+        connection = delegation.Connection(self.project, grant["credentials"]["external"])
+        self.addCleanup(connection.close)
+        proposed = connection.propose("http-review", "review")
+        self.post("delegation-queue", {}, expected=403, token=grant["credentials"]["external"])
+        queue = self.post("delegation-queue", {})
+        self.assertEqual(queue["entries"][0]["proposal"], proposed)
+        self.assertIsNone(queue["entries"][0]["admitted"])
+        self.assertNotIn(grant["credentials"]["external"], json.dumps(queue))
+        self.post("delegation-queue", {"limit":26}, expected=400)
+        self.post("delegation-proposal", {"proposal":"0"*64}, expected=400)
+        args = dict(proposal=proposed["id"])
+        preview = self.post("delegation-proposal", args)
+        self.assertFalse(preview["approved"])
+        self.assertIsNone(journal.binding(self.project))
+        self.post("delegation-proposal", dict(args, approval="0"*64), expected=409)
+        result = self.post("delegation-proposal", dict(args, approval=preview["id"]))
+        self.assertTrue(result["approved"])
+        self.assertEqual(journal.status(self.project, preview["id"])["state"], "approved")
+        rev = dict(grant=grant["grant"]["id"])
+        revoke = self.post("delegation-revoke", rev)
+        self.assertFalse(revoke["revoked"])
+        self.post("delegation-revoke", dict(rev, approval="0"*64), expected=409)
+        self.assertTrue(self.post("delegation-revoke", dict(rev, approval=revoke["id"]))["revoked"])
+        with self.assertRaises(ValueError):
+            connection.status(proposed["id"])
+        entry = self.post("delegation-queue", {})["entries"][0]
+        self.assertEqual(entry["state"], "revoked")
+        self.assertEqual(entry["admitted"]["state"], "approved")
+        self.assertEqual(journal.status(self.project, preview["id"])["state"], "approved")
+
     def test_research_registry_http_scope_and_no_implicit_execution(self):
         initial = self.post("research-catalogue", {})
         self.assertEqual(len(initial["projects"]), 1)

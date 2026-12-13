@@ -3,6 +3,20 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-13 | G05 reconciliation (implementation checkpoint; acceptance open)
+
+**Base:** `953aec6`. P08.1-P08.3 reviewed together.
+
+| Scope | Implemented |
+| --- | --- |
+| P08.1 | Strict bounded stdio objects, exact actor-specific credential rotation/lease recovery, paged operator metadata. |
+| P08.2 | Project-wide Office and CLI queue, exact proposal approval/revocation/release, common correlated reviewed result checks, mandatory retained collection and origin, selection revalidation before release. |
+| P08.3 | Existing manual registration and separate bearer boundary retained; local wire and scheduler fixtures only. No native configuration or registration changes. |
+
+**Verification:** Linux, Python 3.13.5, Node 22.16.0. Completed focused regression: 11 wire/grant/descendant tests, one real managed report/reply including release race and missing collection, five addressed/fan-out/collective completion tests, 23 HTTP API tests (40 total). Node journey/graph 15/15. Earlier wider managed command interrupted in a ballot test; review/trace interrupted after nine pass markers; full discovery stopped after 19 pass markers. An initial test selector was invalid and corrected; an initial managed-origin edit incorrectly changed ordinary context verification, corrected with the round-trip and addressed tests passing. The HTTP suite was rerun after that correction and documentation edits: 23/23 passed. Compile-first, Python 3.8 grammar (143 files), JS syntax, and diff whitespace checks passed. All 124 acceptance entries (two checked) are unchanged. Browser runner failed before application assertions (Chromium startup), so nonempty rendered inbox and existing hosted failures remain unqualified.
+
+**Limits:** no native attestation, active process termination, broad dynamic proposal authoring, native-to-native proof, or cross-platform qualification. Queue metadata is not an atomic approval snapshot. Revocation/rotation do not undo prior approved execution or release. No acceptance closure; G04 next.
+
 ## 2026-12-13 | G03 reconciliation (implementation checkpoint; acceptance open)
 
 **Base:** exact supplied `0d18b31` no-Git archive, local import `5b95fc4`. All four packets reviewed; P03.1-P03.7 acceptance open.

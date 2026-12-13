@@ -11,7 +11,7 @@ from run_engine import (adapters, delegation, delegation_mcp, journal, managed_r
                         planner, process, review, scheduler, structured_reports)
 from team_builder import plan_drafts
 from team_builder.model import new_seat
-from team_builder.store import Conflict, perform
+from team_builder.store import Conflict, database, perform
 from tests import patched_environment, test_run_engine
 from tool_catalog.checks import digest
 
@@ -123,7 +123,40 @@ else:
             with self.assertRaises(ValueError):
                 planner.make_plan(self.project, ticket["id"], continuation)
             release = evidence_exchange.preview(self.project, query["id"])
+            # Mutate the report after preview selection, before approval's locked
+            # revalidation. No stale release must be persisted.
+            child_attempt = child["jobs"]["respond"]["attempts"][0]["id"]
+            child_report = scheduler.attempt_path(self.project, pending["id"], child_attempt) / "candidate.txt"
+            original_child = child_report.read_bytes()
+            real_selection = evidence_exchange.selection
+            def change_after_selection(*args, **kwargs):
+                selected = real_selection(*args, **kwargs)
+                if kwargs.get("db") is None:
+                    child_report.write_bytes(original_child + b" changed")
+                return selected
+            try:
+                with mock.patch.object(evidence_exchange, "selection", side_effect=change_after_selection):
+                    with self.assertRaises(ValueError):
+                        evidence_exchange.preview(self.project, query["id"], approval=release["id"])
+                self.assertEqual(evidence_exchange.list_requests(self.project, proposal["id"])[0]["state"], "awaiting-operator-release")
+            finally:
+                child_report.write_bytes(original_child)
             evidence_exchange.preview(self.project, query["id"], approval=release["id"])
+            # All result paths require the retained collection reservation, not
+            # merely a matching proposal and child handoff.
+            with database(self.project) as db:
+                db.execute(f"DELETE FROM {managed_requests.TABLE} WHERE proposal=?", (proposal["id"],))
+            try:
+                self.assertIn("Reviewed managed request origin could not be verified", review.inspect(self.project, pending["id"])["handoff"]["issues"])
+                with self.assertRaises(ValueError):
+                    connection.result(proposal["id"])
+                with self.assertRaises(ValueError):
+                    evidence_exchange.fetch(connection, query["id"])
+                with self.assertRaises(ValueError):
+                    planner.make_plan(self.project, ticket["id"], continuation)
+            finally:
+                with database(self.project) as db:
+                    db.execute(f"INSERT INTO {managed_requests.TABLE} VALUES (?,?,?)", (run,"request",proposal["id"]))
             fresh = planner.make_plan(self.project, ticket["id"], continuation)
             self.assertNotIn("PRIVATE_CHILD", json.dumps(fresh))
             # The result is not a general lookup; only the designated original recipient may consume it.

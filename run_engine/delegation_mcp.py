@@ -10,7 +10,7 @@ from pathlib import Path
 
 from tool_catalog.checks import HASH, KEY, obj, text_schema, validate
 from tool_catalog.mcp import VERSION, error, tool_result
-from . import delegation, evidence_exchange
+from . import delegation, evidence_exchange, structured_reports
 
 TOKEN_ENV = "APOLLO_MCP_TOKEN"
 MAX_MESSAGE = 32 * 1024
@@ -92,7 +92,7 @@ class Session:
         self.remaining -= 1
         try:
             grant = self.connection.inspect()
-        except (OSError, ValueError, sqlite3.Error):
+        except (OSError, ValueError, sqlite3.Error, KeyError, TypeError, RecursionError):
             return error(key, -32001, "Delegation session unavailable, stale, expired or revoked")
         if method == "initialize" and self.phase == "new":
             if (not isinstance(params.get("protocolVersion"), str) or
@@ -130,7 +130,7 @@ def serve(project):
     token = os.environ.pop(TOKEN_ENV, None)
     try:
         connection = delegation.Connection(project, token)
-    except (ValueError, OSError, sqlite3.Error):
+    except (ValueError, OSError, sqlite3.Error, KeyError, TypeError, RecursionError):
         print("Delegation connection denied; inspect the local grant and project.", file=sys.stderr)
         return 1
     token = None
@@ -144,7 +144,7 @@ def serve(project):
                 print("Delegation message exceeds framing limit.", file=sys.stderr)
                 return 1
             try:
-                reply = session.reply(json.loads(line.decode("utf-8")))
+                reply = session.reply(structured_reports.strict_object(line, max_bytes=MAX_MESSAGE))
             except (UnicodeError, ValueError, RecursionError):
                 reply = error(None, -32700, "Invalid JSON")
             if reply is not None:
@@ -191,6 +191,13 @@ def configure(parser, _command):
     actions.add_parser("list", help="operator-only list of grants and proposals", allow_abbrev=False)
     revoke = actions.add_parser("revoke", help="revoke a grant and all associated MCP access", allow_abbrev=False)
     revoke.add_argument("grant")
+    rotate = actions.add_parser("rotate", help="preview or rotate one actor credential without changing its grant", allow_abbrev=False)
+    rotate.add_argument("grant")
+    rotate.add_argument("--actor", required=True)
+    rotate.add_argument("--approve", metavar="DIGEST")
+    queue = actions.add_parser("queue", help="page through operator grant/proposal metadata", allow_abbrev=False)
+    queue.add_argument("--before", type=int, default=delegation.MAX_CURSOR)
+    queue.add_argument("--limit", type=int, default=delegation.MAX_QUEUE_PAGE)
     proposal = actions.add_parser("proposal", help="operator preview or approve the exact proposed plan", allow_abbrev=False)
     proposal.add_argument("proposal")
     proposal.add_argument("--approve", metavar="DIGEST")
@@ -225,6 +232,10 @@ def execute(args, project):
         result = delegation.list_proposals(project)
     elif args.mcp_action == "revoke":
         result = delegation.revoke(project, args.grant)
+    elif args.mcp_action == "rotate":
+        result = delegation.rotate(project, args.grant, args.actor, approval=args.approve)
+    elif args.mcp_action == "queue":
+        result = delegation.operator_queue(project, before=args.before, limit=args.limit)
     elif args.mcp_action == "proposal":
         result = delegation.preview(project, args.proposal, approval=args.approve)
     elif args.mcp_action == "evidence-queries":

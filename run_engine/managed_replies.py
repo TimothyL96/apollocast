@@ -10,7 +10,7 @@ from pathlib import Path
 
 from team_builder.store import database
 from tool_catalog.checks import HASH, digest, validate
-from . import delegation, evidence_exchange, journal, managed_requests, retrieval, review
+from . import delegation, evidence_exchange, journal, retrieval, review
 
 
 def request(value):
@@ -43,25 +43,13 @@ def snapshot(project, workspace, assignment, commit, seat, requested, *, db=None
                 grant["commit"] != commit or not grant["graph_route"].get("result") or
                 digest(assignment["team"].get("architecture")) != grant["graph_route"]["architecture_sha256"]):
             raise ValueError("Managed reply is outside the original requester, assignment or authorized return channel")
-        managed_requests.require_origin(project, grant, proposal, db=db, project_db=project_db)
-        admitted = db.execute("SELECT run FROM delegation_admissions WHERE proposal=?", (proposal["id"],)).fetchone() if journal.exists_table(db, "delegation_admissions") else None
-        if admitted is None:
-            raise ValueError("Managed reply awaits an approved child run")
-        run = admitted[0]
-        row = journal.get_run(db, project, workspace, run)
-        child_plan = json.loads(row["plan"])
-        if (child_plan.get("delegation") != proposal or
-                digest({key: value for key, value in child_plan.items() if key != "delegation"}) != grant["plan_sha256"]):
-            raise ValueError("Managed reply child admission changed")
-        report = review.build_handoff(project, db, project_db, run, row)
-        handoff, verdict = report["handoff"], report["verdict"]
-        if (report.get("superseded_by") or handoff["issues"] or not verdict or verdict["verdict"] != "approved" or
-                verdict["handoff"] != report["handoff_id"]):
+        selected_job = delegation.reviewed_job(project, grant, proposal, db=db, project_db=project_db)
+        if selected_job is None:
             raise ValueError("Managed reply awaits the current human-reviewed result")
-        job = handoff["jobs"][grant["job"]]
+        report, job = selected_job
+        handoff = report["handoff"]
+        run = handoff["run"]
         evidence = job["observation"] or {}
-        if job["state"] != "passed":
-            raise ValueError("Managed reply requires a currently passing child job")
         refs = dict(attempt=job["attempt"])
         for field, key in (("receipt", "id"), ("report", "sha256")):
             if field in evidence:

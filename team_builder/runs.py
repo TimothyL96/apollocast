@@ -19,7 +19,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -755,6 +755,11 @@ def perform(project, action, args, *, expected_identity=None):
         "collective": (("id",), ("observer", "after", "through", "limit")),
         "candidate-compare": (("id", "alternatives"), ()),
         "candidate-ballot-input": (("id", "alternatives"), ()),
+        "delegation-queue": ((), ("before", "limit")),
+        "delegation-proposal": (("proposal",), ("approval",)),
+        "delegation-revoke": (("grant",), ("approval",)),
+        "delegation-evidence-list": (("proposal",), ()),
+        "delegation-evidence-release": (("query",), ("approval",)),
         "managed-inbox": (("id",), ()),
         "managed-collect": (("id", "grant"), ("approval",)),
         "managed-child": (("id", "grant"), ("approval",)),
@@ -808,6 +813,25 @@ def perform(project, action, args, *, expected_identity=None):
         return plan_inputs(project, args, action == "approve")
     if action == "prepare-job":
         return prepare_job(project, args)
+    if action.startswith("delegation-"):
+        from run_engine import delegation, evidence_exchange
+        if expected_identity is not None and tuple(delegation.root_identity(project)["identity"]) != tuple(expected_identity):
+            raise Conflict("The selected project identity changed")
+        if action == "delegation-queue":
+            return delegation.operator_queue(project, **args)
+        if action == "delegation-proposal":
+            result = delegation.preview(project, args["proposal"], approval=args.get("approval"))
+            plan = result["plan"]
+            result["plan"] = dict(plan_view(plan, full_text=True), review_checkpoint=review_checkpoint(plan))
+            result["readiness"] = {key: readiness_text({k: v for k, v in info.items() if k != "executable"})
+                                   for key, info in result["readiness"].items()}
+            return result
+        if action == "delegation-revoke":
+            return delegation.revoke(project, args["grant"], approval=args.get("approval"),
+                                     preview_only=args.get("approval") is None)
+        if action == "delegation-evidence-list":
+            return evidence_exchange.list_requests(project, args["proposal"])
+        return evidence_exchange.preview(project, args["query"], approval=args.get("approval"))
     validate(HASH, args["id"], "run ID")
     if action in ("managed-inbox", "managed-collect", "managed-child"):
         from run_engine import managed_requests

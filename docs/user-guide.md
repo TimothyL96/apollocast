@@ -59,7 +59,7 @@ Choose **Start guided goal** (empty project) or **Guided goal**. Select the proj
 
 In **Profile library**, saved profiles appear before built-ins. Open **Reusable components & versions** to pin a named team, author immutable roles, agents, teams and workflow components, compose a profile from team/workflow versions, inspect exact definitions, restore a new named copy or retire unused versions. Set/clear the project default; it supplies the team to creation without an explicit named profile (for example, CLI creation). The guided goal chooses a named profile explicitly. Workflow defaults and the pinned version ID are explicit plan settings, not silently applied; the existing plan editor validates the pinned profile against the effective team. Historical approved snapshots remain immutable. Configuration versions do not confer project scope, local guidance references, credentials or tool grants. Retired references cannot be selected for new work. See [cognitive foundation](cognitive-foundation.md).
 
-To let a selected external local session request one saved independent review task, see [local MCP delegation](local-delegation.md). This is an explicit per-actor capability and fresh human approval flow, not automatic native subagent spawning.
+To let a selected external local session request one saved independent review task, see [local MCP delegation](local-delegation.md). This is an explicit per-actor capability and fresh human approval flow, not automatic native subagent spawning. Open the Delegation inbox in Live Office to inspect pending proposals and confirm exact approvals, releases or revocations; use the CLI for credential issuance and rotation. Start is separate.
 
 ## Create an assignment
 
