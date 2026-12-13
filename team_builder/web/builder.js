@@ -161,6 +161,7 @@ function accept(value) {
   }
   $("tickets").value = draft.id;
   sessionStorage.setItem(ApolloProjects.key("builder-assignment"), draft.id);
+  rememberNavigation("builder-assignment", draft.id);
   if (!seat(selected)) selected = null;
   render();
 }
@@ -1465,10 +1466,22 @@ function render() {
 // Guided interaction uses saved assignment and plan drafts, never a second approval path.
 let guidedMode = false, guidedOpening = 0, guidedProfiles = [];
 const goalPanel = $("guided-goal");
+// Browser-local navigation only, scoped to the selected project. Storage can be
+// disabled or full; the editor remains usable without persistence.
+function rememberNavigation(key, value) {
+  try { localStorage.setItem(ApolloProjects.key(key), value); } catch (_) { /* optional */ }
+}
+function rememberedNavigation(key) {
+  try { return localStorage.getItem(ApolloProjects.key(key)); } catch (_) { return null; }
+}
+function hasGuidedMarker(id) {
+  const key = "guided:" + id;
+  return sessionStorage.getItem(ApolloProjects.key(key)) === "1" || rememberedNavigation(key) === "1";
+}
 function journeyState() {
   if (!catalog || !draft) return;
   const active = guidedMode && goalPanel.hidden;
-  $("guided-resume").hidden = active || !sessionStorage.getItem(ApolloProjects.key("guided:" + draft.id));
+  $("guided-resume").hidden = active || !hasGuidedMarker(draft.id);
   if (!active) return;
   const view = planning.snapshot();
   const next = view.preview && !dirty && !view.dirty ? 3 : 2;
@@ -1497,7 +1510,22 @@ function renderGuidedChoices(reset = false) {
     mode === "recommended" ? `Starting suggestion: ${recommendation}. Based on expected outcome and team size, not model inference or verified readiness. You can override it.` :
     mode === "quick" ? "One agent (or a checks-only task). Patch delivery still requires independent checks and human review. Native access and exact plan approval still apply." : "Choose a starting team and change its supported settings in Team & work.";
   if (outcome === "patch" && available.length) $("guided-reason").textContent += " Choose exact read/write paths, add independent checks and configure review before delivery.";
+  renderGuidedProfile();
   $("guided-create").disabled = !available.length || busy;
+}
+function renderGuidedProfile() {
+  const profile = guidedProfiles.find(p => p.name === $("guided-profile").value);
+  const summary = $("guided-profile-summary");
+  summary.replaceChildren();
+  if (!profile) return;
+  summary.append(element("strong", `${profile.built_in ? "Built-in" : "Saved"} · ${profile.seats} team members · ${profile.slots} planned slots`),
+    element("p", "Starting configuration only. Tasks, effective runtime, inputs, tool grants and exact approval are reviewed in the next steps.", "hint"));
+  if (profile.cast?.length) {
+    const list = element("ul");
+    for (const member of profile.cast) list.append(element("li", `${member.name_mode === "custom" && member.name ? member.name : member.id} · ${labels[member.role] || member.role}`));
+    summary.append(list);
+    if (profile.seats > profile.cast.length) summary.append(element("small", `And ${profile.seats - profile.cast.length} more team members.`));
+  }
 }
 function closeGuidedGoal() {
   ++guidedOpening;
@@ -1509,18 +1537,23 @@ async function openGuidedGoal() {
   const token = ++guidedOpening;
   guidedMode = true; goalPanel.hidden = false; $("guided-steps").hidden = false;
   ApolloJourney.drawSteps($("guided-steps"), 1);
+  guidedProfiles = [];
+  $("guided-profile").replaceChildren();
   $("guided-create").disabled = true;
+  $("guided-profile-summary").replaceChildren();
   $("guided-message").textContent = "Loading starting profiles…";
   $("guided-goal-title").focus();
   try {
-    guidedProfiles = await api("profile-library");
+    const profiles = await api("profile-library");
     if (token !== guidedOpening || goalPanel.hidden) return;
+    guidedProfiles = profiles;
     renderGuidedChoices(true); $("guided-message").textContent = "";
   } catch (error) { if (token === guidedOpening) $("guided-message").textContent = error.message; }
 }
 $("guided-new").onclick = $("guided-first").onclick = openGuidedGoal;
 $("guided-cancel").onclick = closeGuidedGoal;
 $("guided-mode").onchange = $("guided-outcome").onchange = () => renderGuidedChoices(true);
+$("guided-profile").onchange = renderGuidedProfile;
 $("guided-example").onclick = () => {
   $("guided-title").value = "Check the member export";
   $("guided-criteria").value = "The CSV contains m01, m02 and m03 exactly once each.";
@@ -1549,6 +1582,7 @@ $("guided-form").onsubmit = async event => {
       const result = await api("create", {title, criteria, profile});
       created = true;
       sessionStorage.setItem(ApolloProjects.key("guided:" + result.id), "1");
+      rememberNavigation("guided:" + result.id, "1");
       goalPanel.hidden = true;
       accept(result); guidedMode = true; journeyState(); await refreshCatalog();
       const loaded = await api("plan-draft", {assignment:result.id});
@@ -1782,8 +1816,7 @@ work(async () => {
     if (dirty || planning.isDirty()) return "Save or reload the assignment and plan drafts before switching projects.";
   });
   await refreshCatalog();
-  const last = catalog.tickets.find(ticket => ticket.id === sessionStorage.getItem(ApolloProjects.key("builder-assignment"))) ||
-    catalog.tickets[0];
-  if (last) accept(await api("get", {id:last.id}));
+  const last = ApolloJourney.resumeId(catalog.tickets, sessionStorage.getItem(ApolloProjects.key("builder-assignment")), rememberedNavigation("builder-assignment"));
+  if (last) accept(await api("get", {id:last}));
   else render();
 });

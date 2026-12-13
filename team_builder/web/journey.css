@@ -39,3 +39,8 @@
 #office-dependencies .journey-dependencies { max-height:68vh; overflow:auto; padding:4px; }
 
 #canvas[hidden], #handoffs[hidden] { display:none !important; }
+
+.journey-profile { border:1px solid var(--edge); border-radius:8px; padding:10px; min-width:0; overflow-wrap:anywhere; }
+.journey-profile:empty { display:none; }
+.journey-profile p { margin:6px 0; }
+.journey-profile ul { margin:6px 0; padding-inline-start:20px; }

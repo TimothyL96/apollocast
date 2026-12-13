@@ -213,6 +213,19 @@ class RunApiTests(unittest.TestCase):
         self.post("managed-inbox", dict(id="0"*64), 403, token="wrong")
         self.post("candidate-ballot-input", dict(id="0"*64, alternatives=[]), 403, token="wrong")
 
+    def test_research_view_asset_served_before_controller(self):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)) as conn:
+            conn.request("GET", "/research")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            html = response.read().decode("utf-8")
+            self.assertLess(html.index("/research-view.js"), html.index("/research.js"))
+            conn.request("GET", "/research-view.js")
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertIn("text/javascript", response.getheader("Content-Type"))
+            self.assertEqual(response.read(), (ROOT / "team_builder/web/research-view.js").read_bytes())
+
     def test_graph_projection_and_observer_http_contract(self):
         from tests.test_collective_graph import team
         from team_builder.model import validate_team
@@ -229,6 +242,9 @@ class RunApiTests(unittest.TestCase):
         self.assertEqual(plan["plan"]["jobs"][0]["graph_routes"], {})
         approved = self.post("approve", dict(self.plan_args(), digest=plan["id"]))
         run = approved["id"]
+        status = self.post("status", dict(id=run))
+        self.assertEqual(status["plan"]["collective"]["groups"], raw["architecture"]["groups"])
+        self.assertNotIn("team", status["plan"]["assignment"])
         args = dict(id=run, observer="watch")
         self.post("collective", args, 403, token="wrong")
         observed = self.post("collective", args)

@@ -64,3 +64,33 @@ test("typed profiles and starter owners respect configured role behavior", () =>
   assert.equal(starter({...input,assignment:{...assignment,team:{nodes}},mode:"custom",outcome:"patch"}).jobs[0].seat,"author");
   assert.throws(()=>starter({...input,assignment:{...assignment,team:{nodes}},mode:"custom",outcome:"report"}));
 });
+
+
+test("persistent resume uses only a currently listed project assignment", () => {
+  const {resumeId}=sandbox.window.ApolloJourney;
+  const tickets=[{id:"a"},{id:"b"},{id:"c"}];
+  assert.equal(resumeId(tickets,"b","c"),"b");
+  assert.equal(resumeId(tickets,"foreign","c"),"c");
+  assert.equal(resumeId(tickets,null,"deleted"),"a");
+  assert.equal(resumeId([],"a","b"),null);
+});
+test("approved room projection includes nested members, never reporting or channel neighbors", () => {
+  const {groupMembers}=sandbox.window.ApolloJourney;
+  const seats=[{id:"a"},{id:"b",parent:"a"},{id:"c"},{id:"observer"}];
+  const groups=[{id:"root",parent:null,members:["a"]},{id:"inner",parent:"root",members:["c","missing"]},{id:"other",parent:null,members:["b"]},{id:"empty",parent:null,members:[]}];
+  assert.deepEqual([...groupMembers(groups,"root",seats)], ["a","c"]);
+  assert.deepEqual([...groupMembers(groups,"inner",seats)], ["c"]);
+  assert.deepEqual([...groupMembers(groups,"empty",seats)], []);
+  assert.deepEqual([...groupMembers(groups,"not-here",seats)], []);
+  assert.deepEqual([...groupMembers(groups,"",seats)], ["a","b","c","observer"]);
+});
+test("office session filters distinguish listed states from unknown review decisions", () => {
+  const {sessionFilter}=sandbox.window.ApolloJourney;
+  assert.equal(sessionFilter({state:"approved"},"active"),true);
+  assert.equal(sessionFilter({state:"completed",review:true},"active"),false);
+  assert.equal(sessionFilter({state:"completed",review:true},"attention"),true);
+  assert.equal(sessionFilter({state:"completed",review:false},"attention"),false);
+  assert.equal(sessionFilter({state:"failed"},"attention"),true);
+  assert.equal(sessionFilter({state:"unknown"},"attention"),false);
+  assert.equal(sessionFilter({state:"unknown"},"all"),true);
+});

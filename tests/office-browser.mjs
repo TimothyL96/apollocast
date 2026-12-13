@@ -1131,6 +1131,9 @@ sys.exit(work(Path(project), run, revision))
   const expanded = await api("create", {title: "Verify coverage across five desks", profile: "Delivery"});
   const extra = expanded.team.nodes.find(seat => seat.role === "worker");
   expanded.team.nodes.push({...extra, id: "local-check", name_mode: "custom", name: "Piper", tools: ["csv-rows@1.0.0"]});
+  expanded.team.architecture = {version:1,groups:[
+    {id:"outer-room",label:"Fixture room",parent:null,members:[extra.id]},
+    {id:"inner-room",label:"Nested room",parent:"outer-room",members:["local-check"]}],edges:[]};
   const castRun = await approve({jobs: [job("check-coverage", "local-check", "Inspect the member identifiers.")]},
     await api("update", expanded));
   await choose(castRun);
@@ -1161,6 +1164,21 @@ sys.exit(work(Path(project), run, revision))
     assert.equal(await js(find(laterDesk) + '.getAttribute("aria-pressed")'), "false");
   }
 
+  await click("#replay-toggle");
+  await js(`(() => {const picker=document.querySelector('#room-group');picker.value='inner-room';picker.dispatchEvent(new Event('change'));})()`);
+  await wait("document.querySelectorAll('#markers [data-seat]').length === 1 && !!document.querySelector('#markers [data-seat=local-check]')");
+  assert.match(await js(text("#room-hint")), /Nested room.*Display filter only/);
+  assert.equal(await js(text("#run-state")), "Approved");
+  await click("#view-team");
+  assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"),1);
+  await js(`(() => {const picker=document.querySelector('#room-group');picker.value='outer-room';picker.dispatchEvent(new Event('change'));})()`);
+  assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"),2);
+  await js(`(() => {const picker=document.querySelector('#room-group');picker.value='';picker.dispatchEvent(new Event('change'));})()`);
+  assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"),5);
+  await js(`(() => {const picker=document.querySelector('#office-filter');picker.value='active';picker.dispatchEvent(new Event('change'));})()`);
+  assert.match(await js(text("#office-filter-summary")), /listed sessions/);
+  assert.equal(await js(`Boolean(document.querySelector('#office-cards [data-run="${castRun.id}"]'))`),true);
+  await js(`(() => {const picker=document.querySelector('#office-filter');picker.value='all';picker.dispatchEvent(new Event('change'));})()`);
   for (const size of [100, 500]) {
     const large = await api("create", {title: `${size}-seat verification roster`, profile: "Delivery"});
     const worker = large.team.nodes.find(seat => seat.role === "worker");
@@ -1204,7 +1222,7 @@ sys.exit(work(Path(project), run, revision))
     assert.equal(await js("document.querySelector('#markers').children.length"), 4);
     await focus("#seat-search");
     await value("#seat-search", `worker-${size}`);
-    assert.equal(await js(text("#seat-matches")), `1 of ${size} seats match`);
+    assert.equal(await js(text("#seat-matches")), `1 of ${size} team members match`);
     assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"), 1);
     assert.equal(await js("document.querySelectorAll('#hierarchy button').length"), size);
     const last = `#hierarchy [data-focus-key="worker-${size}"]`;
@@ -1219,7 +1237,7 @@ sys.exit(work(Path(project), run, revision))
     assert.equal(await js("document.querySelector('#markers').children.length"), 4);
     assert.equal(await js(find(`[data-seat="worker-${size}"]`) + '.getAttribute("aria-pressed")'), "true");
     await value("#seat-search", "no such seat");
-    assert.equal(await js(text("#seat-matches")), `0 of ${size} seats match`);
+    assert.equal(await js(text("#seat-matches")), `0 of ${size} team members match`);
     await value("#seat-search", "");
     assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"), size);
     if (size === 500) {

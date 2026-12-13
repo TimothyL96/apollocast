@@ -1164,6 +1164,7 @@ window.ApolloPlanning = (() => {
       if (editJobs.length && !candidate) {
         parent.append(element("p", "Open a scoped edit’s attempt in Live Office to inspect its patch. " +
           "Add a project check on the combined candidate to use edit jobs as review authors.", "hint"));
+        parent.append(element("p", "If the needed project check is not listed, prepare its reviewed definition with the existing CLI tool prepare-project --definition command. Return here and select the exact registered version; no command is run from this preview.", "hint"));
       }
       if (spec.jobs.length && !authorJobs.length) {
         parent.append(element("p", "Assign an author job to a non-reviewer seat to bind a criterion.", "hint"));
@@ -1289,12 +1290,16 @@ window.ApolloPlanning = (() => {
       office.href = url;
       const review = button("Review blocking jobs", () => {
         const job = [...$("execution-readiness").querySelectorAll(".readiness-job")]
-          .find(article => result.readiness[article.dataset.job].approval_blocked);
+          .find(article => result.readiness[article.dataset.job]?.approval_blocked);
         const heading = job?.querySelector("h4");
         if (heading) {
           heading.tabIndex = -1;
           heading.focus();
         }
+      });
+      const edit = button("Edit first blocking task", () => {
+        const id = Object.keys(result.readiness).find(id => result.readiness[id].approval_blocked);
+        if (id) openForWork(id);
       });
       const update = () => {
         const reports = Object.values(result.readiness);
@@ -1305,8 +1310,9 @@ window.ApolloPlanning = (() => {
           "Live Office checks this assignment again before run approval.";
         office.hidden = Boolean(blocked);
         review.hidden = !blocked;
+        edit.hidden = !blocked;
       };
-      summary.append(status, review, office);
+      summary.append(status, review, edit, office);
       update();
       return {summary, update};
     }
@@ -1317,7 +1323,9 @@ window.ApolloPlanning = (() => {
       title.id = "execution-preview-heading";
       title.tabIndex = -1;
       const {summary, update} = handoff(result);
-      parent.append(title, summary, facts([
+      const counts = Object.entries(kinds).map(([kind, label]) => `${plan.jobs.filter(job => job.kind === kind).length} ${label.toLowerCase()}`).join(" · ");
+      const overview = element("p", `${plan.jobs.length} planned tasks · ${counts}. ${plan.review ? "Independent acceptance review configured." : "No separate acceptance review configured."} Preview only; approval and Start are separate. Cost is not estimated here.`, "hint");
+      parent.append(title, overview, summary, facts([
         ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
         ["Plan digest", result.id], ["Git commit", plan.commit],
         ["Slots", Object.entries(plan.limits).map(([scope, value]) => scope + " " + value).join(" · ")],

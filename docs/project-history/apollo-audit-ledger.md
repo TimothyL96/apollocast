@@ -3,6 +3,21 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-13 | G04 reconciliation (implementation checkpoint; acceptance open)
+
+**Base:** supplied `132165c` no-Git snapshot, imported locally as `5c59378`. P04.1-P04.4 and P05.1-P05.4 reviewed together.
+
+| Scope | Implemented |
+| --- | --- |
+| Guided setup and planning | Project-scoped optional navigation persistence, selected profile summary, readable task/review summary and direct edit link for blocking work. Existing reviewed project-check CLI route; no new approval or grant path. |
+| Custom | Bounded searchable/paged diagram, group membership vs reporting/prerequisites/channels and omitted relationship counts. Full connection list and editing controls remain. |
+| HQ | Actual frozen nested group roster and session state filters, no access boundary, synthetic progress or inferred pending-review count. |
+| Research Lab | Matrix/request identity and stale-response guards, manifest coverage and Start explanation, filtered trial evidence with known/unknown distinctions; explicit review controls retained. |
+
+**Verification:** Linux, Python 3.13, Node 22. Final focused graph contracts 7/7, Research Lab metrics 3/3 and five HTTP tests (guided approval/Start, profile components, frozen group projection, registry scope and static asset order): 15/15. An initial isolated unittest invocation lacked the checkout import path; explicit checkout bootstrap passed. The wider sequential graph/research/readiness/baseline/builder invocation was interrupted during Research Lab after the graph/metrics tests and several research checks, before later modules; not a complete pass. Full compile-first discovery bounded to 20 seconds exited 124 after 15 pass markers, no skips or failure markers. Builder Chromium reached a blocked loopback page before any application assertion (organizational browser policy); Office Chromium attempt bounded to 20 seconds exited 124 without application evidence. New rendered resume, graph filter, group filter and stale-inspection assertions are unqualified. Node projection tests 25/25; compile, JS syntax, Python 3.8 grammar and diff whitespace checks. Acceptance entries preserved (124, two checked). Patch/ZIP verification against exact source/target.
+
+**Limits:** Browser startup/navigation policy prevents visual verification; prior hosted overflow failures, full desktop/narrow/accessibility journeys, actual native/cross-platform qualification and broader acceptance remain open. LocalStorage is a navigation convenience, not a saved approval or permission. No actual native request or remote action. G06 reconciliation next.
+
 ## 2026-12-13 | G05 reconciliation (implementation checkpoint; acceptance open)
 
 **Base:** `953aec6`. P08.1-P08.3 reviewed together.

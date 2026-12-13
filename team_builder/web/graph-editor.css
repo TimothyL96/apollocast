@@ -10,3 +10,8 @@
 .graph-panel h4{margin:0 0 .6rem}.graph-panel button{margin:.25rem .25rem .15rem 0;white-space:normal;overflow-wrap:anywhere}.graph-connections{list-style:none;padding:0;margin:0}.graph-connections button{text-align:left}.graph-checks{display:flex;flex-wrap:wrap;gap:.4rem .8rem;border:0;padding:.4rem 0}.graph-checks label{display:flex;gap:.25rem;align-items:center;overflow-wrap:anywhere}.graph-checks legend{font-size:.85rem;font-weight:600}.graph-endpoints button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:2px}
 
 .graph-panel :is(select,input,textarea){min-width:0;width:100%}.graph-checks input{width:auto}.graph-checks label{min-width:0;max-width:100%}.graph-tools button,.graph-endpoints button{min-width:0;overflow-wrap:anywhere}
+
+.graph-membership { stroke:#75825b; stroke-dasharray:2 4; }
+.graph-editor,.graph-tools,.graph-panel,.graph-checks { max-width:100%; min-width:0; }
+.graph-tools input { max-width:100%; min-width:0; }
+.graph-editor .hint { overflow-wrap:anywhere; }

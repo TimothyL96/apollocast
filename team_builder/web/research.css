@@ -25,3 +25,10 @@
 @media(max-width: 640px) { #lab .lab-actions > button { flex: 1 1 100%; } }
 
 #lab input[type="checkbox"] { width: auto; justify-self: start; }
+
+#lab .lab-preview { border:1px solid var(--edge); border-radius:9px; background:var(--paper); padding:12px; margin:10px 0; overflow-wrap:anywhere; }
+#lab .lab-preview h3 { margin:0; }
+#lab :is(.cell,.lab-fields,.lab-actions,.result-cards,.table-wrap) { min-width:0; max-width:100%; }
+#lab .lab-fields > *,#lab .lab-actions > * { min-width:0; max-width:100%; }
+#lab .table-wrap:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+#lab #matrix-status,#lab #start-reason,#lab #trial-count { color:var(--muted); overflow-wrap:anywhere; }

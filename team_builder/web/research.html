@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Research Lab · Apollo Cast</title>
   <link rel="stylesheet" href="/builder.css"><link rel="stylesheet" href="/projects.css"><link rel="stylesheet" href="/research.css">
-  <script src="/projects.js" defer></script><script src="/research.js" defer></script>
+  <script src="/projects.js" defer></script><script src="/research-view.js" defer></script><script src="/research.js" defer></script>
 </head>
 <body>
 <header class="app-header"><a class="brand" href="/">✳ Apollo Cast</a>
@@ -44,16 +44,17 @@
       <div class="wide" id="variant-fields"></div>
     </div>
     <button type="button" id="build-matrix">Build trial matrix</button><p>Every cell needs a distinct prepared project and approved run. Local execution requires fresh runs; retained candidate comparison never starts them. Include projects when launching the editor. No model or compute equality is inferred from a label. Screening requires a pinned strict development subset of the full suite; all arms and repeats for those tasks run, with no automatic continuation.</p>
-    <div id="trial-matrix"></div><div class="lab-actions"><button type="button" id="experiment-preview" disabled>Preview exact manifest</button><button type="button" id="experiment-register" disabled>Register preview</button></div>
+    <p id="matrix-status" role="status"></p><div id="trial-matrix"></div><div class="lab-actions"><button type="button" id="experiment-preview" disabled>Preview exact manifest</button><button type="button" id="experiment-register" disabled>Register preview</button></div>
+    <div id="preview-summary" class="lab-preview" aria-live="polite" hidden></div>
     <details id="preview-details" hidden><summary>Frozen manifest and approval digest</summary><pre id="manifest-view"></pre></details>
   </section>
   <section class="lab-card"><h2>3. Execute and compare</h2>
     <div class="lab-fields"><label>Registered experiment<select id="experiment-select"><option value="">Choose an experiment</option></select></label><button type="button" id="experiment-inspect">Inspect retained evidence</button></div>
     <div class="lab-actions"><button type="button" id="experiment-start" disabled>Start exact registered experiment</button><button type="button" id="experiment-export" disabled>View sanitized export</button></div>
-    <p id="result-scope"></p><label>Analysis scope<select id="analysis-scope" disabled><option value="full">All planned cells</option><option value="screening">Selected screening cells</option></select></label><div id="variant-results" class="result-cards"></div><div id="contrast-results"></div>
+    <p id="start-reason" role="status"></p><p id="result-scope"></p><label>Analysis scope<select id="analysis-scope" disabled><option value="full">All planned cells</option><option value="screening">Selected screening cells</option></select></label><div id="variant-results" class="result-cards"></div><div id="contrast-results"></div>
     <details><summary>Subset / full sensitivity</summary><label>Pinned subset suite<select id="subset-suite"><option value="">Choose a suite</option></select></label><button type="button" id="subset-compare">Compare on retained full rows</button><pre id="subset-result"></pre></details>
     <label>Trial filter<select id="trial-filter"><option value="">All trial cells</option><option value="unknown">Unknown outcome</option><option value="failed">Failed outcome</option><option value="pass">Joint pass</option><option value="unselected">Not selected for screening</option></select></label>
-    <div id="trial-results"></div><details id="result-details" hidden><summary>Selected trial evidence</summary><pre id="trial-detail"></pre></details>
+    <p id="trial-count" role="status"></p><div id="trial-results"></div><details id="result-details" hidden><summary>Selected trial evidence</summary><pre id="trial-detail"></pre></details>
     <details id="export-details" hidden><summary>Sanitized JSON export (copy or save)</summary><pre id="export-view"></pre></details>
   </section>
   <section class="lab-card"><h2>4. Strategy advice and experimental optimization</h2>

@@ -6,7 +6,7 @@ const planLink = new URLSearchParams(location.search);
 
 const state = {
   runs: [], assignments: [], run: null, id: "", events: [], cursor: 0, selection: null,
-  view: "room", deskOffset: null, replay: null, retryJobs: [], online: false, catchingUp: false, busy: false,
+  view: "room", deskOffset: null, roomGroup: "", replay: null, retryJobs: [], online: false, catchingUp: false, busy: false,
 };
 const desksPerView = 4;
 const slotScopes = ["run", "project", "workspace"];
@@ -331,7 +331,8 @@ function activityRows(events, run) {
 function selectSeat(id, trigger) {
   selectTrigger = trigger;
   state.selection = id;
-  const index = seats().findIndex(seat => seat.id === id);
+  if (!roomRoster(state.run).some(seat => seat.id === id)) state.roomGroup = "";
+  const index = roomRoster(state.run).findIndex(seat => seat.id === id);
   if (index >= 0) state.deskOffset = Math.floor(index / desksPerView) * desksPerView;
   render();
   $("inspector").querySelector("h2").focus({preventScroll: !mobile.matches});
@@ -615,13 +616,34 @@ function buildInspector(run, events, verdict) {
   }
 }
 
+function roomGroups(run) {
+  return run.plan.collective?.groups || [];
+}
+function roomRoster(run) {
+  const all = seats(run);
+  const members = ApolloJourney.groupMembers(roomGroups(run), state.roomGroup, all);
+  return all.filter(seat => members.has(seat.id));
+}
+function renderRoomGroups(run, tracing) {
+  const groups = roomGroups(run), picker = $("room-group");
+  if (state.roomGroup && !groups.some(g => g.id === state.roomGroup)) state.roomGroup = "";
+  const key = JSON.stringify(groups);
+  if (picker.renderedKey !== key) {
+    picker.replaceChildren(new Option("All team members", ""), ...groups.map(g =>
+      new Option(`${g.label} · ${ApolloJourney.groupMembers(groups,g.id,seats(run)).size} members (incl. nested) · ${g.id}`,g.id)));
+    picker.renderedKey = key;
+  }
+  picker.value = state.roomGroup;
+  $("room-group-field").hidden = tracing || !groups.length;
+}
 function searchRoster(run) {
   const query = $("seat-search").value.trim().toLowerCase();
-  if (rosterSearch?.plan === run.plan && rosterSearch.query === query) return rosterSearch;
-  const {seats: all, people} = planIndex(run.plan);
-  if (!query) return rosterSearch = {plan: run.plan, query};
-  const words = query.split(/\s+/u);
-  const results = all.filter(seat => {
+  const group = state.roomGroup;
+  if (rosterSearch?.plan === run.plan && rosterSearch.query === query && rosterSearch.group === group) return rosterSearch;
+  const {people} = planIndex(run.plan);
+  if (!query && !group) return rosterSearch = {plan: run.plan, query, group};
+  const words = query.split(/\s+/u).filter(Boolean);
+  const results = roomRoster(run).filter(seat => {
     const label = `${seat.name} ${seat.role} ${seat.id} ${seatRole(seat)}`.toLowerCase();
     return words.every(word => label.includes(word));
   });
@@ -635,7 +657,7 @@ function searchRoster(run) {
     }
   }
   const first = results.find(seat => seat.id.toLowerCase() === query || seat.name.toLowerCase() === query) || results[0];
-  return rosterSearch = {plan: run.plan, query, matches, branches, first};
+  return rosterSearch = {plan: run.plan, query, group, matches, branches, first};
 }
 
 function buildHierarchy(run) {
@@ -759,10 +781,14 @@ function renderOfficeCards() {
   panel.hidden = !state.runs.length;
   const entries = state.runs.map(entry => entry.id === state.run?.id ? {...entry, state:state.run.launch_pending ? "launch" : state.run.state, current:true} : entry);
   if (state.run && !entries.some(entry => entry.id === state.run.id)) entries.push({id:state.run.id,title:state.run.plan.assignment.title,state:state.run.state,current:true});
-  const key = JSON.stringify([state.id,entries.map(entry => [entry.id,entry.title,entry.state,entry.review])]);
+  const filter = $("office-filter").value;
+  const shown = entries.filter(entry => ApolloJourney.sessionFilter(entry,filter));
+  setText($("office-filter-summary"), `${shown.length} of ${entries.length} listed sessions. ${filter === "attention" ? "Includes completed review workflows and recorded exceptions; review decision may already be recorded." : "States are last listed, not live cross-run monitoring."}`);
+  const key = JSON.stringify([state.id,filter,shown.map(entry => [entry.id,entry.title,entry.state,entry.review])]);
   replaceView($("office-cards"), key, () => {
     const group = document.createDocumentFragment();
-    for (const entry of entries) {
+    if (!shown.length) group.append(element("p", "No listed sessions match this filter."));
+    for (const entry of shown) {
       const card = button(entry.title, () => { if (entry.id !== state.id) { notice(); chooseRun(entry.id); } }, "office-" + entry.id);
       card.dataset.run = entry.id;
       card.setAttribute("aria-pressed", String(entry.id === state.id));
@@ -873,16 +899,17 @@ function render() {
   $("view-dependencies").setAttribute("aria-pressed", state.view === "dependencies");
   $("view-trace").setAttribute("aria-pressed", tracing);
   const all = seats(run);
+  renderRoomGroups(run, tracing || state.view === "dependencies");
   const search = searchRoster(run);
   $("seat-finder").hidden = tracing || !all.length;
-  setText($("seat-matches"), search.matches ? `${search.matches.size} of ${all.length} seats match` : "");
+  setText($("seat-matches"), search.matches ? `${search.matches.size} of ${all.length} team members match` : "");
   if (state.view === "team") hierarchy(run, returnedJobs, search);
   if (state.view === "dependencies") renderDependencies(run);
   renderOfficeCards();
   officeJourney();
   if (state.view === "room") renderStudio(run, events, returnedJobs);
   else setText($("room-hint"), !room && !tracing ? "Studio graphics are unavailable. Use Hierarchy to select a seat." : "");
-  $("room-pages").hidden = !room || state.view !== "room" || all.length <= desksPerView;
+  $("room-pages").hidden = !room || state.view !== "room" || roomRoster(run).length <= desksPerView;
   if (isReplay) renderReplay(events);
   if (tracing) {
     const frame = isReplay ? events.at(-1) : null;
@@ -897,23 +924,24 @@ function render() {
 }
 
 function renderStudio(run, events, returnedJobs) {
-  const {seats: all, jobs, people} = planIndex(run.plan);
+  const {jobs, people} = planIndex(run.plan);
+  const all = roomRoster(run), allowed = new Set(all.map(seat => seat.id));
   const offset = state.deskOffset;
   const automatic = offset === null && all.length > desksPerView;
   let displayed = all.slice(offset || 0, (offset || 0) + desksPerView);
   if (automatic) {
     const ordered = new Set();
-    for (const spec of run.plan.jobs) if (run.jobs[spec.id]?.state === "running") ordered.add(spec.seat);
+    for (const spec of run.plan.jobs) if (allowed.has(spec.seat) && run.jobs[spec.id]?.state === "running") ordered.add(spec.seat);
     for (let index = events.length - 1; index >= 0 && ordered.size < desksPerView; index--) {
       const event = events[index];
-      if (jobs.has(event.job)) ordered.add(jobs.get(event.job).seat);
+      if (jobs.has(event.job) && allowed.has(jobs.get(event.job).seat)) ordered.add(jobs.get(event.job).seat);
       if (event.kind === "dependency-handoff") {
         for (const input of event.details.inputs || []) {
-          if (jobs.has(input.job)) ordered.add(jobs.get(input.job).seat);
+          if (jobs.has(input.job) && allowed.has(jobs.get(input.job).seat)) ordered.add(jobs.get(input.job).seat);
         }
       }
     }
-    for (const spec of run.plan.jobs) ordered.add(spec.seat);
+    for (const spec of run.plan.jobs) if (allowed.has(spec.seat)) ordered.add(spec.seat);
     for (const seat of all) ordered.add(seat.id);
     displayed = [...ordered].map(id => people.get(id)).filter(Boolean).slice(0, desksPerView);
   }
@@ -923,8 +951,9 @@ function renderStudio(run, events, returnedJobs) {
     return [seat.id, {state: status, label: describe(status),
       returned: jobs.some(job => returnedJobs.has(job.spec.id))}];
   })));
-  setText($("room-hint"), all.length > desksPerView ? (automatic ? "Following activity across " + all.length + " seats." :
-    "Seats " + (offset + 1) + "–" + (offset + displayed.length) + " of " + all.length + " in the studio.") : "");
+  const scope = state.roomGroup ? `${roomGroups(run).find(g=>g.id===state.roomGroup)?.label || "Group"} · ${all.length} team members including nested groups. Display filter only, not an access boundary. ` : "";
+  setText($("room-hint"), scope + (!all.length ? "No members in this room." : all.length > desksPerView ? (automatic ? "Following activity across " + all.length + " seats." :
+    "Seats " + (offset + 1) + "–" + (offset + displayed.length) + " of " + all.length + " in the studio.") : ""));
   $("room-previous").disabled = offset === 0;
   $("room-next").disabled = offset !== null && offset + desksPerView >= all.length;
   $("room-follow").setAttribute("aria-pressed", String(offset === null));
@@ -1158,7 +1187,7 @@ async function chooseRun(id) {
   stopReplay();
   room?.stop();
   stopPoll();
-  Object.assign(state, {run: null, id, events: [], cursor: 0, selection: null, deskOffset: null, replay: null,
+  Object.assign(state, {run: null, id, events: [], cursor: 0, selection: null, deskOffset: null, roomGroup: "", replay: null,
     retryJobs: [], online: false, catchingUp: false});
   $("seat-search").value = "";
   rosterSearch = hierarchyView = selectTrigger = null;
@@ -2625,6 +2654,14 @@ $("seat-finder").addEventListener("submit", event => {
   if (!state.run) return;
   const {first} = searchRoster(state.run);
   if (first) selectSeat(first.id, $("seat-search"));
+});
+$("office-filter").addEventListener("change", renderOfficeCards);
+$("room-group").addEventListener("change", event => {
+  if (!state.run) return;
+  state.roomGroup = event.target.value;
+  state.deskOffset = null;
+  if (!roomRoster(state.run).some(seat => seat.id === state.selection)) state.selection = null;
+  render();
 });
 function browseDesks(offset) {
   state.deskOffset = offset;

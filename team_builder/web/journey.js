@@ -71,6 +71,32 @@ window.ApolloJourney = (() => {
     }
     return jobs.some(job => visit(job.id));
   }
+  // Only navigation metadata is persisted. A saved marker never restores a plan,
+  // preview, approval, credential or run. A stale ID must match the live list.
+  function resumeId(tickets, tabId, rememberedId) {
+    return [tabId, rememberedId].find(id => tickets.some(t => t.id === id)) || tickets[0]?.id || null;
+  }
+  function groupMembers(groups, groupId, seats) {
+    if (!groupId) return new Set(seats.map(s => s.id));
+    const allowed = new Set(seats.map(s => s.id));
+    const visited = new Set(), result = new Set();
+    function visit(id) {
+      if (visited.has(id)) return;
+      const group = groups.find(g => g.id === id);
+      if (!group) return;
+      visited.add(id);
+      for (const member of group.members) if (allowed.has(member)) result.add(member);
+      for (const child of groups) if (child.parent === id) visit(child.id);
+    }
+    visit(groupId);
+    return result;
+  }
+  function sessionFilter(entry, filter) {
+    if (filter === "active") return ["approved", "launch", "running", "pausing", "paused", "cancelling"].includes(entry.state);
+    if (filter === "attention") return ["failed", "blocked", "interrupted", "paused"].includes(entry.state) ||
+      Boolean(entry.review && ["completed", "satisfied"].includes(entry.state));
+    return true;
+  }
   function drawSteps(container, current, onStep, enabled = [1,2,3,4]) {
     container.replaceChildren();
     for (const [i, label] of steps.entries()) {
@@ -81,5 +107,5 @@ window.ApolloJourney = (() => {
       container.append(item);
     }
   }
-  return {choices,recommend,starter,dependencies,hasCycle,drawSteps};
+  return {choices,recommend,starter,dependencies,hasCycle,drawSteps,resumeId,groupMembers,sessionFilter};
 })();

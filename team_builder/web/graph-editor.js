@@ -32,6 +32,24 @@
   function positions(ids, columns = 3) {
     return ids.map((id,i) => ({id,x:90 + 180*(i%columns),y:45+90*Math.floor(i/columns)}));
   }
+  // A bounded diagram is only a projection. All endpoint selectors and the
+  // complete connection list retain their original identities and semantics.
+  function diagramPage(endpoints, lines, query = "", page = 0, limit = 18) {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matched = endpoints.filter(([id,label]) => words.every(word => `${id} ${label}`.toLowerCase().includes(word)));
+    const pages = Math.max(1, Math.ceil(matched.length / limit));
+    const index = Math.max(0, Math.min(pages - 1, page));
+    const visible = matched.slice(index * limit, (index + 1) * limit);
+    const ids = new Set(visible.map(([id]) => id));
+    const shown = lines.filter(e => ids.has(e.source) && ids.has(e.target));
+    return {visible, matched:matched.length, pages, index, shown, omitted:lines.length-shown.length};
+  }
+  function relationships(team) {
+    return [...team.nodes.filter(n=>n.parent).map(n=>({source:n.parent,target:n.id,kind:"organization"})),
+      ...team.nodes.flatMap(n=>(n.needs||[]).map(id=>({source:id,target:n.id,kind:"dependencies"}))),
+      ...team.architecture.groups.flatMap(g=>[...(g.parent?[{source:g.parent,target:g.id,kind:"membership"}]:[]),
+        ...g.members.map(id=>({source:g.id,target:id,kind:"membership"}))]), ...team.architecture.edges];
+  }
   function history() {
     let past = [], future = [], expected = null, key = null;
     const signature = team => JSON.stringify(team);
@@ -76,18 +94,25 @@
     function edit(fn) {try {const next=copy(team);fn(next.architecture,next);apply(next);}catch(err){report(err.message);}}
     const toolbar=element("div",undefined,"graph-tools");
     const back=button("Undo graph edit",undo),forward=button("Redo graph edit",redo);back.disabled=!canUndo;forward.disabled=!canRedo;
-    const layer=select(toolbar,"Diagram layer",[["all","All"],["organization","Reporting"],["dependencies","Dependencies"],["channels","Channels"],["observe","Observation"]],state.layer||"all");
-    layer.onchange=()=>{state.layer=layer.value;render(host,team,options);};
+    const layer=select(toolbar,"Diagram layer",[["all","All"],["organization","Reporting"],["dependencies","Seat prerequisites"],["membership","Group membership"],["channels","Channels"],["observe","Observation"]],state.layer||"all");
+    layer.onchange=()=>{state.layer=layer.value;render(host,team,options);host.querySelector("[data-graph-layer]")?.focus();};layer.dataset.graphLayer="";
     toolbar.append(back,forward,button("Auto-arrange",()=>{state.compact=!state.compact;render(host,team,options);}));host.append(toolbar);
     host.append(element("p","Planned relationships only. Reporting, prerequisites and directed channels are independent. Connections do not grant tools, access or execution authority.","hint"));
     const shown=state.layer||"all", ids=endpoints.map(([id])=>id), cols=state.compact?2:3;
-    const pos=positions(ids,cols), lookup=new Map(pos.map(p=>[p.id,p]));
+    const lines=relationships(team).filter(e=>shown==="all"||(shown==="channels"?kinds.includes(e.kind)&&e.kind!=="observe":shown===e.kind));
+    const page=diagramPage(endpoints,lines,state.query||"",state.page||0);
+    const search=element("form",undefined,"graph-tools"), query=text(search,"Find diagram endpoint",state.query||"",160);
+    query.type="search";query.dataset.graphQuery="";
+    const submit=button("Filter diagram",()=>{});submit.type="submit";search.append(submit);
+    search.onsubmit=e=>{e.preventDefault();state.query=query.value;state.page=0;render(host,team,options);host.querySelector("[data-graph-query]")?.focus();};
+    const prev=button("Previous endpoints",()=>{state.page=page.index-1;render(host,team,options);host.querySelector("[data-graph-query]")?.focus();});prev.disabled=page.index===0;
+    const next=button("Next endpoints",()=>{state.page=page.index+1;render(host,team,options);host.querySelector("[data-graph-query]")?.focus();});next.disabled=page.index+1>=page.pages;
+    search.append(prev,next);host.append(search,element("p",`${page.visible.length} visible of ${page.matched} matching / ${ids.length} total endpoints · Page ${page.index+1} of ${page.pages} · ${page.omitted} relationships outside this diagram. All channels remain in the connection list.`,"hint"));
+    const pos=positions(page.visible.map(([id])=>id),cols), lookup=new Map(pos.map(p=>[p.id,p]));
     const svg=(tag,attrs)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
-    const drawing=svg("svg",{viewBox:`0 0 ${cols*180} ${Math.max(90,Math.ceil(ids.length/cols)*90)}`,role:"img","aria-label":"Planned architecture diagram; use the endpoint and connection forms below for editing."});
+    const drawing=svg("svg",{viewBox:`0 0 ${cols*180} ${Math.max(90,Math.ceil(pos.length/cols)*90)}`,role:"img","aria-label":"Planned architecture diagram; use the endpoint and connection forms below for editing."});
     const defs=svg("defs",{});const mark=svg("marker",{id:"graph-arrow",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:6,markerHeight:6,orient:"auto-start-reverse"});mark.append(svg("path",{d:"M0 0 L10 5 L0 10 Z",fill:"context-stroke"}));defs.append(mark);drawing.append(defs);
-    const lines=[...team.nodes.filter(n=>n.parent).map(n=>({source:n.parent,target:n.id,kind:"organization"})),...team.nodes.flatMap(n=>n.needs.map(id=>({source:id,target:n.id,kind:"dependencies"}))),...a.edges];
-    for(const [i,e] of lines.entries()) {
-      if(shown!=="all" && !(shown==="channels"?kinds.includes(e.kind)&&e.kind!=="observe":shown===e.kind))continue;
+    for(const [i,e] of page.shown.entries()) {
       const p=lookup.get(e.source),q=lookup.get(e.target);if(!p||!q)continue;
       const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
       const start=[p.x+ux*35,p.y+uy*25],end=[q.x-ux*39,q.y-uy*28],bend=12+(i%4)*5;
@@ -96,8 +121,8 @@
     for(const p of pos) {const group=svg("g",{});group.append(svg("rect",{x:p.x-56,y:p.y-18,width:112,height:36,rx:7,class:"graph-node"}));const title=svg("text",{x:p.x,y:p.y+4,"text-anchor":"middle"});title.textContent=label(p.id).slice(0,17);group.append(title);drawing.append(group);}
     host.append(drawing);
     const seats=panel("Endpoints");const tiles=element("div",undefined,"graph-endpoints");
-    for(const [id,title] of endpoints) {
-      const tile=button(title,()=>{if(team.nodes.some(n=>n.id===id))choose(id);else {state.group=id;render(host,team,options);}});tile.setAttribute("aria-label","Inspect "+title);tile.setAttribute("aria-pressed",String(id===selected));
+    for(const [id,title] of page.visible) {
+      const tile=button(title,()=>{if(team.nodes.some(n=>n.id===id))choose(id);else {state.group=id;render(host,team,options);}});tile.setAttribute("aria-label","Inspect "+title);tile.setAttribute("aria-pressed",String(id===selected||id===state.group));
       tile.draggable=true;tile.ondragstart=e=>{e.dataTransfer.setData("application/x-apollo-endpoint",id);e.dataTransfer.effectAllowed="link";};
       tile.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-apollo-endpoint"))e.preventDefault();};
       tile.ondrop=e=>{const source=e.dataTransfer.getData("application/x-apollo-endpoint");if(!ids.includes(source)||source===id)return;e.preventDefault();state.source=source;state.target=id;state.edge="";render(host,team,options);host.querySelector("[data-graph-source]")?.focus();};tiles.append(tile);
@@ -127,6 +152,6 @@
     if(observer.value){const old=(a.observers||[]).find(o=>o.seat===observer.value);const mode=select(obs,"Mode",[["passive","Passive"],["advisory","Advisory"]],old?.mode||"passive");const cadence=select(obs,"Cadence",[["live","Live metadata"],["final","Final only"]],old?.cadence||"live");const chooseEvents=checks(obs,"Lifecycle events",events.map(e=>[e,e]),old?.events||events);const limit=element("input");limit.type="number";limit.min=1;limit.max=100;limit.value=old?.limit||50;field(obs,"Maximum events per inspection",limit);obs.append(button("Set subscription",()=>edit(d=>{d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);d.observers.push({seat:observer.value,mode:mode.value,cadence:cadence.value,events:chooseEvents(),limit:Number(limit.value)});})),button("Remove explicit subscription",()=>edit(d=>{d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);})));}
     host.append(obs);
   }
-  const api={initial,connection,references,positions,history,render};
+  const api={initial,connection,references,positions,diagramPage,relationships,history,render};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.ApolloGraph=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

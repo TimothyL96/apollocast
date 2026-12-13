@@ -122,3 +122,24 @@ test("exact recheck and oscillation window survive import with strict bounds",()
   for(const cycle_window of [1,9,true,2.5])assert.throws(()=>window.ApolloPlanning.basicImport({...spec,retry_policy:{...spec.retry_policy,cycle_window}},16),/Import a specification/);
   assert.throws(()=>window.ApolloPlanning.basicImport({jobs:[{...job,merge:{...merge,recheck:false}}]},16),/Import a specification/);
 });
+
+
+test("large graph pages do not silently remove off-page relationships or endpoint identities",()=>{
+  const endpoints=Array.from({length:500},(_,i)=>[`worker-${i+1}`,`Member ${i+1}`]);
+  const lines=[{source:"worker-1",target:"worker-2",kind:"share"},{source:"worker-2",target:"worker-500",kind:"request"}];
+  const initial=JSON.stringify([endpoints,lines]);
+  const first=graph.diagramPage(endpoints,lines);
+  assert.equal(first.visible.length,18);assert.equal(first.pages,28);assert.equal(first.omitted,1);
+  assert.equal(first.shown[0],lines[0]);
+  const last=graph.diagramPage(endpoints,lines,"",99);
+  assert.equal(last.index,27);assert.equal(last.visible.at(-1)[0],"worker-500");assert.equal(last.omitted,2);
+  assert.deepEqual(graph.diagramPage(endpoints,lines,"MEMBER 500").visible,[["worker-500","Member 500"]]);
+  assert.deepEqual(graph.diagramPage(endpoints,lines,"no match").visible,[]);
+  assert.equal(JSON.stringify([endpoints,lines]),initial);
+});
+test("diagram distinguishes group membership from reporting, prerequisites and channels",()=>{
+  const team={nodes:[{id:"a",parent:null,needs:[]},{id:"b",parent:"a",needs:["a"]}],architecture:{groups:[{id:"g",parent:null,members:["a"]},{id:"h",parent:"g",members:["b"]}],edges:[{id:"e",source:"b",target:"a",kind:"share",pass_on:"none"}]}};
+  const rows=graph.relationships(team);
+  assert.deepEqual(rows.map(r=>[r.source,r.target,r.kind]),[["a","b","organization"],["a","b","dependencies"],["g","a","membership"],["g","h","membership"],["h","b","membership"],["b","a","share"]]);
+  assert.equal(team.architecture.edges.length,1);
+});

@@ -1548,6 +1548,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js("document.querySelector('#guided-column').value"), "id");
   assert.equal(await js("document.querySelector('#guided-expected').value"), "m01\nm02\nm03");
   assert.equal(await js("document.querySelector('#guided-title').value"), "Check the member export");
+  assert.match(await js("document.querySelector('#guided-profile-summary').textContent"), /Built-in.*team members.*planned slots/);
   await capture("guided-goal");
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
   await assertNoDocumentOverflow();
@@ -1557,6 +1558,12 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait("document.querySelector('#subtitle')?.textContent === 'Check the member export' && !document.querySelector('#execution-preview').disabled");
   assert.match(await js("document.querySelector('#guided-steps [aria-current=step]').textContent"), /Team & work/);
   const guidedAssignment = await js("document.querySelector('#tickets').value");
+  // Reopen without the previous tab's navigation markers, but keep project authority.
+  await js(`sessionStorage.removeItem(ApolloProjects.key('builder-assignment')); sessionStorage.removeItem(ApolloProjects.key('guided:'+${literal(guidedAssignment)}));`);
+  await reload();
+  await wait("!document.querySelector('#guided-resume').hidden && document.querySelector('#tickets').value === "+literal(guidedAssignment));
+  await pointerClick("#guided-resume");
+  await wait("!document.querySelector('#execution-preview').disabled && !document.querySelector('#guided-steps').hidden");
   await pointerClick("#work-view");
   await wait("document.querySelector('#work-dependencies').textContent.includes('check-1')");
   await pointerClick("#execution-preview");
@@ -1626,6 +1633,13 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js("draft.team.nodes.every(n=>n.parent===null)"),true);
   assert.deepEqual(await js("draft.team.architecture.edges.map(e=>e.kind)"),["request","reply"]);
   await capture("typed-architecture");
+  await js(`document.querySelector('[data-graph-query]').value=draft.team.nodes[0].id`);
+  await graphButton("Filter diagram");
+  assert.equal(await js("document.querySelectorAll('.graph-endpoints button').length"),1);
+  assert.equal(await js("document.querySelectorAll('.graph-connections li').length"),2);
+  assert.match(await js("document.querySelector('.graph-editor').textContent"),/2 relationships outside this diagram/);
+  await js(`document.querySelector('[data-graph-query]').value=''`);
+  await graphButton("Filter diagram");
   // No account or inference: render the exact new inputs, persist and reopen the draft.
   const exchange = await js("draft.team.architecture.edges.find(e=>e.kind==='request')");
   const quorumFile = path.join(fixture, "quorum-plan.json");
@@ -1666,6 +1680,24 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await js('document.querySelector("#optimization-run").click()');
   await wait('document.querySelector("#optimization-result")?.textContent.includes("static")');
   assert.equal(await js('document.querySelector("#experiment-start").disabled'),true);
+  // An old inspection response must not replace a newer selected experiment.
+  await js(`(() => {
+    const select=document.querySelector('#experiment-select');
+    select.add(new Option('Old fixture','stale-a'));select.add(new Option('New fixture','stale-b'));
+    select.value='stale-a';select.dispatchEvent(new Event('change'));
+    window.savedResearchRequest=ApolloProjects.request;
+    ApolloProjects.request=(action,args)=>action==='research-inspect' ? new Promise(resolve=>window.finishOldInspection=resolve) : window.savedResearchRequest(action,args);
+    document.querySelector('#experiment-inspect').click();
+  })()`);
+  await wait("typeof window.finishOldInspection==='function'");
+  await js(`(() => {
+    const select=document.querySelector('#experiment-select');select.value='stale-b';select.dispatchEvent(new Event('change'));
+    window.finishOldInspection({ok:true,data:{id:'stale-a'}});
+  })()`);
+  await wait("!document.querySelector('#lab').hasAttribute('aria-busy')");
+  assert.equal(await js("document.querySelector('#experiment-start').disabled"),true);
+  assert.equal(await js("document.querySelector('#experiment-select').value"),'stale-b');
+  await js(`ApolloProjects.request=window.savedResearchRequest; const select=document.querySelector('#experiment-select');for(const option of [...select.options])if(option.value.startsWith('stale-'))option.remove();select.dispatchEvent(new Event('change'));`);
   for (const width of [375,305]) {
     await send("Emulation.setDeviceMetricsOverride", {width,height:844,deviceScaleFactor:1,mobile:false});
     await assertNoDocumentOverflow();
