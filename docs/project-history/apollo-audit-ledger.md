@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Keep inventory navigation current
+
+P02.1 review reproduced a delayed Codex inventory opening after switching to Claude. The browser fixture now holds the first request, switches agents and checks the selected source. It also exercises failed refresh and retries an unmatched endpoint against its original source.
+
 ## 2026-12-15 | Balance the Windows test partitions
 
 The partition union matches the 531 discovered test IDs exactly once at this checkpoint. Seven verification tests passed. Relative costs use rounded Windows observations from the four Python 3.8 jobs at a9240a5 and new module measurements. They cannot predict runner speed. Require all four jobs per version.

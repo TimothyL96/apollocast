@@ -742,7 +742,7 @@
   const approval = $("inventory-approval");
   const endpointField = $("inventory-endpoint-field");
   const endpoint = $("inventory-endpoint");
-  let inventory, selectedSource, inventoryBusy = false, approvedRequest;
+  let inventory, selectedSource, inventoryBusy = false, requestedHarness, approvedRequest;
 
   const inspectionLabels = {inspected:"Inspected", missing:"File missing", unavailable:"Could not inspect"};
   const checkLabels = {reachable:"Reachable", unreachable:"Unreachable", unknown:"Unknown"};
@@ -992,7 +992,7 @@
     inventoryContent.hidden = false;
   }
 
-  async function updateInventory(action, args, pendingLabel, successLabel, harness) {
+  async function updateInventory(action, args, pendingLabel, successLabel) {
     if (inventoryBusy) return;
     inventoryBusy = true;
     inventoryRefresh.disabled = true;
@@ -1000,9 +1000,10 @@
     inventoryMessage.textContent = pendingLabel;
     try {
       inventory = await api("runs-mcp-" + action, args);
-      if (harness) {
-        inventoryContent.hidden = true;
-        const source = inventory.sources.find(item => item.harness === harness);
+      // Every response contains the full inventory. Apply the most recent
+      // navigation even if another agent opened the request.
+      if (requestedHarness) {
+        const source = inventory.sources.find(item => item.harness === requestedHarness);
         if (!source) throw new Error("No MCP source for this agent.");
         selectedSource = source.id;
       }
@@ -1011,6 +1012,7 @@
     } catch (error) {
       inventoryMessage.textContent = args.endpoint ? error.message.replaceAll(args.endpoint, "the entered endpoint") : error.message;
     } finally {
+      requestedHarness = null;
       inventoryBusy = false;
       inventoryRefresh.disabled = false;
       inventoryContent.inert = false;
@@ -1021,7 +1023,9 @@
   }
 
   function refreshInventory(harness) {
-    return updateInventory("inventory", {}, "Loading saved inventory...", "", harness);
+    requestedHarness = harness;
+    inventoryContent.hidden = true;
+    return updateInventory("inventory", {}, "Loading saved inventory...", "");
   }
 
   function showApproval(source, {title, description, submit, check = false}, request) {

@@ -73,7 +73,7 @@ The P01-P12 milestones below are the authoritative acceptance criteria. All pre-
 | 2D: G05 governed delegation | P08.1-P08.3 (3) | Complete scoped external and managed proposal/admission/registration, correlated request/result/evidence exchange, broader governed descendant paths, exact attribution, expiry/attenuation/rotation/revocation and interruption handling. Verify external native integrations, no bearer reuse or new authority; ensure already-approved runs use normal execution controls. |
 | 2E: cross-harness and security qualification | P07.3-P07.4 (2) | Actual overlapping useful jobs on distinct qualified native harnesses with scoped access/receipts/review, real resource and permission/session observation. Exercise protocol/auth/configuration/extension, native spawn/indirect action and cross-scope denial, leakage, redaction, stale approvals, cancellation/leases and recovery. Apply applicable Agent Baseline controls on actual enforcement owners with evidence; no certification from fixtures. |
 
-**15 December evidence.** P02.1 passed the [Integrations navigation checks](docs/user-guide.md#agent-resources). The [live report](docs/harness-qualification.md#single-codex-report) covers one restricted Windows job. The other 22 native criteria stay open.
+**15 December evidence.** P02.1 passed the [Integrations navigation checks](docs/user-guide.md#agent-resources), including switching agents during a pending inventory read. The [live report](docs/harness-qualification.md#single-codex-report) covers one restricted Windows job. The other 22 native criteria stay open.
 
 | Packet | Implemented and exercised | Remaining proof or implementation |
 | --- | --- | --- |

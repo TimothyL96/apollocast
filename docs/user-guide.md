@@ -36,7 +36,7 @@ For a straightforward interactive task in a native harness, working directly in 
 Open **Integrations** from the main navigation, **Open Integrations** in Project setup or **Manage integrations** in an agent's runtime settings. Expand **Extensions & tools** on the agent card.
 
 - **Project resources** selects the agent's project source. Inspect it separately if needed. An unavailable catalog leaves this action disabled.
-- **MCP inventory** opens a saved source for that harness where supported.
+- **MCP inventory** opens a saved source for that harness where supported. If a refresh fails, reload the inventory to see the current source.
 - **Shared setup** selects the agent for previewing registered guidance. Changing that selection clears previews for a different agent.
 
 Navigation alone starts no model request and grants no permission.

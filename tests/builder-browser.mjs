@@ -397,8 +397,38 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.match(await js("document.querySelector('#native-catalog-records').textContent"), /Uninspected/);
   await pointerClick("[data-shared-for=claude]");
   assert.equal(await js("document.activeElement.id"), "shared-guidance-heading");
+  // Hold the first inventory response while switching agents.
+  await js(`(() => {
+    const original = window.fetch;
+    window.fetch = (url, options) => {
+      if (url !== "/api/runs-mcp-inventory") return original(url, options);
+      window.fetch = original;
+      return new Promise(resolve => {
+        window.finishInventory = () => resolve(original(url, options));
+      });
+    };
+  })()`);
+  await pointerClick("[data-resources=codex] summary");
+  await pointerClick("[data-resources=codex] button:first-of-type");
+  await wait("typeof window.finishInventory === 'function'");
+  await pointerClick("#integrations-setup");
+  await wait("!document.querySelector('#integrations-refresh').disabled");
+  await pointerClick("[data-resources=claude] summary");
   await pointerClick("[data-resources=claude] button:first-of-type");
+  assert.equal(await js("document.querySelector('#inventory-content').hidden"), true);
+  await js("window.finishInventory(); delete window.finishInventory");
   await wait("document.querySelector('#inventory-sources [aria-pressed=true]')?.dataset.source === 'claude-user'");
+  await js(`(() => {
+    const original = window.fetch;
+    window.fetch = (url, options) => {
+      if (url !== "/api/runs-mcp-inventory") return original(url, options);
+      window.fetch = original;
+      return Promise.resolve(new Response(JSON.stringify({error: "Fixture unavailable"}), {status: 400}));
+    };
+  })()`);
+  await pointerClick("#inventory-refresh");
+  await wait("!document.querySelector('#inventory-refresh').disabled");
+  assert.equal(await js("document.querySelector('#inventory-content').hidden"), true);
   await pointerClick("#integrations-setup");
   await wait("!document.querySelector('#native-catalog-refresh').disabled");
   // Inspect only disposable project fixtures. No native process or account check.
