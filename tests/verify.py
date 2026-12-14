@@ -37,11 +37,32 @@ def cases(suite):
             yield item
 
 
+# Rounded relative costs from Windows CI. Keep expensive integration modules
+# apart even when adding a test file changes the alphabetical order. These
+# hints affect placement only. Discovery remains the sole source of tests.
+MODULE_COST = {
+    "delivery": 310, "collective_completion": 115, "collective_integrated": 110,
+    "collective_g08": 95, "collective_runs": 85, "run_review": 80, "run_engine": 75,
+    "quorum": 60, "research": 55, "source_edits": 40, "team_builder": 30,
+    "run_api": 30, "optimization": 30, "memory_lifecycle": 25, "delegation_mcp": 25,
+    "foundation": 25, "collective_followup": 20, "project_checks": 15,
+    "job_readiness": 15, "delegation_actor": 15,
+}
+
+
 def shard_suite(suite, index, total):
     """Distribute whole modules, retaining discovery order within each shard."""
     tests = list(cases(suite))
-    modules = sorted({type(test).__module__ for test in tests})
-    selected = set(modules[index - 1::total])
+    modules = {type(test).__module__ for test in tests}
+    costs = {name: MODULE_COST.get(name.split("tests.test_", 1)[-1], 5) for name in modules}
+    # A very large requested total must not allocate more bins than modules.
+    loads = [0] * min(total, len(modules))
+    selected = set()
+    for name in sorted(modules, key=lambda item: (-costs[item], item)):
+        target = min(range(len(loads)), key=loads.__getitem__)
+        loads[target] += costs[name]
+        if target == index - 1:
+            selected.add(name)
     return unittest.TestSuite(test for test in tests if type(test).__module__ in selected)
 
 

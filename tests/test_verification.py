@@ -73,6 +73,19 @@ class ShardTests(unittest.TestCase):
         self.assertEqual([[case.id() for case in shard] for shard in shards],
                          [[case.id() for case in shard] for shard in again])
 
+    def test_heavy_modules_are_separated_even_with_new_names(self):
+        def placement(names):
+            suite = unittest.TestSuite(type("Fixture", (unittest.TestCase,), {
+                "__module__": "tests.test_" + name, "runTest": lambda self: None})() for name in names)
+            return [{type(case).__module__ for case in verify.shard_suite(suite, i, 2)} for i in (1, 2)]
+        for names in (["delivery", "collective_completion", "extra"],
+                      ["extra", "delivery", "another", "collective_completion"]):
+            first, second = placement(names)
+            self.assertIn("tests.test_delivery", first)
+            self.assertIn("tests.test_collective_completion", second)
+            self.assertFalse(first & second)
+            self.assertEqual(len(first | second), len(names))
+
     def test_shard_argument_bounds(self):
         self.assertEqual(verify.parse_shard('1/4'), (1, 4))
         self.assertEqual(verify.parse_shard('4/4'), (4, 4))

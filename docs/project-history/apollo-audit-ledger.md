@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Balance the Windows test partitions
+
+The partition union matches the 531 discovered test IDs exactly once at this checkpoint. Seven verification tests passed. Relative costs use rounded Windows observations from the four Python 3.8 jobs at a9240a5 and new module measurements. They cannot predict runner speed. Require all four jobs per version.
+
 ## 2026-12-15 | Saved claim relationships
 
 P09.3 and P09.4 fixtures cover uncited lines, missing and cross-job references, identical text with separate origins, stale views and the record size bound. The Office fixture searches a saved unresolved claim containing markup and checks literal text rendering. No new prompt disclosure or native retention.

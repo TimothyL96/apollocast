@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-15 | Balance the Windows test partitions
+
+Assign expensive test modules first, then place each remaining module in the lightest partition. Use stable name ordering and keep discovery independent of timing hints. The four jobs per Python version still run in parallel.
+
 ## 2026-12-15 | Saved claim relationships
 
 Alternatives and contradictions are different relationships. Keep both scoped to a single validated view. Group equal visible text while retaining distinct origins, and leave truncated or redacted content out of the grouping.
