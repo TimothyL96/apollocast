@@ -12,30 +12,27 @@ concurrency:
 
 jobs:
   python:
-    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.timeout || 15 }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest]
+        python: ['3.8', '3.12']
+        shard: ['1/4', '2/4', '3/4', '4/4']
         include:
           - os: ubuntu-latest
             python: '3.12'
           - os: macos-latest
             python: '3.12'
-          - os: windows-latest
-            python: '3.8'
-            timeout: 25
-          - os: windows-latest
-            python: '3.12'
-            timeout: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Compile and run Apollo Cast tests
-        run: python -I -B tests/verify.py
+        run: python -I -B tests/verify.py ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }}
 
   browser:
     name: Team Builder and Live Office on ${{ matrix.os }} (${{ matrix.browser }})

@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Windows CI partitions
+
+[Baseline Windows 3.8](https://github.com/TimothyL96/apollocast/actions/runs/49327720820/job/151788046300) ran 481 cases in 1,204 seconds. [1defb0f](https://github.com/TimothyL96/apollocast/actions/runs/49357465706) passed Ubuntu and macOS Python with 485 cases and 20 and 21 skips respectively. Ubuntu and Edge passed both journeys. Four runner tests add partition, invalid input, discovery failure and empty selection coverage. All six runner tests passed locally. Comparing the actual discovered test IDs with the four partitions gave 108, 132, 136 and 113 cases, all 489 exactly once across 49 modules. Verify hosted timing and aggregate totals separately.
+
 ## 2026-12-15 | Builder dropdown coverage
 
 [Hosted c33b86b](https://github.com/TimothyL96/apollocast/actions/runs/49354424441) passed Ubuntu Python, both Ubuntu and Edge journeys, macOS Office and the macOS reporting control. The next macOS Builder failure was naming via End. After replacing the remaining select navigation keys with native typeahead the full Builder journey passed on local Chromium. Windows Python 3.12.7 completed 485 tests with 34 skips on the same Python sources. An earlier 483-test run started during editing and compared different versions of the occupancy projection. Discard that run. Joint request feasibility also matched exhaustive selection over 21,870 six-slot cases with two readers, two capped sources and optional uncapped slots.
