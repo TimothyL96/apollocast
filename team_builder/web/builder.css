@@ -954,7 +954,7 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 .integration-host > div { flex: 1 1 240px; }
 .integration-host h2, .integration-support h2 { margin: 0; font-size: 18px; }
 .integration-host p { margin: 4px 0 0; color: var(--muted); }
-.integration-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.integration-grid { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
 .integration-card { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 19px; background: var(--panel); border: 1px solid var(--edge); border-radius: 15px; }
 .integration-card-header { display: flex; gap: 13px; align-items: center; }
 .integration-mark { display: grid; place-items: center; flex: 0 0 46px; height: 46px; border: 1px solid #d9c4ac; background: #f1e5d6; border-radius: 12px; font-size: 15px; font-weight: 800; }
@@ -975,6 +975,12 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 .integration-link { display: inline-flex; align-items: center; min-height: 39px; padding: 7px 12px; border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); font-size: 13px; font-weight: 690; text-decoration: none; }
 .integration-link:hover { background: var(--accent-wash); border-color: var(--accent); }
 .integration-details { border-top: 1px solid var(--edge); padding-top: 9px; font-size: 13px; }
+.integration-details[data-resources] button {
+  display: block; width: 100%; padding: 8px 4px; text-align: left;
+  border-color: transparent; background: transparent; color: var(--accent);
+}
+.integration-details[data-resources] button:enabled:hover { background: var(--accent-wash); }
+.integration-details[data-resources] button:enabled::after { content: "\2192"; float: right; }
 .integration-details p { margin: 10px 0; }
 .integration-footnote { margin: 12px 0 24px; }
 .integration-support { margin: 24px 0; }

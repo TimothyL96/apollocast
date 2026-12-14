@@ -31,6 +31,16 @@ To manage a project’s Anthropic Console API key, open **Setup → Provider acc
 
 For a straightforward interactive task in a native harness, working directly in that harness may be the simplest option. Use Apollo when you want a saved goal, reproducible scoped inputs, one or more scheduled jobs, independent checks, trace/replay or reviewed delivery. Quick mode is a convenient starting profile, not a new model-access route. The local CSV check needs neither a native runtime nor an account.
 
+### Agent resources
+
+Open **Integrations** from the main navigation, **Open Integrations** in Project setup or **Manage integrations** in an agent's runtime settings. Expand **Extensions & tools** on the agent card.
+
+- **Project resources** selects the agent's project source. Inspect it separately if needed. An unavailable catalog leaves this action disabled.
+- **MCP inventory** opens a saved source for that harness where supported.
+- **Shared setup** selects the agent for previewing registered guidance. Changing that selection clears previews for a different agent.
+
+Navigation alone starts no model request and grants no permission.
+
 For native work, start in **Integrations** and inspect detected executables, requested provider/model settings and the separately approved capability observations. Install and authenticate the chosen native CLI using its own instructions, then configure the supported seat route. [Current routes and account prerequisites](harness-qualification.md) distinguish existing sign-in, project-bound key and experimental native-configured access. A shared gateway grouping is descriptive; different native connections keep their own accounts, permissions and billing. There is no independent inference gateway, automatic fallback or native desktop-app pairing.
 
 In **Runtime overrides**, choose a hypothetical report or scoped-edit job and select **Check request**. This uses the same request validator as preflight without launching the CLI or changing the assignment. Current previously inspected model declarations may appear as suggestions; select or type the desired ID explicitly. For the restricted API route, Integrations also offers an explicit credential metadata check. Presence is not sign-in or inference verification. [Headless equivalents and limits](platform-support.md#g02-reconciliation).

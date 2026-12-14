@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Agent resource navigation
+
+P02.1 passed the Chromium Builder journey from the narrow seat editor and Project setup. The test exercises all five resource menus, a disabled catalog, project-source selection without inspection, shared setup and the matching MCP inventory. CI caught a redundant screenshot setting. Reuse the Builder output directory. P02.2 through P02.6 remain open.
+
 ## 2026-12-15 | Native scope and revocation
 
 [Single Codex report](../harness-qualification.md#single-codex-report) passed on Windows. No second eligible harness or macOS host was available locally. Disposable guidance tests passed on Linux (12) and Windows (7 with 5 POSIX skips). Builder exercised source comparisons at desktop and narrow widths. The Office review journey and 32 Node tests passed. Live extension activation, native delegation and cross-harness overlap remain unverified.

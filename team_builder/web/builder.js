@@ -1026,7 +1026,9 @@ function runtimeFields(area, settings, inherited, onChange = () => {}) {
   }
   area.append(guidance);
   field(area, "Check job type", job);
-  area.append(checkButton, checkResult, declarations, button("Manage integrations", () => $("integrations-setup").click()));
+  const integrations = button("Manage integrations", () => $("integrations-setup").click());
+  integrations.dataset.manageIntegrations = "";
+  area.append(checkButton, checkResult, declarations, integrations);
   // Effective inheritance may change while the inspector stays open.
   area.refreshRuntimeHints = values => { if (values !== undefined) inherited = values; refreshHints(); };
   refreshHints();

@@ -87,15 +87,20 @@
     });
   }
 
-  function showSetup(page) {
+  function showSetup(page, harness) {
     if (page !== "provider") closeProviderApproval();
     for (const name of pages) {
       $(name + "-page").hidden = name !== page;
       $(name + "-setup").setAttribute("aria-pressed", String(name === page));
     }
-    if (page === "integrations") { refreshIntegrations(); refreshNativeCatalog(); refreshSharedGuidance(); }
+    if (page === "integrations") {
+      $("integrations-heading").focus();
+      refreshIntegrations();
+      refreshNativeCatalog();
+      refreshSharedGuidance();
+    }
     if (page === "project" && !loaded) refresh();
-    if (page === "inventory") refreshInventory();
+    if (page === "inventory") refreshInventory(harness);
     if (page === "provider") refreshProviders();
   }
 
@@ -195,6 +200,44 @@
     link.rel = "noopener noreferrer";
     return link;
   }
+  function resourceLinks(row) {
+    const section = element("details", undefined, "integration-details");
+    section.dataset.resources = row.harness;
+    section.append(element("summary", "Extensions & tools"));
+    if (row.extension_inventory === "configured-sources") {
+      section.append(button("MCP inventory", () => showSetup("inventory", row.harness)));
+    }
+    const source = button("", () => {
+      const match = nativeCatalog?.sources.find(item => item.harness === row.harness && item.scope === "project");
+      if (!match || catalogBusy) return;
+      catalogSource.value = match.id;
+      renderCatalogSource();
+      catalogSource.focus();
+    });
+    source.dataset.catalogFor = row.harness;
+    section.append(source);
+    syncCatalogLink(source);
+    const shared = button("Shared setup", () => {
+      for (const target of $("shared-guidance-list").querySelectorAll("[data-preview-harness]")) {
+        if (target.value === row.harness) continue;
+        target.value = row.harness;
+        target.dispatchEvent(new Event("change"));
+      }
+      $("shared-guidance-heading").focus();
+    });
+    shared.dataset.sharedFor = row.harness;
+    shared.disabled = sharedBusy;
+    section.append(shared);
+    return section;
+  }
+
+  function syncCatalogLink(link) {
+    const available = nativeCatalog?.sources.some(item => item.harness === link.dataset.catalogFor && item.scope === "project");
+    link.disabled = catalogBusy || !available;
+    link.textContent = catalogBusy ? "Loading sources..." : available ? "Project resources" :
+      nativeCatalog ? "No project catalog" : "Catalog unavailable";
+  }
+
   function renderIntegrations(data) {
     $("integration-host-state").textContent = data.host.available ? "Local lifecycle available" : "Managed execution blocked";
     $("integration-host-state").dataset.state = data.host.available ? "available" : "blocked";
@@ -219,10 +262,10 @@
         unqualified:"no qualified version"}[row.version_compatibility];
       integrationFact(facts, "Version", row.version ? row.version + (versionNote ? " · " + versionNote : "") :
         (row.version_status === "unknown" ? "Could not verify" : "Not checked"));
-      integrationFact(facts, "Account", "Use native setup · not checked");
+      integrationFact(facts, "Account", "Not checked");
       integrationFact(facts, "Credentials", row.credential_observation ?
         ({present:"Metadata present", missing:"Metadata missing", unavailable:"Metadata unavailable"}[row.credential_observation.credential_state] || "Unknown") :
-        "Not checked · native setup or Provider access");
+        "Not checked");
       integrationFact(facts, "Apollo route", row.job_types.length ? row.job_types.map(key => jobLabels[key] || key).join(" · ") + (row.protocol === "acp-v1" ? " (opt-in native ACP)" : " (restricted)") : "Discovery only");
       integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : (row.harness === "opencode" ? "Settings and skills available to inspect" : "No catalog on this route"));
       card.append(facts);
@@ -253,7 +296,8 @@
       integrationFact(paths, "Candidate protocols", row.candidate_protocols.join(" · ") || "None");
       integrationFact(paths, "Inference", "Not verified");
       details.append(paths);
-      card.append(details, capabilityDetails(row)); cards.append(card);
+      card.append(resourceLinks(row), details, capabilityDetails(row));
+      cards.append(card);
     }
     $("integration-openchamber").textContent = "OpenChamber · " + data.openchamber.reason;
     integrationsContent.hidden = false;
@@ -510,6 +554,7 @@
   async function catalogRequest(action, values = {}) {
     if (catalogBusy) return;
     catalogBusy = true;
+    document.querySelectorAll("[data-catalog-for]").forEach(syncCatalogLink);
     catalogContent.inert = true;
     $("native-catalog-refresh").disabled = true;
     catalogMessage.textContent = "Checking selected native metadata…";
@@ -524,6 +569,7 @@
       catalogMessage.textContent = error.message + " Refresh the catalog before continuing.";
     } finally {
       catalogBusy = false;
+      document.querySelectorAll("[data-catalog-for]").forEach(syncCatalogLink);
       catalogContent.inert = false;
       $("native-catalog-refresh").disabled = false;
       updateCatalogGroup();
@@ -577,13 +623,18 @@
   };
   async function sharedWork(work) {
     if (sharedBusy) return;
-    sharedBusy = true; sharedMessage.textContent = "Checking selected local resources…";
+    sharedBusy = true;
+    document.querySelectorAll("[data-shared-for]").forEach(link => { link.disabled = true; });
+    sharedMessage.textContent = "Checking selected local resources…";
     try {
       const message = await work();
       sharedMessage.textContent = typeof message === "string" ? message : "Local resources checked. No native session started.";
     }
     catch (error) { sharedMessage.textContent = error.message; }
-    finally { sharedBusy = false; }
+    finally {
+      sharedBusy = false;
+      document.querySelectorAll("[data-shared-for]").forEach(link => { link.disabled = false; });
+    }
   }
   async function sharedList() {
     const result = await api("runs-shared-guidance");
@@ -599,6 +650,7 @@
       const target = element("div"), scope = element("select"), harness = element("select");
       for (const name of ["codex", "claude", "copilot", "opencode", "cline"]) harness.add(new Option(name, name));
       for (const name of ["user", "project"]) scope.add(new Option(name, name));
+      harness.dataset.previewHarness = "";
       harness.setAttribute("aria-label", "Native harness"); scope.setAttribute("aria-label", "Native scope");
       const route = {ref:item.ref, revision:item.revision};
       let previewGeneration = 0;
@@ -940,7 +992,7 @@
     inventoryContent.hidden = false;
   }
 
-  async function updateInventory(action, args, pendingLabel, successLabel) {
+  async function updateInventory(action, args, pendingLabel, successLabel, harness) {
     if (inventoryBusy) return;
     inventoryBusy = true;
     inventoryRefresh.disabled = true;
@@ -948,6 +1000,12 @@
     inventoryMessage.textContent = pendingLabel;
     try {
       inventory = await api("runs-mcp-" + action, args);
+      if (harness) {
+        inventoryContent.hidden = true;
+        const source = inventory.sources.find(item => item.harness === harness);
+        if (!source) throw new Error("No MCP source for this agent.");
+        selectedSource = source.id;
+      }
       renderInventory();
       inventoryMessage.textContent = successLabel;
     } catch (error) {
@@ -962,8 +1020,8 @@
     }
   }
 
-  function refreshInventory() {
-    return updateInventory("inventory", {}, "Loading saved inventory…", "");
+  function refreshInventory(harness) {
+    return updateInventory("inventory", {}, "Loading saved inventory...", "", harness);
   }
 
   function showApproval(source, {title, description, submit, check = false}, request) {
@@ -1000,7 +1058,7 @@
       "Checking endpoint and listing tools…", "Endpoint check recorded."));
   }
 
-  inventoryRefresh.onclick = refreshInventory;
+  inventoryRefresh.onclick = () => refreshInventory();
   $("inventory-open-providers").onclick = () => {
     showSetup("provider");
     $("provider-heading").focus();
