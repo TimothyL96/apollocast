@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Verify focus return before retry
+
+At bdddbcf the macOS browser completed Builder and 32 Node checks but timed out waiting for Retry focus after a review verdict. The previous test synchronized on the inspector content, which can update before the dialog close handler restores focus. A local run without captures also lost successor focus after closing the historical handoff. Both paths now wait for the actual close event and focus return before moving to the next control. Ubuntu and both Windows Python versions each completed 531 tests, with 21 and 38 skips respectively. Ubuntu Chrome and Windows Edge passed both journeys.
+
 ## 2026-12-15 | Separate fixture startup from timeout assertions
 
 On cf2cf41 the Windows 3.8 diagnostic fixture reached its two-second limit instead of returning the expected authentication failure. The two affected scheduler tests passed locally with the original failure, cleanup, interruption, usage and redaction assertions. All 531 test IDs still appear once across the four partitions.

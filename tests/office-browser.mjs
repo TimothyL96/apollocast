@@ -267,6 +267,18 @@ sys.exit(work(Path(project), run, revision))
       text: key === "Enter" ? "\r" : "", windowsVirtualKeyCode: code});
     await send("Input.dispatchKeyEvent", {type: "keyUp", key, code: key, windowsVirtualKeyCode: code});
   }
+  async function closeReview() {
+    // Native focus restoration can precede the Office close handler. Wait
+    // for both before moving focus to the next control.
+    await js(`(() => {
+      const dialog = document.querySelector("#inspect-dialog[open]");
+      window.reviewClosed = false;
+      dialog.addEventListener("close", () => { window.reviewClosed = true; }, {once:true});
+    })()`);
+    await key("Escape", 27);
+    await wait("window.reviewClosed && document.activeElement.dataset.focusKey === 'review'");
+    await js("delete window.reviewClosed");
+  }
   const navigate = destination => send("Page.navigate", {url: destination});
   function setupPlanLink(id, revision) {
     const linked = new URL("/office" + url.search, url);
@@ -588,7 +600,7 @@ sys.exit(work(Path(project), run, revision))
   await click('#dialog-body input[value="validate-export"]');
   await js("Array.from(document.querySelectorAll('#dialog-body button')).find(b => b.textContent === 'Request changes').click()");
   await wait(text("#dialog-body") + "?.includes('Changes requested')");
-  await key("Escape", 27);
+  await closeReview();
   await wait(text("#inspector h2") + " === 'Changes requested.'");
   assert.match(await js(text("#inspector .overview")), /Returned to Atlas, Rook.*verify-manifest, validate-export/);
   assert.equal(await js(find('[data-seat="worker-3"]') + '.getAttribute("aria-label")'), "Rook · Passed · Returned for changes");
@@ -1178,8 +1190,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await detailText("Decision note"), "Verified the complete CSV and its unchanged member order.");
   assert.match(await js(text("#dialog-body")), /Candidate accepted.*Verified observations.*Receipt for verify-delivery/s);
   assert.doesNotMatch(await js(text("#dialog-body")), /Record a human decision|Amend reviewed candidate|Approved exports/);
-  await key("Escape", 27);
-  await wait("document.activeElement.dataset.focusKey === 'review'");
+  await closeReview();
   const originalEvents = await runApi("status", {id: deliveryRun.id});
   await click("#replay-toggle");
   await value("#replay-frame", originalEvents.events.findIndex(item => item.kind === "run-superseded"));
