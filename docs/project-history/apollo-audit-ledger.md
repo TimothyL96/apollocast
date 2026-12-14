@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Builder dropdown coverage
+
+[Hosted c33b86b](https://github.com/TimothyL96/apollocast/actions/runs/49354424441) passed Ubuntu Python, both Ubuntu and Edge journeys, macOS Office and the macOS reporting control. The next macOS Builder failure was naming via End. After replacing the remaining select navigation keys with native typeahead the full Builder journey passed on local Chromium. Windows Python 3.12.7 completed 485 tests with 34 skips on the same Python sources. An earlier 483-test run started during editing and compared different versions of the occupancy projection. Discard that run. Joint request feasibility also matched exhaustive selection over 21,870 six-slot cases with two readers, two capped sources and optional uncapped slots.
+
 ## 2026-12-15 | Reporting line keyboard coverage
 
 [Hosted 611c47e](https://github.com/TimothyL96/apollocast/actions/runs/49353637086) passed Ubuntu Python, Ubuntu and Windows browser journeys and macOS Office. The macOS popup key sequence still timed out at the reporting control. The revised fixture sends a printable key via browser input and verifies the resulting hierarchy and focus. Popup navigation remains outside this automated check.
