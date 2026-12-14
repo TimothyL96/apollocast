@@ -191,6 +191,10 @@ def configure(parser, _command):
     actions.add_parser("list", help="operator-only list of grants and proposals", allow_abbrev=False)
     revoke = actions.add_parser("revoke", help="revoke a grant and all associated MCP access", allow_abbrev=False)
     revoke.add_argument("grant")
+    revoke_actor = actions.add_parser("revoke-actor", help="preview or revoke one actor credential without cancelling approved work", allow_abbrev=False)
+    revoke_actor.add_argument("grant")
+    revoke_actor.add_argument("--actor", required=True)
+    revoke_actor.add_argument("--approve", metavar="DIGEST")
     rotate = actions.add_parser("rotate", help="preview or rotate one actor credential without changing its grant", allow_abbrev=False)
     rotate.add_argument("grant")
     rotate.add_argument("--actor", required=True)
@@ -234,6 +238,8 @@ def execute(args, project):
         result = delegation.revoke(project, args.grant)
     elif args.mcp_action == "rotate":
         result = delegation.rotate(project, args.grant, args.actor, approval=args.approve)
+    elif args.mcp_action == "revoke-actor":
+        result = delegation.revoke_actor(project, args.grant, args.actor, approval=args.approve)
     elif args.mcp_action == "queue":
         result = delegation.operator_queue(project, before=args.before, limit=args.limit)
     elif args.mcp_action == "proposal":

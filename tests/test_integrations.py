@@ -40,6 +40,51 @@ class IntegrationTests(unittest.TestCase):
                         self.assertIsNone(integration.native_profile('opencode'))
                         self.assertIsNone(integration.route_for('opencode').active_protocol)
 
+    def test_acp_scope_binds_routing_and_paths_without_credentials(self):
+        class SelectedOnly(dict):
+            def __getitem__(self, name):
+                if name.endswith(('TOKEN', '_KEY')):
+                    raise AssertionError('Credential read during scope check')
+                return super().__getitem__(name)
+
+        root = str(Path.cwd() / 'selected local directory')
+        env = SelectedOnly(COPILOT_HOME=root, COPILOT_MODEL='private-model',
+                           COPILOT_PROVIDER_API_KEY='fixture', GITHUB_TOKEN='fixture')
+        result = integration.acp_scope('copilot', env)
+        self.assertEqual(result['path_overrides'], ['COPILOT_HOME'])
+        self.assertEqual(result['routing_overrides'], ['COPILOT_MODEL'])
+        self.assertNotIn(root, repr(result))
+        self.assertNotIn('private-model', repr(result))
+        self.assertNotIn('fixture', repr(result))
+        self.assertEqual(integration.acp_scope('copilot', dict(env, COPILOT_PROVIDER_API_KEY='rotated')), result)
+        self.assertNotEqual(integration.acp_scope('copilot', dict(env, COPILOT_MODEL='changed')), result)
+        self.assertNotEqual(integration.acp_scope('copilot', dict(env, COPILOT_HOME=root+'two')), result)
+
+    def test_acp_profile_rejects_path_drift_and_relative_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = Path(directory).resolve() / 'fixture'
+            exe.write_text('fixture')
+            with mock.patch.object(integration, 'discover', return_value=installation(str(exe))), \
+                    mock.patch.object(process, 'capabilities', return_value=dict(host(True), backend='posix-process-group')), \
+                    mock.patch.dict(os.environ, {'APOLLO_COPILOT_ACP_VERSION':'1.2.3',
+                                               'COPILOT_HOME':str(exe.parent / 'first')}, clear=True):
+                profile = integration.native_profile('copilot')
+                self.assertIsNotNone(profile)
+                inv = adapters.AdapterInvocation('copilot', [str(exe)], exe.parent, adapters.native_environment('copilot'),
+                    False, 'fixture', {}, {}, '1.2.3', integration.COPILOT_ACP_PROFILE,
+                    protocol='acp-v1', executable_revision=integration.executable_stamp(str(exe)))
+                self.assertEqual(integration.invocation_profile(inv), profile)
+                os.environ['COPILOT_HOME'] = str(exe.parent / 'second')
+                self.assertNotEqual(integration.native_profile('copilot'), profile)
+                self.assertEqual(integration.invocation_profile(inv), profile)
+                os.environ['COPILOT_HOME'] = 'relative-path'
+                self.assertIsNone(integration.native_profile('copilot'))
+                summary = integration.runtime_preview(dict(harness='copilot', provider='native'))
+                self.assertEqual(summary['status'], 'blocked')
+                self.assertIn('COPILOT_HOME', summary['route_reason'])
+                with self.assertRaises(adapters.AdapterUnavailable):
+                    adapters.native_environment('copilot')
+
     def test_native_runtime_options_and_environment(self):
         with mock.patch.dict(os.environ, {'CLINE_API_KEY': 'fixture-key', 'CLINE_AUTO_APPROVE': 'true',
                 'OPENAI_API_KEY': 'fixture-openai', 'OPENCODE_CONFIG_CONTENT': '{"permission":"allow"}',

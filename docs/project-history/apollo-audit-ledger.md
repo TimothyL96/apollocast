@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Native scope and revocation
+
+[Single Codex report](../harness-qualification.md#single-codex-report) passed on Windows. No second eligible harness or macOS host was available locally. Disposable guidance tests passed on Linux (12) and Windows (7 with 5 POSIX skips). Builder exercised source comparisons at desktop and narrow widths. The Office review journey and 32 Node tests passed. Live extension activation, native delegation and cross-harness overlap remain unverified.
+
 ## 2026-12-15 | Execution evidence across amendments
 
 Disposable fixtures exercised cumulative reservations, missing and stale receipts, bounded trace pages, scoped memory invalidation, named replies, settlement windows and source sensitivity. Review found ambiguous tail coverage and incomplete amendment proof checks. Regression cases cover those boundaries. Native session continuity, dynamic work generation and full controller rollback remain open.

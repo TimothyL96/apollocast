@@ -4,6 +4,8 @@ This is a maintainer/user map of the implementation, not another backlog. [TODO]
 
 For bounded amendments, progress receipts and offline trace pages see [foundation](cognitive-foundation.md#recheck-a-review). For named replies and selection diagnostics see [collective execution](collective-execution.md#require-a-specific-reply). Regression fixtures include `test_execution_acceptance`, `test_run_trace`, `test_memory_lifecycle`, `test_required_replies` and `test_decision_provenance`.
 
+See [native setup](tools.md#shared-guidance-and-native-setup), [delegation](local-delegation.md) and the [single live report](harness-qualification.md#single-codex-report). `test_native_catalog`, `test_shared_guidance`, `test_integrations` and `test_delegation_actor` exercise disposable sources, scope drift and revocation.
+
 | Feature / user entry point | Prerequisites and source boundary | Exercise / observable outcome | Limits and evidence |
 | --- | --- | --- | --- |
 | [Attempt deadlines and evidence](cognitive-foundation.md#stop-admitting-attempts-at-a-deadline) | Work contract, scheduler, recovery, trace, foundation and memory | Preview UTC cutoff, reject late retries, inspect overlap and search approved report inputs in Office | Local clock, partial timing and scoped evidence. See `test_foundation`, `test_foundation_followup`, `test_collective_integrated` and Office browser. |

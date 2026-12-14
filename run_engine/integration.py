@@ -104,6 +104,39 @@ def needs_native_profile(harness, job=None):
            (os.name == 'posix' or bool(job and 'native_profile' in job)))
 
 
+def acp_scope(harness, env=None):
+    """Bind the selected native launch settings without reading any key value or config file."""
+    from tool_catalog.checks import digest
+
+    if harness not in ACP_PROFILES:
+        raise ValueError('Choose a supported ACP route.')
+    env = os.environ if env is None else env
+    paths = ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+             'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
+    options = ()
+    if harness == 'copilot':
+        paths += ('COPILOT_HOME', 'COPILOT_PROVIDERS_CONFIG')
+        options = ('COPILOT_MODEL', 'COPILOT_PROVIDER_TYPE', 'COPILOT_PROVIDER_BASE_URL',
+                   'COPILOT_GH_HOST', 'GH_HOST')
+    elif harness == 'cline':
+        options = ('CLINE_MODEL', 'CLINE_PROVIDER')
+    selected = {key: env[key] for key in paths + options if key in env}
+    invalid = [key for key in paths if selected.get(key) and not Path(selected[key]).is_absolute()]
+    return dict(sha256=digest([harness, selected]), path_overrides=[key for key in paths if selected.get(key)],
+                routing_overrides=[key for key in options if selected.get(key)], invalid_paths=invalid)
+
+
+def invocation_profile(invocation):
+    """Reconstruct the frozen profile from actual launch inputs, independently of discovery."""
+    native = native_acp(invocation.kind)
+    result = dict(profile=invocation.permission_profile, version=invocation.version,
+                  executable_revision=invocation.executable_revision,
+                  provider='native-defaults' if native else 'anthropic')
+    if native:
+        result['configuration_scope_sha256'] = acp_scope(invocation.kind, invocation.env)['sha256']
+    return result
+
+
 def native_profile(harness):
     """Metadata-only approval binding, not a native permission attestation."""
     if harness == 'claude':
@@ -120,7 +153,13 @@ def native_profile(harness):
     stamp = executable_stamp(executable) if executable else None
     if not stamp:
         return None
-    return dict(profile=profile, version=version, executable_revision=stamp, provider=provider)
+    result = dict(profile=profile, version=version, executable_revision=stamp, provider=provider)
+    if native_acp(harness):
+        scope = acp_scope(harness)
+        if scope['invalid_paths']:
+            return None
+        result['configuration_scope_sha256'] = scope['sha256']
+    return result
 
 
 def copilot_profile():
@@ -182,7 +221,12 @@ def inventory(*, host=None, installations=None):
             state, reason = 'check-required', 'Opt-in restricted Claude report; API credential, managed-policy review and native qualification required.'
         else:
             state, reason = 'check-required', 'Restricted execution route exists. Verify the version, account and job permissions in the approved plan.'
+        scope = acp_scope(name) if route.active_protocol == 'acp-v1' else None
+        if scope and scope['invalid_paths'] and state == 'check-required':
+            state = 'invalid-location'
+            reason = 'Use absolute native paths for ' + ', '.join(scope['invalid_paths']) + ' and refresh.'
         result.append(dict(route.describe(), label=label, mark=mark, guide=guide, setup=setup,
+                           configuration_scope=scope, executable_override='APOLLO_' + name.upper() + '_EXECUTABLE',
                            installation=info, state=state, reason=reason, version=None,
                            version_status='not-checked', account_status='not-checked', inference_status='not-checked',
                            activation=('APOLLO_' + name.upper() + '_ACP_VERSION' if native_acp(name) else
@@ -233,8 +277,8 @@ def overview():
         row['expected_version'] = expected_version(row['harness'])
         row['version_compatibility'] = 'not-checked'
         row['capability_check_available'] = bool(stamp and row['harness'] in ACP_CANDIDATES)
-        row['capability_manifest'] = route_manifest(row)
         row['runtime_contract'] = adapters.runtime_contract(row['harness'])
+        row['capability_manifest'] = route_manifest(row)
         row['readiness'] = readiness_metadata(row)
     return result
 

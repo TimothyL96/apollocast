@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from run_engine import capabilities, registration
 from tool_catalog.checks import digest
-from . import mcp_inventory, mcp_sources as ms
+from . import guidance_paths, mcp_inventory, mcp_sources as ms
 from .projects import identity
 from .store import Conflict
 
@@ -23,6 +23,7 @@ LABEL = re.compile(r'[A-Za-z0-9_.@+:-]{1,128}\Z')
 MODEL = re.compile(r'[A-Za-z0-9_.@+:/-]{1,128}\Z')
 REQUESTS = {'native-catalog': (), 'native-catalog-inspect': ('source', 'approved'),
             'native-catalog-forget': ('source', 'revision'),
+            'native-catalog-compare': ('left', 'right'),
             'native-catalog-group': ('connections', 'approved'),
             'native-catalog-ungroup': ('group',)}
 
@@ -315,62 +316,42 @@ def file_scan(project, source, *, metadata_only=False):
 def guidance_scan(project, source):
     """Fixed instruction names and one-level skill manifest metadata only.
 
-    POSIX dirfd traversal never follows symlinks. Windows directory traversal is
-    left explicitly unsupported until its handle-based boundary is qualified.
-    No instruction or SKILL.md bytes are opened, read or retained.
+    Directory handles are pinned for each active path component. No
+    instruction or SKILL.md bytes are opened, read or retained.
     """
-    if os.name != 'posix' or not hasattr(os, 'O_NOFOLLOW'):
+    if os.name != 'nt' and (os.name != 'posix' or not hasattr(os, 'O_NOFOLLOW')):
         raise NotImplementedError()
     root = source_path(project, source)
-    if not root.is_absolute() or '..' in root.parts or root.anchor.startswith('//'):
-        raise ms.Unavailable()
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     projection = Projection()
     stamps = []
-
-    def open_dir(parent, name):
-        return os.open(name, flags, dir_fd=parent)
 
     def fingerprint(info):
         return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
     def inspect_file(parent, name, relative, kind, label):
         try:
-            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            info = guidance_paths.info(parent, name)
         except FileNotFoundError:
             stamps.append([relative, 'missing'])
             return
         stamps.append([relative, fingerprint(info)])
-        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+        if guidance_paths.unredirected(info) and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
             projection.add(kind, label, declaration='file-present', enabled=None)
         else:
             projection.partial = True
 
     def visit(parent, relative, action):
-        fd = parent
         try:
-            for part in relative.split('/') if relative else ():
-                child = open_dir(fd, part)
-                if fd != parent:
-                    os.close(fd)
-                fd = child
-            before = fingerprint(os.fstat(fd))
-            action(fd)
-            if fingerprint(os.fstat(fd)) != before:
-                raise ms.Unavailable()
-            stamps.append([relative, before])
+            with guidance_paths.directory(parent, relative) as fd:
+                before = fingerprint(guidance_paths.info(fd))
+                action(fd)
+                if fingerprint(guidance_paths.info(fd)) != before:
+                    raise ms.Unavailable()
+                stamps.append([relative, before])
         except FileNotFoundError:
             stamps.append([relative, 'missing'])
-        finally:
-            if fd != parent:
-                os.close(fd)
 
-    fd = os.open(root.anchor, flags)
-    try:
-        for part in root.parts[1:]:
-            child = open_dir(fd, part)
-            os.close(fd)
-            fd = child
+    with guidance_paths.directory(root) as fd:
         # A scope's root is not a complete ancestor/nested/plugin inventory.
         instructions = {'codex': ('AGENTS.md', 'AGENTS.override.md'),
                         'claude': ('CLAUDE.md', 'CLAUDE.local.md'),
@@ -400,15 +381,13 @@ def guidance_scan(project, source):
                     if not label:
                         projection.partial = True
                         continue
-                    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    info = guidance_paths.info(directory, name)
                     stamps.append([name, fingerprint(info)])
-                    if stat.S_ISDIR(info.st_mode):
+                    if guidance_paths.unredirected(info) and stat.S_ISDIR(info.st_mode):
                         visit(directory, name, lambda child: inspect_file(child, 'SKILL.md', name + '/SKILL.md', 'skill', label))
                     else:
                         projection.partial = True
         visit(fd, skills, skill_dirs)
-    finally:
-        os.close(fd)
     return digest([str(root), stamps]), projection
 
 
@@ -560,17 +539,52 @@ def model_candidates(project, harness, *, expected_identity=None):
                 state='declared-unverified' if models else 'no-current-declarations')
 
 
+def compare(snapshot, left, right):
+    """Compare two current, separately inspected declaration sets. Never merge them."""
+    rows = []
+    for selection in (left, right):
+        if not isinstance(selection, dict) or set(selection) != {'source', 'revision'}:
+            raise ValueError('Select two inspected source revisions')
+        row = next((r for r in snapshot['sources'] if r['id'] == selection['source']), None)
+        if (not row or row['freshness'] != 'current' or
+                row['observation']['revision'] != selection['revision']):
+            raise Conflict('Source changed. Inspect the selected source again.')
+        rows.append(row)
+    if rows[0]['id'] == rows[1]['id']:
+        raise ValueError('Choose two different sources')
+
+    def declarations(row):
+        result = {}
+        for item in row['records']:
+            selection = item['kind'] in ('model-selection', 'provider-selection')
+            key = (item['kind'], '' if selection else item['name'])
+            result.setdefault(key, []).append({name: item[name] for name in
+                ('name', 'value', 'enabled', 'declaration') if name in item})
+        return result
+
+    a, b = map(declarations, rows)
+    differences, matches = [], 0
+    for key in sorted(a.keys() | b.keys()):
+        if a.get(key) == b.get(key):
+            matches += 1
+        else:
+            differences.append(dict(kind=key[0], left=a.get(key), right=b.get(key)))
+    return dict(left=left, right=right, differences=differences, matching_declarations=matches,
+                coverage='selected-metadata-only', effective_precedence='unknown',
+                authorization='not-granted', observed_use='unknown')
+
+
 def perform(project, action, args, *, expected_identity=None):
     if not isinstance(args, dict) or args.keys() != set(REQUESTS[action]):
         raise ValueError('Unexpected native catalog request fields')
     expected_identity = identity(project) if expected_identity is None else expected_identity
     mcp_inventory.check_project(project, expected_identity)
     key = digest([registration.key_for(project), *expected_identity])
-    if action == 'native-catalog':
+    if action in ('native-catalog', 'native-catalog-compare'):
         with mcp_inventory.cache() as db:
             result = snapshot(project, key, db)
         mcp_inventory.check_project(project, expected_identity)
-        return result
+        return compare(result, **args) if action == 'native-catalog-compare' else result
     if action in ('native-catalog-inspect', 'native-catalog-group') and args['approved'] is not True:
         raise ValueError('Explicit approval is required')
     if action in ('native-catalog-inspect', 'native-catalog-forget'):

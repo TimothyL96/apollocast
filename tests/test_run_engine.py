@@ -476,6 +476,9 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                                   "COPILOT_ALLOW_ALL": "true"}):
             plan = self.preview(ticket, [job])
             self.assertEqual(plan["jobs"][0]["native_profile"], integration.copilot_profile())
+            with patched_environment({"COPILOT_HOME": str(self.workspace / "different-home")}):
+                self.assertFalse(planner.readiness(plan, self.project)["report"]["ready"])
+            self.assertNotIn(str(home), repr(plan["jobs"][0]["native_profile"]))
             report = planner.readiness(plan, self.project)["report"]
             self.assertTrue(report["ready"], report)
             self.assertIsNone(report["confirmed"]["provider"])

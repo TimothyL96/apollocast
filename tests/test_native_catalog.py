@@ -196,6 +196,46 @@ enabled = false
         self.write(source, '{"model":"one",}')
         self.assertEqual(self.row(self.inspect(source), source)['observation']['state'], 'unavailable')
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows directory reparse points')
+    def test_guidance_refuses_redirected_directory(self):
+        import _winapi
+        elsewhere = self.root / 'elsewhere'
+        (elsewhere / 'skills/private').mkdir(parents=True)
+        (elsewhere / 'skills/private/SKILL.md').write_text('private instruction')
+        link = self.project / '.agents'
+        _winapi.CreateJunction(str(elsewhere), str(link))
+        try:
+            source = 'codex-project-guidance'
+            row = self.row(self.inspect(source), source)
+            self.assertEqual(row['observation']['state'], 'unavailable')
+            self.assertEqual(row['records'], [])
+        finally:
+            link.rmdir()
+
+    def test_guidance_names_only_hardlinks_and_freshness(self):
+        source = 'codex-project-guidance'
+        instruction = self.project / 'AGENTS.md'
+        instruction.write_text('unread instruction')
+        skills = self.project / '.agents/skills'
+        skill = skills / 'review/SKILL.md'
+        skill.parent.mkdir(parents=True)
+        skill.write_text('unread skill')
+        external = self.root / 'private.md'
+        external.write_text('private document')
+        (skills / 'hard').mkdir()
+        os.link(external, skills / 'hard/SKILL.md')
+        (skills / 'not-a-skill').mkdir()
+        with mock.patch.object(Path, 'read_text', side_effect=AssertionError('unexpected content access')), \
+                mock.patch.object(mcp_sources, '_open_local', side_effect=AssertionError('unexpected file open')):
+            view = self.inspect(source)
+        row = self.row(view, source)
+        self.assertEqual(row['freshness'], 'current', row)
+        self.assertEqual({(r['kind'], r['name']) for r in row['records']},
+                         {('instruction', 'AGENTS.md'), ('skill', 'review')})
+        self.assertNotIn('unread', json.dumps(view))
+        skill.write_text('updated file revision')
+        self.assertEqual(self.row(self.call(), source)['freshness'], 'historical')
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX safe directory traversal')
     def test_guidance_metadata_and_link_guards(self):
         source = 'codex-project-guidance'
@@ -215,6 +255,33 @@ enabled = false
         self.assertEqual(self.row(self.inspect('codex-user-settings'), 'codex-user-settings')['observation']['state'], 'unavailable')
         config.unlink(); os.link(target, config)
         self.assertEqual(self.row(self.inspect('codex-user-settings'), 'codex-user-settings')['observation']['state'], 'unavailable')
+
+    def test_comparison_preserves_scope_and_rejects_stale_sources(self):
+        left, right = 'claude-user-settings', 'claude-project-settings'
+        self.write(left, '{"model":"alpha","env":{"API_KEY":"private-value"},"enabledPlugins":{"same":true}}')
+        self.write(right, '{"model":"beta","enabledPlugins":{"same":false}}')
+        def select(source):
+            observation = self.row(self.inspect(source), source)['observation']
+            return dict(source=source, revision=observation['revision'])
+        first, second = select(left), select(right)
+        with mock.patch.object(native_catalog, 'json_projection', side_effect=AssertionError('unexpected content read')):
+            result = self.call('-compare', left=first, right=second)
+        self.assertNotIn('private-value', json.dumps(result))
+        self.assertEqual(result['authorization'], 'not-granted')
+        self.assertEqual(result['effective_precedence'], 'unknown')
+        changed = {item['kind']:item for item in result['differences']}
+        self.assertEqual(changed['model-selection']['left'][0]['name'], 'alpha')
+        self.assertEqual(changed['model-selection']['right'][0]['name'], 'beta')
+        self.assertTrue(changed['plugin']['left'][0]['enabled'])
+        self.assertFalse(changed['plugin']['right'][0]['enabled'])
+        with self.assertRaises(ValueError):
+            self.call('-compare', left=first, right=first)
+        self.write(left, '{"model":"gamma"}')
+        with self.assertRaises(Conflict):
+            self.call('-compare', left=first, right=second)
+        select(left)
+        with self.assertRaises(Conflict):
+            self.call('-compare', left=first, right=second)
 
     def test_removed_environment_override_is_historical_and_forgettable(self):
         source = 'codex-home-settings'

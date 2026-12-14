@@ -166,12 +166,11 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
         return 'cancelled', 'Cancelled before dispatch'
     def current():
         expected = integration.native_profile(invocation.kind)
-        return integration.discover(invocation.kind)['executable'] == invocation.argv[0] and expected == dict(
-                                profile=invocation.permission_profile, version=invocation.version,
-                                executable_revision=invocation.executable_revision, provider='native-defaults')
+        return (integration.discover(invocation.kind)['executable'] == invocation.argv[0]
+                and expected == integration.invocation_profile(invocation))
 
     if not current():
-        return 'blocked', 'The native ACP executable or local version opt-in changed.'
+        return 'blocked', 'The native ACP executable, configuration scope or local version opt-in changed.'
     exchange = Exchange(cwd=invocation.cwd, prompt=invocation.stdin, timeout=timeout, publish=publish)
     def admit(evidence):
         return current() and started(evidence)
@@ -183,7 +182,7 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
             attempt=attempt, exchange=exchange.receive, cancel_exchange=exchange.cancel)
         if observation.state == 'deferred':
             if not current():
-                return 'blocked', 'The native ACP executable or local version opt-in changed.'
+                return 'blocked', 'The native ACP executable, configuration scope or local version opt-in changed.'
             return 'cancelled', 'Cancelled before dispatch'
         if observation.state == 'cancelled' or cancel():
             return 'cancelled', 'Cancellation requested'

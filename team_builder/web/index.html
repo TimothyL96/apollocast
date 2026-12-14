@@ -195,8 +195,8 @@
     </section>
     <section id="integrations-page" aria-labelledby="integrations-heading" hidden>
       <div class="heading integrations-heading">
-        <div><p class="integration-eyebrow">LOCAL WORKSPACE · AI AGENTS</p><h1 id="integrations-heading" tabindex="-1">Integrations</h1>
-          <p>Use the AI agents you already have. Apollo finds installed CLIs without opening your accounts or sending model requests.</p></div>
+        <div><h1 id="integrations-heading" tabindex="-1">Integrations</h1>
+          <p>Find installed CLIs and check which tasks each can run. Discovery leaves accounts untouched and sends no model requests.</p></div>
         <button id="integrations-refresh" type="button">Refresh discovery</button>
       </div>
       <p id="integrations-message" role="status" aria-live="polite"></p>
@@ -209,14 +209,22 @@
         <p id="integration-openchamber" class="integration-footnote"></p>
         <section class="integration-support" aria-labelledby="native-catalog-heading">
           <h2 id="native-catalog-heading">Native resources &amp; provider connections</h2>
-          <p>Inspect a specific native settings or guidance source. Only selected declarations and file metadata are kept, not credentials or instruction contents. Native catalog completeness, loading and permissions remain unverified.</p>
+          <p>Inspect one settings file or guidance directory at a time. Apollo keeps selected declarations and file metadata. It excludes credentials and instruction text.</p>
           <p id="native-catalog-message" role="status" aria-live="polite"></p>
           <button id="native-catalog-refresh" type="button">Refresh catalog</button>
           <div id="native-catalog-content" hidden>
-            <label for="native-catalog-source">Configuration or guidance source</label>
-            <select id="native-catalog-source"></select>
-            <button id="native-catalog-inspect" type="button">Inspect selected source</button>
+            <div class="native-source-picker">
+              <label for="native-catalog-source">Configuration or guidance source</label>
+              <select id="native-catalog-source"></select>
+              <button id="native-catalog-inspect" type="button">Inspect selected source</button>
+            </div>
             <div id="native-catalog-records"></div>
+            <div id="native-comparison" class="native-source-picker" hidden>
+              <label for="native-comparison-source">Compare with</label>
+              <select id="native-comparison-source"></select>
+              <button id="native-compare" type="button">Compare sources</button>
+              <div id="native-comparison-result" role="status"></div>
+            </div>
             <h3>Shared gateway confirmations</h3>
             <p>Group only declarations you know refer to the same gateway. Separate native connections, credentials, billing and authorization remain independent.</p>
             <div id="native-catalog-groups"></div>
@@ -226,7 +234,7 @@
         </section>
         <section class="integration-support" aria-labelledby="shared-guidance-heading">
           <h2 id="shared-guidance-heading">Shared setup · instructions &amp; skills</h2>
-          <p>Reference existing personal or native resources without copying your setup. Choose only the text files you want to make available for explicit plan approval. Supporting scripts are text data, never executed by this editor.</p>
+          <p>Reference existing personal or native resources without copying your setup. Choose only the text files you want to make available for explicit plan approval. This editor treats scripts as text. A Claude project preview also checks for conflicting local instruction paths.</p>
           <p id="shared-guidance-message" role="status" aria-live="polite"></p>
           <button id="shared-guidance-refresh" type="button">Refresh shared resources</button>
           <div id="shared-guidance-list"></div>
@@ -254,7 +262,7 @@ references/checks.md"></textarea></label>
           <div class="integration-support-grid">
             <article><h3>Extensions &amp; tools</h3><p>Inspect known Codex, Claude Code and Copilot MCP configuration sources. Inspection and endpoint checks remain opt-in.</p><button id="integrations-mcp" type="button">Open MCP inventory</button></article>
             <article><h3>Account access</h3><p>Use native account and provider setup. See the current restricted routes and project credential settings.</p><button id="integrations-provider" type="button">Open provider access</button></article>
-            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Native guidance file inventory is opt-in. Shared guidance authoring and approved text delivery are available above. Native skill loading and linking remain qualification-gated.</p><span class="integration-status">Partial support</span></article>
+            <article><h3>Shared setup</h3><p>Personal instructions and skills from your own folder, such as ~/.ai. Native guidance file inventory is opt-in. Shared guidance authoring and approved text delivery are available above. On POSIX you can review a project link to an authored Claude instruction. Native skill loading remains unverified.</p><span class="integration-status">Partial support</span></article>
           </div>
         </section>
       </div>

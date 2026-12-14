@@ -20,6 +20,9 @@ class SharedGuidanceTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.project = self.root / 'project'
         (self.project / RUNS).mkdir(parents=True)
+        if os.name == 'posix':
+            self.project.chmod(0o700)
+            (self.project / sg.STATE).chmod(0o700)
         patch = mock.patch.object(registration, 'account_state_dir', return_value=self.root / 'account')
         patch.start()
         self.addCleanup(patch.stop)
@@ -42,6 +45,117 @@ class SharedGuidanceTests(unittest.TestCase):
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', *args],
                                        cwd=self.project, text=True, env=env).strip()
+
+    def test_project_setup_preview_preserves_existing_files(self):
+        saved = self.register()
+        args = dict(ref=saved['ref'], revision=saved['revision'], harness='claude', scope='project', approved=True)
+        target = self.project / 'CLAUDE.md'
+        self.assertEqual(self.call('-setup', **args)['state'], 'missing')
+        self.assertFalse(self.call('-setup', **args)['apply_supported'])
+        target.write_text('keep original', encoding='utf8')
+        self.assertEqual(self.call('-setup', **args)['state'], 'conflict')
+        self.assertEqual(target.read_text(encoding='utf8'), 'keep original')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory-relative project link')
+    def test_single_instruction_link_requires_exact_approval(self):
+        saved = self.call('-author', kind='instruction', name='guide', files={'guide.md':'Use the approved file.'},
+                          ref=None, revision=None, approved=True)
+        route = dict(ref=saved['ref'], revision=saved['revision'], approved=True)
+        target = self.project / 'CLAUDE.md'
+
+        def preview():
+            return self.call('-setup', **route, harness='claude', scope='project')
+
+        with mock.patch.object(Path, 'home', return_value=self.root):
+            for harness, scope in (('codex', 'project'), ('claude', 'user'), ('copilot', 'project')):
+                self.assertFalse(self.call('-setup', **route, harness=harness, scope=scope)['apply_supported'])
+        plan = preview()
+        self.assertTrue(plan['apply_supported'])
+        self.assertFalse(target.exists())
+        self.assertNotIn('Use the approved file.', repr(plan))
+        with self.assertRaises(ValueError):
+            self.call('-link', **dict(route, approved=False), digest=plan['link_digest'])
+        with self.assertRaises(store.Conflict):
+            self.call('-link', **route, digest='0' * 64)
+        other = self.project / 'CLAUDE.local.md'
+        other.write_text('conflicting source')
+        with self.assertRaises(store.Conflict):
+            self.call('-link', **route, digest=plan['link_digest'])
+        other.unlink()
+        target.symlink_to('unmanaged')
+        with self.assertRaises(store.Conflict):
+            self.call('-link', **route, digest=plan['link_digest'])
+        self.assertEqual(os.readlink(target), 'unmanaged')
+        target.unlink()
+
+        create_link = os.symlink
+
+        def create_competing_file(*args, **kwargs):
+            target.write_text('Created by another process.')
+            return create_link(*args, **kwargs)
+
+        with mock.patch.object(os, 'symlink', side_effect=create_competing_file) as race, \
+                mock.patch.object(os, 'supports_dir_fd', os.supports_dir_fd | {race}):
+            with self.assertRaises(store.Conflict):
+                self.call('-link', **route, digest=plan['link_digest'])
+        self.assertEqual(target.read_text(), 'Created by another process.')
+        target.unlink()
+        with mock.patch('subprocess.Popen', side_effect=AssertionError('unexpected process')):
+            result = self.call('-link', **route, digest=plan['link_digest'])
+        self.assertEqual(result['native_activation'], 'unverified')
+        self.assertEqual(os.readlink(target), plan['link']['source'])
+        self.assertEqual(target.read_text(), 'Use the approved file.')
+        self.assertEqual(preview()['state'], 'linked-path-only')
+        with self.assertRaises(store.Conflict):
+            self.call('-link', **route, digest=plan['link_digest'])
+        source = self.project / plan['link']['source']
+        source.write_text('changed instruction')
+        self.assertEqual(target.read_text(), 'changed instruction')
+        self.assertEqual(self.call()['resources'][0]['state'], 'stale-or-unavailable')
+        self.assertEqual(os.readlink(target), plan['link']['source'])
+        target.unlink()
+        self.assertEqual(source.read_text(), 'changed instruction')
+        with self.assertRaises(ValueError):
+            self.call('-link', **route, digest=plan['link_digest'])
+        self.assertFalse(target.is_symlink())
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory-relative project link')
+    def test_link_survives_new_revision_and_forget(self):
+        args = dict(kind='instruction', name='guide', files={'guide.md': 'Original.'},
+                    ref=None, revision=None, approved=True)
+        saved = self.call('-author', **args)
+        route = dict(ref=saved['ref'], revision=saved['revision'], approved=True)
+        plan = self.call('-setup', **route, harness='claude', scope='project')
+        self.call('-link', **route, digest=plan['link_digest'])
+        target = self.project / 'CLAUDE.md'
+        newer = self.call('-author', **dict(args, **route, files={'guide.md': 'Updated.'}))
+        self.assertEqual(os.readlink(target), plan['link']['source'])
+        self.call('-forget', ref=newer['ref'], revision=newer['revision'])
+        self.assertEqual(self.call()['resources'], [])
+        self.assertEqual(os.readlink(target), plan['link']['source'])
+        self.assertEqual(target.read_text(), 'Original.')
+        target.unlink()
+        self.assertTrue((self.project / plan['link']['source']).exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX directory-relative project link')
+    def test_link_rejects_imports_and_writable_source_ancestors(self):
+        def instruction(text):
+            saved = self.call('-author', kind='instruction', name='guide', files={'guide.md': text},
+                              ref=None, revision=None, approved=True)
+            return dict(ref=saved['ref'], revision=saved['revision'], approved=True)
+
+        def preview(route):
+            return self.call('-setup', **route, harness='claude', scope='project')
+
+        self.assertFalse(preview(instruction('Read @other.md'))['apply_supported'])
+        route = instruction('One local instruction.')
+        plan = preview(route)
+        folder = (self.project / plan['link']['source']).parent
+        folder.chmod(0o770)
+        self.assertFalse(preview(route)['apply_supported'])
+        with self.assertRaises(store.Conflict):
+            self.call('-link', **route, digest=plan['link_digest'])
+        self.assertFalse((self.project / 'CLAUDE.md').is_symlink())
 
     def test_consent_exact_selection_and_drift(self):
         (self.source / 'unselected.md').write_text('UNSELECTED PRIVATE CONTENT', encoding='utf-8')

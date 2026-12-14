@@ -978,6 +978,20 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 .integration-details p { margin: 10px 0; }
 .integration-footnote { margin: 12px 0 24px; }
 .integration-support { margin: 24px 0; }
+.native-source-picker:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; max-width: 920px; }
+#native-catalog-content { margin-top: 14px; max-width: 920px; }
+#native-comparison-result { grid-column: 1 / -1; margin-block: 0; }
+#native-catalog-content select { width: 100%; min-width: 0; }
+#native-comparison { margin-block: 12px; padding-block: 18px; border-block: 1px solid var(--edge); }
+#native-comparison-result ul { list-style: none; padding: 0; margin: 0; }
+#native-comparison-result li + li { margin-top: 14px; }
+#native-comparison-result .integration-facts { margin-top: 6px; }
+#native-catalog-content button, #native-catalog-content label { justify-self: start; }
+#native-catalog-content, #shared-guidance-list pre { overflow-wrap: anywhere; }
+#shared-guidance-list pre { white-space: pre-wrap; max-height: 18rem; overflow: auto; }
+@media (max-width: 760px) {
+  .native-source-picker:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+}
 .integration-support-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; margin-top: 12px; }
 .integration-support-grid article { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; border: 1px solid var(--edge); background: var(--panel); border-radius: 12px; }
 .integration-support-grid h3 { margin: 0; font-size: 16px; }

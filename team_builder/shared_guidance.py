@@ -5,6 +5,7 @@ Only selected bounded text files enter a frozen managed prompt. Owned edits
 create a new private revision rather than overwrite an existing source.
 """
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from orchestrate import STATE
 from tool_catalog.checks import digest
-from . import mcp_sources as ms
+from . import guidance_paths, mcp_sources as ms
 from .run_evidence import PRIVATE_BLOCK, PRIVATE_LINE, TOKEN, CONTROLS
 
 MAX_FILES = 12
@@ -38,6 +39,7 @@ REQUESTS = {
     'shared-guidance-view': ('ref', 'revision', 'approved'),
     'shared-guidance-forget': ('ref', 'revision'),
     'shared-guidance-setup': ('ref', 'revision', 'harness', 'scope', 'approved'),
+    'shared-guidance-link': ('ref', 'revision', 'digest', 'approved'),
 }
 
 
@@ -326,6 +328,15 @@ def native_target_state(target, selected, *, skill):
     """Consent-scoped metadata of a single default target, without following links."""
     if target == selected:
         return 'native-path-selected'
+    if os.name == 'nt':
+        try:
+            with guidance_paths.directory(target.parent) as parent:
+                info = guidance_paths.info(parent, target.name)
+            return 'conflict' if guidance_paths.unredirected(info) else 'unknown-redirected-target'
+        except FileNotFoundError:
+            return 'missing'
+        except (OSError, ms.Unavailable):
+            return 'unknown-inaccessible'
     if os.name != 'posix' or not hasattr(os, 'O_NOFOLLOW'):
         return 'unsupported-target-inspection'
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -362,6 +373,78 @@ def native_target_state(target, selected, *, skill):
     return 'unknown'
 
 
+def link_source_current(directory, source, entry):
+    """Recheck the path a relative link will resolve from the pinned project."""
+    def controlled(info):
+        return info.st_uid == os.geteuid() and not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+
+    try:
+        with ExitStack() as stack:
+            if not controlled(os.fstat(directory)):
+                return False
+            for part in source.parts[:-1]:
+                directory = stack.enter_context(guidance_paths.directory(directory, part))
+                if not controlled(os.fstat(directory)):
+                    return False
+            info = guidance_paths.info(directory, source.name)
+            return controlled(info) and digest(stamp(info)) == entry['identity']
+    except (OSError, ValueError, ms.Unavailable):
+        return False
+
+
+def project_link(project, doc, state, entries):
+    """One opt-in POSIX file reference. Never link a whole external directory."""
+    from .projects import identity
+
+    if (os.name != 'posix' or not hasattr(os, 'O_NOFOLLOW') or os.symlink not in os.supports_dir_fd or
+            doc['origin'] != 'owned' or doc['kind'] != 'instruction' or state != 'missing'):
+        return None
+    root = Path(doc['root'])
+    source = root / doc['files'][0]['path']
+    if (root.parent != project / STATE / 'shared-guidance' or not re.fullmatch(r'[a-f0-9]{32}', root.name) or
+            source.suffix.lower() != '.md'):
+        return None
+    # Keep potential native imports out of this single-file approval.
+    if len(entries) != 1 or '@' in entries[0]['text']:
+        return None
+    with guidance_paths.directory(project) as directory:
+        if not link_source_current(directory, source.relative_to(project), entries[0]):
+            return None
+    # Do not install beside an existing local override or a competing project instruction.
+    for candidate in ('CLAUDE.local.md', '.claude/CLAUDE.md'):
+        if native_target_state(project / candidate, source, skill=False) != 'missing':
+            return None
+    return dict(project=str(project), project_identity=list(identity(project)), source=source.relative_to(project).as_posix(),
+                target='CLAUDE.md', harness='claude', scope='project', revision=doc['revision'])
+
+
+def link_instruction(project, doc, approval, expected_identity):
+    from . import mcp_inventory
+    from .store import Conflict
+
+    with guidance_paths.directory(project) as directory:
+        info = os.fstat(directory)
+        if (info.st_dev, info.st_ino) != expected_identity:
+            raise Conflict('Project changed. Inspect the instruction again.')
+        preview = setup_preview(project, doc, 'claude', 'project')
+        link = preview.get('link')
+        if not link or approval != digest(link):
+            raise Conflict('Link preview changed or unavailable. Inspect the instruction again.')
+        mcp_inventory.check_project(project, expected_identity)
+        entry = resolve(doc)[0]
+        if not link_source_current(directory, Path(link['source']), entry):
+            raise Conflict('Instruction ownership or source changed. Inspect the instruction again.')
+        try:
+            # Creation with a pinned parent fails atomically if a file or dangling link won the race.
+            os.symlink(link['source'], link['target'], dir_fd=directory)
+        except FileExistsError:
+            raise Conflict('CLAUDE.md already exists. No file was replaced.') from None
+        except OSError:
+            raise ValueError('The selected project does not permit this local link.') from None
+    return dict(state='linked-path-only', target=link['target'], source=link['source'],
+                revision=doc['revision'], native_activation='unverified')
+
+
 def setup_preview(project, doc, harness, scope):
     if scope not in ('user', 'project') or harness not in ('codex', 'claude', 'copilot', 'opencode', 'cline'):
         raise ValueError('Choose a listed native harness and scope')
@@ -387,9 +470,11 @@ def setup_preview(project, doc, harness, scope):
         state = native_target_state(native, source, skill=doc['kind'] == 'skill')
     elif harness == 'opencode' and scope == 'user' and doc['kind'] == 'instruction':
         target, state = '~/.config/opencode/opencode.json (instructions references)', 'manual-configuration'
+    link = project_link(project, doc, state, entries) if (harness, scope) == ('claude', 'project') else None
     resolve(doc)  # Recheck the source after inspecting the target.
     return dict(resource=public(doc), harness=harness, scope=scope, target=target, state=state,
-                source_root=doc['root'], apply_supported=False,
+                source_root=doc['root'], apply_supported=bool(link), link=link,
+                link_digest=digest(link) if link else None,
                 selected_files=metadata(entries),
                 dependency_coverage='explicit selected files only; no recursive dependency discovery',
                 native_activation='unverified',
@@ -397,9 +482,14 @@ def setup_preview(project, doc, harness, scope):
                 authentication='native account only; no credential transfer',
                 precedence='Default path candidate only; environment overrides, native load order and mandatory policy remain unverified.',
                 reload='Review the selected native client and its documented reload requirements; Apollo does not reload sessions.',
-                action='Review the exact selected source and native target. Do not overwrite or merge an existing native file. '
-                       'A linked path is not proof of native recognition; permanent apply remains unqualified. '
-                       'Managed Apollo text delivery does not require native installation.')
+                action=('Apollo checks the instruction only at link creation. Direct file edits can change future native instructions. '
+                        'Saving a new revision or forgetting the registration leaves this link in place. '
+                        'Keep it out of commits. To undo, verify the destination and remove only the CLAUDE.md symlink.'
+                        if link else 'A link requires one owned Markdown instruction without @ references on a POSIX path '
+                        'owned by this user and protected from group and other writes. '
+                        if (harness, scope, state, doc['kind']) == ('claude', 'project', 'missing', 'instruction')
+                        else 'Review the target in the native client. Apollo will not change this path. '
+                        'Managed guidance delivery does not require a native link.'))
 
 
 def perform(project, action, args, *, expected_identity=None):
@@ -413,6 +503,13 @@ def perform(project, action, args, *, expected_identity=None):
     mcp_inventory.check_project(project, expected_identity)
     if 'approved' in args and args['approved'] is not True:
         raise ValueError('Explicit local guidance consent is required')
+    if action == 'shared-guidance-link':
+        if os.name != 'posix':
+            raise ValueError('Project instruction links require POSIX path controls.')
+        with database(project) as db:
+            db.execute('BEGIN IMMEDIATE')
+            doc = lookup(db, args['ref'], args['revision'])
+            return link_instruction(project, doc, args['digest'], expected_identity)
     if action == 'shared-guidance':
         with database(project, read_only=True) as db:
             saved = documents(db)

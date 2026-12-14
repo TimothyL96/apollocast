@@ -119,11 +119,11 @@ def native_environment(kind, requested=None, *, include_credentials=True):
         allowed = allowed - NATIVE_SECRETS[kind]
     # Iterate names first: os.environ.items() would read unrelated secret values.
     env.update({key: os.environ[key] for key in os.environ if key in allowed})
+    invalid = integration.acp_scope(kind, env)["invalid_paths"]
+    if invalid:
+        raise AdapterUnavailable(f"{invalid[0]} must be an absolute native configuration path.")
     if kind == "copilot":
         env["COPILOT_AUTO_UPDATE"] = "false"
-        for key in ("COPILOT_HOME", "COPILOT_PROVIDERS_CONFIG"):
-            if env.get(key) and not Path(env[key]).is_absolute():
-                raise AdapterUnavailable(f"{key} must be an absolute native configuration path.")
     elif kind == "opencode":
         deny = dict(action="*", resource="*", effect="deny")
         config = dict(update="disable", default_agent="apollo-report", permissions=[deny],

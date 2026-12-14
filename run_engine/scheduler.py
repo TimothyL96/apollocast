@@ -832,10 +832,7 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             if scratch:
                 return "blocked", {}, str(error)
             return "blocked", {}, "The seat's harness or permission profile no longer passes preflight"
-        if integration.needs_native_profile(invocation.kind, job) and job.get("native_profile") != dict(
-                profile=invocation.permission_profile, version=invocation.version,
-                executable_revision=invocation.executable_revision,
-                provider="native-defaults" if integration.native_acp(invocation.kind) else "anthropic"):
+        if integration.needs_native_profile(invocation.kind, job) and job.get("native_profile") != integration.invocation_profile(invocation):
             return "blocked", {}, "The approved native profile changed after preflight"
         if source_blind and job.get("acceptance_profile") != invocation.permission_profile:
             return "blocked", {}, "The source-blind acceptance profile changed after plan approval"

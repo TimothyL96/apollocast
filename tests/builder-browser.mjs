@@ -378,8 +378,38 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   }
   assert.match(await js("document.querySelector('#integration-openchamber').textContent"), /\bnot (?:been )?paired\b/);
   await assertUncheckedIntegrations();
+  const integrationOutput = process.env.INTEGRATIONS_SCREENSHOT_DIR || output;
+  await js("scrollTo(0,0)");
+  await capture("integrations", integrationOutput);
+  // Inspect only disposable project fixtures. No native process or account check.
+  for (const [suffix, source, model] of [
+    ["json", "opencode-project-settings", "local/one"],
+    ["jsonc", "opencode-project-jsonc", "local/two"],
+  ]) {
+    await fs.writeFile(path.join(project, "opencode." + suffix), JSON.stringify({model, apiKey:"private-fixture"}), {flag:"wx"});
+    await js(`api("runs-native-catalog-inspect", {source:${literal(source)}, approved:true}).then(() => true)`);
+  }
+  await wait("!document.querySelector('#native-catalog-refresh').disabled");
+  await pointerClick("#native-catalog-refresh");
+  await wait("!document.querySelector('#native-catalog-refresh').disabled");
+  await js(`(() => {
+    const select = document.querySelector("#native-catalog-source");
+    select.value = "opencode-project-settings";
+    select.dispatchEvent(new Event("change"));
+  })()`);
+  await pointerClick("#native-compare");
+  await wait("document.querySelector('#native-comparison-result').textContent.includes('local/two')");
+  const sourceComparison = await js("document.querySelector('#native-comparison-result').textContent");
+  assert.match(sourceComparison, /local\/one/);
+  assert.doesNotMatch(sourceComparison, /private-fixture/);
+  await js("document.querySelector('#native-catalog-heading').scrollIntoView()");
+  await capture("native-compare", integrationOutput);
   await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
   await assertNoDocumentOverflow();
+  await js("document.querySelector('#native-comparison').scrollIntoView()");
+  await capture("native-compare-narrow", integrationOutput);
+  await js("scrollTo(0,0)");
+  await capture("integrations-narrow", integrationOutput);
   await send("Emulation.clearDeviceMetricsOverride");
   await pointerClick("#integrations-refresh");
   await wait("!document.querySelector('#integrations-refresh').disabled");

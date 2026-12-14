@@ -73,6 +73,16 @@ The P01-P12 milestones below are the authoritative acceptance criteria. All pre-
 | 2D: G05 governed delegation | P08.1-P08.3 (3) | Complete scoped external and managed proposal/admission/registration, correlated request/result/evidence exchange, broader governed descendant paths, exact attribution, expiry/attenuation/rotation/revocation and interruption handling. Verify external native integrations, no bearer reuse or new authority; ensure already-approved runs use normal execution controls. |
 | 2E: cross-harness and security qualification | P07.3-P07.4 (2) | Actual overlapping useful jobs on distinct qualified native harnesses with scoped access/receipts/review, real resource and permission/session observation. Exercise protocol/auth/configuration/extension, native spawn/indirect action and cross-scope denial, leakage, redaction, stale approvals, cancellation/leases and recovery. Apply applicable Agent Baseline controls on actual enforcement owners with evidence; no certification from fixtures. |
 
+**15 December evidence.** The [live report](docs/harness-qualification.md#single-codex-report) covers one restricted Windows job. The remaining native criteria stay open.
+
+| Packet | Implemented and exercised | Remaining proof or implementation |
+| --- | --- | --- |
+| 2A | Windows guidance metadata checks, path and link refusals | macOS lifecycle and recovery, Windows owned authoring, native credential storage and residual access |
+| 2B | ACP configuration scope checked at dispatch, one Codex report | Effective profile, sessions, permissions and fallback across eligible runtimes |
+| 2C | Compare two inspected sources, preview and create an owned POSIX project link in fixtures | Vendor precedence and activation, managed extension changes and drift after linking |
+| 2D | Revoke one actor credential, reject stale previews and duplicate proposals | External registration, broader descendant recovery and native interruption |
+| 2E | Single report with verified handoff, isolated denial and leakage fixtures | Overlapping work on distinct qualified harnesses and live enforcement checks |
+
 **Closure 2 exit:** [harness qualification](docs/harness-qualification.md), [platform support](docs/platform-support.md) and [local delegation](docs/local-delegation.md) reflect actual supported routes, identities, host/account constraints and negative evidence. Revisit the Closure 1 native-dependent mechanisms after qualifying their contracts. The [Agent Baseline crosswalk](docs/advanced-collective-research.md#27a-december-2026-update-model-directed-harnesses-and-runtime-assurance) informs P12.2 and route gates. Keycard-style mediated identity and attenuation are useful where supported; neither a vendor integration nor a new credential broker is mandatory. Preserve blocked routes and request owner consent where required.
 
 #### Closure 3 internal packets: product experience and engineering

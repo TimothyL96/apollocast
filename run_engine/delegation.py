@@ -305,6 +305,42 @@ def rotate(project, grant_id, actor, *, approval=None):
         return result
 
 
+def revoke_actor(project, grant_id, actor, *, approval=None):
+    """Revoke one existing actor credential without changing approved runs.
+
+    Revocation remains available after expiry or draft drift. The preview
+    binds the actor, current credential and lease, and reveals neither secret.
+    An in-flight process is not terminated by removing its credential.
+    """
+    validate(KEY, grant_id, "grant ID")
+    validate(KEY, actor, "delegation actor")
+    if approval is not None:
+        validate(HASH, approval, "credential revocation digest")
+    with database(project, read_only=approval is None) as db:
+        db.execute("BEGIN" if approval is None else "BEGIN IMMEDIATE")
+        grant, revoked = load_grant(db, grant_id)
+        if grant["root"] != root_identity(project):
+            raise ValueError("Delegation project identity changed")
+        if actor not in {grant["requester"], grant["recipient"]}:
+            raise ValueError("Actor is outside the issued grant")
+        rows = db.execute("SELECT hash,lease FROM delegation_credentials WHERE grant_id=? AND actor=?",
+                          (grant_id, actor)).fetchall()
+        if len(rows) != 1:
+            raise ValueError("Expected one existing credential for the selected actor")
+        prior, lease = rows[0]
+        pin = digest(dict(action="revoke-credential", grant=grant, actor=actor,
+                          prior=prior, lease=lease, grant_revoked=revoked))
+        result = dict(id=pin, grant=grant_id, actor=actor, expires=grant["expires"],
+                      grant_revoked=revoked, lease_recorded=lease is not None,
+                      revoked=False, existing_approved_runs="unchanged")
+        if approval is not None:
+            if approval != pin:
+                raise Conflict("Credential revocation preview changed")
+            db.execute("DELETE FROM delegation_credentials WHERE hash=?", (prior,))
+            result["revoked"] = True
+        return result
+
+
 def proposal_for(db, grant_id):
     row = db.execute("SELECT id,document FROM delegation_proposals WHERE grant_id=?", (grant_id,)).fetchone()
     if row is None:

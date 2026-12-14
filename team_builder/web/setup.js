@@ -224,7 +224,7 @@
         ({present:"Metadata present", missing:"Metadata missing", unavailable:"Metadata unavailable"}[row.credential_observation.credential_state] || "Unknown") :
         "Not checked · native setup or Provider access");
       integrationFact(facts, "Apollo route", row.job_types.length ? row.job_types.map(key => jobLabels[key] || key).join(" · ") + (row.protocol === "acp-v1" ? " (opt-in native ACP)" : " (restricted)") : "Discovery only");
-      integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : "Inventory not implemented");
+      integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : (row.harness === "opencode" ? "Settings and skills available to inspect" : "No catalog on this route"));
       card.append(facts);
       const actions = element("div", undefined, "integration-actions");
       actions.append(nativeGuide(row));
@@ -239,6 +239,14 @@
       details.append(element("summary", "Installation & route details"), element("p", row.setup));
       const paths = element("dl", undefined, "integration-facts");
       integrationFact(paths, "Executable", row.installation.executable || row.installation.launcher || "Not detected");
+      if (row.executable_override) integrationFact(paths, "Manual location",
+        "Set " + row.executable_override + " to the full path of a trusted executable, then restart Apollo. Invalid paths block discovery.");
+      if (row.configuration_scope) {
+        const scope = row.configuration_scope;
+        integrationFact(paths, "Configuration paths", scope.path_overrides.join(", ") || "Native defaults");
+        integrationFact(paths, "Routing options", scope.routing_overrides.join(", ") || "Native defaults");
+        integrationFact(paths, "Approval scope", "Changing these settings requires a new preview. Account access and file contents remain unverified.");
+      }
       integrationFact(paths, "Active protocol", row.protocol || "None");
       integrationFact(paths, "Current version pin", row.expected_version || "Not qualified");
       if (row.activation) integrationFact(paths, "Experimental opt-in", row.activation + " = exact reviewed CLI version in Apollo's launching environment; restart and re-preview. Native qualification required.");
@@ -263,6 +271,7 @@
         const prior = integrationSnapshot?.harnesses.find(item => item.harness === row.harness);
         if (prior && row.version_stamp && prior.version_stamp === row.version_stamp &&
             prior.expected_version === row.expected_version && prior.protocol === row.protocol &&
+            prior.configuration_scope?.sha256 === row.configuration_scope?.sha256 &&
             integrationSnapshot.host.backend === data.host.backend) {
           row.version = prior.version;
           row.version_status = prior.version_status;
@@ -274,7 +283,8 @@
       integrationSnapshot = data;
       updateIntegrationHints(data);
       renderIntegrations(data);
-      integrationsMessage.textContent = "Discovery complete. No model requests or account checks were made.";
+      const found = data.harnesses.filter(row => row.installation.detected).length;
+      integrationsMessage.textContent = `Found ${found} of ${data.harnesses.length} supported CLIs or launchers.`;
     } catch {
       integrationSnapshot = null;
       updateIntegrationHints(null);
@@ -398,6 +408,10 @@
     const content = $("native-catalog-records");
     content.replaceChildren();
     $("native-catalog-inspect").disabled = !row;
+    const peers = nativeCatalog.sources.filter(item => item.id !== row?.id && item.freshness === "current");
+    $("native-comparison").hidden = row?.freshness !== "current" || !peers.length;
+    $("native-comparison-source").replaceChildren(...peers.map(item => new Option(catalogDescription(item), item.id)));
+    $("native-comparison-result").replaceChildren();
     if (!row) return;
     const saved = row.observation;
     if (!saved) {
@@ -463,6 +477,36 @@
     $("native-catalog-group").disabled = catalogBusy || selected.length < 2 || selected.length > 8 ||
       new Set(selected.map(item => item.dataset.harness)).size !== selected.length;
   }
+  function renderComparison(result) {
+    const output = $("native-comparison-result");
+    const count = result.differences.length;
+    output.replaceChildren(element("p", count + (count === 1 ? " difference" : " differences") +
+      " across the inspected declarations. Effective settings and access remain unknown."));
+    const text = values => values ? values.map(item => {
+      const state = item.enabled === true ? " (enabled)" : item.enabled === false ? " (disabled)" : "";
+      return item.name + (item.value ? " = " + item.value : "") + state;
+    }).join(", ") : "No declaration seen";
+    const sources = [result.left, result.right].map(side => nativeCatalog.sources.find(source => source.id === side.source));
+    const names = sources.map(source => sources[0].label === sources[1].label ?
+      catalogDescription(source) : source.label);
+    const list = element("ul");
+    for (const entry of result.differences) {
+      const item = element("li");
+      const label = entry.kind.replaceAll("-", " ");
+      item.append(element("strong", label.charAt(0).toUpperCase() + label.slice(1)));
+      const values = element("dl", undefined, "integration-facts");
+      integrationFact(values, names[0], text(entry.left));
+      integrationFact(values, names[1], text(entry.right));
+      item.append(values);
+      list.append(item);
+    }
+    output.append(list);
+  }
+  $("native-comparison-source").onchange = () => $("native-comparison-result").replaceChildren();
+  $("native-compare").onclick = () => {
+    const selection = id => ({source:id, revision:nativeCatalog.sources.find(row => row.id === id).observation.revision});
+    catalogRequest("native-catalog-compare", {left:selection(catalogSource.value), right:selection($("native-comparison-source").value)});
+  };
   async function catalogRequest(action, values = {}) {
     if (catalogBusy) return;
     catalogBusy = true;
@@ -470,8 +514,10 @@
     $("native-catalog-refresh").disabled = true;
     catalogMessage.textContent = "Checking selected native metadata…";
     try {
-      renderNativeCatalog(await api("runs-" + action, values));
-      catalogMessage.textContent = "Local metadata only. No native process, network check or model request.";
+      const result = await api("runs-" + action, values);
+      if (action === "native-catalog-compare") renderComparison(result);
+      else renderNativeCatalog(result);
+      catalogMessage.textContent = "Local metadata only. No external connection or model request.";
     } catch (error) {
       nativeCatalog = null;
       catalogContent.hidden = true;
@@ -532,7 +578,10 @@
   async function sharedWork(work) {
     if (sharedBusy) return;
     sharedBusy = true; sharedMessage.textContent = "Checking selected local resources…";
-    try { await work(); sharedMessage.textContent = "Local resources only. No native configuration or execution changed."; }
+    try {
+      const message = await work();
+      sharedMessage.textContent = typeof message === "string" ? message : "Local resources checked. No native session started.";
+    }
     catch (error) { sharedMessage.textContent = error.message; }
     finally { sharedBusy = false; }
   }
@@ -565,6 +614,25 @@
           element("p", preview.authentication), element("p", preview.reload),
           element("p", preview.dependency_coverage + " · " + preview.link_scope),
           element("p", "Native activation: " + preview.native_activation), element("p", preview.action));
+        if (preview.apply_supported) {
+          const link = preview.link;
+          const review = button("Review project link", () => sharedWork(async () => {
+            const view = await api("runs-shared-guidance-view", {...route, approved:true});
+            if (!target.isConnected || generation !== previewGeneration || view.resource.revision !== link.revision) return;
+            review.replaceWith(element("p", link.project + "/" + link.target + " → " + link.source),
+              element("pre", view.files[0].text),
+              button("Create CLAUDE.md link", () => sharedWork(async () => {
+                if (!target.isConnected || generation !== previewGeneration) return;
+                if (!window.confirm("Link this instruction in " + link.project + "? Apollo checks the file only when creating this link. Future Claude Code sessions may load later edits.")) {
+                  return "No link created.";
+                }
+                await api("runs-shared-guidance-link", {...route, digest:preview.link_digest, approved:true});
+                await sharedList();
+                return "Created a project link to " + link.source + ". Native loading is unverified. To undo, verify the link and remove only the CLAUDE.md symlink.";
+              })));
+          }));
+          target.append(review);
+        }
       })), target);
       if (item.origin === "owned" && item.state === "registered") card.append(button("Revise owned text", () => sharedWork(async () => {
         const view = await api("runs-shared-guidance-view", {...route, approved:true});

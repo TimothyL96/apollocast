@@ -99,6 +99,17 @@ Rotation replaces only that actor credential and its recorded lease, without ext
 
 Revocation/expiry/staleness deny further MCP access and new approval. Once a human approval has passed its final grant check inside the existing approval transaction, revocation is not a cancellation or rollback of that approval; use normal run controls. Human-approved work is still governed by ordinary plan/readiness/authority checks. No automatic execution occurs at grant issuance or proposal creation. The capability is a bearer secret; logical actor identity is explicitly assigned by the operator, not cryptographically attested to a native process. Like the existing local service, this is not an OS sandbox against a same-account process with unrestricted shell/database access. The credential must be injected into a trusted, appropriately constrained local client. An unqualified native tool route cannot inherit this credential or another agent's permissions.
 
+### Revoke a single actor credential
+
+The operator can revoke only the requester or recipient credential while leaving the other actor's access intact. This operation previews a digest bound to the exact credential and lease, then requires that digest for the mutation. It can clean up expired or stale grants. It does not remove a pending proposal, revoke the overall grant, cancel an approved run or terminate an external process. Use whole-grant revocation when pending approval and all actors must be disabled. If requester and recipient are the same actor, its one credential supplies both roles. A revoked credential cannot be rotated back. Issue a new grant if access must be restored.
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT revoke-actor GRANT_ID --actor ACTOR
+python -I -B orchestrate.py mcp --project PROJECT revoke-actor GRANT_ID --actor ACTOR --approve REVOCATION_PREVIEW_DIGEST
+```
+
+The digest is not a bearer credential. The preview exposes whether a lease was recorded, without revealing the credential hash or lease ID. A changed lease or grant state requires a fresh preview. The local CLI exposes actor-specific revocation. Office does not yet expose it.
+
 ## Reviewed managed requests
 
 The operator may bind the same narrow saved-task grant to a managed source report job. Use an exact directed graph `delegate` edge, or `--request-kind request` for an ordinary peer report request and correlated reply to the original requester. The requester and target must differ. The source's strict JSON object has exactly these fields: `{"version":1,"kind":"task","correlation":"request-1","assignment":"ASSIGNMENT","target":"TARGET","recipient":"REQUESTER","job":"CHILD_JOB"}` (`kind` may also be `review`). All target fields must match the issued grant. No generated child standing instructions or new authority are admitted.
