@@ -594,13 +594,20 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js(find('[data-seat="worker-3"]') + '.getAttribute("aria-label")'), "Rook · Passed · Returned for changes");
   assert.equal(await js("getComputedStyle(" + find('[data-seat="worker-3"]') + ", '::before').rotate"), "45deg");
   await capture("office-changes-requested");
-  await focus('#inspector [data-focus-key="retry-verify-manifest"]');
+  // The verdict can render before the Office finishes refreshing controls.
+  const readyRetry = job => `#inspector [data-focus-key="retry-${job}"][aria-disabled="false"]`;
+  const retryManifest = readyRetry("verify-manifest");
+  await wait(find(retryManifest));
+  await focus(retryManifest);
+  await wait("document.activeElement === " + find(retryManifest));
   await key("Enter", 13);
+  await wait(find("#inspect-dialog[open] #dialog-body dt"));
+  assert.equal(await detailText("Selected job"), "verify-manifest");
   assert.equal(await detailText("Other returned jobs"), "validate-export");
   await key("Escape", 27);
   await wait("document.activeElement.dataset.focusKey === 'retry-verify-manifest'");
   await click('[data-seat="worker-3"]');
-  const retry = '#inspector [data-focus-key="retry-validate-export"]';
+  const retry = readyRetry("validate-export");
   await wait(find(retry));
   await click(retry);
   assert.equal(await detailText("Selected job"), "validate-export");
@@ -748,8 +755,8 @@ sys.exit(work(Path(project), run, revision))
   await runApi("verdict", {id: satisfied.id, handoff: gateHandoff.handoff_id, by: "Quinn",
     note: "Repeat the initial deterministic check.", verdict: "changes-requested", jobs: ["check-option"]});
   await click('[data-seat="coordinator-1"]');
-  await wait(find('#inspector [data-focus-key="retry-check-option"]'));
-  await click('#inspector [data-focus-key="retry-check-option"]');
+  await wait(find(readyRetry("check-option")));
+  await click(readyRetry("check-option"));
   assert.equal(await detailText("Previously skipped jobs"), "propose-fix");
   await key("Escape", 27);
 

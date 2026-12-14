@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Retry confirmation readiness
+
+[Ubuntu Office at 6f222d0](https://github.com/TimothyL96/apollocast/actions/runs/49359672369/job/151903050925) read no returned job immediately after Enter. The log does not establish the timing cause. Check readiness, keyboard focus, dialog visibility and the selected job in addition to the original impact assertions. The complete revised journey passed locally in Chromium. No production controls changed.
+
 ## 2026-12-15 | Windows CI partitions
 
 [Baseline Windows 3.8](https://github.com/TimothyL96/apollocast/actions/runs/49327720820/job/151788046300) ran 481 cases in 1,204 seconds. [1defb0f](https://github.com/TimothyL96/apollocast/actions/runs/49357465706) passed Ubuntu and macOS Python with 485 cases and 20 and 21 skips respectively. Ubuntu and Edge passed both journeys. Four runner tests add partition, invalid input, discovery failure and empty selection coverage. All six runner tests passed locally. Comparing the actual discovered test IDs with the four partitions gave 108, 132, 136 and 113 cases, all 489 exactly once across 49 modules. Verify hosted timing and aggregate totals separately.
