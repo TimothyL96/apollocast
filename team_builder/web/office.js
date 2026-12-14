@@ -1349,6 +1349,39 @@ function openDialog(title, content, trigger) {
   $("dialog-title").focus();
 }
 
+function taskHistory(view) {
+  const section = element("details");
+  section.append(element("summary", "Task identity and attempts"));
+  const label = element("label", "Approved task");
+  const picker = element("select");
+  const records = element("div");
+  for (const task of view.identities) {
+    const option = element("option", task.job + " (" + task.seat + ")");
+    option.value = task.job;
+    picker.append(option);
+  }
+  function showTask() {
+    const task = view.identities[picker.selectedIndex];
+    if (!task) return;
+    const attempts = view.attempts.filter(item => item.task === task.task);
+    records.replaceChildren(facts([
+      ["Logical task", task.task], ["Seat", task.seat], ["Role", task.role],
+      ["Role version", task.role_sha256], ["Team snapshot", task.team_sha256],
+      ["Saved profile", task.profile], ["Work contract", task.contract_sha256]
+    ]));
+    records.append(element("h4", "Recorded attempts (" + attempts.length + ")"));
+    for (const attempt of attempts) records.append(facts([
+      ["Attempt", attempt.id], ["State", attempt.state],
+      ["Native session", attempt.native_session || (task.kind === "harness" ? "Unobserved" : null)]
+    ]));
+  }
+  picker.onchange = showTask;
+  label.append(picker);
+  section.append(label, records);
+  showTask();
+  return section;
+}
+
 async function openResourceEnvelope(id, trigger) {
   const ticket = ++dialogTicket, selection = runSelection;
   openDialog("Resource envelope", element("p", "Reading retained claim evidence…"), trigger);
@@ -1364,6 +1397,7 @@ async function openResourceEnvelope(id, trigger) {
       ["Evidence coverage", view.coverage], ["Claim replay", view.claim_replay],
       ["Observed scheduler admission (ms)", view.admission_time?.total_ms], ["Admission timing coverage", view.admission_time?.coverage]
     ]));
+    body.append(taskHistory(view));
     const occupancy = view.bottlenecks.occupancy;
     body.append(element("h4", "Time with active attempts"), facts([
       ["Coverage", occupancy.coverage], ["At least one (ms)", occupancy.busy_ms],

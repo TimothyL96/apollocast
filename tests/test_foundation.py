@@ -286,6 +286,8 @@ else:
         self.assertEqual(roster["definition"]["next_id"], 100)
         agent = get(roster["definition"]["nodes"][1]["agent"])
         role = get(agent["definition"]["role"])
+        from team_builder import configurations
+        self.assertEqual(configurations.role_version(worker), role["id"])
         self.assertEqual(role["definition"]["instructions"], "Reusable fixture guidance")
         updated = put("role", dict(role["definition"], instructions="Revised fixture guidance"))
         self.assertNotEqual(role["id"], updated["id"])

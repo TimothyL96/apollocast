@@ -256,6 +256,35 @@ def identity(plan, run, job):
                 manifest_sha256=digest(job))
 
 
+def bound_identities(plan, run):
+    """Join each logical task to its frozen role and team without exposing instructions."""
+    from team_builder import configurations, model
+
+    contract = plan.get("work_contract")
+    jobs = plan["jobs"]
+    result = {job["id"]: identity(plan, run, job) for job in jobs}
+    if len(result) != len(jobs):
+        raise ValueError("Duplicate task identity")
+    if contract is None:
+        return result
+    roster = model.profile_template(plan["assignment"]["team"])["nodes"]
+    roles = {node["id"]: (node["role"], configurations.role_version(node)) for node in roster}
+    contract_id = digest(contract)
+    for job in jobs:
+        item = result[job["id"]]
+        if not roles and item["seat"] == "local-check" and job["kind"] == "tool":
+            role, template = None, None
+        elif item["seat"] in roles:
+            role, template = roles[item["seat"]]
+        else:
+            raise ValueError("Unknown seat identity")
+        item.update(kind=job["kind"], role=role, role_sha256=template,
+                    team_sha256=contract["configuration_sha256"],
+                    profile=plan.get("configuration_lineage", {}).get("profile"),
+                    contract_sha256=contract_id)
+    return result
+
+
 def counts(db, run):
     # Count every reserved activation, including deferred/uncertain claims. This
     # intentionally does not refund a reservation that may have dispatched work.

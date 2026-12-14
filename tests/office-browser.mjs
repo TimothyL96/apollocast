@@ -768,7 +768,7 @@ sys.exit(work(Path(project), run, revision))
   diagnosticDraft.team.nodes[1].settings = {harness: "claude", provider: "anthropic", model: "claude-sonnet-4-6"};
   diagnosticDraft.team.nodes[2].settings = {harness: "codex", model: "gpt-apollo-diagnostics"};
   const diagnosticTicket = await api("update", diagnosticDraft);
-  const diagnosticRun = await approve({jobs: [
+  const diagnosticRun = await approve({work_contract: {claim_before: "2099-01-01T00:00:00Z"}, jobs: [
     {id: "claude-report", seat: "worker-2", kind: "harness", instruction: "Return the fixture report.", paths: ["candidate.txt"]},
     {id: "codex-report", seat: "worker-3", kind: "harness", instruction: "Exercise a fixture provider failure.", paths: ["candidate.txt"]},
     {id: "report-followup", seat: "worker-3", kind: "harness", instruction: "Inspect the approved report.",
@@ -787,6 +787,24 @@ sys.exit(work(Path(project), run, revision))
   await fs.writeFile(diagnosticRelease, "");
   await click("#view-room");
   await wait(text("#run-state") + " === 'Failed'");
+  await click('[data-focus-key="resource-envelope"]');
+  await wait(find("#dialog-body details select"));
+  await click("#dialog-body details summary");
+  assert.equal(await detailText("New attempts before"), "2099-01-01T00:00:00Z");
+  assert.equal(await detailText("Claim replay"), "pass");
+  assert.equal(await detailText("Seat"), "worker-2");
+  assert.equal(await detailText("Native session"), "Unobserved");
+  assert.match(await detailText("Attempt"), /^a-/);
+  const logicalTask = await detailText("Logical task");
+  const teamSnapshot = await detailText("Team snapshot");
+  assert.match(logicalTask, /^[0-9a-f]{64}$/);
+  assert.match(teamSnapshot, /^[0-9a-f]{64}$/);
+  await js("document.querySelector('#dialog-body details select').value = 'codex-report'");
+  await js("document.querySelector('#dialog-body details select').dispatchEvent(new Event('change'))");
+  assert.equal(await detailText("Seat"), "worker-3");
+  assert.notEqual(await detailText("Logical task"), logicalTask);
+  assert.equal(await detailText("Team snapshot"), teamSnapshot);
+  await key("Escape", 27);
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
   await click("#dialog-body li details summary");

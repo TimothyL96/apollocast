@@ -62,6 +62,7 @@ def _read_run(project, workspace, db, run):
             last[event["attempt"]] = event["id"]
     states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
     used = contracts.counts(db, run)
+    identities = contracts.bound_identities(plan, run)
     attempts = []
     for key, observed in projection.attempts.items():
         if observed["job"] not in projection.specs:
@@ -69,7 +70,7 @@ def _read_run(project, workspace, db, run):
         claims = observed["claimed_at"]
         dispatch = observed["dispatched_at"]
         end = observed["ended_at"]
-        attempts.append(dict(id=key, **contracts.identity(plan, run, projection.specs[observed["job"]]),
+        attempts.append(dict(id=key, **identities[observed["job"]],
                              state=observed["state"], preparation_ms=trace.elapsed(claims, dispatch),
                              execution_ms=trace.elapsed(dispatch, end), elapsed_ms=trace.elapsed(claims, end),
                              last_event=last.get(key), usage=observed["usage"], references=observed["references"],
@@ -84,7 +85,7 @@ def _read_run(project, workspace, db, run):
     projection.complete = full
     result = dict(version=VERSION, run=run, through=through, revision=journal.revision(db, run),
                   source_revision=plan["commit"], state=row["state"], contract=plan.get("work_contract"),
-                  identities=[contracts.identity(plan, run, job) for job in plan["jobs"]],
+                  identities=list(identities.values()),
                   participation=dict(required=required, passed=passed, missing=sorted(set(required)-set(passed)),
                                      coverage=plan.get("work_contract", {}).get("participation", "legacy"),
                                      optional=plan.get("work_contract", {}).get("optional_jobs", []),

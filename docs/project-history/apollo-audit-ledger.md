@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Structured retry identities
+
+The 19 foundation tests passed on Linux and completed on Windows with three platform skips. The POSIX synthetic fixture rejects five rehashed identity changes before a fourth claim, then admits the genuine retry. Two reader attempts share a task binding, use distinct attempt IDs and retain unknown native session IDs. Replayed a version-2 manifest against the original evidence and rejected an injected identity. A roster-free check retains its profile and has no invented role. The local Chromium Office journey passed including task selection, an unchanged team digest and distinct logical tasks. Two documentation checks passed. This does not establish real native continuity or cumulative amendment support.
+
 ## 2026-12-15 | Admission replay clock
 
 [Hosted 2dc1057](https://github.com/TimothyL96/apollocast/actions/runs/49360392915) passed both Ubuntu and Edge browser journeys and Ubuntu Python. Windows 3.8 covered 489 tests with 34 skips in four partitions. The longest ran in 507 seconds versus 1,204 seconds for the previous 481-test baseline. Runner conditions differ. Windows 3.12 partition 3 failed the synthetic Claude success assertion without a reason. Give the successful process 10 seconds and report its failure reason. Retain the 2-second timeout case and all output and scope assertions. The focused test passed locally.

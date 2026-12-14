@@ -172,7 +172,12 @@ class FollowupRuns(TestCase):
             planner.make_plan(self.project, ticket["id"], spec)
         self.assertEqual(perform(self.project, "profile-version", {"version_id": key}), dict(id=key, version=1, kind="profile", definition=pin["definition"]))
         self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
-        self.assertEqual(foundation.read(self.project, run)["configuration_lineage"]["profile"], key)
+        view = foundation.read(self.project, run)
+        self.assertEqual(view["configuration_lineage"]["profile"], key)
+        task, = view["identities"]
+        self.assertEqual(task["profile"], key)
+        self.assertIsNone(task["role_sha256"])
+        self.assertIsNone(task["role"])
 
     def fixture(self):
         ticket = self.assignment(profile="Delivery")
@@ -264,7 +269,14 @@ else:
                 with self.assertRaisesRegex(ValueError, "history changed"):
                     continuation.require_checkpoint(self.project, db, run, plan, reader, forged)
                 self.assertEqual(sum(contracts.counts(db, run).values()), 3)
-            self.assertEqual(record["manifest"]["version"],2)
+                for field in ("role_sha256", "team_sha256", "seat", "task", "contract_sha256"):
+                    changed = copy.deepcopy(record)
+                    changed["manifest"]["identity"][field] = "0" * 64
+                    changed["id"] = digest(changed["manifest"])
+                    with self.assertRaisesRegex(ValueError, "identity changed"):
+                        continuation.require_checkpoint(self.project, db, run, plan, reader, changed)
+                self.assertEqual(sum(contracts.counts(db, run).values()), 3)
+            self.assertEqual(record["manifest"]["version"], 3)
             with journal.connection(journal.location(self.project),write=True) as db:
                 event = next(journal.matching_events(db,run,kind="plan-approved"))
                 original = journal.encoded(event)
@@ -279,6 +291,28 @@ else:
             self.assertEqual(restarted["control"]["structured_restart"]["manifest"]["previous"][0]["state"],"failed")
             final = foundation.read(self.project,run)
             self.assertEqual(final["claimed"],4)
+            binding = record["manifest"]["identity"]
+            self.assertEqual(binding["role"], "coordinator")
+            self.assertEqual(binding["team_sha256"], digest(plan["assignment"]["team"]))
+            self.assertEqual(binding["contract_sha256"], digest(plan["work_contract"]))
+            attempts = [a for a in final["attempts"] if a["job"] == "reader"]
+            self.assertEqual(len({a["id"] for a in attempts}), 2)
+            for attempt in attempts:
+                self.assertEqual({k: attempt[k] for k in binding}, binding)
+                self.assertIsNone(attempt["native_session"])
+            legacy = copy.deepcopy(record)
+            legacy["manifest"]["version"] = 2
+            del legacy["manifest"]["identity"]
+            legacy["id"] = digest(legacy["manifest"])
+            retry = next(a["id"] for a in attempts if a["state"] == "passed")
+            with journal.connection(journal.location(self.project)) as db:
+                continuation.require_checkpoint(self.project, db, run, plan, reader, legacy,
+                                                attempt=retry, historical=True)
+                legacy["manifest"]["identity"] = binding
+                legacy["id"] = digest(legacy["manifest"])
+                with self.assertRaisesRegex(ValueError, "identity changed"):
+                    continuation.require_checkpoint(self.project, db, run, plan, reader, legacy,
+                                                    attempt=retry, historical=True)
             self.assertEqual(len({a["agent"] for a in final["attempts"]}),3)
             self.assertEqual(final["participation"]["missing"],[])
             self.assertEqual(final["coverage"],"complete")

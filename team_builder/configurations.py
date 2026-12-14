@@ -157,12 +157,20 @@ def put(db, kind, definition):
     return dict(id=key, **doc)
 
 
+def role_definition(seat):
+    return dict(base_role=seat["role"], instructions=seat["instructions"],
+                **({"custom_role": seat["custom_role"]} if "custom_role" in seat else {}))
+
+
+def role_version(seat):
+    return digest(dict(version=VERSION, kind="role", definition=role_definition(seat)))
+
+
 def pin(db, team, *, composition=None, workflow_definition=None):
     portable = model.profile_template(team)
     members = []
     for seat in portable["nodes"]:
-        role = put(db, "role", dict(base_role=seat["role"], instructions=seat["instructions"],
-                        **({"custom_role": seat["custom_role"]} if "custom_role" in seat else {})))
+        role = put(db, "role", role_definition(seat))
         settings = {**portable["defaults"], **portable["role_defaults"].get(seat["role"], {}), **seat["settings"]}
         agent = put(db, "agent", dict(role=role["id"], settings=settings,
                     **({"context": seat["context"]} if "context" in seat else {})))

@@ -9,7 +9,7 @@ import json
 from tool_catalog.checks import digest
 from . import context, contracts, journal, trace
 
-VERSION = 2
+VERSION = 3
 MAX_HISTORY = 64
 
 
@@ -93,6 +93,7 @@ def capture(project, db, run, plan, job, *, revision, requeued):
     used = contracts.counts(db, run)
     manifest = dict(version=VERSION, run=run, job=job["id"], input_sha256=digest(job),
                     source_revision=plan["commit"], revision=revision, previous=prior,
+                    identity=contracts.bound_identities(plan, run)[job["id"]],
                     journal=journal_pin(db, run, plan),
                     dependencies=dependencies(project, db, run, plan, job), claims=dict(used),
                     requeued=sorted(requeued), contract_sha256=digest(plan.get("work_contract")),
@@ -102,12 +103,18 @@ def capture(project, db, run, plan, job, *, revision, requeued):
 
 def require_checkpoint(project, db, run, plan, job, record, *, attempt=None, historical=False):
     manifest = record["manifest"]
-    if (record.get("id") != digest(manifest) or manifest["version"] not in (1, VERSION) or manifest["run"] != run or
+    if (record.get("id") != digest(manifest) or digest(plan) != run or type(manifest.get("version")) is not int or
+            manifest["version"] not in (1, 2, VERSION) or manifest["run"] != run or
             manifest["job"] != job["id"] or manifest["input_sha256"] != digest(job) or
             manifest["source_revision"] != plan["commit"] or
             manifest["contract_sha256"] != digest(plan.get("work_contract")) or
             manifest["goal_sha256"] != digest({k: plan["assignment"][k] for k in ("title", "criteria")})):
         raise ValueError("Structured restart checkpoint changed")
+    if manifest["version"] == VERSION:
+        if manifest.get("identity") != contracts.bound_identities(plan, run)[job["id"]]:
+            raise ValueError("Structured restart identity changed")
+    elif "identity" in manifest:
+        raise ValueError("Legacy structured restart identity changed")
     if manifest["version"] == 1 and not historical:
         raise ValueError("Legacy structured restart lacks a verified journal watermark; a new approved continuation is required")
     observed = history(project, db, run, job, before=attempt, historical=historical)
@@ -116,7 +123,7 @@ def require_checkpoint(project, db, run, plan, job, record, *, attempt=None, his
         raise ValueError("Structured restart attempt history changed")
     if dependencies(project, db, run, plan, job) != manifest["dependencies"]:
         raise ValueError("Structured restart prerequisite evidence changed")
-    if manifest["version"] == VERSION:
+    if manifest["version"] >= 2:
         pin = manifest.get("journal", {})
         if journal_pin(db, run, plan, through=pin.get("through")) != pin:
             raise ValueError("Structured restart journal prefix changed")

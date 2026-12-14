@@ -54,8 +54,8 @@ The P01-P12 milestones below are the authoritative acceptance criteria. All pre-
 
 | Packet | Implemented in this pass | Next acceptance gap |
 | --- | --- | --- |
-| 1A | UTC admission cutoff, retry refusal, single-clock replay and measured claim overlap | P09.1a–d and P09.2a–d still need cross-session lineage, cumulative amendment, usage enforcement and causal contention evidence. Complete P09.3 disclosure and leakage cases. |
-| 1B | Revalidated claim relationships and scoped Office search | P09.4–6 need archive lifecycle, verified continuation and preservation, candidate-aware repository evidence and independent fault qualification. Native lifecycle depends on P01–P03. |
+| 1A | UTC admission cutoff, retry refusal, single-clock replay, measured claim overlap and frozen role, team and task identities on structured retry | P09.1a–d and P09.2a–d still need cross-session lineage, cumulative amendment, usage enforcement and causal contention evidence. Complete P09.3 disclosure and leakage cases. |
+| 1B | Revalidated claim relationships, scoped Office search and v3 structured restart with v2 compatibility | P09.4–6 need archive lifecycle, verified continuation and preservation, candidate-aware repository evidence and independent fault qualification. Native lifecycle depends on P01–P03. |
 | 1C | Per-task graph inspection of context, write scope, check and communication controls | P10.1–2 need complete role bindings, isolation, candidate restoration and rollback across eligible populations. |
 | 1D | Per-requester limits, joint threshold feasibility and refusal before release | P10.3 needs generated work within the same run, repeated dynamic waits and descendant cancellation and recovery. |
 | 1E | Upper and lower measurement thresholds and strict-majority abstention | P10.4–5 need rolling observers, interventions, wider decision evidence and bias tests. |
