@@ -1,6 +1,6 @@
 # Contributing and verifying a change
 
-Apollo Cast is a local Python (3.8+) and browser application. Git is required for committed-source checks and delivery. Node 24+ and an installed Chromium-family browser are needed for the browser verification suites, not the ordinary local-check workflow. No additional service or package installation is required for the basic Python suite. Use the [feature map](feature-map.md) to locate relevant code and verification. Coding agents should first follow the root [AGENTS.md](../AGENTS.md) reading order and batch/acceptance rules.
+Apollo Cast is a local Python (3.8+) and browser application. Git is required for committed-source checks and delivery. Node 24+ and an installed Chromium-family browser are needed for the browser verification suites, not the ordinary local-check workflow. No additional service or package installation is required for the basic Python suite. Use the [feature map](feature-map.md) to locate relevant code and verification. Coding agents should first follow the root [AGENTS.md](../AGENTS.md) reading order and batch/acceptance rules. All G01-G11 have implementation checkpoints; use the [active closure sequence](../TODO.md#post-g11-closure-sequence) and original criteria rather than a historical next-batch statement. An authorized closure includes its internal packets; missing applicable authority/route prerequisites must be recorded and resolved under their owning criteria before enabling dependent work.
 
 ## Repository boundaries
 

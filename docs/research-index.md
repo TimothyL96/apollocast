@@ -15,7 +15,7 @@ These four complementary documents explain the complete intended Apollo product,
 
 ## 2. Reading routes
 
-**New contributor, no prior context:** read the scientific research executive direction, then design research, then collective inference, then advanced collective research. Return to the relevant architecture and design sections before proposing implementation work. The authoritative implementation order, parent/child acceptance status, dependency-ordered delivery packets and full G11 end-goal gate remain in the main TODO; this index does not create a second backlog.
+**New contributor, no prior context:** read the scientific research executive direction, then design research, then collective inference, then advanced collective research. Return to the relevant architecture and design sections before proposing implementation work. The [active post-G11 closure sequence](../TODO.md#post-g11-closure-sequence), parent/child acceptance status, original dependency-ordered delivery packets and full end-goal gate remain in the main TODO; this index does not create a second backlog.
 
 | Question | Starting point |
 | --- | --- |
