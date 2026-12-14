@@ -97,9 +97,28 @@ class FoundationTests(TestCase):
         self.assertEqual(evidence["claim_replay"], "pass")
         with journal.connection(journal.location(self.project), write=True) as db:
             event = next(iter(journal.matching_events(db, run, kind="attempt-started")))
+            proof = event["details"]["claim_window"]
+            self.assertEqual(event["at"], contracts.claim_timestamp(proof))
+            late = dict(event, at="2099-01-01T00:00:00.000+00:00")
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(late), event["id"]))
+        self.assertEqual(foundation.read(self.project, run)["claim_replay"], "fail")
+        with journal.connection(journal.location(self.project), write=True) as db:
             del event["details"]["claim_window"]
             db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
         self.assertEqual(foundation.read(self.project, run)["claim_replay"], "fail")
+
+    def test_claim_clock_at_cutoff_and_journal_precision(self):
+        before = "2030-01-01T00:00:00Z"
+        cutoff = contracts.parse_cutoff(before)
+        proof = dict(before=before, checked_at="2029-12-31T23:59:59.999999+00:00", open=True)
+        event = dict(at="2029-12-31T23:59:59.999+00:00", details=dict(claim_window=proof))
+        contracts.verify_window(cutoff, event)
+        for stamp in ("2029-12-31T23:59:59.998+00:00", "2030-01-02T00:00:00.000+00:00", None):
+            with self.assertRaisesRegex(ValueError, "Claim time"):
+                contracts.verify_window(cutoff, dict(event, at=stamp))
+        proof["checked_at"] = cutoff.isoformat()
+        with self.assertRaisesRegex(ValueError, "Claim time"):
+            contracts.verify_window(cutoff, dict(event, at=contracts.claim_timestamp(proof)))
 
     def test_actual_local_check_and_no_paid_repeats(self):
         observations = []

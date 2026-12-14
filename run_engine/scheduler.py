@@ -279,7 +279,7 @@ def claim(workspace, run, plan, job, admission, *, project=None):
         db.execute("UPDATE jobs SET state='running' WHERE run=? AND id=?", (run, job["id"]))
         journal.event(db, run, "attempt-started", job=job["id"], attempt=key, seat=job["seat"],
                       active={"workspace": counts[0] + 1, "project": counts[1] + 1, "run": counts[2] + 1},
-                      **({"claim_window": window} if window else {}),
+                      **({"claim_window": window, "recorded_at": contracts.claim_timestamp(window)} if window else {}),
                       **({"quorum": selection} if selection is not None else {}),
                       **({"request_gate": gate} if gate is not None else {}),
                       **({conditional_field: observation_gate} if observation_gate is not None else {}),

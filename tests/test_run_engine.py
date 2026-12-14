@@ -632,7 +632,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                     read_key.reset_mock()
                     command = command_start + response
                     report = dict(id=key, seat="worker-2", kind="harness", instruction="Review the approved source",
-                                  paths=["source.txt"], timeout_seconds=2)
+                                  paths=["source.txt"], timeout_seconds=10 if key == "success" else 2)
                     plan = self.preview(ticket, [report])
                     readiness = planner.readiness(plan, self.project)[key]
                     self.assertEqual(readiness["route"]["credential_status"], "present")
@@ -645,7 +645,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                     read_key.assert_called_once_with(self.project, expected_revision=key_revision)
                     self.assertEqual(result, journal.status(self.project, run))
                     job = result["jobs"][key]
-                    self.assertEqual(job["state"], expected)
+                    self.assertEqual(job["state"], expected, job.get("reason"))
                     attempt = job["attempts"][0]
                     self.assertTrue(any(event["kind"] == "attempt-dispatched" and event["attempt"] == attempt["id"]
                                         for event in result["events"]))

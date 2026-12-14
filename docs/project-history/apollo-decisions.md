@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-15 | Admission replay clock
+
+Use the admission clock for the deadline proof and journal event. Compare the same millisecond during replay to reject later timestamps even if the embedded proof is valid. Preserve the original evidence on mismatch. Leave ordinary undated events unchanged.
+
 ## 2026-12-15 | Retry confirmation readiness
 
 Exercise retry only when Office exposes the action as enabled. Verify focus before Enter and wait for the open dialog before inspecting its impact. Keep the exact selected, returned, dependent and skipped job assertions.

@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Admission replay clock
+
+[Hosted 2dc1057](https://github.com/TimothyL96/apollocast/actions/runs/49360392915) passed both Ubuntu and Edge browser journeys and Ubuntu Python. Windows 3.8 covered 489 tests with 34 skips in four partitions. The longest ran in 507 seconds versus 1,204 seconds for the previous 481-test baseline. Runner conditions differ. Windows 3.12 partition 3 failed the synthetic Claude success assertion without a reason. Give the successful process 10 seconds and report its failure reason. Retain the 2-second timeout case and all output and scope assertions. The focused test passed locally.
+
+Independent review reproduced replay accepting a post-cutoff event with an earlier embedded check. Bound both timestamps to one sample. The local foundation suite completed 19 tests with 3 skips, including cutoff precision, timestamp tampering and missing proof. Compared all 490 discovered IDs to the four partitions exactly once. Separately checked occupancy against 27,783 simulated three-attempt timelines across one to three slots.
+
 ## 2026-12-15 | Retry confirmation readiness
 
 [Ubuntu Office at 6f222d0](https://github.com/TimothyL96/apollocast/actions/runs/49359672369/job/151903050925) read no returned job immediately after Enter. The log does not establish the timing cause. Check readiness, keyboard focus, dialog visibility and the selected job in addition to the original impact assertions. The complete revised journey passed locally in Chromium. No production controls changed.

@@ -250,9 +250,10 @@ def workspace_policy(project, workspace, workspace_slots, project_slots):
     return workspace, limit, cap
 
 
-def event(db, run, kind, *, job=None, attempt=None, **details):
+def event(db, run, kind, *, job=None, attempt=None, recorded_at=None, **details):
     key = unique_id("e")
-    doc = dict(id=key, run=run, kind=kind, at=timestamp(), job=job, attempt=attempt, details=details)
+    doc = dict(id=key, run=run, kind=kind, at=recorded_at if recorded_at is not None else timestamp(),
+               job=job, attempt=attempt, details=details)
     db.execute("INSERT INTO events(id,run,document) VALUES (?,?,?)", (key, run, encoded(doc)))
     return key
 

@@ -24,6 +24,8 @@ A journal claim is not an inference request, token count, billable unit or guara
 
 Set **Start new attempts before** in the plan editor or add `"claim_before": "2030-01-31T16:00:00Z"` to the work contract. Use an absolute UTC timestamp with whole seconds. Preview and approve the revised plan. The scheduler checks the clock when reserving an attempt. At the deadline, it blocks new claims, including retries. Managed children use the earliest cutoff in their approved lineage. A pause does not extend it. Work already admitted can continue, including preparation and dispatch. A new deadline needs a new approval.
 
+The admission check and the start event use one clock reading. Replay compares them at journal precision (milliseconds) and rejects a changed timestamp or missing proof. Earlier deadline records written with separate clock readings can fail this stricter check if they crossed a millisecond boundary. Preserve those records as historical evidence and inspect the failed replay before relying on the run. Plans without a deadline keep their previous behavior.
+
 Use **Inspect resource envelope** or `--foundation` for the effective cutoff. Replay checks each recorded admission against its cutoff. This relies on the local clock and retained journal. Under `bottlenecks.occupancy`, busy time counts each interval once, overlap counts intervals with at least two active attempts and time at capacity counts intervals with all run slots occupied. These figures exclude idle gaps and are unknown for incomplete intervals. They cannot establish provider concurrency or prove that work was queued.
 
 ### Reserve verification capacity

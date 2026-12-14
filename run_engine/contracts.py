@@ -47,6 +47,12 @@ def claim_window(db, run, plan):
                     open=now < cutoff)
 
 
+def claim_timestamp(window):
+    # Journal times have millisecond precision. Never sample a second clock
+    # between the deadline check and the attempt-started record.
+    return datetime.fromisoformat(window["checked_at"]).isoformat(timespec="milliseconds")
+
+
 def verify_window(cutoff, event):
     proof = event["details"].get("claim_window")
     if cutoff is None and proof is None:
@@ -57,8 +63,8 @@ def verify_window(cutoff, event):
             not isinstance(proof.get("checked_at"), str)):
         raise ValueError("Claim deadline evidence changed")
     checked = datetime.fromisoformat(proof["checked_at"])
-    if checked.tzinfo != timezone.utc or checked.isoformat() != proof["checked_at"] or checked >= cutoff or checked.replace(
-            microsecond=checked.microsecond // 1000 * 1000) > datetime.fromisoformat(event["at"]):
+    if (checked.tzinfo != timezone.utc or checked.isoformat() != proof["checked_at"] or
+            checked >= cutoff or event.get("at") != claim_timestamp(proof)):
         raise ValueError("Claim time outside approved window")
 
 
