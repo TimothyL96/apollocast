@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Execution review and hosted evidence
+
+Read-only review of `c4a26ec` and [all seven jobs](https://github.com/TimothyL96/apollocast/actions/runs/49327720820). The three completed Python jobs include the CSV journey and reviewed handoff. Windows 3.12 stopped during delivery tests. Builder timed out waiting for animation frames on Ubuntu and Windows, and keyboard reparenting on macOS (`tests/builder-browser.mjs:621`). Office rejected the POSIX diagnostic fixture (`tests/office-browser.mjs:741`, HTTP 400). Its probe mocks do not provide the Claude profile checked by `run_engine/preparation.py:161`. Preserve production approval checks. Edge Office passed. Expanded all 22 packet rows against the checklist, with 117 unique open mandatory IDs and five optional entries. No acceptance changes.
+
 ## 2026-12-13 | Post-G11 closure roadmap (documentation-only checkpoint)
 
 **Base:** `a01d230` (G11). The working tree was clean and all 288 tracked file paths and bytes matched the delivered no-Git source archive. Reopened the authoritative TODO, G11 integrated feature/evidence matrix, both history records, scientific and collective guides, contributor and verification instructions. Removed the stale G06-next direction, kept the original G-series ownership and historical anchor, and established the active [five-closure sequence](../../TODO.md#post-g11-closure-sequence). The detailed packet tables cover execution (55 entries), native capability (23), product/engineering (14), intelligence (21) and final acceptance (4). All five remaining optional R entries are separate. Dependency checks permit earlier authorized native/authority prerequisites and parallel qualified evidence without weakening gates. Updated all affected roadmap references, contributor/verification guidance and decision history; no production source, runtime schema, tests or acceptance criteria changed.

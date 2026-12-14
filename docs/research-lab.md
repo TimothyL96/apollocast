@@ -41,6 +41,14 @@ Joint pass requires both task outcome and applicable mechanism evidence. Unknown
 
 The [December 2026 research reconciliation](advanced-collective-research.md#27a-december-2026-update-model-directed-harnesses-and-runtime-assurance) adds an evaluation direction within P11.2-P11.4: compare qualified ordinary native solo, minimally guided/model-directed solo, structured solo and collective policies at matched task, evaluator, route settings and authority, recording actual context, guidance, tools, isolation and resource coverage. Separate individual factors where feasible and retain held-out results, failed cells and unknown measurements. Do not interpret external benchmark results as local observations, or substitute built-in check fixtures for native intelligence contrasts. These contrasts are **planned/blocked until eligible**, not new runnable Lab routes. Static/user-selected defaults remain independent of the eventual experiment results.
 
+## When to remove guidance
+
+Lance Martin’s [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (8 December 2026) reports cases where prescribed reasoning, mandatory specialists and repeated checks increased cost. Its support-desk experiment introduced these problems deliberately. The result motivates a test for Apollo. It gives no estimate of the gain on software tasks.
+
+On a route or model change, start with a solo run given the goal, constraints and evidence requirements. Compare one change at a time against the same tasks and evaluator. Try optional versus compulsory delegation, then remove one redundant prompt or advisory review. Pin the route, access, available tools and resource envelope. Record duplicate lookups, unresolved work, elapsed time, measured usage and independent correctness. Keep unknown usage visible. Test final tasks separately for budget starvation.
+
+Keep an intervention when it addresses an observed failure at an acceptable cost. Retain the simpler default when a benefit cannot be established. Never vary access controls, explicit approvals, user-selected roles or protected checks as a shortcut. A deadline on new attempts says nothing about tokens left or when a running process will stop. These are proposed comparisons. Native contrasts remain unqualified.
+
 ## Experimental optimization (G10)
 
 Open **Strategy advice and experimental optimization** in Research Lab. Choose a pinned task, one to eight fresh approved local-check plans with exact active saved profile lineage, activation cap, ordered/economical preference, and optionally a fitted or reviewed recommendation policy. Choose an eligible override by exact run ID. The backend rechecks ordinary frozen plan readiness and project scope. Ranking is advice only: a recommendation never starts work, grants tools, edits a plan or changes a profile default. Ordinary preview, approval and Start remain separate. No provider or native capability is inferred from a name.
