@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-15 | Separate fixture startup from timeout assertions
+
+Allow ordinary synthetic harnesses to exit and return their intended diagnostic. Keep a two-second deliberate timeout and a sleeping interruption fixture with a separate five-second bound. Runtime defaults and approval limits are unchanged. Refresh the largest Windows module weights using both Python versions.
+
 ## 2026-12-15 | Keep inventory navigation current
 
 Use the latest harness selection when a pending inventory read finishes. Hide previous results during refresh and on refresh failure. Preserve the current source when an endpoint check is refused so the operator can correct it.

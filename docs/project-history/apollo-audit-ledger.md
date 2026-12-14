@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Separate fixture startup from timeout assertions
+
+On cf2cf41 the Windows 3.8 diagnostic fixture reached its two-second limit instead of returning the expected authentication failure. The two affected scheduler tests passed locally with the original failure, cleanup, interruption, usage and redaction assertions. All 531 test IDs still appear once across the four partitions.
+
 ## 2026-12-15 | Keep inventory navigation current
 
 P02.1 review reproduced a delayed Codex inventory opening after switching to Claude. The browser fixture now holds the first request, switches agents and checks the selected source. It also exercises failed refresh and retries an unmatched endpoint against its original source.

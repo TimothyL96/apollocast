@@ -635,7 +635,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                     read_key.reset_mock()
                     command = command_start + response
                     report = dict(id=key, seat="worker-2", kind="harness", instruction="Review the approved source",
-                                  paths=["source.txt"], timeout_seconds=10 if key == "success" else 2)
+                                  paths=["source.txt"], timeout_seconds=2 if key == "timeout" else 10)
                     plan = self.preview(ticket, [report])
                     readiness = planner.readiness(plan, self.project)[key]
                     self.assertEqual(readiness["route"]["credential_status"], "present")
@@ -792,8 +792,10 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                 ticket = perform(self.project, "update", ticket)
                 for outcome in ("success", "failure", "interruption"):
                     with self.subTest(harness=harness, outcome=outcome):
+                        # Success and authentication failure require the fixture to exit.
+                        # Only the interruption path deliberately waits for termination.
                         job = dict(id=outcome, seat=seat["id"], kind="harness", instruction="Review the approved fixture",
-                                   paths=["source.txt"], timeout_seconds=2)
+                                   paths=["source.txt"], timeout_seconds=5 if outcome == "interruption" else 10)
                         plan = planner.make_plan(self.project, ticket["id"], dict(jobs=[job], review=dict(
                             authors=[outcome], criteria=[dict(id="report", requested="Read the report", evidence=[outcome])])),
                             workspace=self.workspace)
