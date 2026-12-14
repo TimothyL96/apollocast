@@ -1,6 +1,7 @@
 """Conservative timing projections from retained local observations, never provider estimates."""
 import math
-from collections import defaultdict
+from datetime import timedelta
+from collections import Counter, defaultdict
 
 from . import trace
 
@@ -85,9 +86,88 @@ def occupancy(attempts, slots, complete):
                 at_capacity_ms=totals.get(slots, 0) if valid else None)
 
 
+def wait_overlap(plan, attempts, windows, complete, unknown_waits):
+    """Classify observed post-dependency wait without attributing its cause.
+
+    Categories are mutually exclusive per waiting attempt. Totals sum waiting
+    time across attempts, so overlapping waits can exceed wall-clock time.
+    Every retained claim and waiting window must be complete and consistent.
+    """
+    unknown = dict(coverage="partial", waits=len(windows), total_ms=None,
+                   same_seat_only_ms=None, run_capacity_only_ms=None, both_ms=None,
+                   neither_ms=None, basis="sum-per-attempt-post-dependency-waits",
+                   causation="not-established")
+    if not complete or unknown_waits or len(windows) != len(attempts):
+        return unknown
+    seats = {job["id"]: job["seat"] for job in plan["jobs"]}
+    slots = plan["run_slots"]
+    intervals = []
+    for key, attempt in attempts.items():
+        start = trace.at(attempt.get("claimed_at"))
+        end = trace.at(attempt.get("ended_at"))
+        job = attempt.get("job")
+        if start is None or end is None or start > end or job not in seats:
+            return unknown
+        intervals.append((key, seats[job], start, end))
+    if not intervals:
+        return dict(unknown, coverage="not-started")
+    # Apply all starts and ends at the same instant together. Half-open
+    # intervals make touching claims and zero-length waits unambiguous.
+    points = defaultdict(lambda: {"active": Counter(), "waiting": Counter()})
+    for _, seat, start, end in intervals:
+        points[start]["active"][seat] += 1
+        points[end]["active"][seat] -= 1
+    ids = set()
+    for window in windows:
+        key, job = window.get("attempt"), window.get("job")
+        start, end = trace.at(window.get("start")), trace.at(window.get("end"))
+        item = attempts.get(key)
+        if (key in ids or not item or job not in seats or item.get("job") != job or
+                start is None or end is None or start > end or end != trace.at(item.get("claimed_at"))):
+            return unknown
+        ids.add(key)
+        points[start]["waiting"][seats[job]] += 1
+        points[end]["waiting"][seats[job]] -= 1
+    active, waiting = Counter(), Counter()
+    active_total = waiting_total = same_waiting = 0
+    totals = dict(same_seat_only_ms=0, run_capacity_only_ms=0, both_ms=0, neither_ms=0)
+    previous = None
+    for stamp in sorted(points):
+        if previous is not None:
+            micros = (stamp - previous) // timedelta(microseconds=1)
+            if active_total == slots:
+                totals["both_ms"] += micros * same_waiting
+                totals["run_capacity_only_ms"] += micros * (waiting_total - same_waiting)
+            else:
+                totals["same_seat_only_ms"] += micros * same_waiting
+                totals["neither_ms"] += micros * (waiting_total - same_waiting)
+        changes = points[stamp]
+        for seat in changes["active"].keys() | changes["waiting"].keys():
+            same_waiting -= waiting[seat] if active[seat] else 0
+            active_delta, waiting_delta = changes["active"][seat], changes["waiting"][seat]
+            active[seat] += active_delta
+            waiting[seat] += waiting_delta
+            active_total += active_delta
+            waiting_total += waiting_delta
+            if active[seat] < 0 or active[seat] > 1 or waiting[seat] < 0:
+                return unknown
+            same_waiting += waiting[seat] if active[seat] else 0
+        if active_total < 0 or active_total > slots or waiting_total < 0:
+            return unknown
+        previous = stamp
+    if active_total or waiting_total or same_waiting:
+        return unknown
+    # Accumulate exact integer microseconds before converting. No duration is
+    # rounded separately at a boundary. Preserve fractions of a millisecond.
+    def milliseconds(micros):
+        return micros // 1000 if micros % 1000 == 0 else micros / 1000
+    return dict(unknown, **{**{key: milliseconds(value) for key, value in totals.items()},
+                            "coverage": "complete", "total_ms": milliseconds(sum(totals.values()))})
+
+
 def project(plan, events, attempts, states, complete):
     graph = dependency_graph(plan, attempts)
-    completed, controls, waits, peaks = {}, {}, [], {}
+    completed, controls, waits, peaks, windows = {}, {}, [], {}, []
     unknown_waits = 0
     admitted = None
     for event in events:
@@ -115,6 +195,7 @@ def project(plan, events, attempts, states, complete):
                 unknown_waits += 1
             else:
                 waits.append(elapsed)
+                windows.append(dict(attempt=event.get("attempt"), job=job, start=anchor, end=at))
             active = details.get("active")
             if isinstance(active, dict):
                 for scope in ("run", "project", "workspace"):
@@ -130,6 +211,7 @@ def project(plan, events, attempts, states, complete):
         return distribution(known, len(items) - len(known))
     return dict(coverage="retained-complete" if complete else "partial-retained",
                 occupancy=occupancy(attempts, plan["run_slots"], complete),
+                wait_overlap=wait_overlap(plan, attempts, windows, complete, unknown_waits),
                 dependency_work_path=work_path(plan, attempts, complete),
                 ready_to_claim=dict(**distribution(waits, unknown_waits),
                     basis="latest-run-admission-and-observed-prerequisite-pass; includes-local-wait-not-provider-queue"),

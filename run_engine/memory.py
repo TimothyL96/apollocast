@@ -16,10 +16,55 @@ MAX_CLAIMS = 64
 MAX_RECORD_BYTES = 256 * 1024
 MAX_PAGE = 50
 TABLE = "derived_evidence_views"
+REDACTIONS = "scoped_evidence_redactions"
+
+
+def artifact_id(kind, origin):
+    return digest(dict(version=VERSION, kind=kind, origin=origin))
+
+
+def redactions(db, run, job):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (REDACTIONS,)).fetchone():
+        return set()
+    return {row[0] for row in db.execute(
+        f"SELECT artifact FROM {REDACTIONS} WHERE run=? AND job=?", (run, job))}
+
+
+def redact(project, run, job, *, approval, artifact):
+    """Retire one reference from operator lookup. Preserve audited run inputs.
+
+    Every derived view in this exact scope references the complete bounded
+    archive, even when the operator selected claims from only one file.
+    """
+    from . import repository_map
+    validate(HASH, approval, "approved evidence view ID")
+    validate(HASH, artifact, "artifact ID")
+    view = inspect(project, run, job)
+    if view["id"] != approval or not any(a["id"] == artifact for a in view["view"]["archive"]):
+        raise ValueError("Select an artifact from the current scoped memory view")
+    with database(project) as db:
+        db.execute("BEGIN IMMEDIATE")
+        require_visibility(db, run, job, view)
+        db.execute(f"CREATE TABLE IF NOT EXISTS {REDACTIONS} (run TEXT NOT NULL, job TEXT NOT NULL, "
+                   "artifact TEXT NOT NULL, PRIMARY KEY(run,job,artifact))")
+        db.execute(f"INSERT INTO {REDACTIONS} VALUES (?,?,?)", (run, job, artifact))
+        removed = 0
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone():
+            removed = db.execute(f"DELETE FROM {TABLE} WHERE run=? AND job=?", (run, job)).rowcount
+    repository_map.invalidate(run, job)
+    return dict(run=run, job=job, artifact=artifact, removed_views=removed,
+                scope="operator-memory-and-context-map", canonical_evidence="retained")
+
+
+def require_visibility(db, run, job, view):
+    # Serialize policy updates with claim saves without holding a project
+    # write lock during Git or workspace reads.
+    if digest(sorted(redactions(db, run, job))) != view["view"]["visibility_sha256"]:
+        raise ValueError("The scoped evidence view changed; inspect it again")
 
 
 def artifact(kind, origin, content, budget, *, incomplete=False):
-    key = digest(dict(version=VERSION, kind=kind, origin=origin))
+    key = artifact_id(kind, origin)
     safe = preview(content, limit=min(budget, MAX_ARTIFACT_BYTES))
     return dict(id=key, kind=kind, origin=origin, text=safe["text"], redacted=safe["redacted"],
                 truncated=incomplete or safe["truncated"], line_basis="redacted-view")
@@ -82,6 +127,8 @@ def save(project, run, job, *, approval, claims, query=None):
     doc = dict(version=VERSION, manifest=view["manifest"], claims=normalized)
     key = digest(doc)
     with database(project) as db:
+        db.execute("BEGIN IMMEDIATE")
+        require_visibility(db, run, job, view)
         db.execute(f"CREATE TABLE IF NOT EXISTS {TABLE} (id TEXT PRIMARY KEY, run TEXT NOT NULL, job TEXT NOT NULL, document TEXT NOT NULL)")
         db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?,?)", (key, run, job, json.dumps(doc, sort_keys=True)))
         if json.loads(db.execute(f"SELECT document FROM {TABLE} WHERE id=?", (key,)).fetchone()[0]) != doc:
@@ -129,6 +176,34 @@ def load(project, run, job, key):
             if "file" in origin and origin["file"]["path"] not in entry["files"]:
                 entry["files"].append(origin["file"]["path"])
     return dict(id=key, **doc, relationships=index, evidence=view["view"]["archive"], authority="operator-selected-not-verified-claim")
+
+
+def search(project, run, job, key, query):
+    """Search cited lines only, after exact scope and evidence revalidation."""
+    from . import retrieval
+    retrieval.validate_query(query)
+    saved = load(project, run, job, key)
+    artifacts = {a["id"]: a for a in saved["evidence"]}
+    lines = {k: v["text"].splitlines() for k, v in artifacts.items()}
+    matches, omitted = [], 0
+    for claim in saved["claims"]:
+        for ref in claim["evidence"]:
+            artifact = artifacts[ref["artifact"]]
+            line = lines[ref["artifact"]][ref["line"] - 1]
+            selected = retrieval.select(line, query, retrieval.MAX_MATCHES - len(matches))
+            omitted += selected["omitted_matches"]
+            if selected["matches"]:
+                excerpt = selected["matches"][0]
+                origin = artifact["origin"]
+                links = saved["relationships"][claim["id"]]
+                matches.append(dict(claim=claim["id"], kind=claim["kind"], evidence=ref,
+                                    holder=origin.get("holder"), file=origin.get("file", {}).get("path"),
+                                    opposes=claim["opposes"], opposed_by=links["opposed_by"],
+                                    text=excerpt["text"], truncated=excerpt["truncated"]))
+    return dict(run=run, job=job, view_id=key, checkpoint=saved["manifest"]["checkpoint"],
+                matches=matches, omitted_matches=omitted,
+                status="selected" if matches else "no-match-in-cited-lines",
+                authority="operator-selected-not-verified-claim")
 
 
 def catalog(project, run, job, *, after=None, limit=20):

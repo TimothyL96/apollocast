@@ -795,6 +795,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await detailText("Seat"), "worker-2");
   assert.equal(await detailText("Native session"), "Unobserved");
   assert.match(await detailText("Attempt"), /^a-/);
+  await click(".identity-digests summary");
   const logicalTask = await detailText("Logical task");
   const teamSnapshot = await detailText("Team snapshot");
   assert.match(logicalTask, /^[0-9a-f]{64}$/);
@@ -804,6 +805,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await detailText("Seat"), "worker-3");
   assert.notEqual(await detailText("Logical task"), logicalTask);
   assert.equal(await detailText("Team snapshot"), teamSnapshot);
+  await capture("apollo-cast-task-identity");
   await key("Escape", 27);
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
@@ -1078,6 +1080,10 @@ sys.exit(work(Path(project), run, revision))
   await wait(text("#dialog-body") + "?.includes('Combined candidate')");
   assert.equal(await js("Boolean(" + find(".issue-exports") + ")"), false);
   const ready = await runApi("review", {id: deliveryRun.id});
+  const proof = await runApi("progress-receipt", {id: deliveryRun.id});
+  assert.equal(proof.candidate_tree, ready.handoff.delivery.target);
+  await click('#dialog-body [data-focus-key="recheck-evidence"]');
+  await wait(text("#dialog-body") + "?.includes(" + JSON.stringify(proof.id) + ")");
   const exportArgs = {id: deliveryRun.id, handoff: ready.handoff_id};
   assert.equal((await response("runs-export-handoff", exportArgs))[0], 400);
   assert.equal((await response("runs-export-patch", exportArgs))[0], 400);

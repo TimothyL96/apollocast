@@ -51,9 +51,11 @@ def configure(parser, command):
     parser.add_argument("--save-checkpoint", metavar="DIGEST", help="save the exact checkpoint preview")
     parser.add_argument("--fork-approve", metavar="DIGEST", help="export the exact reviewed bundle as binary stdout")
     parser.add_argument("--observer", metavar="SEAT", help="inspect a configured metadata observer with --collective")
+    actions.add_argument("--progress-receipt", action="store_true", help="recheck evidence and report progress without exporting content")
     actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
     actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
     actions.add_argument("--memory", metavar="JOB", help="inspect or maintain scoped derived evidence views")
+    actions.add_argument("--trace-otlp", action="store_true", help="print one metadata-only OTLP JSON page offline")
     actions.add_argument("--trace", action="store_true", help="inspect a bounded local run trace")
     actions.add_argument("--pause", action="store_true", help="pause new work and allow dispatched attempts to settle")
     actions.add_argument("--resume", action="store_true", help="continue pending work from a paused run")
@@ -72,13 +74,17 @@ def configure(parser, command):
     parser.add_argument("--query", help="bounded lexical query for --context-map")
     memory_actions = parser.add_mutually_exclusive_group()
     memory_actions.add_argument("--save-memory", metavar="VIEW_DIGEST", help="save evidence claims against an exact memory view")
+    memory_actions.add_argument("--search-memory", metavar="DERIVED_DIGEST", help="find cited lines matching --query")
     memory_actions.add_argument("--load-memory", metavar="DERIVED_DIGEST", help="revalidate a saved evidence view")
     memory_actions.add_argument("--remove-memory", metavar="DERIVED_DIGEST", help="remove only a derived evidence view")
     memory_actions.add_argument("--list-memory", action="store_true", help="list metadata of saved scoped evidence views")
+    memory_actions.add_argument("--redact-memory", nargs=2, metavar=("VIEW_DIGEST", "ARTIFACT"),
+                                help="withhold one artifact from this job's operator views and delete derived views")
+    parser.add_argument("--map-candidate", metavar="CHECKPOINT", help="inspect reviewed edit paths with --context-map EDIT_JOB")
     parser.add_argument("--memory-after", help="digest cursor for --list-memory")
     parser.add_argument("--memory-limit", type=int, help="page size for --list-memory (1-50)")
     parser.add_argument("--claims", help="JSON array file for --save-memory")
-    parser.add_argument("--checkpoint", help="expected scoped checkpoint digest for --context-map")
+    parser.add_argument("--checkpoint", help="expected digest for context, memory or progress receipt")
     parser.add_argument("--revision", help="apply the control to this revision from current status")
 
 
@@ -94,9 +100,11 @@ def execute(args, project):
             raise ValueError("--observer-approve requires --observer-retry")
         if args.observer is not None and not args.collective:
             raise ValueError("--observer requires --collective")
-        if (args.query is not None or args.checkpoint is not None) and args.context_map is None and args.memory is None:
+        if (args.query is not None or (args.checkpoint is not None and not args.progress_receipt)) and args.context_map is None and args.memory is None:
             raise ValueError("--query and --checkpoint require --context-map or --memory")
-        if args.memory is None and (args.list_memory or any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.claims, args.memory_after, args.memory_limit))):
+        if args.map_candidate is not None and (args.context_map is None or args.checkpoint is not None):
+            raise ValueError("Use --map-candidate with --context-map EDIT_JOB and no --checkpoint")
+        if args.memory is None and (args.list_memory or args.redact_memory is not None or any(x is not None for x in (args.save_memory, args.load_memory, args.remove_memory, args.search_memory, args.claims, args.memory_after, args.memory_limit))):
             raise ValueError("Memory controls require --memory JOB")
         if not args.list_memory and (args.memory_after is not None or args.memory_limit is not None):
             raise ValueError("Memory pagination requires --list-memory")
@@ -232,15 +240,22 @@ def execute(args, project):
             raise ValueError("Memory inspection does not take run controls or trace pagination")
         if (args.save_memory is None) != (args.claims is None):
             raise ValueError("Use --save-memory with --claims")
-        if (args.list_memory or any(x is not None for x in (args.load_memory, args.remove_memory))) and (args.query is not None or args.checkpoint is not None):
+        if (args.list_memory or any(x is not None for x in (args.load_memory, args.remove_memory, args.redact_memory))) and (args.query is not None or args.checkpoint is not None):
             raise ValueError("Saved view controls use their own pinned checkpoint")
         if args.save_memory is not None:
             if args.checkpoint is not None:
                 raise ValueError("Save memory uses the approved view digest")
             result = memory.save(project, args.id, args.memory, approval=args.save_memory,
                                  claims=read_document(args.claims, limit=256 * 1024), query=args.query)
+        elif args.search_memory is not None:
+            if args.query is None or args.checkpoint is not None:
+                raise ValueError("Search the saved view with --query and no --checkpoint")
+            result = memory.search(project, args.id, args.memory, args.search_memory, args.query)
         elif args.load_memory is not None:
             result = memory.load(project, args.id, args.memory, args.load_memory)
+        elif args.redact_memory is not None:
+            approval, artifact = args.redact_memory
+            result = memory.redact(project, args.id, args.memory, approval=approval, artifact=artifact)
         elif args.remove_memory is not None:
             result = memory.remove(project, args.id, args.memory, args.remove_memory)
         elif args.list_memory:
@@ -250,21 +265,30 @@ def execute(args, project):
             result = memory.inspect(project, args.id, args.memory, query=args.query, checkpoint=args.checkpoint)
         print(json.dumps(result, indent=2))
         return 0
-    elif args.foundation or args.context_map is not None:
+    elif args.foundation or args.progress_receipt or args.context_map is not None:
         if any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)) or args.after:
             raise ValueError("Foundation inspection does not take run controls or trace pagination")
         from . import foundation
 
-        result = foundation.read(project, args.id) if args.foundation else foundation.scoped(
-            project, args.id, args.context_map, query=args.query, checkpoint=args.checkpoint)
+        if args.progress_receipt:
+            from . import review
+            result = review.progress_receipt(project, args.id, expected=args.checkpoint)
+        elif args.map_candidate is not None:
+            from . import repository_map
+            result = repository_map.reviewed_candidate(project, args.id, args.context_map, args.map_candidate,
+                                                       query=args.query)
+        else:
+            result = foundation.read(project, args.id) if args.foundation else foundation.scoped(
+                project, args.id, args.context_map, query=args.query, checkpoint=args.checkpoint)
         print(json.dumps(result, indent=2))
         return 0
-    elif args.trace:
+    elif args.trace or args.trace_otlp:
         if args.sha256 is not None or args.revision is not None:
             raise ValueError("--trace does not take --sha256 or --revision")
         from . import trace
 
-        result = trace.read(project, args.id, after=args.after, through=args.through,
+        inspect = trace.otlp if args.trace_otlp else trace.read
+        result = inspect(project, args.id, after=args.after, through=args.through,
                             limit=args.limit if args.limit is not None else 50,
                             timezone_name=args.timezone if args.timezone is not None else "UTC",
                             utc_offset_minutes=args.utc_offset_minutes)

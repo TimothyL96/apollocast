@@ -1,12 +1,51 @@
 """Small static map over already approved committed files; never widen source scope."""
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+import hashlib
+import json
+from threading import Lock
 from pathlib import PurePosixPath
 from tool_catalog.checks import digest
 
-VERSION = 2
+VERSION = 3
+MAX_CACHED_FILES = 64
+MAX_ENTRY_BYTES = 64 * 1024
+_cache = OrderedDict()
+_lock = Lock()
 MAX_EDGES = 256
 BUILD_NAMES = {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "package.json",
                "go.mod", "cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts", "makefile", "cmakelists.txt"}
+
+
+def invalidate(run, job):
+    with _lock:
+        for key in list(_cache):
+            if key[:2] == (run, job):
+                del _cache[key]
+
+
+def analyze(scope, entry, text, parser):
+    """Cache only static metadata, after current grants and Git reads pass.
+
+    Never serve a stale result if a file disappears or changes. Serialized
+    entries keep caller changes to a response out of subsequent inspections.
+    """
+    key = (scope["run"], scope["job"], digest(scope), VERSION, entry["path"], entry["blob"],
+           hashlib.sha256(text.encode("utf-8")).hexdigest())
+    with _lock:
+        saved = _cache.get(key)
+        if saved is not None:
+            _cache.move_to_end(key)
+    if saved is not None:
+        return json.loads(saved)
+    result = parser(entry["path"], text)
+    raw = json.dumps(result, separators=(",", ":"))
+    if len(raw) <= MAX_ENTRY_BYTES:
+        with _lock:
+            _cache[key] = raw
+            _cache.move_to_end(key)
+            if len(_cache) > MAX_CACHED_FILES:
+                _cache.popitem(last=False)
+    return result
 
 
 def module(path):
@@ -15,7 +54,7 @@ def module(path):
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-def build(files, revision):
+def build(files, revision, *, scope=None, query=None):
     inventory = []
     modules = defaultdict(list)
     for entry in files:
@@ -67,8 +106,73 @@ def build(files, revision):
             else:
                 omitted_calls += 1
         omitted_calls += parsed.get("omitted_calls") or 0
-    return dict(version=VERSION, source_revision=revision, scope_sha256=digest(inventory), files=inventory,
-                analyzer_key=digest(dict(version=VERSION, revision=revision, inventory=inventory)),
+    result = dict(version=VERSION, source_revision=revision, scope_sha256=digest(inventory), files=inventory,
+                analyzer_key=digest(dict(version=VERSION, revision=revision, scope=scope, inventory=inventory)),
                 calls=calls, omitted_calls=omitted_calls, incomplete_call_files=incomplete_calls,
                 edges=edges, omitted_edges=omitted, coverage="bounded-static-approved-scope",
                 runtime_resolution="unknown")
+    if query is not None:
+        result["lookup"] = lookup(files, edges, calls, query)
+    return result
+
+
+def lookup(files, edges, calls, query):
+    """Find static evidence in approved files and their immediate import edges."""
+    from .retrieval import validate_query
+    term = validate_query(query).casefold()
+    hits, related = [], set()
+    for entry in files:
+        path = entry["path"]
+        if term in path.casefold():
+            related.add(path)
+        for item in entry["symbols"]["items"]:
+            name = item.get("qualified_name") or item.get("name")
+            if name and term in name.casefold():
+                hits.append(dict(source=path, **item))
+                related.add(path)
+    matching_calls = [call for call in calls if term in (call["callee"] or "").casefold()]
+    related.update(item["source"] for item in matching_calls)
+    links = [e for e in edges if e["source"] in related or e["target"] in related]
+    limit = 32
+    return dict(files=sorted(related), symbols=hits[:limit], calls=matching_calls[:limit],
+                imports=links[:limit], omitted={k: max(0, len(v)-limit) for k, v in (
+                    ("symbols", hits), ("calls", matching_calls), ("imports", links))},
+                coverage="indexed-static-evidence-only", runtime_resolution="unknown")
+
+
+def reviewed_candidate(project, run, job_id, checkpoint, *, query=None):
+    """Operator-only lookup within one reviewed edit's explicit write set."""
+    from . import candidate_lifecycle, delivery, foundation, preparation, retrieval, source
+    if query is not None:
+        retrieval.validate_query(query)
+    with candidate_lifecycle.read_scope(project, run) as (db, project_db, row, _):
+        plan = json.loads(row["plan"])
+        job = next((item for item in plan["jobs"] if item["id"] == job_id), None)
+        if not job or job["kind"] != "edit":
+            raise ValueError("Select an edit job from the candidate run")
+        preparation.require_current(project_db, plan)
+        preparation.require_head(project, plan)
+        selected = candidate_lifecycle.active(project, db, project_db, run, row, checkpoint, approved=True)
+        with delivery.resolve(project, db, run, plan) as (candidate, _, root):
+            delivery.verify_seal(db, run, candidate)
+            if any(candidate[key] != value for key, value in selected["candidate"].items()):
+                raise ValueError("Candidate map evidence changed")
+            paths = job["write_paths"] + job.get("new_paths", [])
+            for path in paths:
+                source.safe_path(path)
+            entries = source.manifest(root, source.tree(root, candidate["target"]), paths)
+            scope = dict(project=plan["project"], run=run, job=job_id, input_sha256=digest(job),
+                         source_revision=plan["commit"], candidate=candidate["target"], checkpoint=checkpoint)
+            files = []
+            remaining = foundation.MAX_MATCHES
+            for entry in entries:
+                text = source.contents(root, entry).decode("utf-8")
+                selection = foundation.lexical(text, query, remaining)
+                remaining -= len(selection["matches"])
+                files.append(dict(**entry, symbols=analyze(scope, entry, text, foundation.symbols), **selection))
+            preparation.require_head(project, plan)
+            return dict(run=run, job=job_id, checkpoint=checkpoint, base=plan["commit"],
+                        candidate=candidate["target"], source=files,
+                        repository=build(files, candidate["commit"], scope=scope, query=query),
+                        matches_returned=foundation.MAX_MATCHES - remaining,
+                        authority="operator-reviewed-edit-paths-only")

@@ -1681,8 +1681,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   const quorumFile = path.join(fixture, "quorum-plan.json");
   const report = (id, seat, extra={}) => ({id,seat,kind:"harness",instruction:"Fixture "+id,paths:[],...extra});
   await fs.writeFile(quorumFile, JSON.stringify({jobs:[report("requester",exchange.source,{max_requests:1}),
-    report("responder",exchange.target,{needs:["requester"],disclose:["requester"],routes:{requester:{kind:"request"}},request_gate:"requester"}),
-    report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1}})],
+    report("responder",exchange.target,{needs:["requester"],disclose:["requester"],routes:{requester:{kind:"request"}},request_gate:"requester",request_payload:"addressed"}),
+    report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1,reply_format:"status-v1",selection:"reported-available"}})],
     work_contract:{participation:"minimum",claim_before:"2099-01-01T00:00:00Z",required_jobs:["requester","continuation"],max_activations:3,max_attempts_per_job:1}}));
   await click("#execution-open");
   await wait("!document.querySelector('#execution-add').disabled");
@@ -1697,6 +1697,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await click('[data-job="continuation"]');
   assert.equal(await js(planField("Optional result quorum")),"on");
   assert.equal(await js(planField("Minimum passing reports")),"1");
+  const requiredReply = '[data-required-available] input[value="responder"]';
+  assert.equal(await js(`document.querySelector(${literal(requiredReply)}).checked`), false);
+  await pointerClick(requiredReply);
+  assert.equal(await js(`document.querySelector(${literal(requiredReply)}).checked`), true);
   await click("#execution-save");
   await wait('document.querySelector("#execution-state").textContent === "Plan draft · revision 1"');
   await click("#execution-reload");
@@ -1706,6 +1710,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await click('[data-job="continuation"]');
   assert.equal(await js(planField("Optional result quorum")),"on");
   assert.equal(await js(planField("Minimum passing reports")),"1");
+  assert.equal(await js(`document.querySelector(${literal(requiredReply)}).checked`), true);
   await click('[data-job="requester"]');
   assert.equal(await js(planField("Maximum requests this round (optional)")), "1");
   assert.equal(await js("document.querySelector('[data-claim-before]').value"), "2099-01-01T00:00:00Z");

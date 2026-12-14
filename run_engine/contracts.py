@@ -230,8 +230,15 @@ def require(plan):
             raise ValueError("Optional quorum requires a cumulative work contract")
         return
     actual = plan["work_contract"]
-    if not isinstance(actual, dict) or "amendment" in plan:
-        raise ValueError("Cumulative bounded contracts do not yet support amendment")
+    if not isinstance(actual, dict):
+        raise ValueError("Invalid bounded work contract")
+    if "amendment" in plan:
+        change = plan["amendment"]
+        prior = change.get("prior_claims")
+        if (not isinstance(prior, dict) or not set(prior) <= {job["id"] for job in plan["jobs"]} or
+                any(type(value) is not int or value < 1 for value in prior.values()) or
+                not set(change.get("carried", {})) <= set(prior)):
+            raise ValueError("Invalid cumulative amendment claims")
     requested = {key: actual[key] for key in (
         "claim_before", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel")
         if key in actual}
@@ -292,16 +299,60 @@ def counts(db, run):
         "SELECT job,count(*) FROM attempts WHERE run=? GROUP BY job", (run,))})
 
 
+def amended_claims(db, run, previous, successor):
+    """Pin spent claims to the same protected work, including earlier amendments."""
+    from . import journal
+    contract = previous.get("work_contract")
+    if (not contract or not successor.get("work_contract") or contract["participation"] != "exact" or
+            "managed_child_limit" in contract or "delegation" in previous or "retry_policy" in previous):
+        raise ValueError("Cumulative amendment requires an exact, non-delegated work contract")
+
+    def protected(plan):
+        base = journal.base_plan(plan)
+        base["work_contract"] = {k: v for k, v in plan["work_contract"].items() if k != "job_manifest_sha256"}
+        base["jobs"] = [{k: v for k, v in job.items() if k != "instruction" or "acceptance" in job}
+                        for job in plan["jobs"]]
+        return digest(base)
+
+    if protected(previous) != protected(successor):
+        raise ValueError("Cumulative amendment must preserve the approved scope, evaluator, tasks and limits")
+    verify_group_limits(db, run, previous)
+    used = counts(db, run)
+    used.update(previous.get("amendment", {}).get("prior_claims", {}))
+    return dict(used)
+
+
+def verify_ancestry(db, run, plan):
+    from . import journal
+    from .amendment import MAX_AMENDMENTS, verify_approval
+    change = plan["amendment"]
+    parent = change["parent"]
+    row = db.execute("SELECT plan FROM execution WHERE id=? AND project=?", (parent, plan["project"])).fetchone()
+    if not row or journal.superseded_by(db, parent) != run:
+        raise ValueError("Cumulative amendment parent missing")
+    prior = json.loads(row["plan"])
+    depth = change["depth"]
+    if (digest(prior) != parent or type(depth) is not int or not 1 <= depth <= MAX_AMENDMENTS or
+            depth != prior.get("amendment", {}).get("depth", 0) + 1 or
+            amended_claims(db, parent, prior, plan) != change["prior_claims"]):
+        raise ValueError("Cumulative amendment claims changed")
+    verify_approval(db, run, plan)
+
+
 def reservation(plan, used):
     contract = plan.get("work_contract")
     if contract is None:
         return None
+    change = plan.get("amendment", {})
+    earlier = change.get("prior_claims", {})
+    unstarted = {key for key in contract["required_jobs"] if not used.get(key) and key not in change.get("carried", {})}
+    used = Counter(used) + Counter(earlier)
     remaining = contract["max_activations"] - sum(used.values())
-    reserve = sum(used.get(key, 0) == 0 for key in contract["required_jobs"])
+    reserve = len(unstarted)
     quorum_reserve = sum(used.get(key, 0) == 0 for key in contract.get("quorum_members", []))
     observer_reserve = sum(used.get(key, 0) == 0 for key in contract.get("conditional_observers", []))
     action_reserve = sum(used.get(key, 0) == 0 for key in contract.get("conditional_actions", []))
-    verification = sum(max(0, n - max(1, used.get(key, 0)))
+    verification = sum(max(0, n - (used.get(key, 0) + int(key in unstarted)))
                        for key, n in contract.get("verification_reserve", {}).items())
     children = contract.get("managed_child_limit", 0)
     groups = {}
@@ -309,14 +360,16 @@ def reservation(plan, used):
         members = set(group["jobs"])
         claimed = sum(used.get(job, 0) for job in members)
         required = members & (set(contract["required_jobs"]) | set(contract.get("quorum_members", [])) | set(contract.get("conditional_observers", [])) | set(contract.get("conditional_actions", [])))
-        protected = sum(used.get(job, 0) == 0 for job in required)
-        protected += sum(max(0, n - max(1, used.get(job, 0))) for job, n in
+        protected = sum(job in unstarted or not used.get(job) for job in required)
+        protected += sum(max(0, n - (used.get(job, 0) + int(job in unstarted))) for job, n in
                          contract.get("verification_reserve", {}).items() if job in members)
         groups[key] = dict(claimed=claimed, protected=protected, **group)
         if "max_activations" in group:
             groups[key]["remaining"] = group["max_activations"] - claimed
             groups[key]["discretionary"] = max(0, group["max_activations"] - claimed - protected)
-    return dict(claimed=sum(used.values()), remaining=remaining, protected_unstarted=reserve + quorum_reserve + observer_reserve + action_reserve,
+    return dict(claimed=sum(used.values()), remaining=remaining,
+                **({"prior_claims": sum(earlier.values())} if "prior_claims" in change else {}),
+                protected_unstarted=reserve + quorum_reserve + observer_reserve + action_reserve,
                 **({"protected_actions": action_reserve} if "conditional_actions" in contract else {}),
                 **({"protected_observers": observer_reserve} if "conditional_observers" in contract else {}),
                 **({"protected_managed_children": children} if "managed_child_limit" in contract else {}),
@@ -338,7 +391,7 @@ def admission_problem(plan, used, requested):
         if key not in contract.get("eligible_jobs", contract["required_jobs"]):
             return "Job is outside the approved work contract"
         proposed[key] += 1
-        if proposed[key] > contract["max_attempts_per_job"]:
+        if proposed[key] + plan.get("amendment", {}).get("prior_claims", {}).get(key, 0) > contract["max_attempts_per_job"]:
             return "Work contract per-job activation limit reached"
     remaining = reservation(plan, proposed)
     if remaining["remaining"] < remaining["protected_unstarted"] + remaining.get("protected_verification", 0) + remaining.get("protected_managed_children", 0):
@@ -368,6 +421,8 @@ def verify_group_limits(db, run, plan):
     if "work_contract" not in plan:
         return
     require(plan)
+    if "amendment" in plan:
+        verify_ancestry(db, run, plan)
     cutoff = claim_deadline(db, run, plan)
     active, started, settled, used = {}, {}, {}, Counter()
     owners = {job["id"]: job["seat"] for job in plan["jobs"]}

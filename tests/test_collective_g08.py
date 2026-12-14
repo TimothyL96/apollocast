@@ -117,6 +117,33 @@ class PressureAndCompositionTests(TestCase):
         self.assertEqual(proof["value"], 6)
         self.assertFalse(proof["selected"])
 
+    def test_rolling_measurements_use_settlement_order_and_stop_without_progress(self):
+        ticket, spec = self.setup_policy()
+        gate = dict(metric="reported_input_tokens", minimum=1, window=1, minimum_drop=2)
+        spec["jobs"][4]["adaptive_gate"]["resource_gate"] = gate
+        for change in (dict(window=2), dict(window=True), dict(minimum_drop=0)):
+            invalid = copy.deepcopy(spec)
+            invalid["jobs"][4]["adaptive_gate"]["resource_gate"].update(change)
+            with self.assertRaises(ValueError):
+                self.plan(ticket, invalid)
+        plan = self.plan(ticket, spec)
+        telemetry = {key: [dict(type="turn.completed", usage=dict(input_tokens=5))] for key in ("fast", "late")}
+        run, result, _ = self.execute(plan, late_wait=False, outputs=self.advice(plan), telemetry=telemetry)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(result["jobs"]["action"]["attempts"], [])
+        handoff = review.inspect(self.project, run)["handoff"]
+        self.assertFalse(handoff["issues"], handoff["issues"])
+        proof = handoff["jobs"]["action"]["adaptive_gate"]["resource"]
+        self.assertEqual((proof["value"], proof["previous"], proof["reason"]), (5, 5, "insufficient-reduction"))
+        events = [dict(id="old"), dict(id="new")]
+        entries = [dict(terminal="new", value=3), dict(terminal="old", value=5)]
+        self.assertTrue(collective.window_decision(gate, entries, events)["selected"])
+        self.assertFalse(collective.window_decision(gate, entries, events[::-1])["selected"])
+        entries[0]["value"] = None
+        self.assertEqual(collective.window_decision(gate, entries, events)["coverage"], "unknown")
+        with self.assertRaises(ValueError):
+            collective.window_decision(gate, entries, events[:1])
+
     def test_reported_tokens_preserve_known_zero_and_hold_unreported_fields(self):
         ticket,spec=self.setup_policy()
         spec['jobs'][2]['observer_trigger']['resource_gate']=dict(metric='reported_input_tokens',minimum=5)

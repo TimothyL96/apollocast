@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-15 | Execution evidence across amendments
+
+Preserve the original admission envelope across fixed-plan instruction changes. Bind progress to revalidated review evidence. Keep resource windows and ballot sensitivity advisory. Neither measurement grants authority to change the plan.
+
 ## 2026-12-15 | Structured retry identities
 
 Derive role versions from the same portable definition used when pinning profiles. A role digest is descriptive and cannot grant authority. Bind the approved team, role, profile when present, job and work contract to version-3 structured retries. Keep the version-2 plan and journal checks and the historical-only treatment of version 1. Leave session IDs unknown without observations.

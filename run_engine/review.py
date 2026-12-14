@@ -738,6 +738,48 @@ def received_matches(received, report):
         return False
 
 
+def progress_receipt(project, run, *, expected=None):
+    """Rebuild a small evidence receipt. It cannot approve a run or release an artifact."""
+    if expected is not None:
+        validate(HASH, expected, "progress receipt digest")
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
+        db.execute("BEGIN")
+        project_db.execute("BEGIN")
+        row = journal.get_run(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+        report = build_handoff(project, db, project_db, run, row)
+        handoff = report["handoff"]
+        verdict = report["verdict"]
+        checks = [dict(id=c["id"], state=c["state"], evidence=[
+            dict(job=job, observation_sha256=digest(handoff["jobs"][job]["observation"])
+                 if handoff["jobs"][job]["observation"] is not None else None)
+            for job in c["evidence"]]) for c in handoff["criteria"]]
+        current = not report.get("superseded_by") and closed_for_review(db, run, row)
+        if not current:
+            state = "superseded" if report.get("superseded_by") else "in-progress"
+        elif any(c["state"] == "failed" for c in checks):
+            state = "failed"
+        elif handoff["issues"] or not checks or handoff["state"] not in ("completed", "satisfied"):
+            state = "unverified"
+        elif any(c["state"] != "passed" for c in checks):
+            state = "reported"
+        else:
+            state = "checks-passed"
+        candidate = handoff.get("delivery")
+        receipt = dict(version=1, run=run, handoff=report["handoff_id"], source_revision=plan["commit"],
+                       assignment_revision=plan["assignment"]["revision"], evaluator_sha256=digest(plan["review"]),
+                       candidate_tree=candidate["target"] if candidate else None,
+                       committed_files=[f["sha256"] for f in handoff["candidates"]],
+                       checks=checks, state=state, issue_count=len(handoff["issues"]),
+                       verdict=verdict["verdict"] if verdict else None, superseded_by=report.get("superseded_by"),
+                       authority="evidence-only")
+        key = digest(receipt)
+        if expected is not None and (expected != key or not current):
+            raise ValueError("Progress receipt changed or is no longer current")
+        return dict(id=key, **receipt)
+
+
 def inspect(project, run, *, received=None, export=None, export_handoff=None, export_patch=None):
     approved_digest = export_handoff if export_patch is None else export_patch
     if approved_digest is not None:

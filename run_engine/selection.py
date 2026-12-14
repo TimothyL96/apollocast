@@ -27,8 +27,11 @@ def ids(raw, label, allowed=None, *, maximum=MAX_BALLOTS, schema=KEY):
 
 
 def tally(comparison, requested):
-    if not isinstance(requested, dict) or set(requested) - {"method", "ballots", "required_voters", "veto_voters", "minimum_sources", "excluded"}:
+    if not isinstance(requested, dict) or set(requested) - {"method", "ballots", "required_voters", "veto_voters", "minimum_sources", "excluded", "diagnostics"}:
         raise ValueError("Unsupported collective decision fields")
+    diagnostics = requested.get("diagnostics", False)
+    if type(diagnostics) is not bool:
+        raise ValueError("Decision diagnostics must be true or false")
     method = requested.get("method", "evidence-only")
     if method not in ("evidence-only", "preference", "majority", "ranked"):
         raise ValueError("Unknown collective decision method")
@@ -119,11 +122,43 @@ def tally(comparison, requested):
             reason = "abstain-tied-or-no-preference"
     normalized = dict(method=method, ballots=[{k: item[k] for k in ("voter", "source", "ranking", "veto")} for item in ballots],
                       required_voters=required, veto_voters=veto_voters, minimum_sources=minimum, excluded=excluded)
-    return dict(request=normalized, ballots=ballots, scores=scores, missing_voters=missing,
-                conflicting_sources=sorted(conflicts), vetoed_trees=sorted(vetoed),
-                distinct_contributing_sources=contributing, selected_tree=selected,
-                selected_runs=sorted(run for run in eligible_runs if trees[run] == selected), reason=reason,
-                authority="operator-declared-preferences-not-independent-verification; human-review-required")
+    outcome = dict(request=normalized, ballots=ballots, scores=scores, missing_voters=missing,
+                   conflicting_sources=sorted(conflicts), vetoed_trees=sorted(vetoed),
+                   distinct_contributing_sources=contributing, selected_tree=selected,
+                   selected_runs=sorted(run for run in eligible_runs if trees[run] == selected), reason=reason,
+                   authority="operator-declared-preferences-not-independent-verification; human-review-required")
+    if diagnostics:
+        normalized["diagnostics"] = True
+        outcome["diagnostics"] = decision_diagnostics(comparison, normalized, outcome)
+    return outcome
+
+
+def decision_diagnostics(comparison, normalized, outcome):
+    """Describe observable source reuse and leave-one-source-out sensitivity.
+
+    The same digest means the tally treats submissions as one source. It does
+    not establish copying, exposure, independence or correctness. No new
+    judgement, hidden evaluation or change to eligibility occurs here.
+    """
+    request = {k: v for k, v in normalized.items() if k != "diagnostics"}
+    ballots = request["ballots"]
+    groups = {}
+    for item in ballots:
+        groups.setdefault(item["source"], []).append(item["voter"])
+    sensitivity = []
+    for source in sorted(groups):
+        without = dict(request, ballots=[item for item in ballots if item["source"] != source])
+        trial = tally(comparison, without)
+        sensitivity.append(dict(source=source, voters=groups[source], selected_tree=trial["selected_tree"],
+                                reason=trial["reason"], changes_selection=trial["selected_tree"] != outcome["selected_tree"]))
+    reversed_outcome = tally(comparison, dict(request, ballots=list(reversed(ballots))))
+    return dict(source_groups=[dict(source=source, voters=groups[source], submissions=len(groups[source]))
+                               for source in sorted(groups)],
+                source_reuse="same-digest-only-copying-and-independence-unknown",
+                leave_one_source_out=sensitivity,
+                reversed_ballot_order_changes_selection=reversed_outcome["selected_tree"] != outcome["selected_tree"],
+                blinded_assessment="not-performed", candidate_identity="visible-to-ballot-author",
+                scope="deterministic-sensitivity-of-recorded-preferences-not-judge-validity")
 
 
 def adjudicate(project, runs, comparison, requested):
@@ -237,6 +272,8 @@ def preview(project, runs, requested, *, parent=None):
         outcome["request"].pop("ballots")
         outcome["request"]["report_ballots"] = references
         outcome["report_sources"] = proofs
+        if "diagnostics" in outcome:
+            outcome["diagnostics"]["source_reuse"] = "same-effective-preference-fingerprint-copying-and-independence-unknown"
         outcome["authority"] = "reviewed-report-preferences; distinct-activations-not-independent-verification; human-review-required"
     else:
         outcome = tally(comparison, requested)

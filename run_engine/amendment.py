@@ -6,7 +6,7 @@ from team_builder import plan_drafts
 from team_builder.app import read_document
 from team_builder.store import Conflict, database
 from tool_catalog.checks import HASH, digest, validate
-from . import delivery, edits, journal, planner, preparation, recovery, registration, review, scheduler
+from . import contracts, delivery, edits, journal, planner, preparation, recovery, registration, review, scheduler
 
 
 MAX_AMENDMENTS = 3
@@ -214,8 +214,9 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
         spec = draft["spec"]
     draft_revision = draft["revision"] if draft else None
     proposed = planner.make_plan(project, assignment, spec, workspace=workspace, allow_unready=True)
-    if "work_contract" in prior or "work_contract" in proposed:
-        raise ValueError("Bounded work contracts do not yet support cumulative amendments")
+    bounded = "work_contract" in prior or "work_contract" in proposed
+    if bounded:
+        spent = contracts.amended_claims(db, run, prior, proposed)
     if any("merge" in job for plan in (prior, proposed) for job in plan["jobs"]):
         raise ValueError("Deterministic merge deliveries need a fresh independent plan, not a carried amendment")
     preparation.require_current(project_db, proposed, draft_revision)
@@ -230,6 +231,16 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
     if dispositions:
         amendment["dispositions"] = dispositions
     successor_plan = dict(proposed, amendment=amendment)
+    if bounded:
+        amendment["prior_claims"] = spent
+        contracts.require(successor_plan)
+        needed = [job["id"] for job in proposed["jobs"] if job["id"] not in carried]
+        problem = contracts.admission_problem(successor_plan, {}, needed)
+        if problem:
+            raise ValueError(problem)
+        window = contracts.claim_window(db, run, prior)
+        if window and not window["open"]:
+            raise ValueError("The original claim deadline has passed")
     combined = historical["handoff"].get("delivery")
     result = dict(id=run, successor=digest(successor_plan), depth=depth, limit=MAX_AMENDMENTS,
                   handoff=handoff, parent_revision=amendment["parent_revision"], draft_revision=draft_revision,
@@ -241,7 +252,78 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
                   previous_candidate=combined["id"] if combined else None,
                   previous_candidate_scope=combined["scope"]["id"] if combined else None,
                   previous_verdict=historical["verdict"]["verdict"] if historical["verdict"] else None)
+    if bounded:
+        result["reservation"] = contracts.reservation(successor_plan, {})
     return dict(digest=digest(result), **result), successor_plan
+
+
+def stored_preview(db, parent, successor):
+    row = db.execute("SELECT preview FROM amendments WHERE parent=? AND successor=?",
+                     (parent, successor)).fetchone()
+    if row is None:
+        raise ValueError("Missing amendment preview")
+    try:
+        record = json.loads(row[0])
+        if (isinstance(record, dict) and record.get("id") == parent and record.get("successor") == successor
+                and record.get("digest") == digest({k: v for k, v in record.items() if k != "digest"})
+                and journal.encoded(record) == row[0]):
+            return record
+    except (ValueError, TypeError, RecursionError):
+        pass
+    raise ValueError("Stored amendment preview changed")
+
+
+def verify_approval(db, run, plan):
+    """Bind the frozen successor to both sides of the atomic approval transaction."""
+    change = plan["amendment"]
+    parent = change["parent"]
+    saved = stored_preview(db, parent, run)
+    if (saved.get("plan") != digest(journal.base_plan(plan)) or saved.get("handoff") != change["handoff"] or
+            saved.get("parent_revision") != change["parent_revision"] or saved.get("depth") != change["depth"] or
+            saved.get("reservation") != contracts.reservation(plan, {})):
+        raise ValueError("Stored amendment does not match the approved plan")
+    link = dict(handoff=change["handoff"], digest=saved["digest"])
+    # The approval and any carried evidence are written before the parent
+    # is superseded. No child claims or controls can interleave with them.
+    previous = None
+    approved = superseded = False
+    missing = dict(change["carried"])
+    for row in db.execute("SELECT id,run,document FROM events WHERE run IN (?,?) ORDER BY cursor", (parent, run)):
+        event = json.loads(row["document"])
+        kind = event["kind"]
+        if not isinstance(event["details"], dict):
+            raise ValueError("Invalid cumulative amendment event details")
+        if (kind in ("plan-approved", "run-superseded", "amendment-approved") and
+                (event["job"] is not None or event["attempt"] is not None)):
+            raise ValueError("Amendment approval must be a run event")
+        if row["run"] == parent:
+            if previous is None and change["depth"] == 1:
+                assignment = plan["assignment"]
+                if (kind != "plan-approved" or event["details"] != dict(assignment=assignment["id"],
+                                                                        assignment_revision=assignment["revision"])):
+                    raise ValueError("Cumulative amendment root approval changed")
+            if kind == "run-superseded":
+                if not approved or superseded or missing or event["details"] != dict(link, successor=run):
+                    raise ValueError("Cumulative amendment supersession changed")
+                superseded = True
+            elif (approved and not superseded) or (previous is not None and kind in ("plan-approved", "amendment-approved")):
+                raise ValueError("Cumulative amendment parent approval order changed")
+            elif not superseded and kind not in ("control-stale", "control-rejected", "attempt-progress"):
+                previous = row["id"]
+            continue
+        if kind == "amendment-approved":
+            if approved or previous != change["parent_revision"] or event["details"] != dict(link, parent=parent):
+                raise ValueError("Cumulative amendment approval changed")
+            approved = True
+        elif kind == "job-carried":
+            origin = missing.pop(event["job"], None)
+            if (not approved or superseded or not origin or event["details"].get("origin") != origin or
+                    event["attempt"] != origin["attempt"]):
+                raise ValueError("Cumulative amendment carry evidence changed")
+        elif not superseded or kind == "plan-approved":
+            raise ValueError("Cumulative amendment approval order changed")
+    if not superseded:
+        raise ValueError("Missing cumulative amendment approval evidence")
 
 
 def perform(project, run, *, handoff, spec=None, approval=None):
@@ -258,10 +340,12 @@ def perform(project, run, *, handoff, spec=None, approval=None):
     with journal.transaction(workspace) as db, database(project, read_only=True) as project_db:
         project_db.execute("BEGIN")
         row = journal.get_run(db, project, workspace, run)
-        if journal.superseded_by(db, run):
-            previous = json.loads(db.execute("SELECT preview FROM amendments WHERE parent=?", (run,)).fetchone()[0])
-            if previous["digest"] == approval and previous["handoff"] == handoff:
-                journal.get_run(db, project, workspace, previous["successor"])
+        existing = journal.superseded_by(db, run)
+        if existing:
+            previous = stored_preview(db, run, existing)
+            if previous["digest"] == approval and previous.get("handoff") == handoff:
+                child = journal.get_run(db, project, workspace, existing)
+                contracts.verify_group_limits(db, existing, json.loads(child["plan"]))
                 return dict(previous, applied=True)
             raise Conflict("This run already has an approved successor.")
         if journal.dispatch_intent(db, run, row["state"], journal.revision(db, run)):
@@ -293,6 +377,8 @@ def perform(project, run, *, handoff, spec=None, approval=None):
                 journal.event(db, successor, "job-carried", job=key, attempt=origin["attempt"],
                               origin=origin, reason=reason)
         journal.event(db, run, "run-superseded", successor=successor, digest=approval, handoff=handoff)
+        if "work_contract" in plan:
+            verify_approval(db, successor, plan)
         preparation.require_head(project, plan)
         db.commit()
         return dict(result, applied=True)

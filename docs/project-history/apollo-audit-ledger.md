@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Execution evidence across amendments
+
+Disposable fixtures exercised cumulative reservations, missing and stale receipts, bounded trace pages, scoped memory invalidation, named replies, settlement windows and source sensitivity. Review found ambiguous tail coverage and incomplete amendment proof checks. Regression cases cover those boundaries. Native session continuity, dynamic work generation and full controller rollback remain open.
+
 ## 2026-12-15 | Structured retry identities
 
 The 19 foundation tests passed on Linux and completed on Windows with three platform skips. The POSIX synthetic fixture rejects five rehashed identity changes before a fourth claim, then admits the genuine retry. Two reader attempts share a task binding, use distinct attempt IDs and retain unknown native session IDs. Replayed a version-2 manifest against the original evidence and rejected an injected identity. A roster-free check retains its profile and has no invented role. The local Chromium Office journey passed including task selection, an unchanged team digest and distinct logical tasks. Two documentation checks passed. This does not establish real native continuity or cumulative amendment support.

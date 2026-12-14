@@ -164,6 +164,10 @@ def subtree_resources(root, children, descendants):
 def symbols(path, text):
     if PurePosixPath(path).suffix != ".py":
         return dict(coverage="unsupported-language", items=[])
+    # Source labels extracted from a redacted line can disclose hidden
+    # material. Do not use rewritten line numbers as Git references.
+    if preview(text, limit=None)["redacted"]:
+        return dict(coverage="redacted-source", items=[])
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):
@@ -181,11 +185,22 @@ def symbols(path, text):
             enclosing = kind
             items.append(dict(kind=kind, name=display(node.name), qualified_name=display(".".join(scope)),
                               line=node.lineno, end_line=getattr(node, "end_lineno", None)))
+            if kind == "class":
+                for base in node.bases:
+                    name = base.id if isinstance(base, ast.Name) else base.attr if isinstance(base, ast.Attribute) else None
+                    if name in ("Protocol", "ABC"):
+                        items[-1]["interface_hint"] = name
+                        break
         elif isinstance(node, ast.Import):
             for name in node.names:
                 items.append(dict(kind="import", name=display(name.name), line=node.lineno))
         elif isinstance(node, ast.ImportFrom):
-            items.append(dict(kind="import", name=display("." * node.level + (node.module or "")), line=node.lineno))
+            prefix = "." * node.level
+            if node.module is not None:
+                items.append(dict(kind="import", name=display(prefix + node.module), line=node.lineno))
+            else:
+                for alias in node.names:
+                    items.append(dict(kind="import", name=display(prefix + alias.name), line=node.lineno))
         elif isinstance(node, ast.Call):
             callee = node.func
             parts = []
@@ -272,6 +287,12 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
         manifest = dict(run=run, job=job_id, source_revision=plan["commit"], through=through,
                         revision=journal.revision(db, run), input_sha256=digest(job), state=row["state"],
                         claimed=sum(contracts.counts(db, run).values()))
+        withheld = memory.redactions(project_db, run, job_id)
+        visibility = digest(sorted(withheld))
+        if withheld:
+            manifest["visibility_sha256"] = visibility
+        scope = dict(project=plan["project"], run=run, job=job_id, source_revision=plan["commit"],
+                     input_sha256=digest(job), visibility_sha256=visibility)
         key = digest(manifest)
         if checkpoint is not None and checkpoint != key:
             raise ValueError("The scoped checkpoint changed; inspect current approved inputs again")
@@ -286,12 +307,15 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 budget -= len(item["text"].encode("utf-8"))
         for entry in job["files"] if context.includes(job, "source") else []:
             source.safe_path(entry["path"])
+            origin = dict(source_revision=plan["commit"], file=entry)
+            if memory.artifact_id("committed-source", origin) in withheld:
+                continue
             text = source.contents(project, entry).decode("utf-8")
             selection = lexical(text, query, MAX_MATCHES - found)
             found += len(selection["matches"])
-            files.append(dict(**entry, symbols=symbols(entry["path"], text), matches=selection["matches"],
+            files.append(dict(**entry, symbols=repository_map.analyze(scope, entry, text, symbols), matches=selection["matches"],
                               lookup={k: v for k, v in selection.items() if k != "matches"}))
-            archive_item("committed-source", dict(source_revision=plan["commit"], file=entry), text)
+            archive_item("committed-source", origin, text)
         from . import quorum
         attempt = journal.job_attempt(db, run, plan, job)[0] if "quorum" in job or "request_gate" in job else None
         if attempt and quorum.available_only(job):
@@ -320,6 +344,13 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 item, = scheduler.read_dependency_results(db, run, plan, scoped_job, candidate_checks=(),
                                                           attempt=attempt["id"] if attempt else None, only=[dep])
                 event = verify_origin(db, run, owner, item)
+                origin = dict(job=dep, holder=owner["seat"], event=event, attempt=item["attempt"],
+                              run=item.get("origin_run", run), references=journal.evidence_references(item))
+                if memory.artifact_id("retained-handoff", origin) in withheld:
+                    record["status"] = "withheld-by-operator"
+                    record["lookup"] = dict(status=record["status"], omitted_matches=None, source_incomplete=True)
+                    handoffs.append(record)
+                    continue
                 data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
                 if quorum.typed_reply(plan, owner):
                     record["typed_reply"] = quorum.response_proof(project, db, run, plan, owner, item["attempt"])
@@ -330,9 +361,7 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                               matches=selection["matches"], truncated=data["excerpt"],
                               lookup={k: v for k, v in selection.items() if k != "matches"},
                               content_scope=data.get("selection", "authorized-report-or-receipt"))
-                archive_item("retained-handoff", dict(job=dep, holder=owner["seat"], event=event,
-                    attempt=item["attempt"], run=item.get("origin_run", run), references=record["references"]),
-                    data["content"], incomplete=data["excerpt"])
+                archive_item("retained-handoff", origin, data["content"], incomplete=data["excerpt"])
             if "lookup" not in record:
                 record["lookup"] = dict(status="not-requested" if query is None else record["status"],
                                         omitted_matches=None, source_incomplete=True)
@@ -341,9 +370,10 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
         preparation.require_head(project, plan)
         return dict(version=VERSION, checkpoint=key, manifest=manifest, identity=contracts.identity(plan, run, job),
                     source=files, handoffs=handoffs, order_only=context.manifest(seat, job)["order_only_dependencies"],
-                    repository=repository_map.build(files, plan["commit"]),
+                    visibility_sha256=visibility, withheld_artifacts=len(withheld),
+                    repository=repository_map.build(files, plan["commit"], scope=scope, query=query),
                     coverage="approved-snapshot-only", match_limit=MAX_MATCHES, matches_returned=found,
-                    retrieval_coverage=dict(status="not-requested" if query is None else "partial" if any(
+                    retrieval_coverage=dict(status="not-requested" if query is None else "partial" if withheld or any(
                         item["lookup"]["source_incomplete"] or item["lookup"]["omitted_matches"] for item in files+handoffs)
                         else "complete-within-authorized-lexical-snapshot",
                         excluded_order_only=len(context.manifest(seat, job)["order_only_dependencies"])),

@@ -106,6 +106,13 @@ A new validated managed `attempt-dispatched` event may include `lifecycle: {"bac
 
 Request `trace` with the run ID for its first page. To read the rest of that same frame, repeat the request with the original `through` and the returned `next_after` as `after`. Stop when `next_after` is null. An explicit `through` also fixes the summary and usage to that point. Inspect each metric's coverage before comparing totals across runs. [Reading the trace in Live Office](live-office.md#read-a-run-trace)
 
+## Recheck and export
+
+- `progress-receipt` takes `id` and optional `checkpoint`. It rejects a changed or superseded checkpoint.
+- `trace-otlp` takes `id` and optional `after`, `through`, `limit`. It returns [offline event spans](cognitive-foundation.md#inspect-elapsed-time-and-export-events).
+- `memory-search` takes `id`, `job`, `view_id`, `query`. For `memory-redact`, supply `id`, `job`, current view digest as `approval` and `artifact`. This invalidates derived views. Original evidence remains in the journal.
+- `context-map` accepts a reviewed edit job and `candidate_checkpoint` in place of `checkpoint` to inspect the candidate.
+
 ## Cognitive foundation inspection and reusable versions
 
 The same authenticated, project-selected loopback API accepts `runs-foundation` with `{"id": "RUN_DIGEST"}`, and `runs-context-map` with `{"id": "RUN_DIGEST", "job": "REPORT_JOB"}` and optional `query` and `checkpoint`. Both are read-only operator inspections; the context map is restricted to currently approved source and selected retained evidence. It is not an agent tool or a native continuation handle. Foundation includes `claim_replay`, `resource_observation` (per-field reported token values and coverage), `admission_time` (scheduler intervals), and, on eligible managed roots, `subtree_resources` with same-transaction descendant claims, outstanding and protected allowance and per-run coverage. These are observations, not new authority or normalized spend/time limits.

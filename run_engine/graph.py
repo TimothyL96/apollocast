@@ -179,14 +179,25 @@ TRIGGER_EVENTS = ("attempt-passed", "attempt-failed", "attempt-cancelled", "atte
 
 def normalize_resource_gate(value):
     """Optional observed-pressure threshold, not a provider quota or time cap."""
-    fields(value, ("metric", "minimum"), ("maximum",))
+    fields(value, ("metric", "minimum"), ("maximum", "window", "minimum_drop"))
     if (value["metric"] not in ("dispatch_elapsed_ms", "reported_input_tokens", "reported_output_tokens") or
             type(value["minimum"]) is not int or not 1 <= value["minimum"] <= 1_000_000_000):
         raise ValueError("Invalid observed resource threshold")
     if "maximum" in value and (type(value["maximum"]) is not int or
                                not value["minimum"] <= value["maximum"] <= 1_000_000_000):
         raise ValueError("Maximum observed pressure must cover the minimum")
+    if "window" in value and (type(value["window"]) is not int or not 1 <= value["window"] <= 32):
+        raise ValueError("Select one to 32 recent settlements")
+    if "minimum_drop" in value and ("window" not in value or type(value["minimum_drop"]) is not int or
+                                    not 1 <= value["minimum_drop"] <= 1_000_000_000):
+        raise ValueError("A minimum reduction requires a window and a positive amount")
     return dict(value)
+
+
+def require_window(trigger, available):
+    gate = trigger.get("resource_gate", {})
+    if gate.get("window", 0) * (2 if "minimum_drop" in gate else 1) > available:
+        raise ValueError("Not enough approved subjects for the measurement window")
 
 
 def normalize_observer_trigger(value):
@@ -229,6 +240,7 @@ def observer_inputs(team, jobs, job):
                   mode=policy["mode"], authority="metadata-only-no-intervention")
     if "observer_trigger" in job:
         trigger = normalize_observer_trigger(job["observer_trigger"])
+        require_window(trigger, len(selected))
         if (trigger != job["observer_trigger"] or not set(trigger["events"]) <= set(policy["events"]) or
                 set(selected) != set(job["needs"]) or trigger["minimum"] > len(selected) or
                 len({index[key]["seat"] for key in selected}) != len(selected) or
@@ -302,6 +314,7 @@ def require_adaptive_gate(team, jobs, job):
     if "adaptive_gate" not in job:
         return
     raw = normalize_adaptive_gate(job["adaptive_gate"])
+    require_window(raw, len(adaptive_sources(raw)))
     index = {item["id"]: item for item in jobs}
     origin = index.get(raw["source"])
     seat = next((item for item in team["nodes"] if item["id"] == job["seat"]), None)

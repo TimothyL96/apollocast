@@ -892,10 +892,13 @@ class Projection:
                 # attempt state from the live database.
                 passing = {item["job"] for item in self.attempts.values() if item["state"] == "passed" and
                            item.get("typed_reply", {}).get("status") == "available"}
-                count = sum(states[item] == "passed" and item in passing for item in members)
-            else:
-                count = sum(states[item] == "passed" for item in members)
-            if members and count < spec["quorum"]["minimum"]:
+                available = {item for item in members if states[item] == "passed" and item in passing}
+                named = set(spec["quorum"].get("required_available", []))
+                # Additional interchangeable replies cannot fill a named slot.
+                need_others = len(available - named) < spec["quorum"]["minimum"] - len(named)
+                needs.extend(item for item in members if (item in named and item not in available)
+                             or (need_others and item not in named and states[item] in ("pending", "running", None)))
+            elif members and sum(states[item] == "passed" for item in members) < spec["quorum"]["minimum"]:
                 needs.extend(item for item in members if states[item] in ("pending", "running", None))
             reason = job["reason"]
             if job["state"] == "pending":
@@ -1127,3 +1130,46 @@ def read(project, run, *, after=0, through=None, limit=50, timezone_name="UTC", 
                               for key, job in view.specs.items()] if has_approval else [],
                     summary=view.summary(clock), today=view.today(date, zone, timezone_name, basis),
                     usage=view.usage(models, tools), routes=view.routes(models, tools))
+
+
+# Closed vocabulary only. Journal details, authored names, paths, arbitrary
+# event types and provider messages must never enter portable telemetry.
+PORTABLE_EVENTS = ({"plan-approved", "amendment-approved", "run-started", "attempt-started",
+                    "attempt-dispatched", "attempt-progress", "job-pending", "job-carried",
+                    "dependency-handoff", "control-accepted", "control-rejected", "control-stale"} |
+                   {"attempt-" + state for state in ATTEMPT_TERMINAL} |
+                   {"job-" + state for state in JOB_TERMINAL} |
+                   {"run-" + state for state in RUN_TERMINAL})
+
+
+def otlp(project, run, **bounds):
+    """Offline OTLP JSON. One point span per observed event, no inferred durations."""
+    page = read(project, run, **bounds)
+    trace_id = digest(["apollo.trace.v1", run])[:32]
+    spans = []
+    for event in page["events"]:
+        when = at(event["at"]) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        nanos = ((when.days * 86400 + when.seconds) * 1000000 + when.microseconds) * 1000
+        if not 0 < nanos < 1 << 64:
+            raise ValueError("Trace event outside OTLP timestamp range")
+        attrs = [dict(key="apollo.cursor", value=dict(intValue=str(event["cursor"])))]
+        for key in ("job", "attempt"):
+            if event[key] is not None:
+                attrs.append(dict(key="apollo." + key, value=dict(stringValue=digest([run, key, event[key]]))))
+        kind = event["kind"] if event["kind"] in PORTABLE_EVENTS else "other"
+        spans.append(dict(traceId=trace_id, spanId=digest([run, event["id"]])[:16],
+                          name="apollo." + kind, kind=1, startTimeUnixNano=str(nanos),
+                          endTimeUnixNano=str(nanos), attributes=attrs))
+    after = bounds.get("after", 0)
+    complete = after == 0 and page["next_after"] is None and page["summary"]["coverage"] == "complete"
+    attributes = [dict(key="apollo.after", value=dict(intValue=str(after))),
+                  dict(key="apollo.cursor", value=dict(intValue=str(page["cursor"]))),
+                  dict(key="apollo.summary_coverage", value=dict(stringValue=page["summary"]["coverage"])),
+                  dict(key="service.name", value=dict(stringValue="apollo-cast")),
+                  dict(key="apollo.through", value=dict(intValue=str(page["through"]))),
+                  dict(key="apollo.coverage", value=dict(stringValue="complete" if complete else "partial"))]
+    if page["next_after"] is not None:
+        attributes.append(dict(key="apollo.next_after", value=dict(intValue=str(page["next_after"]))))
+    scope = dict(name="apollo.journal", version="1")
+    return dict(resourceSpans=[dict(resource=dict(attributes=attributes),
+                                    scopeSpans=[dict(scope=scope, spans=spans)])])

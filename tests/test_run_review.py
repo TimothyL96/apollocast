@@ -189,6 +189,11 @@ class RunReviewTests(unittest.TestCase):
             approvals = [pool.submit(self.verdict, run, report) for _ in range(2)]
             approved, replayed = [task.result(timeout=20) for task in approvals]
         self.assertEqual(replayed, approved)
+        proof = review.progress_receipt(self.project, run)
+        self.assertEqual(proof["verdict"], "approved")
+        self.assertEqual(proof["state"], "checks-passed")
+        self.assertEqual(proof["handoff"], report["handoff_id"])
+        self.assertNotIn("combined.csv", json.dumps(proof))
         self.assertEqual(self.cli("review", run, "--verify", "-", data=report), approved)
         forged = dict(approved, verdict=dict(approved["verdict"], by="Another Reviewer"))
         self.assertIn("invalid or stale", self.cli("review", run, "--verify", "-", data=forged, expected=1))
@@ -214,6 +219,7 @@ class RunReviewTests(unittest.TestCase):
         report = self.cli("review", run, expected=2)
         handoff = report["handoff"]
         self.assertIn("all-filtered: criterion failed", handoff["issues"])
+        self.assertEqual(review.progress_receipt(self.project, run)["state"], "failed")
         self.assertEqual(handoff["jobs"]["review-export"]["observation"]["receipt"]["outputs"]["missing"], ["m33"])
         self.assertIn("Approval requires verified evidence", self.verdict(run, report, expected=1))
         returned = self.verdict(run, report, "--return-job", "review-export", verdict="changes-requested")
@@ -302,12 +308,16 @@ class RunReviewTests(unittest.TestCase):
     def test_missing_altered_duplicate_and_legacy_receipts_are_not_current_evidence(self):
         ticket, specification, run = self.run_fixture()
         baseline = review.inspect(self.project, run)["handoff"]
+        original = review.progress_receipt(self.project, run)
         job = baseline["jobs"]["review-export"]
         receipt = job["observation"]["receipt"]
         document = {key: value for key, value in receipt.items() if key != "id"}
         with database(self.project) as db, db:
             db.execute("DELETE FROM tool_receipts WHERE key=?", (receipt["id"],))
         self.assertIn("missing stored tool receipt", " ".join(review.inspect(self.project, run)["handoff"]["issues"]))
+        self.assertEqual(review.progress_receipt(self.project, run)["state"], "unverified")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            review.progress_receipt(self.project, run, expected=original["id"])
         with database(self.project) as db, db:
             db.execute("INSERT INTO tool_receipts VALUES (?,?)", (receipt["id"], json.dumps(dict(document, outputs={}))))
         self.assertIn("invalid tool receipt", " ".join(review.inspect(self.project, run)["handoff"]["issues"]))

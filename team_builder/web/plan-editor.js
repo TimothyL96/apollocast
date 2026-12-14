@@ -86,7 +86,9 @@ window.ApolloPlanning = (() => {
   }
   function resourceDescription(gate) {
     const unit = {reported_input_tokens: "input tokens", reported_output_tokens: "output tokens", dispatch_elapsed_ms: "ms"}[gate.metric];
-    return (gate.maximum === undefined ? "At least " + gate.minimum : gate.minimum + " to " + gate.maximum) + " " + unit;
+    return (gate.maximum === undefined ? "At least " + gate.minimum : gate.minimum + " to " + gate.maximum) + " " + unit +
+      (gate.window ? " across the last " + gate.window + " settlements" : "") +
+      (gate.minimum_drop ? ", down at least " + gate.minimum_drop + " from the preceding window" : "");
   }
   function resourceGateFields(parent, owner, changed) {
     const thresholds = owner.resource_gate;
@@ -101,17 +103,18 @@ window.ApolloPlanning = (() => {
       changed(true);
     });
     if (!thresholds) return;
-    for (const [key, label] of [["minimum", "Minimum total"], ["maximum", "Maximum total (optional)"]]) {
+    for (const [key, label] of [["minimum", "Minimum total"], ["maximum", "Maximum total (optional)"],
+      ["window", "Recent settlements (optional)"], ["minimum_drop", "Minimum decrease since previous window (optional)"]]) {
       const field = textField(parent, label, thresholds[key], value => {
-        if (key === "maximum" && value === "") delete thresholds.maximum;
+        if (key !== "minimum" && value === "") delete thresholds[key];
         else thresholds[key] = Number(value);
         changed();
       });
       field.type = "number";
       field.min = 1;
-      field.max = 1000000000;
+      field.max = key === "window" ? 32 : 1000000000;
     }
-    parent.append(element("p", "The stage runs only when the recorded total is within range. Missing measurements hold the stage. This condition does not cap spending.", "hint"));
+    parent.append(element("p", "Leave the window blank to total all subjects. A decrease compares two consecutive windows of equal size in settlement order. Missing measurements hold the stage. Spending is separate.", "hint"));
   }
   function basicImport(raw, limit) {
     const stringList = input => Array.isArray(input) && input.every(item => typeof item === "string");
@@ -122,7 +125,9 @@ window.ApolloPlanning = (() => {
     const ids = (input, max) => stringList(input) && input.length > 0 && input.length <= max &&
       input.every(id => idPattern.test(id)) && new Set(input).size === input.length;
     const numberBetween = (value, max) => Number.isInteger(value) && value >= 1 && value <= max;
-    const resourceGate = gate => object(gate) && Object.keys(gate).every(key => ["metric", "minimum", "maximum"].includes(key)) &&
+    const resourceGate = gate => object(gate) && Object.keys(gate).every(key => ["metric", "minimum", "maximum", "window", "minimum_drop"].includes(key)) &&
+      (gate.window === undefined || numberBetween(gate.window, 32)) &&
+      (gate.minimum_drop === undefined || (gate.window !== undefined && numberBetween(gate.minimum_drop, 1000000000))) &&
       (gate.maximum === undefined || (numberBetween(gate.maximum, 1000000000) && gate.maximum >= gate.minimum)) &&
       ["dispatch_elapsed_ms","reported_input_tokens","reported_output_tokens"].includes(gate.metric) && numberBetween(gate.minimum,1000000000);
     const adaptiveGate = gate => {
@@ -182,9 +187,14 @@ window.ApolloPlanning = (() => {
             !stringList(job.quorum.members) || !job.quorum.members.every(key=>idPattern.test(key)) || !job.quorum.members.length || job.quorum.members.length > 32 ||
             new Set(job.quorum.members).size !== job.quorum.members.length || !Number.isInteger(job.quorum.minimum) ||
             job.quorum.minimum < 1 || job.quorum.minimum > job.quorum.members.length ||
-            Object.keys(job.quorum).some(key=>!["members","minimum","timeout_seconds","max_parallel","reply_format","selection"].includes(key)) ||
+            Object.keys(job.quorum).some(key=>!["members","minimum","timeout_seconds","max_parallel","reply_format","selection","required_available"].includes(key)) ||
             (job.quorum.reply_format !== undefined && job.quorum.reply_format !== "status-v1") ||
             (job.quorum.selection !== undefined && (job.quorum.reply_format !== "status-v1" || job.quorum.selection !== "reported-available")) ||
+            (job.quorum.required_available !== undefined && (job.quorum.selection !== "reported-available" ||
+              !stringList(job.quorum.required_available) || !job.quorum.required_available.length ||
+              job.quorum.required_available.length > job.quorum.minimum ||
+              new Set(job.quorum.required_available).size !== job.quorum.required_available.length ||
+              job.quorum.required_available.some(key => !job.quorum.members.includes(key)))) ||
             (job.quorum.timeout_seconds !== undefined && (!Number.isInteger(job.quorum.timeout_seconds) || job.quorum.timeout_seconds < 1 || job.quorum.timeout_seconds > 1800)) ||
             (job.quorum.max_parallel !== undefined && (!Number.isInteger(job.quorum.max_parallel) || job.quorum.max_parallel < 1 || job.quorum.max_parallel > job.quorum.members.length)) ||
             job.mcp || job.acceptance || job.observe_jobs || job.managed_reply || job.fresh_action || job.restart_context)) ||
@@ -458,6 +468,9 @@ window.ApolloPlanning = (() => {
         if (next !== undefined && job.adaptive_gate?.council) job.adaptive_gate.council.advisors = revise(job.adaptive_gate.council.advisors);
         if (job.quorum) {
           job.quorum.members = revise(job.quorum.members);
+          if (next !== undefined && job.quorum.required_available) {
+            job.quorum.required_available = revise(job.quorum.required_available);
+          }
           // Do not silently lower an approved threshold. Preview rejects an infeasible edit.
         }
         if (job.routes) {
@@ -702,7 +715,8 @@ window.ApolloPlanning = (() => {
         if (job.quorum) {
           pickList(parent, "Optional quorum members", spec.jobs.filter(item => item !== job && item.kind === "harness" &&
             (job.needs?.includes(item.id) || seatFor(job.seat)?.needs?.includes(item.seat))), job.quorum.members, values => {
-            job.quorum.members = values; changed();
+            job.quorum.members = values;
+            changed(job.quorum.selection === "reported-available");
           });
           const input = textField(parent, "Minimum passing reports", job.quorum.minimum, value => { job.quorum.minimum = Number(value); changed(); });
           input.type = "number"; input.min = 1; input.max = 32;
@@ -717,17 +731,35 @@ window.ApolloPlanning = (() => {
           });
           parallel.type = "number"; parallel.min = 1; parallel.max = Math.max(1, job.quorum.members.length);
           selectField(parent,"Reply protocol",[["report","Ordinary passing reports"],["status-v1","Correlated typed responses"]],job.quorum.reply_format || "report",value=>{
-            if(value==="report"){delete job.quorum.reply_format;delete job.quorum.selection;}else job.quorum.reply_format=value;changed(true);
+            if (value === "report") {
+              delete job.quorum.reply_format;
+              delete job.quorum.selection;
+              delete job.quorum.required_available;
+            } else job.quorum.reply_format = value;
+            changed(true);
           });
           if(job.quorum.reply_format){
             selectField(parent,"Continuation selection",[["all","Every valid response"],["reported-available","Only reported available responses"]],job.quorum.selection || "all",value=>{
-              if(value==="all")delete job.quorum.selection;else job.quorum.selection=value;changed(true);
+              if (value === "all") {
+                delete job.quorum.selection;
+                delete job.quorum.required_available;
+              } else job.quorum.selection = value;
+              changed(true);
             });
+            if (job.quorum.selection === "reported-available") {
+              pickList(parent, "Replies that must be available", spec.jobs.filter(item => job.quorum.members.includes(item.id)),
+                job.quorum.required_available || [], values => {
+                  if (values.length) job.quorum.required_available = values;
+                  else delete job.quorum.required_available;
+                  changed();
+                }).dataset.requiredAvailable = "";
+              parent.append(element("p", "Each chosen reply counts toward the minimum. If it is missing or unavailable, another reply cannot replace it.", "hint"));
+            }
             parent.append(element("p","All members must be addressed request responders. Available-only selection waits for enough responses reporting availability; other statuses do not count. No reported answer is verified fact or additional authority.","hint"));
           }
           parent.append(element("p", "This cap is additional to workspace, project, run and seat limits. Uncertain process ownership remains occupied. An operator may withdraw an unstarted optional slot; a withdrawn slot cannot satisfy the quorum.", "hint"));
           parent.append(element("p", "The optional deadline starts when all mandatory prerequisites pass (or first Start if none). Pause time counts. Timely results remain eligible even if capacity delays dispatch. An expired threshold blocks this continuation; late reports stay retained but cannot satisfy it.", "hint"));
-          parent.append(element("p", "Use minimum/adaptive participation, explicitly exclude these members from required jobs, reserve one claim for each member and set one attempt per job. Other prerequisites remain mandatory. Only the first passing results at the threshold are selected; late reports never enter this continuation. No native session waits. Server preview validates scope.", "hint"));
+          parent.append(element("p", "Use minimum/adaptive participation, explicitly exclude these members from required jobs, reserve one claim for each member and set one attempt per job. Other prerequisites remain mandatory. After any required replies, the earliest eligible results fill the remaining places. No native session waits. Server preview validates scope.", "hint"));
         }
       }
       if (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && seatFor(job.seat)?.custom_role?.behaviors.includes("observe")) {
@@ -1399,6 +1431,7 @@ window.ApolloPlanning = (() => {
             ["Maximum requests this round", job.max_requests],
             ["Quorum reply protocol", job.quorum?.reply_format === "status-v1" ? "Typed responses; reported status, not verified fact" : null],
             ["Quorum selection",job.quorum?.selection === "reported-available" ? "Reported available only" : null],
+            ["Replies that must be available", job.quorum?.required_available?.join(", ") || null],
             ["Measured pressure",(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) ? resourceDescription(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) : null],
             ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null,"readiness-paths"], ["Reviewed managed reply",job.managed_reply?.proposal], ["Reply correlation",job.managed_reply?.correlation],
             ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null,"readiness-paths"],

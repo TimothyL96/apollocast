@@ -318,6 +318,8 @@ def resource_decision(db, run, policy, subjects, events):
         if type(value) is not int or not retained or (retained.get("tokens") or {}).get(field) != value:
             continue
         record.update(value=value, observation=completed[0]["id"], observation_sha256=digest(completed[0]))
+    if "window" in policy:
+        return window_decision(policy, entries, events)
     complete = all(item["value"] is not None for item in entries)
     total = sum(item["value"] for item in entries) if complete else None
     return dict(policy=policy, observations=entries, value=total, coverage="complete" if complete else "unknown",
@@ -326,8 +328,40 @@ def resource_decision(db, run, policy, subjects, events):
                 authority="reported-pressure-not-enforced-usage-limit")
 
 
+def window_decision(policy, entries, events):
+    """Use journal order, never wall clock or the order of the draft's watch list."""
+    graph.require_window({"resource_gate": policy}, len(entries))
+    positions = {event["id"]: i for i, event in enumerate(events)}
+    if (len(positions) != len(events) or any(item["terminal"] not in positions for item in entries) or
+            len({item["terminal"] for item in entries}) != len(entries)):
+        raise ValueError("Measurement window needs distinct retained settlements")
+    size = policy["window"]
+    ordered = sorted(entries, key=lambda item: positions[item["terminal"]])
+    recent = ordered[-size:]
+    previous = ordered[-2 * size:-size] if "minimum_drop" in policy else []
+
+    def total(items):
+        if items and all(item["value"] is not None for item in items):
+            return sum(item["value"] for item in items)
+
+    value, baseline = total(recent), total(previous)
+    complete = value is not None and (not previous or baseline is not None)
+    if not complete:
+        reason = "missing-measurement"
+    elif value < policy["minimum"] or value > policy.get("maximum", value):
+        reason = "outside-range"
+    elif previous and baseline - value < policy["minimum_drop"]:
+        reason = "insufficient-reduction"
+    else:
+        reason = "within-range"
+    return dict(policy=policy, observations=previous + recent, value=value, previous=baseline,
+                coverage="complete" if complete else "unknown", selected=reason == "within-range",
+                reason=reason, authority="reported-pressure-not-enforced-usage-limit")
+
+
 def resource_summary(proof):
-    return {key: proof[key] for key in ("policy", "value", "coverage", "selected", "authority")}
+    return {key: proof[key] for key in ("policy", "value", "coverage", "selected", "authority", "previous", "reason")
+            if key in proof}
 
 
 def observer_decision(db, run, job, *, before=None, project=None, plan=None):

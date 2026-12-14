@@ -74,6 +74,110 @@ class FoundationTests(TestCase):
     def plan(self, ticket, jobs, **fields):
         return planner.make_plan(self.project, ticket["id"], dict(jobs=jobs, **fields))
 
+    def test_amendment_carries_spent_claims_and_preserves_verification(self):
+        from run_engine import amendment, review
+        ticket = self.assignment()
+        jobs = [self.scope_job(job="scope"), self.scope_job(job="check")]
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=4, max_attempts_per_job=2,
+                    verification_reserve={"check": 2}), review=dict(authors=["scope"],
+                    criteria=[dict(id="scope-check", requested="Check files", evidence=["check"])]))
+        run = self.approve(self.plan(ticket, **spec))
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+        handoff = review.inspect(self.project, run)["handoff_id"]
+        receipt = review.progress_receipt(self.project, run)
+        self.assertEqual(receipt["state"], "checks-passed")
+        self.assertEqual(receipt["verdict"], None)
+        self.assertNotIn("source.txt", json.dumps(receipt))
+        self.assertEqual(self.run_cli(run, "--progress-receipt", "--checkpoint", receipt["id"]), receipt)
+        self.assertEqual(runs.perform(self.project, "progress-receipt", dict(id=run)), receipt)
+        jobs[0]["instruction"] = "Reconfirm source scope"
+        changed = copy.deepcopy(spec)
+        changed["work_contract"]["max_attempts_per_job"] = 3
+        with self.assertRaisesRegex(ValueError, "preserve"):
+            amendment.perform(self.project, run, handoff=handoff, spec=changed)
+        preview = amendment.perform(self.project, run, handoff=handoff, spec=spec)
+        self.assertEqual(preview["reservation"]["claimed"], 2)
+        self.assertEqual(preview["reservation"]["protected_unstarted"], 1)
+        self.assertEqual(preview["reservation"]["protected_verification"], 1)
+        child = amendment.perform(self.project, run, handoff=handoff, spec=spec, approval=preview["digest"])["successor"]
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            review.progress_receipt(self.project, run, expected=receipt["id"])
+        self.assertEqual(review.progress_receipt(self.project, run)["state"], "superseded")
+        self.assertEqual(scheduler.execute(self.project, child)["state"], "completed")
+        view = foundation.read(self.project, child)
+        self.assertEqual(view["claim_replay"], "pass")
+        self.assertEqual(view["reservation"]["by_job"], {"scope": 2, "check": 1})
+        self.assertEqual(view["reservation"]["discretionary"], 0)
+        jobs[0]["instruction"] = "Try to exceed the original limit"
+        with self.assertRaisesRegex(ValueError, "per-job"):
+            amendment.perform(self.project, child, handoff=review.inspect(self.project, child)["handoff_id"], spec=spec)
+        with journal.connection(journal.location(self.project), write=True) as db:
+            db.execute("DELETE FROM attempts WHERE run=? AND job='scope'", (run,))
+        self.assertEqual(foundation.read(self.project, child)["claim_replay"], "fail")
+
+    def test_cumulative_amendment_requires_intact_preview_and_both_approval_events(self):
+        from run_engine import amendment, review
+        ticket = self.assignment()
+        jobs = [self.scope_job(job="scope"), self.scope_job(job="check")]
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=4, max_attempts_per_job=2),
+                    review=dict(authors=["scope"], criteria=[
+                        dict(id="scope-check", requested="Check files", evidence=["check"])]))
+        root = self.approve(self.plan(ticket, **spec))
+        self.assertEqual(scheduler.execute(self.project, root)["state"], "completed")
+        jobs[0]["instruction"] = "Reconfirm source scope"
+        handoff = review.inspect(self.project, root)["handoff_id"]
+        preview = amendment.perform(self.project, root, handoff=handoff, spec=spec)
+
+        def apply():
+            return amendment.perform(self.project, root, handoff=handoff, spec=spec, approval=preview["digest"])
+
+        workspace = journal.location(self.project)
+        with journal.connection(workspace, write=True) as db:
+            record = next(journal.matching_events(db, root, kind="plan-approved"))
+            db.execute("UPDATE events SET document=? WHERE id=?",
+                       (journal.encoded(dict(record, details={})), record["id"]))
+        with self.assertRaisesRegex(ValueError, "amendment root"):
+            apply()
+        with journal.connection(workspace, write=True) as db:
+            self.assertIsNone(journal.superseded_by(db, root))
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(record), record["id"]))
+        child = apply()["successor"]
+        self.assertEqual(apply()["successor"], child)
+        for owner, kind in ((root, "plan-approved"), (root, "run-superseded"),
+                            (child, "amendment-approved"), (child, "job-carried")):
+            with self.subTest(kind=kind):
+                with journal.connection(workspace, write=True) as db:
+                    event = next(journal.matching_events(db, owner, kind=kind))
+                    db.execute("UPDATE events SET document=? WHERE id=?",
+                               (journal.encoded(dict(event, details={})), event["id"]))
+                self.assertEqual(foundation.read(self.project, child)["claim_replay"], "fail")
+                with self.assertRaisesRegex(ValueError, "amendment"):
+                    apply()
+                with journal.connection(workspace, write=True) as db:
+                    db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
+        with journal.connection(workspace, write=True) as db:
+            db.execute("UPDATE amendments SET preview='{}' WHERE parent=?", (root,))
+        with self.assertRaisesRegex(ValueError, "preview"):
+            apply()
+        with self.assertRaisesRegex(ValueError, "preview"):
+            scheduler.execute(self.project, child)
+        self.assertEqual(foundation.read(self.project, child)["claimed"], 0)
+        with journal.connection(workspace, write=True) as db:
+            db.execute("UPDATE amendments SET preview=? WHERE parent=?", (journal.encoded(preview), root))
+        self.assertEqual(scheduler.execute(self.project, child)["state"], "completed")
+        jobs[1]["instruction"] = "Reconfirm verifier"
+        handoff2 = review.inspect(self.project, child)["handoff_id"]
+        next_preview = amendment.perform(self.project, child, handoff=handoff2, spec=spec)
+        successor = amendment.perform(self.project, child, handoff=handoff2, spec=spec,
+                                      approval=next_preview["digest"])["successor"]
+        self.assertEqual(scheduler.execute(self.project, successor)["state"], "completed")
+        self.assertEqual(foundation.read(self.project, successor)["reservation"]["claimed"], 4)
+        with journal.connection(workspace, write=True) as db:
+            event = next(journal.matching_events(db, root, kind="run-superseded"))
+            db.execute("DELETE FROM events WHERE id=?", (event["id"],))
+        self.assertEqual(foundation.read(self.project, successor)["claim_replay"], "fail")
+        self.assertTrue(review.inspect(self.project, successor)["handoff"]["issues"])
+
     def test_claim_deadline_blocks_start_and_replays_admitted_checks(self):
         ticket = self.assignment(self.project)
         jobs = [self.scope_job(self.project)]

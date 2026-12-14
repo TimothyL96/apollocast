@@ -18,7 +18,11 @@ Add this optional top-level object to an ordinary execution specification, or se
 
 This is a fragment, not a full runnable specification; include the existing `jobs` array. `exact` means every listed job is required, including the listed verification jobs. It does not mean every seat must run. `max_attempts_per_job` defaults to three; `max_activations` defaults to the number of jobs multiplied by that cap. Limits must reserve at least one claim for each required job. The plan freezes the goal, assignment and source revisions, configuration, evaluator and job manifest digests. Approval and dispatch validate the frozen contract. The existing scheduler checks cumulative journal reservations in its admission transaction. A deferred, uncertain or failed claim still counts, so it cannot be accidentally refunded and reused. A retry may not consume capacity reserved for a required job's first claim. Cancellation/failed prerequisites may leave required work incomplete; the contract does not imply completion.
 
-A journal claim is not an inference request, token count, billable unit or guaranteed successful attempt. Actual usage is distinct and may be unknown. Hard token, cost and process runtime limits in this contract and cumulative amendments remain unsupported. All bounded work contracts reject conditional satisfaction skipping. Existing plans without the object retain their prior semantics and serialized form.
+A journal claim is not an inference request, token count, billable unit or guaranteed successful attempt. Actual usage is distinct and may be unknown. Hard token, cost and process runtime limits remain unsupported.
+
+An exact, fixed plan without delegation can amend instructions while preserving the protected evaluator, scopes, assignment, limits and original deadline. Inspect the preview before applying. Each successor pays for all previous claims, including failed attempts. The scheduler reserves capacity for required work and refuses a successor that cannot fit. In the foundation view, use `reservation.claimed` for cumulative consumption. The top-level claim count covers the selected run alone.
+
+All bounded work contracts reject conditional satisfaction skipping. Existing plans without the object retain their prior semantics and serialized form.
 
 ### Stop admitting attempts at a deadline
 
@@ -26,7 +30,7 @@ Set **Start new attempts before** in the plan editor or add `"claim_before": "20
 
 The admission check and the start event use one clock reading. Replay compares them at journal precision (milliseconds) and rejects a changed timestamp or missing proof. Earlier deadline records written with separate clock readings can fail this stricter check if they crossed a millisecond boundary. Preserve those records as historical evidence and inspect the failed replay before relying on the run. Plans without a deadline keep their previous behavior.
 
-Use **Inspect resource envelope** or `--foundation` for the effective cutoff. Replay checks each recorded admission against its cutoff. This relies on the local clock and retained journal. Under `bottlenecks.occupancy`, busy time counts each interval once, overlap counts intervals with at least two active attempts and time at capacity counts intervals with all run slots occupied. These figures exclude idle gaps and are unknown for incomplete intervals. They cannot establish provider concurrency or prove that work was queued.
+Use **Inspect attempts and usage** or `--foundation` for the effective cutoff. Replay checks each recorded admission against its cutoff. This relies on the local clock and retained journal. Under `bottlenecks.occupancy`, busy time counts each interval once, overlap counts intervals with at least two active attempts and time at capacity counts intervals with all run slots occupied. These figures exclude idle gaps and are unknown for incomplete intervals. They cannot establish provider concurrency or prove that work was queued.
 
 ### Reserve verification capacity
 
@@ -119,7 +123,21 @@ python -I orchestrate.py run PLAN_DIGEST --project PROJECT --context-map REPORT_
 
 `--foundation` returns a bounded projection of the retained journal, including run-bound stable logical seat and task identities, distinct attempt IDs, manifest digest, participation, activation reservation and outstanding attempts, retained event references, observed elapsed/preparation/execution times and existing usage coverage. The follow-up also shows configuration lineage, known/unknown timing distributions, observed ready-to-claim delays, peak concurrent reservations, blocked prerequisites and a dependency-weighted path of observed claim durations. These are journal-derived measurements, not a measured wall-clock critical path or a provider queue estimate; satisfaction/gate waits can be included in ready-to-claim timing. Incomplete durations and unobserved contention stay unknown. Native session IDs, native resume/compact/fork/steer and unknown charges are not invented. Coverage is partial when the retained trace window or attempt reconciliation is incomplete. This projection does not itself adjudicate task or mechanism acceptance.
 
-`--context-map` is an operator-only current approved report-job view. It reads only that job's approved committed source and selected passed prerequisite evidence. Source is read from Git objects, not the working tree. It includes static Python qualified classes/functions/methods/imports with source lines, a bounded approved-file/folder/build/test map, inferred Python import edges and unresolved syntactic call edges (not verified runtime relationships), and bounded redacted lexical matches (up to four per artifact and 24 total), including coverage and omitted matches. Other languages and incomplete parsing are explicitly labelled. Report bytes and ordinary receipt references are checked against retained attempt and journal evidence; stale/missing/mismatched evidence fails closed. Candidate/edit/native-MCP handoffs are labelled unsupported in this lookup. The output is an inspection view, not an exact reconstruction of token exposure. It does not give the agent arbitrary retrieval access. Redaction is conservative, not proof that arbitrary pasted content is secret-free. A checkpoint binds the journal watermark and approved job; a changed HEAD, assignment, selected guidance or checkpoint invalidates current lookup. A cancelled/superseded/interrupted run is refused. The operator inspection checkpoint is not a continuation or approval token. Existing scheduler resume/retry remains the supported route; native session restoration is not enabled.
+### Find a symbol or inspect a reviewed edit
+
+Use `--context-map REPORT_JOB` for a report's approved committed files and selected, verified prerequisite evidence. Apollo reads Git objects and checks the current assignment, HEAD, guidance and journal checkpoint. Cancelled, superseded or interrupted runs cannot supply a current view. Edit, candidate-check and native MCP handoffs remain unavailable to ordinary report lookup.
+
+With `--query`, inspect `repository.lookup` for matching Python symbols, calls and imports involving matching files. For example, searching for a protocol class can show which approved modules import its file. The analyzer recognizes literal `Protocol` and `ABC` base names as hints. It cannot prove interface conformance, dynamic dispatch or runtime use. It skips symbol extraction when redaction could change source references. Check incomplete files, unresolved edges and omitted counts before interpreting an empty result. Lexical excerpts cover up to four matches per artifact and 24 overall.
+
+To inspect the version produced by an edit, use its current active candidate checkpoint after a human has approved the exact handoff.
+
+```sh
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --context-map EDIT_JOB --map-candidate CHECKPOINT_ID --query 'symbol'
+```
+
+This read reconstructs the sealed candidate in a temporary Git repository. It selects only the edit's approved replacement and new paths, subject to the snapshot limits of 64 paths and 64 KiB. A pruned checkpoint or changed evidence blocks inspection. The result gives the operator evidence about the candidate. It grants no model access and cannot start or resume work.
+
+Each lookup rechecks access and reads the current authorized blobs before reusing static metadata. The process cache holds up to 64 analysis entries of at most 64 KiB each. Keys include the analyzer version, run, job, permissions, source revision, path and content identity, plus the exact checkpoint and tree for a candidate. Closing the process clears this cache.
 
 ### Reconcile historical claims and report resource coverage
 
@@ -135,6 +153,7 @@ python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB -
 python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --list-memory --memory-limit 20
 python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --list-memory --memory-after LAST_DIGEST
 python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --load-memory DERIVED_DIGEST
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --search-memory DERIVED_DIGEST --query 'symbol'
 python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --remove-memory DERIVED_DIGEST
 ```
 
@@ -143,6 +162,18 @@ python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB -
 In Live Office, open **Inspect task inputs** or the collective **Job and evidence graph**. Expand a report and search for text. Results show the source file or sending task and seat, redacted line numbers, omitted ordering dependencies and checkpoint. Search is read-only. Revalidate before reusing a result after a revision change. Loading a saved view also returns `relationships` keyed by claim digest, with source files, handoff holders and opposing claim IDs. These links describe the operator’s selected evidence. They do not settle contradictions.
 
 The view references canonical approved Git blobs and retained handoff evidence. Its redacted archive is capped at 8 KiB per artifact and 32 KiB total. `claims.json` is an array of operator-selected `finding`, `hypothesis` or `counterexample` records. Each includes `evidence` (1-8 `{"artifact": "ARTIFACT_ID", "line": 1}` references to nonblank complete redacted-view lines) and `opposes` (IDs of earlier claims in the same record, or an empty array). IDs are content digests of the normalized claim without its `id` field. The system validates references, not truth or logical contradiction. Save uses the exact inspected view digest; read revalidates the current scope, source, artifact content and journal watermark. Stale or foreign views are rejected. The metadata-only catalog lists exact run/job records by digest (1-50 per page, `next_after` for continuation) as `current`, `stale-or-unavailable` or `invalid-record`. It never returns stale evidence bodies; a current listing is not a replacement for load-time scope and origin validation. Removal deletes only the derived record, leaving canonical audit evidence in place. Stored records do not become prompts or cross-run memory automatically. Redaction is bounded and pattern-based; do not put secrets into selected inputs.
+
+Use `--search-memory` to find which file or sender supplied a cited line. The search revalidates the saved view and returns up to 24 matching citations, their claim IDs and opposition links. A missing match says only that no cited line matched.
+
+### Withhold one artifact from operator lookup
+
+Run `--memory REPORT_JOB` and inspect the returned view ID and archive. To permanently withhold one artifact from that run and job's memory and committed context map, pass the view ID and the chosen archive artifact ID.
+
+```sh
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB --redact-memory VIEW_DIGEST ARTIFACT_ID
+```
+
+**This deletes every saved derived view for that run and job.** Each saved manifest binds the entire archive. Previously issued view IDs and checkpoints become stale. Use `--remove-memory` instead to delete only one saved view. Redaction leaves the underlying Git objects, journal, review evidence, other jobs and approved dispatch inputs intact. It cannot revoke a grant, recall a previously delivered prompt or erase copies already exported.
 
 ### Structured restart
 
@@ -183,3 +214,13 @@ python -I orchestrate.py trial --project WORKSPACE --file trial.json --record --
 ```
 
 Preview freezes the variant grouping, distinct local project identities and approved run IDs, source/goal/evaluator pins, declared activation budget and limited environment metadata. Version 2 additionally pins job specifications, configuration lineage, run slots, interpreter implementation, architecture and Git version, and excludes native/external authority and retry policies. No model/sampling/seed setting is invented for built-in checks. Version 1 manifests remain readable; all new dispatches, including version 1, must meet the strict no-external-authority/no-retry contract. The optional `--expect-manifest` record argument requires exact manifest equality, not merely a matching trial filename. Exact digest approval is necessary before execution. Every variant must be fresh at admission; reused project roots, overlapping roots, repeated runs and insufficient budgets are rejected. Dispatch uses the ordinary scheduler, sequentially, with fresh admission rechecked inside its transaction; cancellation or a refused dispatch stops subsequent dispatch. Start output includes exact dispatch and settlement receipts and separate attributed counts (`attributed_count`, `attributed_task_pass`, `attributed_mechanism_pass`), distinct from all retained observations. `--record` reads retained observations and does not start work or recreate an earlier dispatch receipt. A new repeat needs fresh separate projects and runs, not a retry. Current replay requires the original pinned source and assignment still to be available and current. JSON output records task outcome separately from the applicable limited mechanism criteria (journal claim bounds, verified evaluator receipt, retained journal coverage and required job claims). Missing/invalid evidence remains unknown or a failure rather than becoming a pass. A failed evaluator may coexist with a functioning mechanism; a passing evaluator does not waive a mechanism failure. This local fixture is not a controlled native model comparison, exhaustive isolation qualification or proof of superiority. Version-2 observations include per-field resource coverage, scheduler admission intervals, retained attempt references and summed claim durations when complete (not wall time). The existing [Research Lab](research-lab.md) provides a broader registry and analysis on eligible routes; full environment capture, native isolation and causal/statistical qualification remain open.
+
+## Inspect elapsed time and export events
+
+In `run ID --foundation`, `bottlenecks.wait_overlap` measures time from run admission or the last observed prerequisite completion, whichever came later, to each claim. It separates time with the same seat occupied, all run slots occupied, both or neither. Concurrent waiters contribute separately. Missing settlements or inconsistent occupancy leave totals unknown. These intervals alone cannot explain a delay.
+
+Use `run ID --trace-otlp --limit 50` to print an offline OTLP JSON page. Repeat with `--through` fixed to the first page's upper bound and `--after` set to the previous `apollo.next_after`. Stop when that attribute disappears. Each event becomes a point span. The export hashes job and attempt references and omits authored content. Timestamps and repeated references can still reveal activity. Page coverage is partial for a tail or a truncated page. Summary coverage describes the retained history separately.
+
+## Recheck a review
+
+Choose **Recheck evidence** in Live Office or run `run ID --progress-receipt`. Save the returned ID and supply it with `--checkpoint DIGEST` to detect changes. Apollo rebuilds the handoff and binds the receipt to the source, assignment, evaluator, candidate and observation digests. A missing tool receipt prevents a passing result. The human decision is recorded separately and changes the receipt. Only the ordinary review and export controls can release a candidate.

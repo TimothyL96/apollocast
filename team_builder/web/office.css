@@ -448,6 +448,15 @@ dialog::backdrop { background: #24162d9a; }
 #dialog-body .task-inputs { list-style: none; padding: 0; }
 .task-inputs > li { border-block-start: 1px solid var(--rule); overflow-wrap: anywhere; }
 .task-inputs summary { padding-block: 10px; }
+.attempt-budget .facts { grid-template-columns: minmax(0, 36%) minmax(0, 1fr); gap: 6px 14px; font-size: 14px; }
+.attempt-budget .facts dd { font-variant-numeric: tabular-nums; }
+.attempt-budget details { margin-top: 16px; border-block-start: 1px solid var(--rule); }
+.attempt-budget summary { padding-block: 12px; }
+.attempt-budget label { display: grid; gap: 6px; margin-bottom: 14px; }
+.attempt-budget select { min-width: 0; max-width: 100%; padding: 8px; font: inherit; }
+.attempt-budget h4 { margin: 18px 0 10px; }
+.attempt-budget .identity-digests dd { font: 12px/1.5 var(--mono); }
+.attempt-budget .identity-digests summary { font-weight: 500; }
 .context-lookup { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-block: 12px; }
 .context-lookup label { display: grid; gap: 5px; flex: 1 1 14rem; min-width: 0; }
 .context-lookup input { width: 100%; min-width: 0; padding: 7px; }

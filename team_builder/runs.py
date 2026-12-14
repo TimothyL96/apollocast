@@ -18,8 +18,8 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "progress-receipt", "control", "review", "verdict",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -772,12 +772,16 @@ def perform(project, action, args, *, expected_identity=None):
         "candidate-merge": (("id", "checkpoints"), ("recheck", "rollback_from")),
         "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
         "observer-retry": (("id", "observer"), ("approval",)),
-        "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint")),
+        "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint", "candidate_checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
         "memory-load": (("id", "job", "view_id"), ()),
+        "memory-search": (("id", "job", "view_id", "query"), ()),
+        "memory-redact": (("id", "job", "approval", "artifact"), ()),
         "memory-remove": (("id", "job", "view_id"), ()),
         "memory-list": (("id", "job"), ("after", "limit")),
+        "progress-receipt": (("id",), ("checkpoint",)),
+        "trace-otlp": (("id",), ("after", "through", "limit")),
         "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
         "review": (("id",), ()), "verdict": (("id", "handoff", "verdict", "by", "note"), ("jobs", "dispositions")),
         "amendment-preview": (("id", "handoff"), ("spec",)),
@@ -903,7 +907,7 @@ def perform(project, action, args, *, expected_identity=None):
                              policy_proposal=args["digest"])
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
-    if action in ("memory", "memory-save", "memory-load", "memory-remove", "memory-list"):
+    if action in ("memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list"):
         from run_engine import memory
         if action == "memory":
             return memory.inspect(project, args["id"], args["job"], query=args.get("query"), checkpoint=args.get("checkpoint"))
@@ -911,14 +915,30 @@ def perform(project, action, args, *, expected_identity=None):
             return memory.catalog(project, args["id"], args["job"], after=args.get("after"), limit=args.get("limit", 20))
         if action == "memory-save":
             return memory.save(project, args["id"], args["job"], approval=args["approval"], claims=args["claims"], query=args.get("query"))
+        if action == "memory-search":
+            return memory.search(project, args["id"], args["job"], args["view_id"], args["query"])
+        if action == "memory-redact":
+            return memory.redact(project, args["id"], args["job"], approval=args["approval"], artifact=args["artifact"])
         if action == "memory-load":
             return memory.load(project, args["id"], args["job"], args["view_id"])
         return memory.remove(project, args["id"], args["job"], args["view_id"])
     if action in ("foundation", "context-map"):
         from run_engine import foundation
 
+        if "candidate_checkpoint" in args:
+            from run_engine import repository_map
+            if "checkpoint" in args:
+                raise ValueError("Choose one candidate or committed-source checkpoint")
+            return repository_map.reviewed_candidate(project, args["id"], args["job"], args["candidate_checkpoint"],
+                                                     query=args.get("query"))
         return foundation.read(project, args["id"]) if action == "foundation" else foundation.scoped(
             project, args["id"], args["job"], query=args.get("query"), checkpoint=args.get("checkpoint"))
+    if action == "progress-receipt":
+        return review.progress_receipt(project, args["id"], expected=args.get("checkpoint"))
+    if action == "trace-otlp":
+        from run_engine import trace
+        return trace.otlp(project, args["id"], after=args.get("after", 0), through=args.get("through"),
+                          limit=args.get("limit", 50))
     if action == "trace":
         from run_engine import trace
 

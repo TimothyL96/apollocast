@@ -444,6 +444,38 @@ class TraceTests(unittest.TestCase):
         with self.assertRaises(Missing):
             trace.read(self.other, self.run)
 
+    def test_portable_page_is_scoped_and_never_exports_authored_content(self):
+        with journal.connection(self.workspace, write=True) as db:
+            self.record(db, "run-started", reason="private canary")
+            attempt, cursor = self.start(db, self.source)
+            self.record(db, "attempt-progress", job=self.source["id"], attempt=attempt, message="private canary")
+        page = runs.perform(self.project, "trace-otlp", dict(id=self.run, through=cursor))
+        raw = json.dumps(page)
+        for secret in ("private canary", attempt, self.run, str(self.project)):
+            self.assertNotIn(secret, raw)
+        spans = page["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        self.assertEqual([s["name"] for s in spans], ["apollo.plan-approved", "apollo.run-started", "apollo.attempt-started"])
+        self.assertEqual(len({s["spanId"] for s in spans}), 3)
+        self.assertEqual(len({s["traceId"] for s in spans}), 1)
+        self.assertRegex(spans[0]["traceId"], "^[0-9a-f]{32}$")
+        self.assertRegex(spans[0]["startTimeUnixNano"], "^[0-9]{19}$")
+        first = trace.otlp(self.project, self.run, limit=1)["resourceSpans"][0]
+        self.assertEqual(first["scopeSpans"][0]["spans"], spans[:1])
+        self.assertIn("apollo.next_after", [a["key"] for a in first["resource"]["attributes"]])
+        for after in (0, cursor - 1, cursor):
+            part = trace.otlp(self.project, self.run, after=after, through=cursor)["resourceSpans"][0]
+            attrs = {item["key"]: item["value"] for item in part["resource"]["attributes"]}
+            self.assertEqual(attrs["apollo.after"]["intValue"], str(after))
+            self.assertEqual(attrs["apollo.cursor"]["intValue"], str(cursor))
+            self.assertEqual(attrs["apollo.summary_coverage"]["stringValue"], "complete")
+            self.assertEqual(attrs["apollo.coverage"]["stringValue"], "partial" if after else "complete")
+        with self.assertRaises(Missing):
+            trace.otlp(self.other, self.run)
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "orchestrate.py"), "run", self.run,
+                                 "--project", str(self.project), "--trace-otlp", "--through", str(cursor)],
+                                text=True, capture_output=True, check=True, timeout=15)
+        self.assertEqual(json.loads(result.stdout), page)
+
     def test_cli_and_api_share_the_projection(self):
         args = dict(id=self.run, after=0, limit=1, through=1, timezone="UTC")
         expected = runs.perform(self.project, "trace", args)

@@ -17,7 +17,7 @@ REPLY_STATUSES = ("available", "unavailable", "denied", "unknown", "stale")
 
 
 def normalize(raw):
-    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel", "reply_format", "selection"}:
+    if not isinstance(raw, dict) or not {"members", "minimum"} <= set(raw) <= {"members", "minimum", "timeout_seconds", "max_parallel", "reply_format", "selection", "required_available"}:
         raise ValueError("Quorum needs explicit members and minimum")
     members, minimum = raw["members"], raw["minimum"]
     if (not isinstance(members, list) or not 1 <= len(members) <= MAX_MEMBERS or
@@ -45,6 +45,13 @@ def normalize(raw):
         if raw["selection"] != "reported-available" or result.get("reply_format") != "status-v1":
             raise ValueError("Availability selection requires exact typed responses")
         result["selection"] = raw["selection"]
+    if "required_available" in raw:
+        named = raw["required_available"]
+        if (result.get("selection") != "reported-available" or not isinstance(named, list) or
+                not 1 <= len(named) <= minimum or any(key not in members for key in named) or
+                len(set(named)) != len(named)):
+            raise ValueError("Required available replies must be distinct typed members within the threshold")
+        result["required_available"] = list(named)
     return result
 
 
@@ -86,24 +93,31 @@ def validate_request_capacity(jobs):
         return
     from collections import Counter, defaultdict, deque
     residual = defaultdict(Counter)
+    reserved = Counter()
     supply, sink = "supply", "sink"
     needed = 0
     for key, reader in jobs.items():
         if "quorum" not in reader:
             continue
         quorum = reader["quorum"]
-        sources = [jobs[member].get("request_gate") for member in quorum["members"]]
+        # A named reply cannot be replaced by another member, even from
+        # the same requester. Allocate it before routing flexible demand.
+        named = set(quorum.get("required_available", []))
+        reserved.update(jobs[member].get("request_gate") for member in named)
+        sources = [jobs[member].get("request_gate") for member in quorum["members"] if member not in named]
         limited = [source for source in sources if source in caps]
-        demand = max(0, quorum["minimum"] - (len(sources) - len(limited)))
+        demand = max(0, quorum["minimum"] - len(named) - (len(sources) - len(limited)))
         needed += demand
         residual[("reader", key)][sink] = demand
         for source in limited:
             residual[("source", source)][("reader", key)] += 1
     for key, cap in caps.items():
         node = ("source", key)
-        if type(cap) is not int or not 1 <= cap <= sum(residual[node].values()):
+        if type(cap) is not int or not 1 <= cap <= reserved[key] + sum(residual[node].values()):
             raise ValueError("Request limit must be between one and the number of approved targets")
-        residual[supply][node] = cap
+        if reserved[key] > cap:
+            raise ValueError("Request limit cannot cover all required available replies")
+        residual[supply][node] = cap - reserved[key]
     while needed:
         parent = {supply: None}
         queue = deque([supply])
@@ -212,7 +226,11 @@ def state(job, states, *, db=None, run=None):
             selection = _selection(db, run, job, incomplete=True)
             if selection is None:
                 raise ValueError("Missing wait anchor")
-            passed = len(selection["selected"])
+            selected = {item["job"] for item in selection["selected"]}
+            if any(key not in selected and states[key] not in ("pending", "running")
+                   for key in q.get("required_available", [])):
+                return "blocked", "A required reply did not report availability in time"
+            passed = len(selected)
             possible = passed + sum(states[key] in ("pending", "running") for key in members)
         except (ValueError, KeyError, TypeError):
             return "blocked", "Approved availability selection could not be verified"
@@ -316,12 +334,22 @@ def _selection(db, run, job, *, before=None, incomplete=False):
                 if typed["status"] != "available":
                     continue
             passed.append(entry)
+    named = set(q.get("required_available", []))
+    if named:
+        # Keep journal order. A missing named reply always leaves an empty
+        # slot, including when reconstructing a timeout or an earlier cursor.
+        other_slots = q["minimum"] - len(named)
+        flexible = [item["job"] for item in passed if item["job"] not in named][:other_slots]
+        included = named.union(flexible)
+        passed = [item for item in passed if item["job"] in included]
     if len(passed) < q["minimum"] and not incomplete:
         raise ValueError("Approved optional quorum has not been reached")
     result = dict(minimum=q["minimum"], selected=passed[:q["minimum"]], policy="first-passing-journal-order")
     if available_only(job):
         result.update(policy="first-reported-available-journal-order", considered=considered,
                       authority="reported-status-not-verified-fact")
+    if named:
+        result.update(policy="named-and-first-reported-available", required_available=q["required_available"])
     if window is not None:
         result["deadline"] = window
     return result
