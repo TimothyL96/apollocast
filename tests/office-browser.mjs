@@ -191,6 +191,9 @@ def observe_fixture(argv, *, cwd, env, timeout, started, **options):
                 stdout=result.stdout.decode("utf-8"), stderr=result.stderr.decode("utf-8"))
 process.observe = observe_fixture
 adapters.probe_seat, adapters.prepare_adapter, process.execute = probe_fixture, prepare_fixture, execute_fixture
+# The worker only handles the synthetic models above. Exercise the POSIX
+# policy check without modifying the host, native settings or credentials.
+integration.claude_posix_opt_in = lambda: True
 project, run, revision = sys.argv[1:]
 sys.exit(work(Path(project), run, revision))
 `);
@@ -443,7 +446,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js(find("#plan-dialog") + ".open"), false);
   const planClicks = requests.length;
   await navigate(setupPlanLink(assignment.id, assignment.revision));
-  await wait(find("#plan-dialog") + ".open");
+  await wait(find("#plan-dialog") + "?.open");
   assert.equal(await js(find("#assignment-select") + ".value"), assignment.id);
   assert.equal(await js(text("#plan-result")), "");
   assert.ok(!requests.slice(planClicks).some(item => /\/api\/runs-(?:plan|approve)$/.test(item)));

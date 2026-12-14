@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | POSIX Office fixture follow-up
+
+[Hosted d066b48](https://github.com/TimothyL96/apollocast/actions/runs/49352730208) passed Ubuntu Python (485 tests, 20 skips), Ubuntu Builder and both Windows Edge journeys. Ubuntu Office reached the two-dispatch assertion but the synthetic worker lacked the POSIX route opt-in checked at dispatch. Scoped the synthetic opt-in to the fixture worker that already substitutes the model and process. The production policy and profile checks are unchanged. The Linux reproduction also exposed a race reading the plan dialog during navigation. Wait for the element before checking that it opens. The complete Office journey then passed on Ubuntu 24.04 with Node 24.12.0 and Chrome for Testing 159.0.8154.59. This establishes synthetic browser coverage only.
+
 ## 2026-12-15 | Execution completeness in progress
 
 Base `663b28f`. [Closure 1](../../TODO.md#post-g11-closure-sequence) records remaining acceptance by packet. Extended the shared admission transaction, claim replay, scoped lookup, quorum and preference policies. The browser exposes these controls on existing plans and the operator graph. No new grants, live calls or native configuration. All 124 checklist lines and check states match `c4a26ec`.
