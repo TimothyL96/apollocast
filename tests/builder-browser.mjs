@@ -619,15 +619,13 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js('document.querySelectorAll(".handoff-list li").length'), 0);
   // Reparent back to the root with only the keyboard.
   await js(parent + ".focus()");
-  // macOS opens the native selector instead of immediately changing it.
-  if (process.platform === "darwin") {
-    await key(" ", 32);
-    await key("Home", 36);
-    await key("Enter", 13);
-  } else {
-    await key("ArrowUp", 38);
-  }
+  // Use native select typeahead. A platform popup can take arrow keys outside the page.
+  const letter = {key:"c", code:"KeyC", windowsVirtualKeyCode:67};
+  await send("Input.dispatchKeyEvent", {type:"keyDown", ...letter, text:"c"});
+  await send("Input.dispatchKeyEvent", {type:"keyUp", ...letter});
   await wait(parent + '.value === "coordinator-1"');
+  assert.equal(await js(parent + " === document.activeElement"), true);
+  assert.match(await js('document.querySelector("#reporting-caption").textContent'), /worker-2 reports to coordinator-1/);
   // Drop a new role from the palette, then retire its manager and keep the child.
   await pointerClick("#add-seat summary");
   await mouseDrag('[aria-label="Add Worker"]', '.seat[data-role="sub-orchestrator"]');

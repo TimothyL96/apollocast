@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Reporting line keyboard coverage
+
+[Hosted 611c47e](https://github.com/TimothyL96/apollocast/actions/runs/49353637086) passed Ubuntu Python, Ubuntu and Windows browser journeys and macOS Office. The macOS popup key sequence still timed out at the reporting control. The revised fixture sends a printable key via browser input and verifies the resulting hierarchy and focus. Popup navigation remains outside this automated check.
+
 ## 2026-12-15 | POSIX Office fixture follow-up
 
 [Hosted d066b48](https://github.com/TimothyL96/apollocast/actions/runs/49352730208) passed Ubuntu Python (485 tests, 20 skips), Ubuntu Builder and both Windows Edge journeys. Ubuntu Office reached the two-dispatch assertion but the synthetic worker lacked the POSIX route opt-in checked at dispatch. Scoped the synthetic opt-in to the fixture worker that already substitutes the model and process. The production policy and profile checks are unchanged. The Linux reproduction also exposed a race reading the plan dialog during navigation. Wait for the element before checking that it opens. The complete Office journey then passed on Ubuntu 24.04 with Node 24.12.0 and Chrome for Testing 159.0.8154.59. This establishes synthetic browser coverage only.
