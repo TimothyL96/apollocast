@@ -3,6 +3,14 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Execution completeness in progress
+
+Base `663b28f`. [Closure 1](../../TODO.md#post-g11-closure-sequence) records remaining acceptance by packet. Extended the shared admission transaction, claim replay, scoped lookup, quorum and preference policies. The browser exposes these controls on existing plans and the operator graph. No new grants, live calls or native configuration. All 124 checklist lines and check states match `c4a26ec`.
+
+Focused compile-first checks on Python 3.12.7 during the pass completed foundation (18, 3 skips), quorum (26, 1 skip), collective G08 (7), integrated (7), follow-up (9), shared guidance (8, 2 skips), ACP stdio (8), documentation and verification (2 each). A new capped request initially made trace coverage partial. Updated replay to check the cap and reported count, then repeated G08 successfully. Node 24 ran 32 projection tests. Chromium Builder and Office passed including draft round trip and escaped content search after fixture fixes. Edge startup exited before rendering locally. The macOS keyboard path, POSIX fixture binding and subsequent timing display require hosted or rendered confirmation.
+
+The first broad run on an intermediate tree had 23 errors in 483 tests (34 skips). One Windows ACP directory cleanup failed and 22 Git fixture setups inherited invalid command configuration. Isolated the delivery and shared guidance Git helpers. A repeat with process-local Git configuration overrides cleared began before the final changes. It cannot establish a final-tree pass. The Windows 3.12 hosted job now has the same 25-minute allowance as 3.8. No test assertions removed. Check exact-commit CI separately. Full P09/P10, real native lifecycle, usage enforcement, dynamic work and rollback remain open.
+
 ## 2026-12-15 | Execution review and hosted evidence
 
 Read-only review of `c4a26ec` and [all seven jobs](https://github.com/TimothyL96/apollocast/actions/runs/49327720820). The three completed Python jobs include the CSV journey and reviewed handoff. Windows 3.12 stopped during delivery tests. Builder timed out waiting for animation frames on Ubuntu and Windows, and keyboard reparenting on macOS (`tests/builder-browser.mjs:621`). Office rejected the POSIX diagnostic fixture (`tests/office-browser.mjs:741`, HTTP 400). Its probe mocks do not provide the Claude profile checked by `run_engine/preparation.py:161`. Preserve production approval checks. Edge Office passed. Expanded all 22 packet rows against the checklist, with 117 unique open mandatory IDs and five optional entries. No acceptance changes.

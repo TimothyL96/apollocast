@@ -192,6 +192,36 @@ class QuorumTests(TestCase):
         spec['jobs'][-1]['routes'] = {key:dict(kind='reply',request='required') for key in members}
         return ticket, spec
 
+    def test_shared_request_capacity_reassigns_flexible_slots(self):
+        jobs = dict(a=dict(max_requests=1), b=dict(max_requests=1),
+                    first=dict(quorum=dict(members=["a1", "b1"], minimum=1)),
+                    second=dict(quorum=dict(members=["a2"], minimum=1)),
+                    a1=dict(request_gate="a"), b1=dict(request_gate="b"), a2=dict(request_gate="a"))
+        quorum.validate_request_capacity(jobs)
+        jobs["third"] = dict(quorum=dict(members=["a3", "b3"], minimum=1))
+        jobs.update(a3=dict(request_gate="a"), b3=dict(request_gate="b"))
+        with self.assertRaisesRegex(ValueError, "unreachable"):
+            quorum.validate_request_capacity(jobs)
+        for invalid in (0, True, 4):
+            jobs["a"]["max_requests"] = invalid
+            with self.assertRaisesRegex(ValueError, "approved targets"):
+                quorum.validate_request_capacity(jobs)
+
+    def test_request_limit_rejects_overflow_before_any_recipient_runs(self):
+        ticket, spec = self.request_plan()
+        spec["jobs"][3]["max_requests"] = 1
+        spec["jobs"][-1]["quorum"]["minimum"] = 2
+        with self.assertRaisesRegex(ValueError, "unreachable"):
+            self.plan(ticket, spec)
+        spec["jobs"][-1]["quorum"]["minimum"] = 1
+        plan = self.plan(ticket, spec)
+        report = json.dumps(dict(version=1, requests=["fast", "late"], report="Two requests"))
+        run, result, prompts = self.execute(plan, late_wait=False, outputs={"required": report}, readers=("required",))
+        self.assertEqual(prompts[0]["max_requests"], 1)
+        self.assertEqual(result["jobs"]["required"]["state"], "failed")
+        for key in ("fast", "late", "bad"):
+            self.assertFalse(result["jobs"][key]["attempts"])
+
     def test_preapproved_request_and_declined_slots_are_correlated(self):
         ticket, spec = self.request_plan()
         plan = self.plan(ticket, spec)

@@ -17,6 +17,20 @@ ADVICE = {"attempt-failed": "inspect-failed-attempt", "attempt-interrupted": "re
 FINAL = {"completed", "satisfied", "failed", "blocked", "cancelled"}
 
 
+def input_scope(job):
+    """Operator projection of frozen authority. Keep content out of topology."""
+    context = job.get("context", {})
+    return dict(context=context.get("effective", []), mode=context.get("mode"),
+                lookup=job["kind"] == "harness" and "acceptance" not in job,
+                writes=len(job.get("write_paths", [])) + len(job.get("new_paths", [])),
+                tool=job.get("tool"), native_csv="mcp" in job,
+                candidate=bool(job.get("candidate")), protected="acceptance" in job,
+                request_from=job.get("request_gate"), max_requests=job.get("max_requests"),
+                quorum=job.get("quorum", {}).get("minimum"),
+                observer_subjects=job.get("observe_jobs", []),
+                adaptive_sources=graph.adaptive_sources(job["adaptive_gate"]) if "adaptive_gate" in job else [])
+
+
 def execution_graph(project, db, run, plan):
     """Separate frozen scheduling/disclosure edges from bounded observed exchanges.
 
@@ -43,7 +57,7 @@ def execution_graph(project, db, run, plan):
                 if len(outputs) < limit:
                     outputs.append(dict(cursor=visible["cursor"], event=visible["id"], reference=item))
     nodes = [dict(job=job["id"], seat=job["seat"], kind=job["kind"],
-                  state=view.jobs[job["id"]]["state"], source_files=len(job.get("files", []))) for job in plan["jobs"]]
+                  scope=input_scope(job), state=view.jobs[job["id"]]["state"], source_files=len(job.get("files", []))) for job in plan["jobs"]]
     edges = []
     edge_total = 0
     for job in plan["jobs"]:
@@ -307,7 +321,9 @@ def resource_decision(db, run, policy, subjects, events):
     complete = all(item["value"] is not None for item in entries)
     total = sum(item["value"] for item in entries) if complete else None
     return dict(policy=policy, observations=entries, value=total, coverage="complete" if complete else "unknown",
-                selected=complete and total >= policy["minimum"], authority="reported-pressure-not-enforced-usage-limit")
+                selected=complete and total >= policy["minimum"] and
+                ("maximum" not in policy or total <= policy["maximum"]),
+                authority="reported-pressure-not-enforced-usage-limit")
 
 
 def resource_summary(proof):

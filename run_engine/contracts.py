@@ -5,6 +5,7 @@ Legacy plans retain their exact serialized form and existing limits.
 """
 
 from collections import Counter
+from datetime import datetime, timezone
 import json
 
 from tool_catalog.checks import digest
@@ -16,8 +17,53 @@ MAX_ACTIVATIONS = MAX_JOBS * 3
 MAX_MANAGED_CHILDREN = 32
 
 
+def parse_cutoff(value):
+    if isinstance(value, str) and len(value) == 20:
+        try:
+            parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if parsed.isoformat().replace("+00:00", "Z") == value:
+                return parsed
+        except ValueError:
+            pass
+    raise ValueError("Use a UTC claim deadline such as 2030-01-31T16:00:00Z")
+
+
+def claim_deadline(db, run, plan):
+    """Intersect all ancestor deadlines. No child can extend an approved window."""
+    deadlines = []
+    if plan.get("delegation", {}).get("origin") is not None:
+        managed_root(db, run, plan, deadlines=deadlines)
+    if "claim_before" in plan.get("work_contract", {}):
+        deadlines.append(plan["work_contract"]["claim_before"])
+    if deadlines:
+        return min(map(parse_cutoff, deadlines))
+
+
+def claim_window(db, run, plan):
+    cutoff = claim_deadline(db, run, plan)
+    if cutoff:
+        now = datetime.now(timezone.utc)
+        return dict(before=cutoff.isoformat().replace("+00:00", "Z"), checked_at=now.isoformat(),
+                    open=now < cutoff)
+
+
+def verify_window(cutoff, event):
+    proof = event["details"].get("claim_window")
+    if cutoff is None and proof is None:
+        return
+    if (cutoff is None or not isinstance(proof, dict) or set(proof) != {"before", "checked_at", "open"} or
+            proof.get("open") is not True or
+            proof.get("before") != cutoff.isoformat().replace("+00:00", "Z") or
+            not isinstance(proof.get("checked_at"), str)):
+        raise ValueError("Claim deadline evidence changed")
+    checked = datetime.fromisoformat(proof["checked_at"])
+    if checked.tzinfo != timezone.utc or checked.isoformat() != proof["checked_at"] or checked >= cutoff or checked.replace(
+            microsecond=checked.microsecond // 1000 * 1000) > datetime.fromisoformat(event["at"]):
+        raise ValueError("Claim time outside approved window")
+
+
 def freeze(plan, requested):
-    if not isinstance(requested, dict) or set(requested) - {"max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "required_jobs", "group_limits", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel"}:
+    if not isinstance(requested, dict) or set(requested) - {"claim_before", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "required_jobs", "group_limits", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel"}:
         raise ValueError("Unsupported work contract field or hard limit")
     participation = requested.get("participation", "exact")
     if participation not in ("exact", "minimum", "adaptive"):
@@ -28,6 +74,9 @@ def freeze(plan, requested):
     keys = {j["id"] for j in jobs}
     required = keys
     extra = {}
+    if "claim_before" in requested:
+        parse_cutoff(requested["claim_before"])
+        extra["claim_before"] = requested["claim_before"]
     if participation == "exact":
         if "required_jobs" in requested:
             raise ValueError("Exact participation requires every frozen job")
@@ -171,14 +220,14 @@ def freeze(plan, requested):
 
 def require(plan):
     if "work_contract" not in plan:
-        if any("quorum" in job or "request_gate" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
+        if any("quorum" in job or "request_gate" in job or "max_requests" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
             raise ValueError("Optional quorum requires a cumulative work contract")
         return
     actual = plan["work_contract"]
     if not isinstance(actual, dict) or "amendment" in plan:
         raise ValueError("Cumulative bounded contracts do not yet support amendment")
     requested = {key: actual[key] for key in (
-        "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel")
+        "claim_before", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel")
         if key in actual}
     if "group_limits" in actual:
         if (not isinstance(actual["group_limits"], dict) or
@@ -284,6 +333,7 @@ def verify_group_limits(db, run, plan):
     if "work_contract" not in plan:
         return
     require(plan)
+    cutoff = claim_deadline(db, run, plan)
     active, started, settled, used = {}, {}, {}, Counter()
     owners = {job["id"]: job["seat"] for job in plan["jobs"]}
     terminal = {"attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled",
@@ -295,6 +345,7 @@ def verify_group_limits(db, run, plan):
             raise ValueError("Resource group journal identity changed")
         key, attempt, kind = event["job"], event["attempt"], event["kind"]
         if kind == "attempt-started":
+            verify_window(cutoff, event)
             if (not attempt or attempt in started or key not in owners or key in active.values() or
                     event["details"].get("seat") != owners[key] or
                     owners[key] in {owners[member] for member in active.values()} or
@@ -403,7 +454,7 @@ def managed_children(db, run, plan):
     return result
 
 
-def managed_root(db, run, plan):
+def managed_root(db, run, plan, *, deadlines=None):
     """Resolve only same-project, digest-bound managed ancestors; no grant inheritance."""
     seen, depth = {run}, 0
     project, commit, assignment = plan["project"], plan["commit"], plan["assignment"]
@@ -420,6 +471,8 @@ def managed_root(db, run, plan):
         if (digest(plan) != run or plan["commit"] != commit or
                 plan["assignment"]["id"] != assignment["id"] or plan["assignment"]["revision"] != assignment["revision"]):
             raise ValueError("Managed child source approval changed")
+        if deadlines is not None and "claim_before" in plan.get("work_contract", {}):
+            deadlines.append(plan["work_contract"]["claim_before"])
         depth += 1
     return run, plan, depth
 

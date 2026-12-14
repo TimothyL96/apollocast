@@ -1,6 +1,7 @@
 import json
 import io
 import hashlib
+import os
 import subprocess
 import sys
 import tempfile
@@ -56,9 +57,11 @@ class DeliveryTests(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def git(self, *args, cwd=None):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         return subprocess.check_output(
             ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-             "-c", "core.autocrlf=false", *args], cwd=cwd or self.project,
+             "-c", "core.autocrlf=false", *args], cwd=cwd or self.project, env=env,
         )
 
     def run_candidate(self, *, conflict=False, acceptance_result="complete", pause_after_check=False,

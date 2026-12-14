@@ -38,8 +38,10 @@ class SharedGuidanceTests(unittest.TestCase):
         return self.call('-register', **args, digest=preview['digest'])
 
     def git(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', *args],
-                                       cwd=self.project, text=True).strip()
+                                       cwd=self.project, text=True, env=env).strip()
 
     def test_consent_exact_selection_and_drift(self):
         (self.source / 'unselected.md').write_text('UNSELECTED PRIVATE CONTENT', encoding='utf-8')

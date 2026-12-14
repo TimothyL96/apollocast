@@ -102,10 +102,21 @@ with journal.connection(journal.location(Path(root)), write=True) as db:
   git("commit", "-qm", "Disposable browser fixture");
   const head = git("rev-parse", "HEAD");
 
+  const profileFixture = `from run_engine import claude, integration
+# Bind the synthetic POSIX Claude route to stable fixture metadata during
+# preview, approval and the worker. Match the in-memory invocation below.
+# There is no executable on this route, so its revision is empty.
+original_profile = integration.native_profile
+def fixture_profile(kind):
+    if kind == "claude" and sys.platform != "win32":
+        return dict(profile="fixture", version=claude.VERSION, provider="anthropic", executable_revision="")
+    return original_profile(kind)
+integration.native_profile = fixture_profile`;
   const bootstrap = `import sys
 from pathlib import Path
 sys.path.insert(0, ${literal(root)})
 from run_engine import adapters, process, registration
+${profileFixture}
 from issue_intake import sources
 from team_builder import app, run_launch
 registration.account_state_dir = lambda: Path(${literal(account)})
@@ -120,7 +131,8 @@ app.serve(Path(${literal(project)}), 0, False, included=(Path(${literal(second)}
   await fs.writeFile(worker, `import json, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0, ${literal(root)})
-from run_engine import adapters, claude, process, registration, scheduler
+from run_engine import adapters, process, registration, scheduler
+${profileFixture}
 from team_builder.run_launch import work
 registration.account_state_dir = lambda: Path(${literal(account)})
 real_tool = scheduler.run_tool
@@ -413,8 +425,16 @@ sys.exit(work(Path(project), run, revision))
   // Open through Setup's normal same-origin link after the first token bootstrap.
   await navigate(url.origin + "/" + url.search);
   await wait(find("#editor") + "?.hidden === false");
-  await click('a[href^="/office?project="]');
-  await wait(text("#empty-title") + " === 'The office is ready to plan.'");
+  await wait("document.readyState === 'complete' && !document.querySelector('#editor').inert");
+  await click('nav a[href^="/office?project="]');
+  await wait("location.pathname === '/office'");
+  try {
+    await wait(text("#empty-title") + " === 'The office is ready to plan.'");
+  } catch (error) {
+    const state = await js(`({heading:document.querySelector("#empty-title")?.textContent,
+      notice:document.querySelector("#notice")?.textContent, session:Boolean(sessionStorage.getItem("builder-token"))})`);
+    throw Error("Office navigation " + JSON.stringify(state) + " errors=" + errors.length, {cause:error});
+  }
   await navigate(setupPlanLink(savedScope.id, scopeTicket.revision));
   await wait(text("#notice") + "?.includes('saved assignment changed')");
   assert.equal(await js(find("#plan-dialog") + ".open"), false);
@@ -757,6 +777,15 @@ sys.exit(work(Path(project), run, revision))
   await fs.writeFile(diagnosticRelease, "");
   await click("#view-room");
   await wait(text("#run-state") + " === 'Failed'");
+  await click('[data-focus-key="execution-graph"]');
+  await wait("document.querySelector('#dialog-body input[type=search]')");
+  await click("#dialog-body li details summary");
+  await value("#dialog-body input[type=search]", "data-untrusted");
+  await click("#dialog-body form button");
+  await wait(text("#dialog-body") + ".includes('Display as text.')");
+  assert.equal(await js("document.querySelector('#dialog-body [data-untrusted]')"), null);
+  assert.doesNotMatch(await js(text("#dialog-body")), /office-trace-canary/);
+  await key("Escape", 27);
   await click('[data-seat="worker-2"]');
   await click('[data-focus-key="attempts-claude-report"]');
   assert.equal(await detailText("CLI cost estimate"), "0.01 USD");

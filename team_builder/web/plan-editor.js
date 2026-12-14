@@ -84,15 +84,34 @@ window.ApolloPlanning = (() => {
     }
     return list;
   }
+  function resourceDescription(gate) {
+    const unit = {reported_input_tokens: "input tokens", reported_output_tokens: "output tokens", dispatch_elapsed_ms: "ms"}[gate.metric];
+    return (gate.maximum === undefined ? "At least " + gate.minimum : gate.minimum + " to " + gate.maximum) + " " + unit;
+  }
   function resourceGateFields(parent, owner, changed) {
-    selectField(parent,"Measured pressure gate",[["off","No resource threshold"],["dispatch_elapsed_ms","Sum of settled dispatch elapsed milliseconds"],["reported_input_tokens","Reported input tokens"],["reported_output_tokens","Reported output tokens"]],owner.resource_gate?.metric || "off",value=>{
-      if(value==="off")delete owner.resource_gate;else owner.resource_gate={metric:value,minimum:owner.resource_gate?.minimum || 1};changed(true);
+    const thresholds = owner.resource_gate;
+    selectField(parent, "Measure", [
+      ["off", "No resource condition"],
+      ["dispatch_elapsed_ms", "Time from dispatch to settlement (ms)"],
+      ["reported_input_tokens", "Reported input tokens"],
+      ["reported_output_tokens", "Reported output tokens"]
+    ], thresholds?.metric || "off", value => {
+      if (value === "off") delete owner.resource_gate;
+      else owner.resource_gate = {metric: value, minimum: 1};
+      changed(true);
     });
-    if(owner.resource_gate){
-      const field=textField(parent,"Minimum measured pressure",owner.resource_gate.minimum,value=>{owner.resource_gate.minimum=Number(value);changed();});
-      field.type="number";field.min=1;field.max=1000000000;
-      parent.append(element("p","All scoped subjects must have complete recorded measurements. Missing evidence holds the action. Elapsed time is not compute time; reported tokens are not independently metered.","hint"));
+    if (!thresholds) return;
+    for (const [key, label] of [["minimum", "Minimum total"], ["maximum", "Maximum total (optional)"]]) {
+      const field = textField(parent, label, thresholds[key], value => {
+        if (key === "maximum" && value === "") delete thresholds.maximum;
+        else thresholds[key] = Number(value);
+        changed();
+      });
+      field.type = "number";
+      field.min = 1;
+      field.max = 1000000000;
     }
+    parent.append(element("p", "The stage runs only when the recorded total is within range. Missing measurements hold the stage. This condition does not cap spending.", "hint"));
   }
   function basicImport(raw, limit) {
     const stringList = input => Array.isArray(input) && input.every(item => typeof item === "string");
@@ -103,7 +122,8 @@ window.ApolloPlanning = (() => {
     const ids = (input, max) => stringList(input) && input.length > 0 && input.length <= max &&
       input.every(id => idPattern.test(id)) && new Set(input).size === input.length;
     const numberBetween = (value, max) => Number.isInteger(value) && value >= 1 && value <= max;
-    const resourceGate = gate => object(gate) && Object.keys(gate).length === 2 &&
+    const resourceGate = gate => object(gate) && Object.keys(gate).every(key => ["metric", "minimum", "maximum"].includes(key)) &&
+      (gate.maximum === undefined || (numberBetween(gate.maximum, 1000000000) && gate.maximum >= gate.minimum)) &&
       ["dispatch_elapsed_ms","reported_input_tokens","reported_output_tokens"].includes(gate.metric) && numberBetween(gate.minimum,1000000000);
     const adaptiveGate = gate => {
       const events = [...terminalEvents, "attempt-blocked"];
@@ -132,6 +152,7 @@ window.ApolloPlanning = (() => {
     if (!object(raw) || !Array.isArray(raw.jobs) ||
         (raw.configuration_version !== undefined && typeof raw.configuration_version !== "string") ||
         (raw.work_contract !== undefined && (!object(raw.work_contract) ||
+          (raw.work_contract.claim_before !== undefined && typeof raw.work_contract.claim_before !== "string") ||
           !optionalList(raw.work_contract.required_jobs) ||
           (raw.work_contract.verification_reserve !== undefined && !object(raw.work_contract.verification_reserve)) ||
           (raw.work_contract.group_limits !== undefined && (!object(raw.work_contract.group_limits) ||
@@ -155,6 +176,7 @@ window.ApolloPlanning = (() => {
           (job.request_gate !== undefined && (job.kind !== "harness" || typeof job.request_gate !== "string" ||
             !idPattern.test(job.request_gate) || job.quorum || job.mcp || job.acceptance || job.observe_jobs ||
             job.managed_reply || job.fresh_action || job.restart_context)) ||
+          (job.max_requests !== undefined && !numberBetween(job.max_requests, limit)) ||
           (job.request_payload !== undefined && (job.request_payload !== "addressed" || !job.request_gate || job.retrieval_query)) ||
           (job.quorum !== undefined && (job.kind !== "harness" || !object(job.quorum) ||
             !stringList(job.quorum.members) || !job.quorum.members.every(key=>idPattern.test(key)) || !job.quorum.members.length || job.quorum.members.length > 32 ||
@@ -497,7 +519,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload"]) delete job[key];
+          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -657,6 +679,18 @@ window.ApolloPlanning = (() => {
             });
           parent.append(element("p", "Use only an explicitly optional quorum member with an approved request edge and correlated reply to the requester seat. The source chooses from frozen slots; no task, tool or budget can be created. Server preview validates the complete exchange.", "hint"));
         }
+      }
+      const requestCount = spec.jobs.filter(item => item.request_gate === job.id).length;
+      if (requestCount || job.max_requests !== undefined) {
+        const cap = textField(parent, "Maximum requests this round (optional)", job.max_requests, value => {
+          if (value === "") delete job.max_requests;
+          else job.max_requests = Number(value);
+          changed();
+        });
+        cap.type = "number";
+        cap.min = 1;
+        cap.max = requestCount;
+        parent.append(element("p", "Choose up to " + requestCount + " approved targets. If the report asks for more than the limit, no requests are sent.", "hint"));
       }
       if (job.quorum || (job.kind === "harness" && !job.acceptance && !job.mcp && assignment.team.architecture && !job.observe_jobs && !job.adaptive_gate && !job.managed_reply && !job.fresh_action && !job.restart_context)) {
         selectField(parent, "Optional result quorum", [["off", "All prerequisites must pass"], ["on", "Continue at an approved threshold"]],
@@ -1014,6 +1048,14 @@ window.ApolloPlanning = (() => {
           });
           parent.append(element("p", "Optional ordinary report leaves and explicitly reserved conditional stages are eligible for bounded participation. Mandatory checks, hard dependencies and reviewed work remain required. Participation alone does not authorize automatic adaptation.", "hint"));
         }
+        const cutoff = textField(parent, "Start new attempts before (UTC, optional)", spec.work_contract.claim_before, value => {
+          if (value === "") delete spec.work_contract.claim_before;
+          else spec.work_contract.claim_before = value;
+          changed();
+        });
+        cutoff.placeholder = "2030-01-31T16:00:00Z";
+        cutoff.dataset.claimBefore = "";
+        parent.append(element("p", "Use YYYY-MM-DDTHH:MM:SSZ. The deadline includes retries and managed children. Running attempts can finish.", "hint"));
         for (const [key, label, max] of [["max_activations", "Maximum total journal claims (optional)", planningLimits().jobs * 3],
           ["max_attempts_per_job", "Maximum claims per job (optional)", 3],
           ["max_depth", "Maximum dependency depth (optional)", planningLimits().jobs]]) {
@@ -1332,6 +1374,7 @@ window.ApolloPlanning = (() => {
         ["Satisfaction checks", plan.satisfaction.join(", ")],
         ["Pinned profile", plan.configuration_lineage?.profile],
         ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
+        ["New attempts before", plan.work_contract?.claim_before],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
         ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent · " + g.jobs.join(", ")).join("\n") : null],
         ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals reserved · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
@@ -1353,9 +1396,10 @@ window.ApolloPlanning = (() => {
             [ApolloReadiness.contextLabels.assignment_note, guidance("assignment_note") ? owner?.note : null],
             ["Seat scope", guidance("written_scope") ? owner?.scope : null],
             ["Effective dependencies", job.needs.join(", ")],
+            ["Maximum requests this round", job.max_requests],
             ["Quorum reply protocol", job.quorum?.reply_format === "status-v1" ? "Typed responses; reported status, not verified fact" : null],
             ["Quorum selection",job.quorum?.selection === "reported-available" ? "Reported available only" : null],
-            ["Measured pressure",(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) ? JSON.stringify(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) : null],
+            ["Measured pressure",(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) ? resourceDescription(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) : null],
             ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null,"readiness-paths"], ["Reviewed managed reply",job.managed_reply?.proposal], ["Reply correlation",job.managed_reply?.correlation],
             ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null,"readiness-paths"],
             ["Adaptive trigger", job.adaptive_gate ? job.adaptive_gate.kind+" · "+job.adaptive_gate.source+" · "+job.adaptive_gate.events.join(", ") : null],

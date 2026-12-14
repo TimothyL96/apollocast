@@ -177,6 +177,10 @@ class Projection:
 
     def open_attempt(self, event, spec):
         key, job = event["attempt"], event["job"]
+        try:
+            contracts.verify_window(contracts.claim_deadline(self.db, self.run, self.plan), event)
+        except (KeyError, TypeError, ValueError):
+            return None
         if key in self.attempts or event["details"].get("seat") != spec["seat"]:
             return None
         item = self.db.execute("SELECT job FROM attempts WHERE id=? AND run=?", (key, self.run)).fetchone()
@@ -385,6 +389,13 @@ class Projection:
         expected = dict(source=source, attempt=proof["attempt"], event=facts.get("terminal_event"),
                         report=facts["references"].get("candidate"),
                         correlation=spec["graph_routes"][source]["correlation"], selected=selected)
+        limit = self.specs[source].get("max_requests")
+        if limit is not None:
+            count = proof.get("requested_count")
+            if (type(proof.get("max_requests")) is not int or type(count) is not int or
+                    not int(selected) <= count <= limit):
+                return None
+            expected.update(max_requests=limit, requested_count=count)
         if spec.get("request_payload") == "addressed":
             expected["format"] = "addressed-v2"
             if selected:
@@ -406,6 +417,8 @@ class Projection:
             if facts is None:
                 return False
             self.attempts[key] = facts
+            if "claim_window" in details:
+                visible["claim_window"] = details["claim_window"]
             visible["recipient"], visible["state"] = seat, "running"
             if self.plan.get("delegation", {}).get("origin") is not None:
                 try:

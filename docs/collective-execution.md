@@ -2,6 +2,16 @@
 
 This guide describes the implemented manually configured collective path and bounded follow-up mechanisms. The [complete architecture target](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [Custom builder design](design-research.md#custom-architecture-builder) are broader. [TODO](../TODO.md) retains their acceptance gates. No additional model, paid service or intelligent picker is required to configure these primitives. Native dispatch still needs its existing qualified account, executable, source and tool permissions; a group is not an OS sandbox.
 
+## Limit requests and decide when to continue
+
+For a requester with three approved responders, set **Maximum requests this round** to two (`"max_requests": 2` on the requester). Set the continuation’s minimum replies to one or two. Preview rejects limits that make the combined thresholds impossible, including when several continuations share requesters. The requester chooses the recipients at runtime. An over-limit report fails as a whole before any of its requests are released. Selecting too few can still block the continuation. The limit grants no new targets and does not release protected claims. Repeated rounds need their own approved jobs.
+
+For an observer or adaptive stage, choose a measure and enter an inclusive range. For example, `"resource_gate": {"metric":"reported_input_tokens","minimum":1,"maximum":5000}` selects a stage only if all scoped measurements are available, their sum falls within the range and the other conditions pass. A missing field holds the stage. This controls a decision after settlement. It cannot prevent a provider from consuming more tokens.
+
+In Office, **Inspect job and evidence graph** shows each task’s frozen context, source and write counts, check, request source and limits, observer subjects and adaptive inputs. Compare those with the recorded exchanges. [Search scoped inputs](cognitive-foundation.md#inspect-approved-inputs-and-claim-relationships) without sending another request.
+
+For a candidate decision choose **More than half of contributing sources** (`"method":"majority"`). After eligibility checks, exclusions and vetoes, each distinct contributing source supplies one first preference. A 2–1–1 split abstains. A 3–1 split recommends the leading tree. Duplicate runs of the same tree cannot add weight to one ballot. Conflicting reuse of a source prevents selection. Use the same policy for declared or reviewed report ballots. Retain independent checks and human review.
+
 ## Configure an architecture
 
 1. In Setup, select an assignment and open **Architecture** beside Crew Portrait and Hierarchy. Enable typed architecture explicitly. The existing reporting and dependency structure stays intact, but future cross-seat content disclosure becomes opt-in. Review the affected plan again. Legacy teams that are not converted retain their single-root contract and existing approved runs remain unchanged.

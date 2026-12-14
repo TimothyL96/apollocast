@@ -30,7 +30,7 @@ def tally(comparison, requested):
     if not isinstance(requested, dict) or set(requested) - {"method", "ballots", "required_voters", "veto_voters", "minimum_sources", "excluded"}:
         raise ValueError("Unsupported collective decision fields")
     method = requested.get("method", "evidence-only")
-    if method not in ("evidence-only", "preference", "ranked"):
+    if method not in ("evidence-only", "preference", "majority", "ranked"):
         raise ValueError("Unknown collective decision method")
     candidates = {item["run"]: item for item in comparison["candidates"]}
     excluded = ids(requested.get("excluded", []), "excluded candidate", set(candidates), maximum=8, schema=HASH)
@@ -85,7 +85,7 @@ def tally(comparison, requested):
         if choices:
             contributing += 1
             contributing_origins.add(origin)
-            if method == "preference":
+            if method in ("preference", "majority"):
                 scores[choices[0]] += 1
             elif method == "ranked":
                 for i, tree in enumerate(choices):
@@ -110,7 +110,9 @@ def tally(comparison, requested):
         reason = "insufficient-distinct-cited-preferences"
     else:
         best = [tree for tree, score in scores.items() if score == max(scores.values()) and score > 0]
-        if len(best) == 1:
+        if method == "majority" and (len(best) != 1 or scores[best[0]] * 2 <= contributing):
+            reason = "abstain-no-strict-majority"
+        elif len(best) == 1:
             selected, = best
             reason = "preference-recommendation"
         else:
@@ -226,8 +228,8 @@ def preview(project, runs, requested, *, parent=None):
         outcome = adjudicate(project, runs, comparison, requested)
     elif isinstance(requested, dict) and "report_ballots" in requested:
         from . import ballots
-        if "ballots" in requested or requested.get("method") not in ("preference", "ranked"):
-            raise ValueError("Use report ballots instead of operator declarations, with a preference or ranked policy")
+        if "ballots" in requested or requested.get("method") not in ("preference", "majority", "ranked"):
+            raise ValueError("Use report ballots instead of operator declarations, with a preference, majority or ranked policy")
         references = requested["report_ballots"]
         derived, proofs = ballots.acquire(project, comparison, references)
         effective = {key: value for key, value in requested.items() if key != "report_ballots"}

@@ -179,11 +179,14 @@ TRIGGER_EVENTS = ("attempt-passed", "attempt-failed", "attempt-cancelled", "atte
 
 def normalize_resource_gate(value):
     """Optional observed-pressure threshold, not a provider quota or time cap."""
-    fields(value, ("metric", "minimum"))
+    fields(value, ("metric", "minimum"), ("maximum",))
     if (value["metric"] not in ("dispatch_elapsed_ms", "reported_input_tokens", "reported_output_tokens") or
             type(value["minimum"]) is not int or not 1 <= value["minimum"] <= 1_000_000_000):
         raise ValueError("Invalid observed resource threshold")
-    return dict(metric=value["metric"], minimum=value["minimum"])
+    if "maximum" in value and (type(value["maximum"]) is not int or
+                               not value["minimum"] <= value["maximum"] <= 1_000_000_000):
+        raise ValueError("Maximum observed pressure must cover the minimum")
+    return dict(value)
 
 
 def normalize_observer_trigger(value):

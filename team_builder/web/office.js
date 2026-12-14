@@ -476,7 +476,10 @@ function renderOverview(run, summary) {
     if (run.plan.collective && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Managed request inbox",trigger=>openManagedInbox(run.id,trigger),"managed-inbox"));
     if (run.plan.collective && reviewStates.has(run.state) && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Prepare fresh action",trigger=>openFreshAction(run,trigger),"fresh-action"));
     if (run.plan.retry_policy) controls.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
-    if (run.plan.work_contract?.group_limits || run.plan.work_contract?.managed_child_limit !== undefined) controls.append(button("Inspect resource envelope", trigger=>openResourceEnvelope(run.id, trigger), "resource-envelope"));
+    if (!run.plan.collective && run.plan.jobs.some(job => job.kind === "harness")) {
+      controls.append(button("Inspect task inputs", trigger => openExecutionGraph(run.id, trigger), "execution-graph"));
+    }
+    if (run.plan.work_contract) controls.append(button("Inspect resource envelope", trigger=>openResourceEnvelope(run.id, trigger), "resource-envelope"));
     if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool")) {
       controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
       controls.append(button("Candidate checkpoints", trigger=>openCandidateLifecycle(run.id,trigger),"candidate-checkpoints"));
@@ -1355,11 +1358,17 @@ async function openResourceEnvelope(id, trigger) {
     const body = element("div");
     const reservation = view.reservation || {};
     body.append(element("p", "Counts journal claims, not model tokens or monetary spend. All approved child reservations remain charged."), facts([
+      ["New attempts before", view.claim_before],
       ["Total ceiling", reservation.max_activations], ["Root claims", reservation.claimed],
       ["Root discretionary claims", reservation.discretionary], ["Protected managed children", reservation.protected_managed_children], ["Protected conditional observers", reservation.protected_observers], ["Protected adaptive actions", reservation.protected_actions],
       ["Evidence coverage", view.coverage], ["Claim replay", view.claim_replay],
       ["Observed scheduler admission (ms)", view.admission_time?.total_ms], ["Admission timing coverage", view.admission_time?.coverage]
     ]));
+    const occupancy = view.bottlenecks.occupancy;
+    body.append(element("h4", "Time with active attempts"), facts([
+      ["Coverage", occupancy.coverage], ["At least one (ms)", occupancy.busy_ms],
+      ["Two or more (ms)", occupancy.overlap_ms], ["All run slots (ms)", occupancy.at_capacity_ms]
+    ]), element("p", "Each interval counts once, from claim to settlement. Full slots alone do not show whether another task was waiting."));
     for (const [id, group] of Object.entries(reservation.groups || {})) body.append(element("h4", id), facts([
       ["Members", group.jobs.join(", ")], ["Claims", group.claimed], ["Maximum claims", group.max_activations],
       ["Maximum concurrent", group.max_parallel], ["Protected claims", group.protected], ["Discretionary", group.discretionary]
@@ -1587,7 +1596,7 @@ function openCandidateComparison(run, trigger) {
   const ids=field(body,"Alternative run IDs (one per line)","textarea");ids.rows=3;
   const excluded=field(body,"Exclude candidate run IDs from this decision (optional)","textarea");excluded.rows=2;
   const method=field(body,"Decision method","select");
-  for(const [value,label] of [["evidence-only","Protected evidence only"],["preference","Plurality preference"],["ranked","Ranked preference"],["distinguishing-checks","Separately executed distinguishing checks"]]) {const option=element("option",label);option.value=value;method.append(option);}
+  for(const [value,label] of [["evidence-only","Protected evidence only"],["preference","Plurality preference"],["majority","More than half of contributing sources"],["ranked","Ranked preference"],["distinguishing-checks","Separately executed distinguishing checks"]]) {const option=element("option",label);option.value=value;method.append(option);}
   const advanced=element("fieldset");advanced.append(element("legend","Preference sources"),element("p","Use declared preferences or exact reviewed report activations. Matching effective preferences do not create extra independent evidence."));
   const mode=field(advanced,"Ballot source","select");
   for(const [value,label] of [["declared","Operator-declared"],["reports","Reviewed report jobs"]]){const option=element("option",label);option.value=value;mode.append(option);}
@@ -1756,6 +1765,75 @@ async function openCandidateLifecycle(run, trigger) {
   await load();
 }
 
+function contextLookup(run, job, current) {
+  const form = element("form");
+  form.className = "context-lookup";
+  const label = element("label", "Find text in approved inputs");
+  const input = element("input");
+  input.type = "search";
+  input.maxLength = 128;
+  input.required = true;
+  label.append(input);
+  const submit = element("button", "Search");
+  submit.type = "submit";
+  const output = element("div");
+  output.setAttribute("role", "status");
+  form.append(label, submit, output);
+  let request = 0;
+  input.oninput = () => {
+    request++;
+    output.replaceChildren();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const serial = ++request;
+    output.replaceChildren(element("p", "Checking source and handoffs…"));
+    try {
+      const view = await api("context-map", {id: run, job, query: input.value});
+      if (!current() || serial !== request) return;
+      const count = view.matches_returned;
+      output.replaceChildren(element("p", count + (count === 1 ? " match" : " matches") +
+        (view.retrieval_coverage.status === "partial" ? " in a partial search" : " in approved inputs")));
+      for (const entry of [...view.source, ...view.handoffs]) {
+        const name = entry.path || entry.job + " from " + entry.holder;
+        if (entry.status && entry.status !== "verified-retained") {
+          output.append(element("p", name + " — " + entry.status.replaceAll("-", " ")));
+        }
+        if (!entry.matches.length) continue;
+        output.append(element("strong", name));
+        for (const match of entry.matches) {
+          output.append(element("pre", "Line " + match.redacted_view_line + "  " + match.text +
+            (match.truncated ? " [excerpt]" : "")));
+        }
+      }
+      output.append(facts([["Source revision", view.manifest.source_revision],
+        ["Excluded ordering dependencies", view.retrieval_coverage.excluded_order_only],
+        ["Checkpoint", view.checkpoint]]));
+    } catch (error) {
+      if (current() && serial === request) output.replaceChildren(element("p", error.message));
+    }
+  };
+  return form;
+}
+
+function taskInputs(node, run, current) {
+  const item = element("li");
+  const scope = node.scope;
+  const details = element("details");
+  details.append(element("summary", node.job + " (" + node.seat + ") — " + (node.state || "unknown")));
+  details.append(facts([
+    ["Task", node.kind], ["Source files", node.source_files], ["Write paths", scope.writes],
+    ["Approved inputs", scope.context.map(name => name.replaceAll("_", " ")).join(", ")],
+    ["Check", scope.tool], ["Native CSV check", scope.native_csv ? "One approved input" : null],
+    ["Candidate check", scope.candidate ? "Yes" : null], ["Independent acceptance", scope.protected ? "Yes" : null],
+    ["Request from", scope.request_from], ["Maximum requests", scope.max_requests], ["Replies needed", scope.quorum],
+    ["Observes", scope.observer_subjects.join(", ")], ["Decision sources", scope.adaptive_sources.join(", ")]
+  ]));
+  if (scope.lookup) details.append(contextLookup(run, node.job, current));
+  item.append(details);
+  return item;
+}
+
 async function openExecutionGraph(run,trigger){
   const ticket=++dialogTicket,selection=runSelection;
   const current=()=>inspectIsCurrent(run,selection,ticket);
@@ -1763,10 +1841,19 @@ async function openExecutionGraph(run,trigger){
   try{
     const data=await api("collective",{id:run});if(!current())return;
     const view=data.execution,body=element("div");
-    body.append(element("p","Frozen job ordering and approved disclosure are separate from observed exchanges. No report text or native access is inferred."),facts([["Journal cursor",view.through],["Planned coverage",view.planned.coverage],["Observed coverage",view.observed.coverage]]));
-    const jobs=element("ul");for(const node of view.nodes)jobs.append(element("li",`${node.job} · ${node.seat} · ${node.kind} · ${node.state||"unknown"} · ${node.source_files} frozen source files`));
+    body.append(element("p","Expand a task to check its approved inputs. Observed exchanges below show what Apollo recorded."),facts([["Journal cursor",view.through],["Planned coverage",view.planned.coverage],["Observed coverage",view.observed.coverage]]));
+    const jobs = element("ul", null, "task-inputs");
+    for (const node of view.nodes) jobs.append(taskInputs(node, run, current));
     body.append(element("h4","Jobs"),jobs,element("h4",`Ordering and disclosure (${view.planned.edges.length} of ${view.planned.total})`));
-    const edges=element("ul");for(const edge of view.planned.edges)edges.append(element("li",`${edge.source} → ${edge.target} · ${edge.ordering} · ${edge.disclosure}${edge.route?" · "+edge.route.kind:""}`));body.append(edges);
+    const edges = element("ul");
+    for (const edge of view.planned.edges) {
+      const ordering = {"optional-quorum": "optional reply", "settled-metadata": "wait for outcome",
+        "required-pass": "must pass"}[edge.ordering];
+      const disclosure = edge.disclosure === "order-only" ? "no content" : edge.route?.kind || "approved content";
+      edges.append(element("li", edge.source + " → " + edge.target + " (" + ordering + ", " + disclosure + ")"));
+    }
+    if (edges.children.length) body.append(edges);
+    else body.append(element("p", "No task dependencies."));
     body.append(element("h4",`Observed exchanges (${view.observed.exchanges.length} of ${view.observed.exchange_total})`));
     for(const entry of view.observed.exchanges)body.append(facts([["Route",`${entry.origin.job} → ${entry.recipient.job}`],["Kind",entry.kind],["Phase",entry.phase],["Event",entry.event],["Payload digest",entry.sha256],["Bytes",entry.bytes],["Truncated",entry.phase==="dispatched"?(entry.truncated?"Yes":"No"):null]]));
     const references=element("details");references.append(element("summary",`Output references (${view.observed.references.length} of ${view.observed.reference_total})`),element("pre",JSON.stringify(view.observed.references,null,2)));body.append(references);
@@ -2478,6 +2565,7 @@ function planPreview(result) {
     ["Planned jobs", plan.jobs.length],
     ["Digest", result.id], ["Satisfaction checks", plan.satisfaction.join(", ")],
     ["Review", plan.review ? "Independent review checkpoint" : "No review checkpoint"],
+    ["New attempts before", plan.work_contract?.claim_before],
     ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent").join("\n") : null],
     ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
     ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],

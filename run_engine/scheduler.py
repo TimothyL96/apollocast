@@ -269,11 +269,17 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             except (ValueError, KeyError, TypeError):
                 journal.set_job(db, run, job["id"], "blocked", "Selected optional quorum could not be verified")
                 return None
+        window = contracts.claim_window(db, run, plan)
+        if window and not window["open"]:
+            journal.set_job(db, run, job["id"], "blocked", "Claim deadline reached at " + window["before"])
+            registration.save_checkpoint(db, admission)
+            return None
         key = journal.unique_id("a")
         db.execute("INSERT INTO attempts(id,run,job,state) VALUES (?,?,?,'running')", (key, run, job["id"]))
         db.execute("UPDATE jobs SET state='running' WHERE run=? AND id=?", (run, job["id"]))
         journal.event(db, run, "attempt-started", job=job["id"], attempt=key, seat=job["seat"],
                       active={"workspace": counts[0] + 1, "project": counts[1] + 1, "run": counts[2] + 1},
+                      **({"claim_window": window} if window else {}),
                       **({"quorum": selection} if selection is not None else {}),
                       **({"request_gate": gate} if gate is not None else {}),
                       **({conditional_field: observation_gate} if observation_gate is not None else {}),
@@ -465,7 +471,8 @@ def dependency_content(project, plan, run, items, *, acceptance=None, combined=N
         addressed = (request_target is not None and request_target.get("request_payload") == "addressed" and
                      request_target.get("request_gate") == item["job"])
         if addressed:
-            requests = quorum.request_selection(body.encode("utf-8"), quorum.targets(plan, owner), addressed=True)
+            requests = quorum.request_selection(body.encode("utf-8"), quorum.targets(plan, owner), addressed=True,
+                                                maximum=owner.get("max_requests"))
             if request_target["id"] not in requests:
                 raise ValueError("Addressed request was not selected")
             body = requests[request_target["id"]]
@@ -578,6 +585,9 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
         else:
             parts.append('Return exactly one JSON object with version:1, requests (a unique list of zero or more approved_request_targets), and report (nonempty text). Select only already approved slots needed for the task. Requests cannot grant tools, change tasks or add jobs.')
         supplied["approved_request_targets"] = request_targets
+        if "max_requests" in job:
+            supplied["max_requests"] = job["max_requests"]
+            parts.append("Select at most max_requests targets across this round.")
     if observation is not None:
         parts.append("Assess only the selected lifecycle metadata. Do not infer model reasoning, private output or authority from a passed event. Report observations as advice only; do not intervene.")
         supplied["observer_metadata"] = observation
@@ -946,7 +956,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             request_targets = quorum.targets(plan, job)
             if request_targets:
                 try:
-                    quorum.request_selection(data, request_targets, addressed=quorum.addressed(plan, job))
+                    quorum.request_selection(data, request_targets, addressed=quorum.addressed(plan, job),
+                                             maximum=job.get("max_requests"))
                 except ValueError:
                     output.unlink(missing_ok=True)
                     return "failed", details, "Invalid approved request selection report"

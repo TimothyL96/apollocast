@@ -74,6 +74,33 @@ class FoundationTests(TestCase):
     def plan(self, ticket, jobs, **fields):
         return planner.make_plan(self.project, ticket["id"], dict(jobs=jobs, **fields))
 
+    def test_claim_deadline_blocks_start_and_replays_admitted_checks(self):
+        ticket = self.assignment(self.project)
+        jobs = [self.scope_job(self.project)]
+        for value in (None, True, "2030-02-30T00:00:00Z", "2030-01-01T00:00:00"):
+            with self.assertRaisesRegex(ValueError, "UTC"):
+                self.plan(ticket, jobs, work_contract=dict(claim_before=value))
+        expired = self.plan(ticket, jobs, work_contract=dict(claim_before="2000-01-01T00:00:00Z"))
+        blocked = scheduler.execute(self.project, self.approve(expired))
+        self.assertEqual(blocked["state"], "blocked")
+        self.assertEqual(blocked["jobs"][jobs[0]["id"]]["attempts"], [])
+        with journal.connection(journal.location(self.project)) as db:
+            outcome, reason, _ = recovery.retry_plan(db, digest(expired), expired, jobs[0]["id"])
+        self.assertEqual(outcome, "rejected")
+        self.assertIn("deadline", reason)
+        deadline = "2099-01-01T00:00:00Z"
+        plan = self.plan(ticket, jobs, work_contract=dict(claim_before=deadline))
+        run = self.approve(plan)
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+        evidence = foundation.read(self.project, run)
+        self.assertEqual(evidence["claim_before"], deadline)
+        self.assertEqual(evidence["claim_replay"], "pass")
+        with journal.connection(journal.location(self.project), write=True) as db:
+            event = next(iter(journal.matching_events(db, run, kind="attempt-started")))
+            del event["details"]["claim_window"]
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
+        self.assertEqual(foundation.read(self.project, run)["claim_replay"], "fail")
+
     def test_actual_local_check_and_no_paid_repeats(self):
         observations = []
         for repeat in range(2):
@@ -135,6 +162,21 @@ class FoundationTests(TestCase):
         view = foundation.scoped(self.project, run, "report", query="approved")
         self.assertEqual([item["path"] for item in view["source"]], ["source.txt"])
         self.assertEqual(view["source"][0]["matches"][0]["text"], "approved source")
+        from run_engine import memory, collective
+        node = collective.inspect(self.project, run)["execution"]["nodes"][0]
+        self.assertTrue(node["scope"]["lookup"])
+        self.assertIn("source", node["scope"]["context"])
+        self.assertNotIn("approved source", json.dumps(node))
+        current = memory.inspect(self.project, run, "report")
+        evidence = [dict(artifact=current["view"]["archive"][0]["id"], line=1)]
+        claim = dict(kind="hypothesis", evidence=evidence, opposes=[])
+        counter = dict(kind="counterexample", evidence=evidence, opposes=[digest(claim)])
+        stored = memory.save(self.project, run, "report", approval=current["id"], claims=[claim, counter])
+        loaded = memory.load(self.project, run, "report", stored["id"])
+        self.assertEqual(loaded["relationships"][digest(claim)],
+                         dict(opposed_by=[digest(counter)], files=["source.txt"], holders=[]))
+        self.assertEqual(runs.perform(self.project, "memory-load", dict(
+            id=run, job="report", view_id=stored["id"])), loaded)
         self.assertEqual(foundation.scoped(self.project, run, "report", query="approved", checkpoint=view["checkpoint"]), view)
         self.assertEqual(runs.perform(self.project, "context-map", dict(id=run, job="report", query="approved")), view)
         self.assertEqual(self.run_cli(run, "--context-map", "report", "--query", "approved"), view)
@@ -147,6 +189,8 @@ class FoundationTests(TestCase):
         self.assertEqual(foundation.scoped(self.project, run, "report", query="unapproved")["matches_returned"], 0)
         self.git(self.project, "add", "source.txt")
         self.git(self.project, "commit", "-qm", "new revision")
+        with self.assertRaisesRegex(ValueError, "HEAD changed"):
+            memory.load(self.project, run, "report", stored["id"])
         with self.assertRaisesRegex(ValueError, "HEAD changed"):
             foundation.scoped(self.project, run, "report")
 

@@ -174,7 +174,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if typed:
                     optional += ("routes",)
                     if raw["kind"] == "harness":
-                        optional += ("observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload")
+                        optional += ("observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests")
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
@@ -271,6 +271,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     raise ValueError("Structured restart supports ordinary report jobs only")
                 job["restart_context"] = "structured"
                 job["permissions"].append("on an explicitly approved retry, deliver validated metadata of this job's own retained attempts")
+            if "max_requests" in raw:
+                job["max_requests"] = raw["max_requests"]
             if "request_gate" in raw:
                 validate(KEY, raw["request_gate"], "request source job ID")
                 job["request_gate"] = raw["request_gate"]
@@ -388,7 +390,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         raise ValueError("Structured restart requires a cumulative work contract")
     if configuration_lineage is not None:
         plan["configuration_lineage"] = configuration_lineage
-    if any("quorum" in job or "request_gate" in job for job in plan["jobs"]) and "work_contract" not in spec:
+    if any("quorum" in job or "request_gate" in job or "max_requests" in job for job in plan["jobs"]) and "work_contract" not in spec:
         raise ValueError("Optional quorum requires a cumulative work contract")
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])

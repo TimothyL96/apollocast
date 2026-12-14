@@ -114,7 +114,21 @@ def load(project, run, job, key):
     claims = [{k: item[k] for k in ("kind", "evidence", "opposes")} for item in doc["claims"]]
     if normalize_claims(view, claims) != doc["claims"]:
         raise ValueError("Derived claim evidence changed")
-    return dict(id=key, **doc, evidence=view["view"]["archive"], authority="operator-selected-not-verified-claim")
+    # Rebuild reverse references only after the exact current disclosure
+    # and every selected evidence line have been validated.
+    by_artifact = {item["id"]: item for item in view["view"]["archive"]}
+    index = {claim["id"]: dict(opposed_by=[], holders=[], files=[]) for claim in doc["claims"]}
+    for claim in doc["claims"]:
+        entry = index[claim["id"]]
+        for other in claim["opposes"]:
+            index[other]["opposed_by"].append(claim["id"])
+        for ref in claim["evidence"]:
+            origin = by_artifact[ref["artifact"]]["origin"]
+            if "holder" in origin and origin["holder"] not in entry["holders"]:
+                entry["holders"].append(origin["holder"])
+            if "file" in origin and origin["file"]["path"] not in entry["files"]:
+                entry["files"].append(origin["file"]["path"])
+    return dict(id=key, **doc, relationships=index, evidence=view["view"]["archive"], authority="operator-selected-not-verified-claim")
 
 
 def catalog(project, run, job, *, after=None, limit=20):

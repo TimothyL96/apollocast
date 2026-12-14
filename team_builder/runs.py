@@ -246,7 +246,7 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "observer_trigger", "adaptive_gate", "merge", "fresh_action", "quorum", "request_gate", "request_payload"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "observer_trigger", "adaptive_gate", "merge", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"):
             if field in job:
                 item[field] = job[field]
         if "managed_reply" in job:

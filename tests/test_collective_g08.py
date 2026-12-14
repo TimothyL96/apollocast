@@ -21,6 +21,7 @@ class AvailabilityTests(TestCase):
 
     def test_available_selection_waits_and_replays_exclusions(self):
         ticket,spec=self.setup_typed()
+        spec['jobs'][3]['max_requests'] = 2
         spec['jobs'][-1]['quorum'].update(selection='reported-available',timeout_seconds=60)
         plan=self.plan(ticket,spec)
         outputs=dict(required=self.request({'fast':'First question','late':'Second question'}),
@@ -98,10 +99,28 @@ class PressureAndCompositionTests(TestCase):
             db.execute('UPDATE events SET document=? WHERE id=?',(journal.encoded(event),event['id']))
         self.assertTrue(any('action:' in issue for issue in review.inspect(self.project,run)['handoff']['issues']))
 
+    def test_adaptive_stage_holds_above_observed_range(self):
+        ticket, spec = self.setup_policy()
+        gate = dict(metric="reported_input_tokens", minimum=1, maximum=4)
+        spec["jobs"][4]["adaptive_gate"]["resource_gate"] = gate
+        for invalid in (True, 0, 1000000001):
+            gate["maximum"] = invalid
+            with self.assertRaises(ValueError):
+                self.plan(ticket, spec)
+        gate["maximum"] = 4
+        plan = self.plan(ticket, spec)
+        telemetry = {key: [dict(type="turn.completed", usage=dict(input_tokens=3))] for key in ("fast", "late")}
+        run, result, prompts = self.execute(plan, late_wait=False, outputs=self.advice(plan, b="abstain"),
+                                            telemetry=telemetry, readers=())
+        self.assertEqual(result["jobs"]["action"]["state"], "skipped")
+        proof = review.inspect(self.project, run)["handoff"]["jobs"]["action"]["adaptive_gate"]["resource"]
+        self.assertEqual(proof["value"], 6)
+        self.assertFalse(proof["selected"])
+
     def test_reported_tokens_preserve_known_zero_and_hold_unreported_fields(self):
         ticket,spec=self.setup_policy()
         spec['jobs'][2]['observer_trigger']['resource_gate']=dict(metric='reported_input_tokens',minimum=5)
-        spec['jobs'][4]['adaptive_gate']['resource_gate']=dict(metric='reported_input_tokens',minimum=5)
+        spec['jobs'][4]['adaptive_gate']['resource_gate']=dict(metric='reported_input_tokens',minimum=5,maximum=5)
         spec['jobs'][5]['adaptive_gate']['resource_gate']=dict(metric='reported_output_tokens',minimum=1)
         plan=self.plan(ticket,spec)
         telemetry={key:[dict(type='turn.completed',usage=dict(input_tokens=value))] for key,value in [('fast',0),('late',5),('action',2)]}

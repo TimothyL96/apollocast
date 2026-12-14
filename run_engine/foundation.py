@@ -104,6 +104,9 @@ def _read_run(project, workspace, db, run):
                                  continuation="existing-approved-retry-or-resume"))
     # Snapshot identity covers the recorded journal watermark and exact
     # authorized plan; it is not a new approval or resume token.
+    deadline = contracts.claim_deadline(db, run, plan)
+    if deadline:
+        result["claim_before"] = deadline.isoformat().replace("+00:00", "Z")
     result["checkpoint"] = digest({k: result[k] for k in ("run", "through", "revision", "source_revision",
                                                          "state", "claimed", "outstanding", "participation")})
     return result

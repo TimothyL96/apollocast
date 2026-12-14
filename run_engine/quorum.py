@@ -74,6 +74,56 @@ def parallel_wait(plan, states, key):
     return active if len(active) >= cap else []
 
 
+def validate_request_capacity(jobs):
+    """Check joint feasibility across continuations with shared requesters.
+
+    Each optional slot carries one unit of capacity from its source to its
+    reader. Augmenting paths let a flexible reader yield a scarce source to
+    another reader. This is a preview check only. No requests are selected.
+    """
+    caps = {key: job["max_requests"] for key, job in jobs.items() if "max_requests" in job}
+    if not caps:
+        return
+    from collections import Counter, defaultdict, deque
+    residual = defaultdict(Counter)
+    supply, sink = "supply", "sink"
+    needed = 0
+    for key, reader in jobs.items():
+        if "quorum" not in reader:
+            continue
+        quorum = reader["quorum"]
+        sources = [jobs[member].get("request_gate") for member in quorum["members"]]
+        limited = [source for source in sources if source in caps]
+        demand = max(0, quorum["minimum"] - (len(sources) - len(limited)))
+        needed += demand
+        residual[("reader", key)][sink] = demand
+        for source in limited:
+            residual[("source", source)][("reader", key)] += 1
+    for key, cap in caps.items():
+        node = ("source", key)
+        if type(cap) is not int or not 1 <= cap <= sum(residual[node].values()):
+            raise ValueError("Request limit must be between one and the number of approved targets")
+        residual[supply][node] = cap
+    while needed:
+        parent = {supply: None}
+        queue = deque([supply])
+        while queue and sink not in parent:
+            node = queue.popleft()
+            for target, amount in residual[node].items():
+                if amount and target not in parent:
+                    parent[target] = node
+                    queue.append(target)
+        if sink not in parent:
+            raise ValueError("Request limit makes the approved reply threshold unreachable")
+        node = sink
+        while node != supply:
+            prior = parent[node]
+            residual[prior][node] -= 1
+            residual[node][prior] += 1
+            node = prior
+        needed -= 1
+
+
 def validate_plan(plan, required):
     """Every member is explicitly optional, and no hard dependency is weakened."""
     jobs = {job["id"]: job for job in plan["jobs"]}
@@ -122,6 +172,7 @@ def validate_plan(plan, required):
         if addressed_format and (route.get("pass_on") != "full-authorized" or
                                   "retrieval_query" in job):
             raise ValueError("Addressed payload requires an untransformed authorized request route")
+    validate_request_capacity(jobs)
     for reader in jobs.values():
         q = reader.get("quorum", {})
         if q.get("reply_format") != "status-v1":
@@ -460,7 +511,7 @@ def response_proof(project, db, run, plan, job, attempt):
         raise ValueError("Typed response proof could not be verified") from error
 
 
-def request_selection(raw, allowed, *, addressed=False):
+def request_selection(raw, allowed, *, addressed=False, maximum=None):
     """Only select already approved report slots; never interpret free text as an action."""
     from .structured_reports import strict_object
     value = strict_object(raw)
@@ -469,6 +520,8 @@ def request_selection(raw, allowed, *, addressed=False):
             value["version"] != (2 if addressed else 1) or not isinstance(value["report"], str) or
             not value["report"].strip() or not isinstance(selected, list)):
         raise ValueError("Invalid approved request selection report")
+    if maximum is not None and len(selected) > maximum:
+        raise ValueError("Request selection exceeds the approved limit")
     if addressed:
         requests = {}
         for item in selected:
@@ -503,11 +556,13 @@ def request_decision(project, db, run, plan, job):
             raise ValueError("Request report ownership changed")
         addressed_format = addressed(plan, source_spec)
         selected = request_selection(candidate_report_bytes(project, run, attempt, candidate), targets(plan, source_spec),
-                                     addressed=addressed_format)
+                                     addressed=addressed_format, maximum=source_spec.get("max_requests"))
     except (OSError, ValueError, KeyError, TypeError, StopIteration, RecursionError) as error:
         raise ValueError("Approved request report could not be verified") from error
     decision = dict(source=source, attempt=attempt, event=finished["id"], report=candidate["sha256"],
                     correlation=job["graph_routes"][source]["correlation"], selected=job["id"] in selected)
+    if "max_requests" in source_spec:
+        decision.update(max_requests=source_spec["max_requests"], requested_count=len(selected))
     if addressed_format:
         decision["format"] = "addressed-v2"
         if decision["selected"]:

@@ -162,6 +162,9 @@ def retry_plan(db, run, plan, job, *, project=None):
     if "work_contract" in plan:
         from . import contracts
 
+        window = contracts.claim_window(db, run, plan)
+        if window and not window["open"]:
+            return "rejected", "Claim deadline reached at " + window["before"], {}
         problem = contracts.admission_problem(plan, contracts.counts(db, run), affected)
         if problem:
             return "rejected", problem, {}

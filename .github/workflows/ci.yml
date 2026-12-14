@@ -28,6 +28,7 @@ jobs:
             timeout: 25
           - os: windows-latest
             python: '3.12'
+            timeout: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

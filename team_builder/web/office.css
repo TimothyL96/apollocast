@@ -445,6 +445,14 @@ dialog::backdrop { background: #24162d9a; }
 .handoff-status h3:first-child { margin-top: 0; }
 .handoff-status p { margin: 0 0 7px; }
 .handoff-status ul { margin: 0 0 7px; }
+#dialog-body .task-inputs { list-style: none; padding: 0; }
+.task-inputs > li { border-block-start: 1px solid var(--rule); overflow-wrap: anywhere; }
+.task-inputs summary { padding-block: 10px; }
+.context-lookup { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-block: 12px; }
+.context-lookup label { display: grid; gap: 5px; flex: 1 1 14rem; min-width: 0; }
+.context-lookup input { width: 100%; min-width: 0; padding: 7px; }
+.context-lookup [role="status"] { flex: 1 0 100%; min-width: 0; }
+.context-lookup pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
 #dialog-body > div > details { margin: 10px 0; font-size: 13px; }
 .dialog-content [role="status"]:empty { display: none; }
 .dialog-close {

@@ -54,6 +54,37 @@ def work_path(plan, attempts, complete):
                 actual_wall_clock_critical_path="not-established")
 
 
+def occupancy(attempts, slots, complete):
+    """Count elapsed time once per interval, including overlapping claims.
+
+    Missing settlement, clock regressions or impossible overlap invalidate
+    the aggregate. A saturated run need not have any work waiting.
+    """
+    points = defaultdict(int)
+    unknown = 0
+    for attempt in attempts.values():
+        start, end = trace.at(attempt["claimed_at"]), trace.at(attempt["ended_at"])
+        if start is None or end is None or start > end:
+            unknown += 1
+            continue
+        points[start] += 1
+        points[end] -= 1
+    totals = defaultdict(int)
+    active = 0
+    previous = None
+    for stamp in sorted(points):
+        if previous is not None:
+            totals[active] += round((stamp - previous).total_seconds() * 1000)
+        active += points[stamp]
+        previous = stamp
+    valid = complete and not unknown and points and max(totals, default=0) <= slots
+    return dict(coverage="complete" if valid else "partial" if attempts or not complete else "not-started",
+                unknown_intervals=unknown, basis="journal-claim-to-settlement",
+                busy_ms=sum(ms for n, ms in totals.items() if n) if valid else None,
+                overlap_ms=sum(ms for n, ms in totals.items() if n > 1) if valid else None,
+                at_capacity_ms=totals.get(slots, 0) if valid else None)
+
+
 def project(plan, events, attempts, states, complete):
     graph = dependency_graph(plan, attempts)
     completed, controls, waits, peaks = {}, {}, [], {}
@@ -98,6 +129,7 @@ def project(plan, events, attempts, states, complete):
         known = [value for value in items if value is not None]
         return distribution(known, len(items) - len(known))
     return dict(coverage="retained-complete" if complete else "partial-retained",
+                occupancy=occupancy(attempts, plan["run_slots"], complete),
                 dependency_work_path=work_path(plan, attempts, complete),
                 ready_to_claim=dict(**distribution(waits, unknown_waits),
                     basis="latest-run-admission-and-observed-prerequisite-pass; includes-local-wait-not-provider-queue"),

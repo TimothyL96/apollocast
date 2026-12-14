@@ -128,7 +128,8 @@ class AddressedManagedTests(TestCase):
                         review=dict(authors=[key],criteria=[dict(id='result',requested='Review answer',evidence=[key])]))
         def ready(plan,project):return {job['id']:dict(ready=True) for job in plan['jobs']}
         with mock.patch.object(planner,'readiness',side_effect=ready),mock.patch('run_engine.preparation.readiness',side_effect=lambda project,plan,**kw:ready(plan,project)),mock.patch.object(adapters,'prepare_adapter',side_effect=adapter),mock.patch.object(process,'execute',side_effect=execute):
-            root_spec=spec('ask','origin','Ask');root_spec['work_contract']=dict(max_activations=3,max_attempts_per_job=1,managed_child_limit=2,managed_child_max_parallel=1)
+            root_spec=spec('ask','origin','Ask');root_spec['work_contract']=dict(max_activations=3,max_attempts_per_job=1,managed_child_limit=2,managed_child_max_parallel=1,
+                claim_before="2099-01-01T00:00:00Z")
             root=self.approve(planner.make_plan(self.project,ticket['id'],root_spec,allow_unready=True))
             def grant(key):
                 params=dict(requester='origin',target=key,recipient='origin',ttl=900,managed_source=dict(run=root,job='ask'),
@@ -145,6 +146,9 @@ class AddressedManagedTests(TestCase):
                 preview=managed_requests.collect(self.project,grants[key]);self.assertEqual(preview['proposal']['question']['text'],'PRIVATE_QUESTION_'+key)
                 saved=managed_requests.collect(self.project,grants[key],approval=preview['id']);child=saved['child']['id'];children.append(child)
                 self.assertEqual(scheduler.execute(self.project,child)['state'],'completed')
+                with journal.connection(journal.location(self.project)) as db:
+                    start = next(iter(journal.matching_events(db,child,kind="attempt-started")))
+                    self.assertEqual(start["details"]["claim_window"]["before"], root_spec["work_contract"]["claim_before"])
                 self.assertEqual(prompts[-1]['managed_question']['text'],'PRIVATE_QUESTION_'+key)
                 self.assertFalse(review.inspect(self.project,child)['handoff']['issues'])
                 for other in ('one','two','three'):

@@ -209,6 +209,17 @@ class DecisionTests(TestCase):
         self.assertEqual(result["reason"], "abstain-tied-or-no-preference")
         self.assertEqual(result["distinct_contributing_sources"], 2)
         self.assertFalse(result["ballots"][1]["counted_source"])
+        # A copied preference and a second run of the same tree add no weight.
+        majority = dict(request, method="majority")
+        self.assertEqual(selection.tally(comparison, majority)["reason"], "abstain-no-strict-majority")
+        ballots = request["ballots"] + [ballot("third", "d", [a])]
+        self.assertEqual(selection.tally(comparison, dict(majority, ballots=ballots))["selected_tree"], tree_a)
+        third = "8"*64
+        pool = dict(comparison, candidates=comparison["candidates"] + [
+            dict(run=third, candidate=dict(target="9"*40))], eligible_runs=[a,b,c,third])
+        ballots.append(ballot("fourth", "e", [third]))
+        self.assertEqual(selection.tally(pool, dict(majority, ballots=ballots))["reason"], "abstain-no-strict-majority")
+        self.assertEqual(selection.tally(pool, dict(majority, method="preference", ballots=ballots))["selected_tree"], tree_a)
         request["required_voters"] = ["guard"]
         request["veto_voters"] = ["guard"]
         self.assertEqual(selection.tally(comparison, request)["reason"], "missing-required-voters")

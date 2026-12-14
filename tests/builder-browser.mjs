@@ -178,6 +178,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     }
   }
   async function assertNoDocumentOverflow() {
+    await send("Page.bringToFront");
     // Wait for emulated viewport and responsive layout to settle. Keep the exact
     // no-page-scroll assertion; report rendered offenders on a real failure.
     await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
@@ -617,7 +618,15 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.match(await js('document.querySelector("#reporting-caption").textContent'), new RegExp(sub));
   assert.equal(await js('document.querySelectorAll(".handoff-list li").length'), 0);
   // Reparent back to the root with only the keyboard.
-  await js(parent + ".focus()"); await key("ArrowUp",38);
+  await js(parent + ".focus()");
+  // macOS opens the native selector instead of immediately changing it.
+  if (process.platform === "darwin") {
+    await key(" ", 32);
+    await key("Home", 36);
+    await key("Enter", 13);
+  } else {
+    await key("ArrowUp", 38);
+  }
   await wait(parent + '.value === "coordinator-1"');
   // Drop a new role from the palette, then retire its manager and keep the child.
   await pointerClick("#add-seat summary");
@@ -1411,7 +1420,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     })()`);
   }
   const billing = await seedRun("Verify invoice export", "export.csv", "member", ["m01","m02","m03"]);
-  const {targetId} = await send("Target.createTarget", {url:"about:blank"});
+  const {targetId} = await send("Target.createTarget", {url:"about:blank", background:true});
   const {sessionId} = await send("Target.attachToTarget", {targetId,flatten:true});
   await send("Runtime.enable", {}, sessionId);
   await send("Page.navigate", {url}, sessionId);
@@ -1665,10 +1674,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   const exchange = await js("draft.team.architecture.edges.find(e=>e.kind==='request')");
   const quorumFile = path.join(fixture, "quorum-plan.json");
   const report = (id, seat, extra={}) => ({id,seat,kind:"harness",instruction:"Fixture "+id,paths:[],...extra});
-  await fs.writeFile(quorumFile, JSON.stringify({jobs:[report("requester",exchange.source),
+  await fs.writeFile(quorumFile, JSON.stringify({jobs:[report("requester",exchange.source,{max_requests:1}),
     report("responder",exchange.target,{needs:["requester"],disclose:["requester"],routes:{requester:{kind:"request"}},request_gate:"requester"}),
     report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1}})],
-    work_contract:{participation:"minimum",required_jobs:["requester","continuation"],max_activations:3,max_attempts_per_job:1}}));
+    work_contract:{participation:"minimum",claim_before:"2099-01-01T00:00:00Z",required_jobs:["requester","continuation"],max_activations:3,max_attempts_per_job:1}}));
   await click("#execution-open");
   await wait("!document.querySelector('#execution-add').disabled");
   await click(".execution-import summary");
@@ -1691,6 +1700,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await click('[data-job="continuation"]');
   assert.equal(await js(planField("Optional result quorum")),"on");
   assert.equal(await js(planField("Minimum passing reports")),"1");
+  await click('[data-job="requester"]');
+  assert.equal(await js(planField("Maximum requests this round (optional)")), "1");
+  assert.equal(await js("document.querySelector('[data-claim-before]').value"), "2099-01-01T00:00:00Z");
   // Research opens against the same explicitly exposed project set. A source
   // registry write is not execution and does not require a native account.
   const labUrl = new URL(url); labUrl.pathname = "/research";
