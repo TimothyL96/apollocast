@@ -54,7 +54,7 @@ The P01-P12 milestones below are the authoritative acceptance criteria. All pre-
 
 | Packet | Implemented in this pass | Next acceptance gap |
 | --- | --- | --- |
-| 1A | Admission deadline, structured retry identities, cumulative fixed-plan amendments, replay checks, wait overlap and offline OTLP pages | P09.1a–d and P09.2a–d still need cross-session lineage, wider amendment support, usage enforcement and causal contention evidence. Complete P09.3 disclosure and leakage cases. |
+| 1A | Admission deadline, structured retry identities, cumulative fixed-plan amendments, replay checks, wait overlap and offline OTLP pages | P09.1a–d and P09.2a–d still need cross-session lineage, wider amendment support, usage enforcement and causal contention evidence. P09.3 now links alternatives and unresolved claims to cited lines. Complete phase-specific disclosure and leakage cases. |
 | 1B | Scoped search and withholding, derived invalidation, cached symbol maps, candidate inspection, structured restart and rechecked progress receipts | P09.4–6 need archive lifecycle, verified continuation and preservation, broader dependency analysis and independent fault qualification. Native lifecycle depends on P01–P03. |
 | 1C | Task controls, reviewed edit maps and candidate-bound review evidence | P10.1–2 need complete role bindings, isolation, candidate restoration and rollback across eligible populations. |
 | 1D | Per-requester limits, joint threshold feasibility and required named replies with availability checks | P10.3 needs generated work within the same run, repeated dynamic waits and descendant cancellation and recovery. |

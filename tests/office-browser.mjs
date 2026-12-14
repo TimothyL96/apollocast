@@ -807,12 +807,23 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await detailText("Team snapshot"), teamSnapshot);
   await capture("apollo-cast-task-identity");
   await key("Escape", 27);
+  const scope = {id: diagnosticRun.id, job: "claude-report"};
+  const inspected = await runApi("memory", scope);
+  const cited = await runApi("memory-save", {...scope, approval: inspected.id, claims: [
+    {kind: "unresolved", evidence: [{artifact: inspected.view.archive[0].id, line: 3}], opposes: []}
+  ]});
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
   await click("#dialog-body li details summary");
   await value("#dialog-body input[type=search]", "data-untrusted");
   await click("#dialog-body form button");
   await wait(text("#dialog-body") + ".includes('Display as text.')");
+  await click('#dialog-body [data-focus-key="saved-citations"]');
+  await wait(find('#dialog-body [data-focus-key="citation-view"]'));
+  await click('#dialog-body [data-focus-key="citation-view"]');
+  await wait(text("#dialog-body") + ".includes(" + JSON.stringify(cited.id) + ")");
+  assert.match(await js(text("#dialog-body")), /unresolved from candidate.txt, line 3/);
+  assert.match(await js(text("#dialog-body")), /Display as text/);
   assert.equal(await js("document.querySelector('#dialog-body [data-untrusted]')"), null);
   assert.doesNotMatch(await js(text("#dialog-body")), /office-trace-canary/);
   await key("Escape", 27);

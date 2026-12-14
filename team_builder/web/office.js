@@ -1849,7 +1849,44 @@ function contextLookup(run, job, current) {
   submit.type = "submit";
   const output = element("div");
   output.setAttribute("role", "status");
-  form.append(label, submit, output);
+  form.append(label, submit, button("Search saved citations", () => citations(), "saved-citations"), output);
+  async function citations(after = null, viewId = null) {
+    if (!input.reportValidity()) return;
+    const serial = ++request;
+    output.textContent = "Checking saved evidence...";
+    try {
+      if (!viewId) {
+        const page = await api("memory-list", {id: run, job, ...(after ? {after} : {})});
+        if (!current() || serial !== request) return;
+        output.replaceChildren(element("p", page.records.length ? "Choose a saved view." : "No saved views for this task."));
+        for (const record of page.records) {
+          const choice = button(record.id.slice(0, 12) + " (" + record.status.replaceAll("-", " ") + ")",
+            () => citations(null, record.id), "citation-view");
+          choice.title = record.id;
+          choice.disabled = record.status !== "current";
+          output.append(choice);
+        }
+        if (page.next_after) output.append(button("More views", () => citations(page.next_after)));
+        return;
+      }
+      const result = await api("memory-search", {id: run, job, view_id: viewId, query: input.value});
+      if (!current() || serial !== request) return;
+      output.replaceChildren(element("p", result.matches.length ? "Cited lines selected by the operator." : "No match in cited lines."));
+      for (const match of result.matches) {
+        const source = match.file || match.holder || "Handoff";
+        const details = element("details");
+        details.append(element("summary", "Claim references"), facts([["Claim", match.claim],
+          ["Alternative to", match.alternative_to], ["Alternatives", match.alternatives.join("\n")],
+          ["Opposes", match.opposes.join("\n")], ["Opposed by", match.opposed_by.join("\n")]]));
+        output.append(element("strong", match.kind + " from " + source + ", line " + match.evidence.line),
+          element("pre", match.text + (match.truncated ? " [excerpt]" : "")), details);
+      }
+      if (result.omitted_matches) output.append(element("p", result.omitted_matches + " more matches omitted."));
+      output.append(facts([["Saved view", viewId], ["Checkpoint", result.checkpoint]]));
+    } catch (error) {
+      if (current() && serial === request) output.textContent = error.message;
+    }
+  }
   let request = 0;
   input.oninput = () => {
     request++;

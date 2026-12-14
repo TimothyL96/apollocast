@@ -88,8 +88,16 @@ def normalize_claims(view, claims):
     artifacts = {item["id"]: item for item in view["view"]["archive"]}
     result, seen = [], set()
     for claim in claims:
-        if (not isinstance(claim, dict) or set(claim) != {"kind", "evidence", "opposes"} or
-                claim["kind"] not in ("finding", "hypothesis", "counterexample") or
+        if not isinstance(claim, dict):
+            raise ValueError("A claim requires a kind and cited lines")
+        fields = {"kind", "evidence", "opposes"}
+        if claim.get("kind") == "alternative":
+            fields.add("alternative_to")
+            prior = claim.get("alternative_to")
+            if not isinstance(prior, str) or prior not in seen:
+                raise ValueError("An alternative needs an earlier claim from this view")
+        if (set(claim) != fields or
+                claim["kind"] not in ("finding", "hypothesis", "counterexample", "unresolved", "alternative") or
                 not isinstance(claim["evidence"], list) or not 1 <= len(claim["evidence"]) <= 8 or
                 not isinstance(claim["opposes"], list) or len(claim["opposes"]) > MAX_CLAIMS or
                 any(not isinstance(key, str) or key not in seen for key in claim["opposes"]) or
@@ -110,6 +118,8 @@ def normalize_claims(view, claims):
                 raise ValueError("Duplicate claim evidence reference")
             references.append(ref)
         body = dict(kind=claim["kind"], evidence=references, opposes=claim["opposes"])
+        if claim["kind"] == "alternative":
+            body["alternative_to"] = claim["alternative_to"]
         key = digest(body)
         if key in seen:
             raise ValueError("Duplicate claim")
@@ -126,11 +136,14 @@ def save(project, run, job, *, approval, claims, query=None):
     normalized = normalize_claims(view, claims)
     doc = dict(version=VERSION, manifest=view["manifest"], claims=normalized)
     key = digest(doc)
+    encoded = json.dumps(doc, sort_keys=True)
+    if len(encoded.encode("utf-8")) > MAX_RECORD_BYTES:
+        raise ValueError("Too many evidence links for one saved view")
     with database(project) as db:
         db.execute("BEGIN IMMEDIATE")
         require_visibility(db, run, job, view)
         db.execute(f"CREATE TABLE IF NOT EXISTS {TABLE} (id TEXT PRIMARY KEY, run TEXT NOT NULL, job TEXT NOT NULL, document TEXT NOT NULL)")
-        db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?,?)", (key, run, job, json.dumps(doc, sort_keys=True)))
+        db.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES (?,?,?,?)", (key, run, job, encoded))
         if json.loads(db.execute(f"SELECT document FROM {TABLE} WHERE id=?", (key,)).fetchone()[0]) != doc:
             raise ValueError("Derived evidence view identity changed")
     # A concurrent run or source change may make a saved view immediately stale;
@@ -158,7 +171,7 @@ def load(project, run, job, key):
     view = inspect(project, run, job, checkpoint=doc["manifest"]["checkpoint"])
     if view["manifest"] != doc["manifest"]:
         raise ValueError("Derived evidence view is stale")
-    claims = [{k: item[k] for k in ("kind", "evidence", "opposes")} for item in doc["claims"]]
+    claims = [{k: v for k, v in item.items() if k != "id"} for item in doc["claims"]]
     if normalize_claims(view, claims) != doc["claims"]:
         raise ValueError("Derived claim evidence changed")
     # Rebuild reverse references only after the exact current disclosure
@@ -167,6 +180,8 @@ def load(project, run, job, key):
     index = {claim["id"]: dict(opposed_by=[], holders=[], files=[]) for claim in doc["claims"]}
     for claim in doc["claims"]:
         entry = index[claim["id"]]
+        if "alternative_to" in claim:
+            index[claim["alternative_to"]].setdefault("alternatives", []).append(claim["id"])
         for other in claim["opposes"]:
             index[other]["opposed_by"].append(claim["id"])
         for ref in claim["evidence"]:
@@ -175,7 +190,14 @@ def load(project, run, job, key):
                 entry["holders"].append(origin["holder"])
             if "file" in origin and origin["file"]["path"] not in entry["files"]:
                 entry["files"].append(origin["file"]["path"])
-    return dict(id=key, **doc, relationships=index, evidence=view["view"]["archive"], authority="operator-selected-not-verified-claim")
+    # Group equal visible text without merging origins or equating truncated previews.
+    groups = {}
+    for item in view["manifest"]["artifacts"]:
+        if not item["truncated"] and not item["redacted"]:
+            groups.setdefault(item["text_sha256"], []).append(item["id"])
+    return dict(id=key, **doc, relationships=index, evidence=view["view"]["archive"],
+                repeated_text=[ids for ids in groups.values() if len(ids) > 1],
+                authority="operator-selected-not-verified-claim")
 
 
 def search(project, run, job, key, query):
@@ -199,6 +221,7 @@ def search(project, run, job, key, query):
                 matches.append(dict(claim=claim["id"], kind=claim["kind"], evidence=ref,
                                     holder=origin.get("holder"), file=origin.get("file", {}).get("path"),
                                     opposes=claim["opposes"], opposed_by=links["opposed_by"],
+                                    alternative_to=claim.get("alternative_to"), alternatives=links.get("alternatives", []),
                                     text=excerpt["text"], truncated=excerpt["truncated"]))
     return dict(run=run, job=job, view_id=key, checkpoint=saved["manifest"]["checkpoint"],
                 matches=matches, omitted_matches=omitted,
@@ -245,7 +268,7 @@ def catalog(project, run, job, *, after=None, limit=20):
                 if view is None or doc["manifest"] != view["manifest"]:
                     status = "stale-or-unavailable"
                 else:
-                    claims = [{k: item[k] for k in ("kind", "evidence", "opposes")} for item in doc["claims"]]
+                    claims = [{k: v for k, v in item.items() if k != "id"} for item in doc["claims"]]
                     if normalize_claims(view, claims) == doc["claims"]:
                         status = "current"
             except (ValueError, KeyError, TypeError, RecursionError):

@@ -26,6 +26,47 @@ class MemoryLifecycleTests(TestCase):
                 for key, seat in (("reader", "worker-2"), ("other", "worker-3"))]
         return self.approve(self.plan(ticket, jobs))
 
+    def test_repeated_source_text_preserves_each_authorized_origin(self):
+        (self.project / "copy.txt").write_bytes((self.project / "source.txt").read_bytes())
+        self.git(self.project, "add", "copy.txt")
+        self.git(self.project, "commit", "-qm", "Repeated input")
+        ticket = self.assignment(profile="Delivery")
+        job = dict(id="reader", kind="harness", seat="worker-2", instruction="Check both files",
+                   paths=["source.txt", "copy.txt"])
+        run = self.approve(self.plan(ticket, [job]))
+        view = memory.inspect(self.project, run, "reader")
+        refs = [dict(artifact=item["id"], line=1) for item in view["view"]["archive"]]
+        saved = memory.save(self.project, run, "reader", approval=view["id"],
+                            claims=[dict(kind="finding", evidence=refs, opposes=[])])
+        result = memory.load(self.project, run, "reader", saved["id"])
+        self.assertEqual(result["repeated_text"], [[ref["artifact"] for ref in refs]])
+        links = result["relationships"][saved["claims"][0]["id"]]
+        self.assertCountEqual(links["files"], ["source.txt", "copy.txt"])
+
+    def test_alternatives_and_unresolved_claims_require_current_evidence(self):
+        from tool_catalog.checks import digest
+        run = self.approved()
+        view = memory.inspect(self.project, run, "reader")
+        ref = dict(artifact=view["view"]["archive"][0]["id"], line=1)
+        question = dict(kind="unresolved", evidence=[ref], opposes=[])
+        alternative = dict(question, kind="alternative", alternative_to=digest(question))
+        def save(claims):
+            return memory.save(self.project, run, "reader", approval=view["id"], claims=claims)
+        for invalid in (dict(alternative, alternative_to="0" * 64), dict(question, confidence=1),
+                        dict(alternative, evidence=[]), dict(question, alternative_to=digest(question))):
+            with self.assertRaises(ValueError):
+                save([question, invalid])
+        saved = save([question, alternative])
+        self.assertEqual(memory.catalog(self.project, run, "reader")["records"][0]["status"], "current")
+        matches = memory.search(self.project, run, "reader", saved["id"], "approved")["matches"]
+        self.assertEqual(matches[0]["alternatives"], [digest(alternative)])
+        self.assertEqual(matches[1]["alternative_to"], digest(question))
+        self.assertEqual(matches[0]["opposed_by"], [])
+        with self.assertRaises(ValueError):
+            memory.load(self.project, run, "other", saved["id"])
+        with mock.patch.object(memory, "MAX_RECORD_BYTES", 1), self.assertRaisesRegex(ValueError, "Too many"):
+            save([question])
+
     def test_redaction_purges_derived_views_and_prevents_stale_saves(self):
         run = self.approved()
         view = memory.inspect(self.project, run, "reader")

@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Saved claim relationships
+
+P09.3 and P09.4 fixtures cover uncited lines, missing and cross-job references, identical text with separate origins, stale views and the record size bound. The Office fixture searches a saved unresolved claim containing markup and checks literal text rendering. No new prompt disclosure or native retention.
+
 ## 2026-12-15 | Agent resource navigation
 
 P02.1 passed the Chromium Builder journey from the narrow seat editor and Project setup. The test exercises all five resource menus, a disabled catalog, project-source selection without inspection, shared setup and the matching MCP inventory. CI caught a redundant screenshot setting. Reuse the Builder output directory. P02.2 through P02.6 remain open.
