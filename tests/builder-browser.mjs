@@ -1765,10 +1765,13 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   const report = (id, seat, extra={}) => ({id,seat,kind:"harness",instruction:"Fixture "+id,paths:[],...extra});
   await fs.writeFile(quorumFile, JSON.stringify({jobs:[report("requester",exchange.source,{max_requests:1}),
     report("responder",exchange.target,{needs:["requester"],disclose:["requester"],routes:{requester:{kind:"request"}},request_gate:"requester",request_payload:"addressed"}),
+    ...["audit1","audit2"].map(id => report(id,exchange.target,{needs:["continuation"],disclose:[],
+      adaptive_gate:{kind:"investigate",source:"continuation",events:["attempt-passed"]}})),
     report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1,timeout_seconds:15,reply_format:"status-v1",selection:"reported-available"}})],
+    series:{jobs:["audit2","audit1"],max_activations:1,stop_on_repeat:true},
     exchange:{requester:"requester",continuation:"continuation",rounds:2,kinds:["clarify"],wait:"all-requested"},
     preservation:{jobs:["requester"],max_captures:1,fallback:"settlement"},
-    work_contract:{participation:"minimum",max_native_parallel:1,max_native_activations:5,claim_before:"2099-01-01T00:00:00Z",required_jobs:["requester","continuation"],max_activations:5,max_attempts_per_job:1}}));
+    work_contract:{participation:"minimum",max_native_parallel:1,max_native_activations:7,claim_before:"2099-01-01T00:00:00Z",required_jobs:["requester","continuation"],max_activations:7,max_attempts_per_job:1}}));
   await click("#execution-open");
   await wait("!document.querySelector('#execution-add').disabled");
   await click(".execution-import summary");
@@ -1800,6 +1803,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js(planField("Maximum requests this round (optional)")), "1");
   assert.equal(await js("document.querySelector('[data-claim-before]').value"), "2099-01-01T00:00:00Z");
   assert.equal(await js(planField("Typed request rounds")), "2");
+  assert.equal(await js(planField("Maximum stages that may start")), "1");
+  assert.equal(await js("document.querySelector('[data-series] input[type=checkbox]').checked"), true);
+  assert.equal(await js("document.querySelector('[data-series] [aria-live]').textContent"), "audit2 → audit1");
   assert.equal(await js(planField("Concurrent native jobs (optional)")), "1");
   assert.equal(await js("document.querySelector('[data-preservation] input[value=requester]').checked"), true);
   // Research opens against the same explicitly exposed project set. A source

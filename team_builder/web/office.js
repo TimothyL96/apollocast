@@ -1663,16 +1663,46 @@ function openCandidateComparison(run, trigger) {
   const checkSources = element("label");
   checkSources.append(sensitivity, " Check whether removing one source changes the result");
   advanced.append(checkSources);
+  function checkOption(parent, text) {
+    const label = element("label");
+    const check = element("input");
+    check.type = "checkbox";
+    label.append(check," "+text);
+    parent.append(label);
+    return check;
+  }
+  method.dataset.decisionMethod = "";
+  mode.dataset.ballotMode = "";
+  const lead = field(advanced,"Minimum winning margin (optional)");
+  lead.dataset.margin = "";
+  lead.type = "number"; lead.min = 1; lead.max = 256;
+  const stable = checkOption(advanced,"Abstain if removing one source changes the winner");
+  const consensus = checkOption(advanced,"Require agreement from all voters");
   const ballots=element("div");advanced.append(ballots);
   const rows=[];
   function addBallot(){
     if(rows.length>=32)return;
     const row=element("fieldset");row.append(element("legend","Ballot"));
-    const item={voter:field(row,"Voter ID"),source:field(row,"Cited source SHA-256"),ranking:field(row,"Ranked run IDs (best first)","textarea"),veto:field(row,"Vetoed run IDs","textarea")};
+    const item={voter:field(row,"Voter ID"),source:field(row,"Cited source SHA-256"),origins:field(row,"Shared upstream digests (optional, one per line)","textarea"),ranking:field(row,"Ranked run IDs (best first)","textarea"),veto:field(row,"Vetoed run IDs","textarea")};
     rows.push(item);row.append(button("Remove ballot",()=>{rows.splice(rows.indexOf(item),1);row.remove();}));ballots.append(row);
   }
   const add=button("Add ballot",addBallot);advanced.append(add);
   const reportFields=element("div");const reportRefs=field(reportFields,"Reviewed source run and job (RUN JOB, one per line)","textarea");
+  const paired = checkOption(reportFields,"Check each voter again with the candidates in reverse order");
+  const reverseRefs = field(reportFields,"Reverse-order run and job (RUN JOB, one per line)","textarea");
+  const reverseInput = field(reportFields,"Reverse-order ballot instruction","textarea");
+  reverseInput.readOnly = true;
+  const prepareReverse = button("Prepare reversed ballot input", async () => {
+    try {
+      const data = await api("candidate-ballot-input",{id:run,alternatives:split(ids),reverse:true});
+      if (current()) reverseInput.value = data.instruction;
+    } catch (error) { if (current()) reverseInput.value = error.message; }
+  });
+  reportFields.append(prepareReverse);
+  paired.onchange = () => {
+    reverseRefs.parentElement.hidden = reverseInput.parentElement.hidden = prepareReverse.hidden = !paired.checked;
+  };
+  paired.onchange();
   const ballotInstruction=field(reportFields,"Exact metadata-only ballot instruction","textarea");ballotInstruction.readOnly=true;ballotInstruction.rows=5;
   reportFields.append(button("Prepare pinned ballot input",async()=>{
     try{const data=await api("candidate-ballot-input",{id:run,alternatives:split(ids)});if(current())ballotInstruction.value=data.instruction;}
@@ -1693,6 +1723,16 @@ function openCandidateComparison(run, trigger) {
       ["Reviewed report sources",outcome.report_sources?.map(item=>item.voter+" · "+item.run+" / "+item.job+" / "+item.attempt).join("\n")],
       ["Tree scores",Object.entries(outcome.scores).map(([key,value])=>key+": "+value).join("\n")]
     ]));
+    if (outcome.audit) {
+      const audit = outcome.audit;
+      result.append(element("h4","Decision safeguards"),facts([
+        ["Eligible trees",audit.protected_eligible_trees], ["Leading tree before safeguards",audit.provisional_tree],
+        ["Held-out result",audit.selected_success], ["Winning margin",audit.margin], ["Reasons to abstain",audit.holds.join(", ")],
+        ["Voters grouped by source",audit.source_groups.map(group=>group.voters.join(", ")+" · "+group.source).join("\n")],
+        ["Dissent",audit.dissent.map(item=>[item.voter,item.kind,item.tree].filter(Boolean).join(" · ")).join("\n")],
+        ["Order checks",audit.order_checks.map(item=>item.voter+" · "+item.state).join("\n")]
+      ]));
+    }
     if (outcome.diagnostics) {
       const audit = outcome.diagnostics;
       const changed = audit.leave_one_source_out.filter(item => item.changes_selection);
@@ -1739,8 +1779,19 @@ function openCandidateComparison(run, trigger) {
       else if(method.value!=="evidence-only"){
         if (sensitivity.checked) policy.diagnostics = true;
         Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value)});
-        if(mode.value==="reports")policy.report_ballots=reportRefs.value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{const parts=line.trim().split(/\s+/);if(parts.length!==2)throw Error("Enter RUN JOB for each reviewed report ballot");return {run:parts[0],job:parts[1]};});
-        else policy.ballots=rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),ranking:split(row.ranking),veto:split(row.veto)}));
+        if (lead.value || stable.checked || consensus.checked) {
+          policy.safeguards = {minimum_lead:Number(lead.value || 1), require_stability:stable.checked, require_consensus:consensus.checked};
+        }
+        if (mode.value === "reports") {
+          const refs = input => input.value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{
+            const parts = line.trim().split(/\s+/);
+            if (parts.length !== 2) throw Error("Enter RUN JOB for each reviewed report ballot");
+            return {run:parts[0],job:parts[1]};
+          });
+          policy.report_ballots = refs(reportRefs);
+          if (paired.checked) policy.reverse_ballots = refs(reverseRefs);
+        }
+        else policy.ballots=rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),...(row.origins.value.trim()?{origins:split(row.origins)}:{}),ranking:split(row.ranking),veto:split(row.veto)}));
       }
       const args={id:run,alternatives:split(ids),policy,...(parent.value.trim()?{parent:parent.value.trim()}:{})};
       const data=await api("candidate-decision",args);if(current())show(data,args);
@@ -1943,6 +1994,14 @@ function taskInputs(node, run, current) {
     ["Request from", scope.request_from], ["Maximum requests", scope.max_requests], ["Replies needed", scope.quorum],
     ["Observes", scope.observer_subjects.join(", ")], ["Decision sources", scope.adaptive_sources.join(", ")]
   ]));
+  if (node.series) {
+    const stage = node.series;
+    const reason = {"awaiting-reset":"Waiting for a lower measurement", "repeated-report":"Previous reports matched",
+      "prior-failure":"Earlier stage failed", "activation-limit":"Shared limit reached",
+      eligible:stage.selected ? "Stage admitted" : "Conditions not met"};
+    details.append(facts([["Stage",stage.position],["Earlier starts",stage.used],["Shared limit",stage.limit],
+      ["Decision",reason[stage.reason]], ["Decision event",stage.event], ["Matching jobs",stage.matched.join(", ")]]));
+  }
   if (state.run?.plan.preservation?.jobs.includes(node.job)) {
     const output = element("div");
     details.append(button("Check saved references", async trigger => {
@@ -1999,6 +2058,9 @@ async function openExecutionGraph(run,trigger){
       label.append(select);
       body.append(label,coverage,list);
     }
+    const series = state.run?.plan.series;
+    if (series) body.append(facts([["Stage order",series.jobs.join(" → ")],["Maximum starts",series.max_activations],
+      ["Stop on identical reports",series.stop_on_repeat ? "Yes" : null], ["Reset below",series.rearm_below]]));
     const jobs = element("ul", null, "task-inputs");
     for (const node of view.nodes) jobs.append(taskInputs(node, run, current));
     body.append(element("h4","Jobs"),jobs,element("h4",`Ordering and disclosure (${view.planned.edges.length} of ${view.planned.total})`));

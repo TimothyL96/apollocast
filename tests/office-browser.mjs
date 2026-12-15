@@ -1121,6 +1121,16 @@ sys.exit(work(Path(project), run, revision))
   }, "delivery fixture to close");
   assert.equal(deliveryStatus.state, "completed", JSON.stringify(deliveryStatus.jobs));
   await wait(text("#run-state") + " === 'Completed'");
+  await click('[data-focus-key="compare-candidate"]');
+  await wait(find("[data-decision-method]"));
+  await value("[data-decision-method]", "ranked");
+  await js("document.querySelector('[data-decision-method]').dispatchEvent(new Event('change'))");
+  await value("[data-ballot-mode]", "reports");
+  await js("document.querySelector('[data-ballot-mode]').dispatchEvent(new Event('change'))");
+  await wait("document.querySelector('[data-margin]').offsetWidth > 0");
+  await js("Array.from(document.querySelectorAll('#dialog-body label')).find(el=>el.textContent.includes('reverse order')).querySelector('input').click()");
+  await wait("Array.from(document.querySelectorAll('#dialog-body button')).some(el=>el.textContent==='Prepare reversed ballot input' && !el.hidden)");
+  await key("Escape",27);
   await click('#inspector [data-focus-key="review"]');
   await wait(text("#dialog-body") + "?.includes('Combined candidate')");
   assert.equal(await js("Boolean(" + find(".issue-exports") + ")"), false);

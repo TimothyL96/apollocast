@@ -26,7 +26,114 @@ def ids(raw, label, allowed=None, *, maximum=MAX_BALLOTS, schema=KEY):
     return list(raw)
 
 
+def source_families(ballots):
+    """Group overlapping declared citations, including transitive overlaps."""
+    if not isinstance(ballots, list) or len(ballots) > MAX_BALLOTS:
+        raise ValueError("Choose up to 32 ballots")
+    families = []
+    for ballot in ballots:
+        if not isinstance(ballot, dict) or not {"source", "voter"} <= ballot.keys():
+            raise ValueError("Each ballot requires a voter and source")
+        source = ballot["source"]
+        validate(HASH, source, "cited source digest")
+        origins = ids(ballot.get("origins", []), "upstream source", maximum=8, schema=HASH)
+        if source in origins:
+            raise ValueError("A ballot cannot cite itself as an upstream source")
+        members = {source, *origins}
+        for other in list(families):
+            if members.intersection(other):
+                members.update(other)
+                families.remove(other)
+        families.append(members)
+    return {member: min(group) for group in families for member in group}
+
+
+def safeguards(value):
+    defaults = dict(minimum_lead=1, require_stability=False, require_consensus=False)
+    if not isinstance(value, dict) or value.keys() - defaults.keys():
+        raise ValueError("Unknown decision safeguard")
+    options = dict(defaults, **value)
+    if (type(options["minimum_lead"]) is not int or not 1 <= options["minimum_lead"] <= 256 or
+            any(type(options[key]) is not bool for key in ("require_stability", "require_consensus"))):
+        raise ValueError("Use a lead of 1 to 256 points and boolean decision safeguards")
+    return options
+
+
+def hold(outcome, reason):
+    outcome["audit"]["holds"].append(reason)
+    if outcome["selected_tree"] is not None:
+        outcome.update(selected_tree=None, selected_runs=[], reason=reason)
+
+
 def tally(comparison, requested):
+    # Keep the original serialized result exact for policies without new fields.
+    if not isinstance(requested, dict):
+        raise ValueError("Unsupported collective decision fields")
+    raw = requested.get("ballots", [])
+    inherited = isinstance(raw, list) and any(isinstance(item, dict) and "origins" in item for item in raw)
+    if not inherited and "safeguards" not in requested:
+        return _count(comparison, requested)
+    if requested.get("method") not in ("majority", "preference", "ranked"):
+        raise ValueError("Decision safeguards require a voting method")
+    options = safeguards(requested.get("safeguards", {}))
+    families = source_families(raw)
+    grouped = []
+    for ballot in raw:
+        mapped = {key: value for key, value in ballot.items() if key != "origins"}
+        grouped.append(dict(mapped, source=families[ballot["source"]]))
+    effective = {key: value for key, value in requested.items() if key != "safeguards"}
+    audit_requested = effective.pop("diagnostics", False)
+    if type(audit_requested) is not bool:
+        raise ValueError("Decision diagnostics must be true or false")
+    outcome = _count(comparison, dict(effective, ballots=grouped))
+    request = outcome["request"]
+    if audit_requested:
+        request["diagnostics"] = True
+    diagnostics = None
+    if options["require_stability"] or audit_requested:
+        # Apply the same lead and consensus rules to each counterfactual.
+        # A trial cannot recursively require another leave-one-out trial.
+        trial = dict(request, safeguards=dict(options, require_stability=False))
+        diagnostics = decision_diagnostics(comparison, trial, outcome)
+        outcome["diagnostics"] = diagnostics
+    if diagnostics and inherited:
+        diagnostics["source_reuse"] = "overlapping-declared-origins-independence-unknown"
+    request.update(ballots=raw, safeguards=options)
+    provisional = outcome["selected_tree"]
+    groups, dissent = {}, []
+    trees = {item["run"]: item["candidate"]["target"] for item in comparison["candidates"] if item["candidate"]}
+    eligible = set(comparison["eligible_runs"])
+    available = set(outcome["scores"])
+    for ballot, original in zip(outcome["ballots"], raw):
+        voter = ballot["voter"]
+        family = ballot["source"]
+        groups.setdefault(family, []).append(voter)
+        ballot.update(source=original["source"], family=family)
+        first = next((trees[run] for run in ballot["ranking"] if run in eligible and trees[run] in available), None)
+        if first is None or first != provisional:
+            dissent.append(dict(voter=voter, tree=first, kind="abstained" if first is None else "alternative"))
+        for tree in sorted({trees[run] for run in ballot["veto"] if run in trees}):
+            dissent.append(dict(voter=voter, tree=tree, kind="veto" if voter in request["veto_voters"] else "objection"))
+    scores = sorted(outcome["scores"].values(), reverse=True) + [0, 0]
+    margin = scores[0] - scores[1]
+    outcome["audit"] = dict(holds=[], margin=margin, dissent=dissent, provisional_tree=provisional,
+                            source_groups=[dict(source=key, voters=groups[key]) for key in sorted(groups)],
+                            protected_eligible_trees=len({trees[key] for key in eligible}),
+                            selected_success="unknown", order_checks=[])
+    if provisional is None:
+        hold(outcome, outcome["reason"])
+    else:
+        if margin < options["minimum_lead"]:
+            hold(outcome, "abstain-insufficient-lead")
+        if options["require_consensus"] and any(item["kind"] in ("abstained", "alternative") or
+                                                item["tree"] == provisional for item in dissent):
+            hold(outcome, "abstain-no-consensus")
+        if options["require_stability"] and any(trial["changes_selection"] for trial in diagnostics["leave_one_source_out"]):
+            hold(outcome, "abstain-source-sensitive")
+    return outcome
+
+
+def _count(comparison, requested):
     if not isinstance(requested, dict) or set(requested) - {"method", "ballots", "required_voters", "veto_voters", "minimum_sources", "excluded", "diagnostics"}:
         raise ValueError("Unsupported collective decision fields")
     diagnostics = requested.get("diagnostics", False)
@@ -151,7 +258,10 @@ def decision_diagnostics(comparison, normalized, outcome):
         trial = tally(comparison, without)
         sensitivity.append(dict(source=source, voters=groups[source], selected_tree=trial["selected_tree"],
                                 reason=trial["reason"], changes_selection=trial["selected_tree"] != outcome["selected_tree"]))
-    reversed_outcome = tally(comparison, dict(request, ballots=list(reversed(ballots))))
+    # A reversed ballot list checks tally order alone. The other decision
+    # safeguards are evaluated against the provisional result outside this check.
+    ordering = {key: value for key, value in request.items() if key != "safeguards"}
+    reversed_outcome = tally(comparison, dict(ordering, ballots=list(reversed(ballots))))
     return dict(source_groups=[dict(source=source, voters=groups[source], submissions=len(groups[source]))
                                for source in sorted(groups)],
                 source_reuse="same-digest-only-copying-and-independence-unknown",
@@ -202,14 +312,26 @@ def adjudicate(project, runs, comparison, requested):
     checks = set(evidence["required_checks"])
     by_slot = {(item["tree"], item["check"]): item["observations"] for item in evidence["verified_checks"]}
     conflicts = {(item["tree"], item["check"]): item["observations"] for item in evidence.get("protected_conflicts", [])}
+    original_receipts = {(item["tree"], item["check"]): item["observations"] for item in base_checks["verified_checks"]}
+    witnesses = {item["run"]: item["candidate"]["target"] for item in evidence["candidates"]
+                 if item["run"] in evidence["eligible_runs"] and item["candidate"] is not None}
     matrix, passing, incomplete, disputed = [], [], [], []
     for tree in sorted(trees):
         states = []
+        # A successful tree needs one complete eligible recheck. Never splice
+        # partial passes from different failed or superseded runs into a pass.
+        complete = {run for run, target in witnesses.items() if target == tree}
         for check in sorted(checks):
             receipts = by_slot.get((tree, check), [])
             dispositions = {item["disposition"] for item in receipts}
             state = ("conflict" if len(dispositions) > 1 else next(iter(dispositions)) if dispositions else "missing")
+            complete.intersection_update(item["run"] for item in receipts if item["disposition"] == "pass")
             conflict = conflicts.get((tree, check))
+            original_observations = original_receipts.get((tree, check), [])
+            if "fail" in dispositions and check in base_checks["required_checks"]:
+                # An original eligibility check passed on this exact tree.
+                # A fresh contradiction blocks adjudication across both pools.
+                conflict = [*original_observations, *(conflict or receipts)]
             if conflict:
                 state = "conflict"
             states.append(state)
@@ -220,7 +342,10 @@ def adjudicate(project, runs, comparison, requested):
         if "conflict" in states:
             disputed.append(tree)
         if states and all(state == "pass" for state in states):
-            passing.append(tree)
+            if complete:
+                passing.append(tree)
+            else:
+                incomplete.append(tree)
     selected = None
     if disputed:
         reason = "conflicting-distinguishing-checks"
@@ -266,12 +391,24 @@ def preview(project, runs, requested, *, parent=None):
         if "ballots" in requested or requested.get("method") not in ("preference", "majority", "ranked"):
             raise ValueError("Use report ballots instead of operator declarations, with a preference, majority or ranked policy")
         references = requested["report_ballots"]
-        derived, proofs = ballots.acquire(project, comparison, references)
-        effective = {key: value for key, value in requested.items() if key != "report_ballots"}
+        paired = "reverse_ballots" in requested
+        derived, proofs = ballots.acquire(project, comparison, references, paired=paired)
+        effective = {key: value for key, value in requested.items() if key not in ("report_ballots", "reverse_ballots")}
+        if paired:
+            effective.setdefault("safeguards", {})
         outcome = tally(comparison, dict(effective, ballots=derived))
         outcome["request"].pop("ballots")
         outcome["request"]["report_ballots"] = references
         outcome["report_sources"] = proofs
+        if paired:
+            reverse = requested["reverse_ballots"]
+            reverse_proofs = [] if reverse == [] else ballots.acquire(project, comparison, reverse, paired=True, reverse=True)[1]
+            checks = ballots.order_checks(proofs, reverse_proofs)
+            outcome["request"]["reverse_ballots"] = reverse
+            outcome["reverse_sources"] = reverse_proofs
+            outcome["audit"]["order_checks"] = checks
+            if any(item["state"] != "matched" for item in checks):
+                hold(outcome, "abstain-unconfirmed-order-repeat")
         if "diagnostics" in outcome:
             outcome["diagnostics"]["source_reuse"] = "same-effective-preference-fingerprint-copying-and-independence-unknown"
         outcome["authority"] = "reviewed-report-preferences; distinct-activations-not-independent-verification; human-review-required"

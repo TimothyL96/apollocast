@@ -129,6 +129,8 @@ For an optional isolated metadata observer, add `"observer_trigger":{"events":["
 
 ### Compare and preserve explicit candidate decisions
 
+See [decision safeguards](decision-policies.md) for shared sources, minority objections, minimum margins and reversed presentation checks.
+
 Use the Office comparison inspector or a JSON decision document with `alternatives` (other reviewed run IDs), `policy` and optional `parent` (prior saved decision digest). `policy.method` is `evidence-only`, `preference` (plurality) or `ranked`. The latter two take operator-declared ballots with `voter`, `source` (a 64-character cited digest), `ranking` and `veto` (ordered candidate run IDs); `required_voters`, `veto_voters`, `minimum_sources` and `excluded` are optional controls. Exclusion affects the recommendation view only; restoring an alternative in a successor decision retains all canonical evidence. For the evidence-only method, a document can be as simple as `{"alternatives":["OTHER_RUN_ID"],"policy":{"method":"evidence-only"}}` with the real run ID substituted.
 
 ```sh
@@ -340,6 +342,29 @@ Select one of the eight named Graph profiles and configure its actual seats/runt
 ## Separate fresh actions
 
 Office's **Prepare fresh action** inspector or `python -I orchestrate.py run RUN_ID --project PROJECT --fresh-action options.json` generates an editable one-job report specification with `fresh_action: {"kind":"replicate","run":"RUN_DIGEST","job":"ORIGIN_JOB"}`. Options select `kind`, `job`, `target` and optional `instruction`, `paths`, `query`. `replicate` preserves exact original explicit task, paths and query; `investigate`, `escalate-fresh` and `reassign-settled` require an explicit new task and cannot widen the original source scope. Reassignment is limited to an unsuccessful settled origin; none of these actions alters its attempts or claims. Use a different eligible configured seat, same assignment and source revision, isolated report route, no inherited report, tool, dependency or native state. Origin metadata, terminal event, revision, job digest and consumed claims are pinned and rechecked at approval and dispatch. Import, preview, approve and start separately with its own single-activation/attempt review contract. No automatic stronger-model selection is inferred. Existing retry, pause/cancel, evidence release and candidate actions retain their independent admission paths.
+
+## Run conditional stages in order
+
+In Builder, create conditional observer or adaptive report jobs. Choose **Run conditional stages in order** and select two to eight jobs in the order they should run. The order appears below the choices. Each job keeps its own subjects, thresholds, permissions and seat. Preview adds a scheduling dependency on the previous stage. This dependency carries no extra report content. A stage still needs its own approved inputs.
+
+For example, add this field to a specification with three conditional jobs. Reserve all three jobs and their required subjects in the cumulative contract, even if the series permits only two starts. Set `max_attempts_per_job` to 1.
+
+```json
+{
+  "series": {
+    "jobs": ["inspect-first", "inspect-second", "investigate"],
+    "max_activations": 2,
+    "stop_on_repeat": true,
+    "rearm_below": 3
+  }
+}
+```
+
+With a reset value, each stage needs the same resource condition and comparable windows. For example, use a minimum of 5 reported input tokens. Measurements of 10, 2 and 10 allow starts at stages one and three if their other conditions pass. A second reading of 3 or an unknown reading keeps the third stage on hold. These small values illustrate the rule. Choose thresholds that fit the work.
+
+The reset and repeat rules are optional. A failed stage stops further starts. A skipped stage uses no claim. With repeat detection, Apollo compares retained report bytes across successful stages. A repeated digest stops subsequent starts. Different wording can hide repetition, so this test cannot establish useful progress. Every decision is replayed against the earlier journal records. A changed report or inconsistent decision blocks the dependent stage.
+
+Open **Inspect job and evidence graph** in Office to see stage order, prior starts, decisions and event IDs. Missing or altered records can leave a decision unavailable. The controller cannot invent jobs, change permission grants, edit a candidate or roll back a workspace. [Decision safeguards](decision-policies.md) apply separately to candidate recommendations.
 
 ## One-shot preapproved adaptive report actions
 

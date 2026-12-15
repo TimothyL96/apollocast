@@ -155,6 +155,10 @@ window.ApolloPlanning = (() => {
       throw Error("A plan can contain up to " + limit + " jobs.");
     }
     if (!object(raw) || !Array.isArray(raw.jobs) ||
+        (raw.series !== undefined && (!object(raw.series) || !stringList(raw.series.jobs) ||
+          !Number.isInteger(raw.series.max_activations) ||
+          (raw.series.stop_on_repeat !== undefined && typeof raw.series.stop_on_repeat !== "boolean") ||
+          (raw.series.rearm_below !== undefined && !Number.isInteger(raw.series.rearm_below)))) ||
         (raw.preservation !== undefined && (!object(raw.preservation) || !stringList(raw.preservation.jobs) ||
           !Number.isInteger(raw.preservation.max_captures) || raw.preservation.fallback !== "settlement")) ||
         (raw.exchange !== undefined && (!object(raw.exchange) || !stringList(raw.exchange.kinds) ||
@@ -496,6 +500,10 @@ window.ApolloPlanning = (() => {
       if (spec.work_contract?.verification_reserve && Object.hasOwn(spec.work_contract.verification_reserve, previous)) {
         if (next !== undefined) spec.work_contract.verification_reserve[next] = spec.work_contract.verification_reserve[previous];
         delete spec.work_contract.verification_reserve[previous];
+      }
+      if (spec.series) {
+        spec.series.jobs = revise(spec.series.jobs);
+        if (!spec.series.jobs.length) delete spec.series;
       }
       if (spec.preservation) {
         spec.preservation.jobs = revise(spec.preservation.jobs);
@@ -1068,6 +1076,54 @@ window.ApolloPlanning = (() => {
       for (const criterion of review.criteria) criterion.evidence = changeSelection(criterion.evidence, id, false);
       return cleared;
     }
+    function renderSeries(parent) {
+      const jobs = spec.jobs.filter(job => job.observer_trigger || job.adaptive_gate);
+      if (!spec.series && jobs.length < 2) return;
+      const area = element("details");
+      area.dataset.series = "";
+      area.open = Boolean(spec.series);
+      area.append(element("summary", "Run conditional stages in order"),
+        element("p","Select two to eight stages in execution order. Each waits for the previous stage to settle. A failure stops the series. Skipped stages use no claims.", "hint"));
+      const order = element("p");
+      order.setAttribute("aria-live","polite");
+      const describe = () => {
+        order.textContent = spec.series ? spec.series.jobs.join(" → ") : "No shared limit";
+      };
+      const limit = textField(area,"Maximum stages that may start",spec.series?.max_activations ?? 1, value => {
+        if (spec.series) { spec.series.max_activations = Number(value); changed(); }
+      });
+      limit.type = "number"; limit.min = 1; limit.max = 8;
+      const repeat = element("input");
+      repeat.type = "checkbox";
+      repeat.checked = Boolean(spec.series?.stop_on_repeat);
+      const label = element("label");
+      label.append(repeat," Stop after two identical reports");
+      area.append(label);
+      const reset = textField(area,"Reset below (optional)",spec.series?.rearm_below, () => updateOptions());
+      reset.type = "number"; reset.min = 1;
+      area.append(element("p","Use the same resource condition on each stage. After a start, another stage must measure below this value before the next activation.", "hint"));
+      function updateOptions() {
+        if (!spec.series) return;
+        if (repeat.checked) spec.series.stop_on_repeat = true;
+        else delete spec.series.stop_on_repeat;
+        if (reset.value) spec.series.rearm_below = Number(reset.value);
+        else delete spec.series.rearm_below;
+        changed();
+      }
+      repeat.onchange = updateOptions;
+      pickList(area, "Stage order", jobs, spec.series?.jobs || [], values => {
+        if (values.length) {
+          spec.series = {jobs:values, max_activations:Number(limit.value)};
+          updateOptions();
+        }
+        else delete spec.series;
+        describe();
+        changed();
+      });
+      describe();
+      area.append(order);
+      parent.append(area);
+    }
     function renderExchange(parent) {
       const requesters = spec.jobs.filter(job => job.max_requests);
       const readers = spec.jobs.filter(job => job.quorum);
@@ -1147,6 +1203,7 @@ window.ApolloPlanning = (() => {
         parent.append(area);
       }
       renderExchange(parent);
+      renderSeries(parent);
       if (spec.work_contract) {
         if (["minimum", "adaptive"].includes(spec.work_contract.participation)) {
           pickList(parent, "Required jobs", spec.jobs, spec.work_contract.required_jobs || [], values => {
@@ -1486,6 +1543,10 @@ window.ApolloPlanning = (() => {
         ["New attempts before", plan.work_contract?.claim_before],
         ["Concurrent native jobs", plan.work_contract?.max_native_parallel],
         ["Native attempt limit", plan.work_contract?.max_native_activations],
+        ["Conditional stages", plan.series ? plan.series.jobs.join(" → ") : null],
+        ["Shared stage limit", plan.series?.max_activations],
+        ["Stop on identical reports", plan.series?.stop_on_repeat ? "Yes" : null],
+        ["Reset below", plan.series?.rearm_below],
         ["Checkpoint budget", plan.preservation ? plan.preservation.max_captures + " across " + plan.preservation.jobs.join(", ") : null],
         ["Request rounds", plan.exchange?.stages?.map(stage => stage.requester + " to " + stage.continuation).join("\n")],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],

@@ -789,7 +789,7 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             adaptive = collective.adaptive_snapshot(db, run, plan, job, attempt, project=project)
         if "observe_jobs" in job:
             from . import collective
-            observation = collective.observation_snapshot(db, run, plan, job, attempt)
+            observation = collective.observation_snapshot(db, run, plan, job, attempt, project=project)
     from . import fresh_actions, managed_replies, managed_requests
     bound_origin = "origin" in plan.get("delegation", {})
     if "managed_reply" in job or "fresh_action" in job or bound_origin:

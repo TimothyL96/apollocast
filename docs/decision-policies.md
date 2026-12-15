@@ -1,0 +1,50 @@
+# Choosing between reviewed candidates
+
+Use **Compare candidates** in Live Office to compare two to eight runs from one project. Keep the same baseline, goal and protected evaluation criteria. Apollo reconstructs the candidate trees and checks their receipts. A failing tree cannot win a vote. Contradictory protected receipts disqualify every copy of the disputed tree. The original runs, failed checks and minority preferences remain available for review.
+
+## Choose the evidence you need
+
+| Method | What can produce a recommendation | When Apollo abstains |
+| --- | --- | --- |
+| Protected evidence only | One distinct eligible tree remains after exclusions. No judge or model is needed. | Zero or several trees remain. |
+| Plurality preference | The most first choices from contributing sources. | A tie or no preference. |
+| Majority | More than half of contributing sources choose the same tree first. | The leading tree has at most half the first choices. |
+| Ranked preference | With N available trees, the first choice receives N points, the second N minus one, and so on. Unranked trees receive zero. | No unique positive score. |
+| Separately executed distinguishing checks | Exactly one tree passes the [additional protected checks](collective-execution.md#exact-candidate-rechecks-and-evidence-directed-decisions). | A missing or disputed result, no passing tree, or multiple passing trees. |
+
+A recommendation can guide the next review. Only the ordinary human approval and delivery process can authorize a patch. An eligible tree may still fail outside the measured criteria. The audit reports the count of distinct eligible trees and leaves actual selected success unknown. Assess held-out outcomes separately.
+
+## Count sources and keep dissent visible
+
+Enter up to 32 voter IDs, one per ballot. For declared preferences, give each ballot its cited source SHA-256 and rank run IDs best first. Leave the ranking empty to abstain. If several reports use the same upstream claim or observation, list its digest under **Shared upstream digests** on each relevant ballot. Each ballot accepts up to eight distinct upstream digests.
+
+Shared citations connect ballots transitively. For example, if A and B cite the same experiment and C cites B, all three contribute at most one preference. The audit uses the smallest digest as a stable group label. Disagreement within a group stops selection. Distinct declared digests alone cannot establish independent evidence. For reviewed report ballots Apollo instead groups identical effective rankings and vetoes across eligible trees.
+
+List mandatory reviewers under **Required voter IDs**. Missing reviewers block selection. Only reviewers also listed under **Veto voter IDs** can remove a tree. A single authorized veto applies across copies of a tree, including when one copy is excluded. A veto from another voter remains a recorded objection.
+
+Additional controls apply after the ordinary vote count.
+
+- **Minimum winning margin** requires a lead of 1 to 256 points over the next score. A lone candidate competes against zero.
+- **Require agreement from all voters** holds the decision if a voter abstains, favors another available tree or objects to the proposed winner.
+- **Check whether removing one source changes the result** reports the effect of removing each source group. **Abstain if removing one source changes the winner** enforces that test. The same lead, consensus, required-voter and minimum-source rules apply to each reduced tally, so removal of a mandatory voter can stop selection.
+
+Inspect the provisional result, source groups, objections and reasons for abstention before saving. If a safeguard holds, there is no selected tree. To resolve missing evidence, request a separately scoped investigation or record a new reviewed ballot. Keep the earlier decision as the parent of a new preview.
+
+## Check candidate order
+
+In **Reviewed report jobs**, choose **Check each voter again with the candidates in reverse order**. Prepare both inputs for the same ordered pool. CLI equivalents are shown below. Substitute the same candidate run IDs in both commands.
+
+```sh
+python -I orchestrate.py run RUN_A --project PROJECT --ballot-input RUN_B
+python -I orchestrate.py run RUN_A --project PROJECT --ballot-input RUN_B --reverse-ballot
+```
+
+Use each exact instruction in a separate approved report run. Follow the isolated report settings returned with the instruction. Keep voter seat IDs, role instructions, assignment goal, baseline, runtime settings, context and timeout fixed. Review both reports and supply each run and job ID to the corresponding list. A repeat contributes no additional vote. An omitted repeat, changed rubric digest, or changed effective ranking or veto holds the decision. A mismatched pool or reused run is invalid.
+
+Reversing the order of already recorded ballots tests the tally implementation. Reversing the candidates shown to a voter tests repeatability under a changed presentation. Candidate IDs remain visible. Changes can also arise from natural variation, and agreement cannot establish correctness, independence or freedom from bias.
+
+## Verify new evidence and reopen decisions
+
+For a distinguishing investigation, retain every original criterion and add at least one new pinned check. Run the same expanded evaluation separately on each eligible tree. Apollo requires fresh observations on the exact tree for every check. A winning tree needs a single eligible investigation run covering all checks. Combining partial passes from unsuccessful runs cannot satisfy the requirement. A new failure on an original protected check contradicts the earlier pass and holds the comparison.
+
+Use the [decision preview and save commands](collective-execution.md#compare-and-preserve-explicit-candidate-decisions) or reopen a saved digest in Office. Apollo revalidates the ordered candidate pool, reviewer reports, repeats and evidence. Changed evidence leaves the old record available as historical advice. Saving or reopening a decision starts no work.

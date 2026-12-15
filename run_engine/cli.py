@@ -39,6 +39,7 @@ def configure(parser, command):
     actions.add_argument("--observer-retry", metavar="SEAT", help="preview a scoped advisory observer retry proposal")
     parser.add_argument("--observer-approve", metavar="DIGEST", help="apply an exact observer-linked retry proposal")
     actions.add_argument("--fresh-action", metavar="FILE", help="prepare an editable separately approved action specification")
+    parser.add_argument("--reverse-ballot", action="store_true", help="reverse candidate presentation for --ballot-input")
     actions.add_argument("--ballot-input", action="append", metavar="RUN", help="prepare exact candidate metadata for separately approved report voters")
     actions.add_argument("--candidate-decision", metavar="FILE", help="preview a candidate preference policy JSON document")
     actions.add_argument("--decision-id", metavar="DIGEST", help="revalidate a saved candidate decision")
@@ -92,6 +93,8 @@ def configure(parser, command):
 
 def execute(args, project):
     if args.command == "run":
+        if args.reverse_ballot and args.ballot_input is None:
+            raise ValueError("--reverse-ballot requires --ballot-input")
         if args.save_checkpoint is not None and args.candidate_checkpoint is None:
             raise ValueError("--save-checkpoint requires --candidate-checkpoint")
         if args.fork_approve is not None and args.candidate_fork is None:
@@ -182,7 +185,7 @@ def execute(args, project):
         from . import ballots
         if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
             raise ValueError("Ballot preparation does not take run controls or pagination")
-        print(json.dumps(ballots.prepare(project, [args.id, *args.ballot_input]), indent=2))
+        print(json.dumps(ballots.prepare(project, [args.id, *args.ballot_input], reverse=args.reverse_ballot), indent=2))
         return 0
     elif args.candidate_decision is not None or args.decision_id is not None:
         from . import selection

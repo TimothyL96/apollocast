@@ -258,6 +258,10 @@ def normalize_observer_trigger(value):
                 **({"resource_gate": normalize_resource_gate(value["resource_gate"])} if "resource_gate" in value else {}))
 
 
+def series_wait(job):
+    return [job["series_after"]] if "series_after" in job else []
+
+
 def observer_inputs(team, jobs, job):
     """Authorize one static, metadata-only observer activation over passing prerequisites."""
     if "observe_jobs" not in job:
@@ -290,7 +294,7 @@ def observer_inputs(team, jobs, job):
         trigger = normalize_observer_trigger(job["observer_trigger"])
         require_window(trigger, len(selected))
         if (trigger != job["observer_trigger"] or not set(trigger["events"]) <= set(policy["events"]) or
-                set(selected) != set(job["needs"]) or trigger["minimum"] > len(selected) or
+                set(selected).union(series_wait(job)) != set(job["needs"]) or trigger["minimum"] > len(selected) or
                 len({index[key]["seat"] for key in selected}) != len(selected) or
                 any(index[key]["seat"] == job["seat"] for key in selected) or
                 any(field in job for field in ("quorum", "request_gate", "managed_reply", "fresh_action"))):
@@ -368,7 +372,7 @@ def require_adaptive_gate(team, jobs, job):
     seat = next((item for item in team["nodes"] if item["id"] == job["seat"]), None)
     excluded = ("mcp", "acceptance", "guidance", "observe_jobs", "observer_trigger", "managed_reply", "fresh_action", "restart_context", "quorum", "request_gate")
     if (raw != job["adaptive_gate"] or not origin or not seat or job["kind"] != "harness" or
-            origin["kind"] != "harness" or origin["seat"] == job["seat"] or set(job["needs"]) != set(adaptive_waits(raw)) or
+            origin["kind"] != "harness" or origin["seat"] == job["seat"] or set(job["needs"]) != set(adaptive_waits(raw) + series_wait(job)) or
             any(key in job or key in origin for key in excluded) or
             seat["effective"].get("harness") != "codex" or
             set(seat["effective_context"]["inputs"]) - {"role_instructions", "source"} or

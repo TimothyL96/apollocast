@@ -263,7 +263,7 @@ def context_observation(project, db, plan, run, job, attempt, combined):
         adaptive = collective.adaptive_snapshot(db, run, plan, job, attempt, project=project)
     if "observe_jobs" in job:
         from . import collective
-        observation = collective.observation_snapshot(db, run, plan, job, attempt)
+        observation = collective.observation_snapshot(db, run, plan, job, attempt, project=project)
     if adaptive is not None or (observation is not None and "observer_trigger" in job):
         dispatched, = journal.matching_events(db, run, attempt=attempt, kind="attempt-dispatched")
         details = dispatched["details"]

@@ -106,11 +106,17 @@ def execution_graph(project, db, run, plan):
     records, complete = trace.trace_window(db, run, through)
     view = trace.Projection(db, run, plan, complete, project)
     exchanges, outputs, total, output_total = [], [], 0, 0
+    stages = {}
     limit = 256
     for record in records:
         visible = view.observe(trace.decode(record, run, view.specs))
         if not visible:
             continue
+        for field in ("observer_trigger", "adaptive_gate"):
+            decision = visible.get(field)
+            if decision and "series" in decision:
+                stages[visible["job"]] = dict(**decision["series"], selected=decision["selected"],
+                                              event=visible["id"], matched=decision["matched"])
         for item in visible.get("handoffs", []):
             total += 1
             if len(exchanges) < limit:
@@ -121,6 +127,7 @@ def execution_graph(project, db, run, plan):
                 if len(outputs) < limit:
                     outputs.append(dict(cursor=visible["cursor"], event=visible["id"], reference=item))
     nodes = [dict(job=job["id"], seat=job["seat"], kind=job["kind"],
+                  **({"series": stages[job["id"]]} if job["id"] in stages else {}),
                   scope=input_scope(job), state=view.jobs[job["id"]]["state"], source_files=len(job.get("files", []))) for job in plan["jobs"]]
     edges = []
     edge_total = 0
@@ -285,7 +292,7 @@ def council_decision(project, db, run, plan, job, terminal):
             if len(events) != 1 or events[0]["id"] != origin["event"] or events[0]["details"].get("candidate") != candidate["sha256"]:
                 raise ValueError("Advisory report lifecycle changed")
             raw = review.candidate_report_bytes(project, run, origin["attempt"], candidate)
-            observation = observation_snapshot(db, run, plan, jobs[key], origin["attempt"])
+            observation = observation_snapshot(db, run, plan, jobs[key], origin["attempt"], project=project)
             dispatch = list(journal.matching_events(db, run, attempt=origin["attempt"], kind="attempt-dispatched"))
             expected = dict(sha256=digest(observation), events=len(observation["events"]),
                             total=observation["total"], jobs=observation["jobs"])
@@ -429,6 +436,12 @@ def resource_summary(proof):
 
 
 def observer_decision(db, run, job, *, before=None, project=None, plan=None):
+    from . import controller
+    proof = stage_decision(db, run, job, before=before, project=project, plan=plan)
+    return controller.evaluate(db, run, plan or {}, job, proof, before, project)
+
+
+def stage_decision(db, run, job, *, before=None, project=None, plan=None):
     """Pin a metadata-only decision over distinct settled, immutable subjects.
 
     No report text, provider status or new permissions are inferred. The frozen
@@ -499,7 +512,7 @@ def observer_proof(db, run, job, attempt=None, *, project=None, plan=None):
     if len(events) != 1:
         raise ValueError("Missing or duplicate conditional observer decision")
     proof = observer_decision(db, run, job, before=events[0]["id"], project=project, plan=plan)
-    if proof["selected"] != bool(attempt) or events[0]["details"].get(conditional_field(job)) != proof:
+    if proof["selected"] != bool(attempt) or digest(events[0]["details"].get(conditional_field(job))) != digest(proof):
         raise ValueError("Conditional observer decision changed")
     return proof
 
@@ -520,7 +533,7 @@ def adaptive_snapshot(db, run, plan, job, attempt, *, project=None):
     return result
 
 
-def observation_snapshot(db, run, plan, job, attempt=None):
+def observation_snapshot(db, run, plan, job, attempt=None, *, project=None):
     """Materialize only the selected passing attempts' bounded lifecycle metadata."""
     expected = graph.observer_inputs(plan["assignment"]["team"], plan["jobs"], job)
     if expected is None or expected != job.get("observer_input"):
@@ -529,7 +542,7 @@ def observation_snapshot(db, run, plan, job, attempt=None):
     if "observer_trigger" in job:
         if attempt is None:
             raise ValueError("Conditional observer needs an exact claim")
-        proof = observer_proof(db, run, job, attempt)
+        proof = observer_proof(db, run, job, attempt, plan=plan, project=project)
         sources = {item["job"]: item for item in proof["sources"]}
         visible, count = [], 0
         for event in journal.matching_events(db, run):

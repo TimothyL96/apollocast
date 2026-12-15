@@ -272,7 +272,7 @@ def plan_view(plan, *, full_text=False):
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
-                **{name: plan[name] for name in ("preservation", "exchange") if name in plan},
+                **{name: plan[name] for name in ("preservation", "exchange", "series") if name in plan},
                 **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
                 **({"retry_policy": plan["retry_policy"]} if "retry_policy" in plan else {}),
                 **({"delegation": delegation_view} if delegation_view is not None else {}),
@@ -756,7 +756,7 @@ def perform(project, action, args, *, expected_identity=None):
         "status": (("id",), ("after", "limit")), "control": (("id", "action", "revision"), ("job", "allow_attempt_progress")),
         "collective": (("id",), ("observer", "after", "through", "limit")),
         "candidate-compare": (("id", "alternatives"), ()),
-        "candidate-ballot-input": (("id", "alternatives"), ()),
+        "candidate-ballot-input": (("id", "alternatives"), ("reverse",)),
         "delegation-queue": ((), ("before", "limit")),
         "delegation-proposal": (("proposal",), ("approval",)),
         "delegation-revoke": (("grant",), ("approval",)),
@@ -867,7 +867,12 @@ def perform(project, action, args, *, expected_identity=None):
         if not isinstance(args["alternatives"], list):
             raise ValueError("Candidate alternatives must be a list")
         pool = [args["id"], *args["alternatives"]]
-        return ballots.prepare(project, pool) if action == "candidate-ballot-input" else collective.compare(project, pool)
+        if action == "candidate-ballot-input":
+            reverse = args.get("reverse", False)
+            if type(reverse) is not bool:
+                raise ValueError("Choose normal or reversed candidate order")
+            return ballots.prepare(project, pool, reverse=reverse)
+        return collective.compare(project, pool)
     if action in ("candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge"):
         from run_engine import candidate_lifecycle as lifecycle
         if action == "candidate-history":

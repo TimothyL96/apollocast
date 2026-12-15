@@ -109,6 +109,10 @@ def freeze(plan, requested):
             raise ValueError("Optional participation is restricted to non-required ordinary report leaves")
         extra.update(eligible_jobs=sorted(keys), optional_jobs=sorted(optional),
                      admission_policy="static-frozen-leaves-no-dynamic-actions")
+    from . import controller
+    controller.require(plan)
+    if "series" in plan:
+        extra["series_sha256"] = digest(plan["series"])
     quorum_members = quorum.validate_plan(plan, required)
     if "exchange" in plan:
         from . import exchange
@@ -248,7 +252,7 @@ def freeze(plan, requested):
 
 def require(plan):
     if "work_contract" not in plan:
-        if "exchange" in plan or any("quorum" in job or "request_gate" in job or "max_requests" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
+        if "exchange" in plan or "series" in plan or any("quorum" in job or "request_gate" in job or "max_requests" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
             raise ValueError("Optional quorum requires a cumulative work contract")
         return
     actual = plan["work_contract"]

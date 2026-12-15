@@ -110,6 +110,8 @@ Request `trace` with the run ID for its first page. To read the rest of that sam
 
 ## Recheck and export
 
+- `candidate-ballot-input` accepts an optional boolean `reverse` with `id` and `alternatives`. It changes presentation order while retaining the pool digest. See [decision policies](decision-policies.md) for the paired report, source and abstention fields.
+- `collective` exposes verified `series` decisions on execution nodes. Position starts at one. The shared activation count covers prior starts. A stage must also satisfy its individual conditions. See [conditional stages](collective-execution.md#run-conditional-stages-in-order).
 - `preservation-status` takes `id` and `job` for an approved report. It returns the shared checkpoint count, remaining budget, scoped checkpoint references and settlements missing a record.
 - `preservation-verify` takes `id`, `job` and `checkpoint`. It rechecks current access, artifact digests, retained journal prefix, history and claim count. A successful `references-verified` result grants no execution rights.
 - `collective` exposes nine bounded planned relationship lists under `execution.views`. Read the separate observed exchanges for dispatch evidence.

@@ -132,7 +132,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
               allow_unready=False):
     validate(KEY, assignment, "assignment ID")
     known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version",
-                                  "retry_policy", "preservation", "exchange"), "execution specification")
+                                  "retry_policy", "preservation", "exchange", "series"), "execution specification")
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError(f"Plan needs one to {MAX_JOBS} useful jobs")
     workspace, workspace_slots, project_slots = journal.workspace_policy(
@@ -325,6 +325,9 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     job.setdefault("disclose", [])
             specs[job_id] = job
 
+    if "series" in spec:
+        from . import controller
+        series = controller.bind(spec["series"], specs)
     by_seat = {}
     for job in specs.values():
         by_seat.setdefault(job["seat"], []).append(job["id"])
@@ -401,6 +404,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         if "wait" in plan["exchange"]:
             for stage in plan["exchange"]["stages"]:
                 specs[stage["continuation"]]["wait_for_requests"] = True
+    if "series" in spec:
+        plan["series"] = series
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
     if "retry_policy" in spec:

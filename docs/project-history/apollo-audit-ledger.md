@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Order conditional stages and check candidate preferences
+
+Adjusted Windows module weights using the Python 3.8 and 3.12 timings from [the preceding CI run](https://github.com/TimothyL96/apollocast/actions/runs/49453108576). Local discovery assigned all 583 unique tests across four partitions. The 1E–1F fixtures exercise two to eight conditional stages, observer and action ordering, activation limits, pressure reset, repeated reports, pre-dispatch tampering and replay. Decision tests cover order changes, disagreement, shared sources and refusal to join incomplete checks across runs. Local Chromium exercised saved stage ordering and Office comparison controls. Headless checks use synthetic voters and real journal records. Native judgment, external intervention, semantic progress, rollback and full Custom parity remain open.
+
 ## 2026-12-15 | Verify logical identity and reusable configuration
 
 The candidate fixture follows distinct editor and checker attempts across prune, restore and verified export with no new claims. An identical edit in another run has separate identities. Duplicate jobs, changed contract inputs and ambiguous provider openings have negative checks. Legacy imports, composition, role edits, assignment override provenance, frozen versions, retirement and rejected authority fields cover configuration reuse. See [1A evidence](../../TODO.md#post-g11-closure-sequence) and the foundation, team Builder and collective completion suites. P09.1c and P09.1d remain open.

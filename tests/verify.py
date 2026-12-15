@@ -41,12 +41,14 @@ def cases(suite):
 # apart even when adding a test file changes the alphabetical order. These
 # hints affect placement only. Discovery remains the sole source of tests.
 MODULE_COST = {
-    "delivery": 300, "collective_completion": 140, "collective_integrated": 140,
+    "delivery": 365, "collective_completion": 155, "collective_integrated": 140,
     "collective_g08": 95, "collective_runs": 85, "run_review": 75, "run_engine": 100,
     "quorum": 60, "research": 55, "source_edits": 40, "team_builder": 30,
-    "run_api": 30, "optimization": 30, "memory_lifecycle": 25, "delegation_mcp": 25,
+    "run_api": 50, "optimization": 30, "memory_lifecycle": 25, "delegation_mcp": 25,
     "foundation": 25, "collective_followup": 20, "project_checks": 15,
-    "job_readiness": 15, "delegation_actor": 15,
+    "job_readiness": 15, "delegation_actor": 15, "exchange": 35,
+    "controller_series": 35, "adaptive_workflows": 10, "managed_collective": 10,
+    "decision_guards": 10, "preservation": 10,
 }
 
 
