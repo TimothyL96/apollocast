@@ -4,7 +4,7 @@ This guide describes the implemented manually configured collective path and bou
 
 ## Limit requests and decide when to continue
 
-For a requester with three approved responders, set **Maximum requests this round** to two (`"max_requests": 2` on the requester). Set the continuation’s minimum replies to one or two. Preview rejects limits that make the combined thresholds impossible, including when several continuations share requesters. The requester chooses the recipients at runtime. An over-limit report fails as a whole before any of its requests are released. Selecting too few can still block the continuation. The limit grants no new targets and does not release protected claims. Repeated rounds need their own approved jobs.
+For a requester with three approved responders, set **Maximum requests this round** to two (`"max_requests": 2` on the requester). Set the continuation’s minimum replies to one or two. Preview rejects limits that make the combined thresholds impossible, including when several continuations share requesters. The requester chooses the recipients at runtime. An over-limit report fails as a whole before any of its requests are released. Selecting too few can still block the continuation. The limit grants no new targets and does not release protected claims. Author rounds separately or [repeat a typed exchange template](#generate-follow-up-work-in-the-same-run).
 
 For an observer or adaptive stage, choose a measure and enter an inclusive range. For example, `"resource_gate": {"metric":"reported_input_tokens","minimum":1,"maximum":5000}` selects a stage only if all scoped measurements are available, their sum falls within the range and the other conditions pass. A missing field holds the stage. This controls a decision after settlement. It cannot prevent a provider from consuming more tokens.
 
@@ -20,6 +20,25 @@ For a candidate decision choose **More than half of contributing sources** (`"me
 4. Choose endpoints in the connection inspector or drag one endpoint tile onto another to prefill the form. Choose the direction, channel kind and pass-on policy. Use two-way sharing or request + reply-only to generate a pair of directed channels, then adjust each independently. Observe channels are metadata-only. Edit or remove an existing connection explicitly; when removing a paired request, remove its reply first. A seat with group/channel/subscription references cannot be removed until these are resolved. Saving or drawing an arrow does not dispatch work.
 5. Select the reporting, dependency, channel or observation layer to reduce visual clutter. Auto-arrange changes only the derived layout (two/three columns), not the underlying topology. The endpoint/connection forms work without drag. Semantic graph edits are validated by the same local assignment preview API before they enter the unsaved draft. Undo/redo covers up to 30 graph-editor edits within the same assignment/revision; it resets if other draft changes would make restoration ambiguous. Ordinary seat editing uses the existing inspector.
 6. Save the assignment, then save its team as a named profile if desired. Graph profiles use portable version 5; existing versions 1–4 retain their earlier meaning. The versioned component library supports custom role definitions, rootless team composition and graph pin/restore; use the Architecture editor for directed channels and groups, then pin the resulting named profile. The team template retains typed seat dependencies, graph and role behaviors; task-specific scopes, notes, plan jobs and grants are not portable. Runtime settings remain per seat. Review the exact frozen plan before approval and Start.
+
+## Bind a role to a task
+
+A custom role can add one optional `binding` to its existing allowed behaviors. For example, `{"label":"Risk investigator","behaviors":["report"],"binding":"investigate"}` accepts a report with no incoming report content. The planner checks every job assigned to that seat and checks the binding again when validating the frozen routes. Omitting the binding preserves the existing behavior list. A binding never adds a tool, grant or recipient.
+
+| Binding | Required behavior | Job constraint |
+| --- | --- | --- |
+| `investigate` | report | No disclosed prerequisites, MCP, request gate or request budget, reviewed reply, fresh-action input or structured restart. |
+| `implement` | edit | Scoped edit job. |
+| `verify` | check | Deterministic tool job under its existing grant. |
+| `observe` | observe | Explicit metadata observation with approved subjects. |
+| `consolidate` | report | At least two disclosed inputs even at the minimum quorum. No MCP or request budget. |
+| `adjudicate` | report | Source-blind acceptance on the existing restricted reviewer route. The human decides delivery. |
+| `delegate` | report | Bounded requests with an explicit `max_requests`. Only already approved jobs can respond. |
+| `preserve-context` | report | At least one disclosed input. No MCP or request budget. Saving anything to memory requires separate authority. |
+
+For each group, optionally set `max_members` and `max_jobs` to integers from 1 to 500. Both include all nested groups. The first bounds assigned seats, including replicas. The second counts every planned job, including optional slots and jobs generated by repeated exchanges. Retry costs and simultaneous work still use the work contract and scheduler limits.
+
+The operator graph returns `execution.views` for assignment, authority, context, repository, observation, candidate, evidence, communication and dependency. Each view reports up to 256 planned edges, its full total and coverage. A repository endpoint is a digest of the baseline and approved path so that readers can compare shared inputs and writes without exposing filenames. The separate observed section shows bounded journal exchanges and references. A planned edge cannot establish that a process read a file, a provider enforced a restriction or a recipient saw a message.
 
 ## Graph contract
 
@@ -150,7 +169,7 @@ python -I orchestrate.py run RUN_ID --project PROJECT --candidate-checkpoint cap
 python -I orchestrate.py run RUN_ID --project PROJECT --candidate-history
 ```
 
-A current active checkpoint with the exact human-approved handoff can be exported as a portable Git fork artifact. The bundle contains only `refs/heads/apollo-candidate`, requires its exact original base commit and is limited to 16 MiB. It is built in a disposable repository. Inspect the preview, then redirect binary stdout to a new file. Import into a separate repository that contains the required base if desired; no existing branch, working tree, budget, permission or session is changed or transferred by Apollo.
+A current active checkpoint with the exact human-approved handoff can be exported as a portable Git fork artifact. The bundle contains only `refs/heads/apollo-candidate`, requires its exact original base commit and is limited to 16 MiB. The preview binds the current run, attempt and receipt identities for every fresh passing protected check on this tree. A carried result alone cannot authorize export. Generate a new preview if an earlier digest lacks these identities. Apollo builds the bundle in a disposable repository, reopens the exact bytes in a second one and verifies the ref, commit, sole parent and tree against the approved candidate. This step neither checks out nor executes candidate code. Inspect the preview, then redirect binary stdout to a new file. Import into a separate repository that contains the required base if desired; no existing branch, working tree, budget, permission or session is changed or transferred by Apollo.
 
 ```sh
 python -I orchestrate.py run RUN_ID --project PROJECT --candidate-fork CHECKPOINT_ID
@@ -234,7 +253,43 @@ For explicit missing-information exchange, set `"reply_format":"status-v1"` on t
 
 Allowed reported statuses are `available`, `unavailable`, `denied`, `unknown`, and `stale`. By default, every well-formed correlated reply counts toward the **response** quorum. The threshold alone cannot establish independent verification. `available` is a proposed answer; no status changes permissions or establishes truth. A continuation can seek complementary evidence in another preapproved addressed round or report incomplete evidence. Invalid binding, oversize or malformed responses fail. Exact response bytes and status proof are retained and reconstructed from the source request, candidate and terminal event. Operator trace and scoped lookup distinguish status from report text. Late/cancelled/excluded responses do not enter a reader's selected inputs. See the [typed reply fixture](../tests/test_typed_replies.py).
 
-This is a bounded acyclic protocol using the existing scheduler, not arbitrary recursive delegation, a live mailbox, native-session suspension, or a general dynamic action controller. All first claims remain conservatively reserved; declined and closed slots do not become reusable discretionary spend. General dynamic work admission, per-request cancellation/backpressure, retries/restarts on this route, broader observer policies and P10 acceptance remain open.
+### Generate follow-up work in the same run
+
+Use one addressed, typed exchange as the template. Make the requester and continuation required jobs of the same seat. Give the requester an explicit `max_requests`. Each optional member needs and receives only this request through its own request grant. The continuation needs the requester and all members, discloses only their correlated replies and has a `status-v1` quorum with `timeout_seconds`. No other job may read a requester report. Keep the original continuation ID for downstream dependencies and review.
+
+For example, `ask` can ask `catalog` which file holds the evidence. If the reply reports an unknown answer, `assess` can seek a date from `archive`. Add this field to the plan specification alongside `jobs` and `work_contract`.
+
+```json
+{
+  "exchange": {
+    "requester": "ask",
+    "continuation": "assess",
+    "rounds": 2,
+    "kinds": ["clarify", "investigate"],
+    "wait": "all-requested",
+    "rules": [
+      {"when":"initial","member":"catalog","kind":"clarify","message":"Which file holds the record?"},
+      {"when":"unknown","member":"archive","kind":"investigate","message":"What date was it recorded?"}
+    ]
+  }
+}
+```
+
+Choose one to four rounds. The planner expands the entire schedule before approval. This example reserves seven claims for two members and two rounds. The first reader `assess-r1` issues the second round to `catalog-r2` or `archive-r2`. The final reader remains `assess`. Preview rejects duplicate IDs, missing directional grants, insufficient activation or group budgets, and excessive depth. The planner never raises limits. Every round is required. With the example rules, a first answer other than `unknown` leaves no allowed second question and blocks completion. Include alternatives for every status you intend to handle.
+
+Each requester produces a version 3 report of at most 8192 UTF-8 bytes including the full envelope. For the first round use `null` as the evidence basis.
+
+```json
+{"version":3,"requests":[{"job":"catalog","kind":"clarify","message":"Which file holds the record?","basis":null}],"report":"Awaiting the record location."}
+```
+
+For follow-ups, cite the `candidate` digest of a selected reply supplied to this requester. Allowed kinds are `clarify`, `investigate` and `challenge`. Optional `rules` restrict each question to an exact recipient, kind, text and reported status. They use first-round member IDs. Without rules the requester can author new text, so use rules when free-form redisclosure would be inappropriate. Only the encoded kind and message reach that responder, up to 1024 bytes together. The runtime question cannot change standing instructions, expose another route or authorize tools.
+
+Each work ID binds the approved run, source attempt and report, recipient seat and job, and exact question digest. The responder uses this ID as its reply correlation. Replay checks source reports, selected evidence and actual dispatch records for each direction. Dispatch records show what Apollo Cast supplied. They cannot prove what a native model read or retained.
+
+By default the first eligible replies meeting the approved minimum close the wait. Optional `"wait":"all-requested"` raises the threshold to the actual number of requests independently each round. Existing required participants, availability policy and deadline still apply. Waiting holds no live process. Unselected slots are skipped and new work cannot start on a closed wait. A late result cannot change a frozen selection. Active work remains charged through settlement. Use the same optional withdrawal, cancellation and recovery controls described above.
+
+The [offline exchange tests](../tests/test_exchange.py) cover two rounds sharing one slot, variable waits, refusal of forged evidence and stale correlation, and detection of altered disclosure. Capacity is reserved for all possible recipients. Declined or closed slots cannot fund new work. Open-ended delegation, new seats, native-session suspension, retrying this route and a general action controller remain outside this policy.
 
 ### Require a specific reply
 
@@ -344,4 +399,4 @@ Request `diagnostics: true` when comparing candidate ballots to inspect common s
 
 [Graph contract tests](../tests/test_collective_graph.py) exercise rootless/forest and nested graphs, compatibility, version round trips, cycles, behavior and directional/correlation restrictions. [Collective runtime tests](../tests/test_collective_runs.py) execute actual local fixture report handoffs with a planted private fact, two distinct scoped observer projections over real local check attempts, and independently reviewed candidate runs including a failing and tampered candidate. The [HTTP tests](../tests/test_run_api.py) and [editor tests](../tests/graph-editor.test.mjs) exercise the existing authenticated API, channel presets and history; [browser scenario](../tests/builder-browser.mjs) requires actual save/reload on a reachable local browser. Verification results belong in the [audit ledger](project-history/apollo-audit-ledger.md).
 
-This is not full G08 acceptance. The [integrated fixtures](../tests/test_collective_integrated.py) cover reviewed addressed and selected multi-target child requests, exact-tree distinguishing checks, independent profile composition, saved conditional workflow execution and bounded alternating failure detection. [Managed report and ballot fixtures](../tests/test_managed_collective.py) cover a completed report/collected request/independently reviewed child/fresh requester sequence, separate evidence release, private-context exclusion, tamper, stale/revoked access, deduplicated preferences and abstention. [Workflow starters](../tests/test_workflow_starters.py) compile all eight variants and execute the Discovery handoff and review reconstruction. [Fresh actions](../tests/test_fresh_actions.py) exercise replication and reassignment and bounded investigation/escalation previews. The [follow-up contract and policy tests](../tests/test_collective_followup.py), [delegation fixture](../tests/test_delegation_mcp.py) and [lifecycle and evidence fixtures](../tests/test_collective_completion.py) retain the earlier retry, external request, reviewed fork/merge and observer controls. Remaining requirements include native population/session isolation; richer native workspace/session fork, restoration and checked merges; general in-run managed requests/waits beyond the bounded optional quorum and preapproved request slots, dynamic child cancellation and broader dynamically admitted work beyond the bounded approved descendants; repeated/rolling and context-pressure observer activation, resource enforcement and wider evidence/intervention policies; a general versioned rule controller beyond frozen conditional stages, including wider rollback and no-progress safeguards; full visual layout/group/room/evidence UX, accessibility and browser/native vertical slices. Earlier G01–G07 blockers remain. G09 may evaluate eligible implemented mechanisms, not treat missing ones as implemented or replace their acceptance gates.
+This is not full G08 acceptance. The [integrated fixtures](../tests/test_collective_integrated.py) cover reviewed addressed and selected multi-target child requests, exact-tree distinguishing checks, independent profile composition, saved conditional workflow execution and bounded alternating failure detection. [Managed report and ballot fixtures](../tests/test_managed_collective.py) cover a completed report/collected request/independently reviewed child/fresh requester sequence, separate evidence release, private-context exclusion, tamper, stale/revoked access, deduplicated preferences and abstention. [Workflow starters](../tests/test_workflow_starters.py) compile all eight variants and execute the Discovery handoff and review reconstruction. [Fresh actions](../tests/test_fresh_actions.py) exercise replication and reassignment and bounded investigation/escalation previews. The [follow-up contract and policy tests](../tests/test_collective_followup.py), [delegation fixture](../tests/test_delegation_mcp.py) and [lifecycle and evidence fixtures](../tests/test_collective_completion.py) retain the earlier retry, external request, reviewed fork/merge and observer controls. Remaining requirements include native population/session isolation; richer native workspace/session fork, restoration and checked merges; managed requests and waits beyond the approved recipient, question and round policies, dynamic child cancellation and broader dynamically admitted work beyond the bounded approved descendants; repeated/rolling and context-pressure observer activation, resource enforcement and wider evidence/intervention policies; a general versioned rule controller beyond frozen conditional stages, including wider rollback and no-progress safeguards; full visual layout/group/room/evidence UX, accessibility and browser/native vertical slices. Earlier G01–G07 blockers remain. G09 may evaluate eligible implemented mechanisms, not treat missing ones as implemented or replace their acceptance gates.

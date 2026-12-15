@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 
 from team_builder.run_evidence import display, preview
 from team_builder.store import database
-from team_builder import shared_guidance
+from team_builder import configurations, shared_guidance
 from tool_catalog.checks import HASH, KEY, digest, validate
 from . import contracts, context, journal, preparation, scheduler, source, trace
 
@@ -74,7 +74,7 @@ def _read_run(project, workspace, db, run):
                              state=observed["state"], preparation_ms=trace.elapsed(claims, dispatch),
                              execution_ms=trace.elapsed(dispatch, end), elapsed_ms=trace.elapsed(claims, end),
                              last_event=last.get(key), usage=observed["usage"], references=observed["references"],
-                             native_session=None))
+                             native_session=observed.get('session_ref')))
     retained = {row[0]: (row[1], row[2]) for row in db.execute(
         "SELECT id,job,state FROM attempts WHERE run=?", (run,))}
     observed_states = {item["id"]: (item["job"], item["state"]) for item in attempts}
@@ -86,6 +86,7 @@ def _read_run(project, workspace, db, run):
     result = dict(version=VERSION, run=run, through=through, revision=journal.revision(db, run),
                   source_revision=plan["commit"], state=row["state"], contract=plan.get("work_contract"),
                   identities=list(identities.values()),
+                  agent_lineage=configurations.agent_lineage(plan["assignment"]["team"]) if "work_contract" in plan else {},
                   participation=dict(required=required, passed=passed, missing=sorted(set(required)-set(passed)),
                                      coverage=plan.get("work_contract", {}).get("participation", "legacy"),
                                      optional=plan.get("work_contract", {}).get("optional_jobs", []),
@@ -318,7 +319,7 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
             archive_item("committed-source", origin, text)
         from . import quorum
         attempt = journal.job_attempt(db, run, plan, job)[0] if "quorum" in job or "request_gate" in job else None
-        if attempt and quorum.available_only(job):
+        if attempt and job.get("quorum", {}).get("reply_format") == "status-v1":
             quorum.verify_reports(project, db, run, quorum.proof(db, run, job, attempt["id"]), plan=plan)
         released = set(quorum.dependencies(db, run, job, attempt["id"] if attempt else None))
         if "request_gate" in job:

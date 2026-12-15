@@ -70,6 +70,25 @@ class PressureAndCompositionTests(TestCase):
         locals()[name] = getattr(test_adaptive_workflows.AdaptiveWorkflowTests, name)
     del name
 
+    def test_bound_investigator_and_observer_keep_separate_inputs(self):
+        ticket, spec = self.setup_policy()
+        seats = {seat["id"]: seat for seat in ticket["team"]["nodes"]}
+        seats["fast"]["custom_role"] = dict(label="Probe", binding="investigate", behaviors=["report"])
+        seats["watch-a"]["custom_role"]["binding"] = "observe"
+        ticket = perform(self.project, "update", ticket)
+        plan = self.plan(ticket, spec)
+        output = self.advice(plan)
+        output["fast"] = "PRIVATE_INVESTIGATION_RESULT"
+        run, state, prompts = self.execute(plan, late_wait=False, outputs=output, readers=("watch-a", "fast"))
+        self.assertEqual(state["state"], "completed", state)
+        self.assertNotIn("PRIVATE_INVESTIGATION_RESULT", json.dumps(prompts))
+        execution = collective.inspect(self.project, run)["execution"]
+        roles = {edge["target"]: edge["relation"] for edge in execution["views"]["assignment"]["edges"]}
+        self.assertEqual(roles["job:fast"], "investigate")
+        self.assertEqual(roles["job:watch-a"], "observe")
+        self.assertNotIn("PRIVATE_INVESTIGATION_RESULT", json.dumps(execution))
+        self.assertFalse(collective.inspect(self.project, run, observer="watch-a").get("execution"))
+
     def test_measured_pressure_holds_missing_usage_and_replays_elapsed(self):
         ticket,spec=self.setup_policy()
         spec['jobs'][2]['observer_trigger']['resource_gate']=dict(metric='dispatch_elapsed_ms',minimum=1)

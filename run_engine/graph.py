@@ -5,11 +5,13 @@ Graph assignments distinguish organization, membership and directional channels.
 """
 import re
 
-from .limits import MAX_SEATS
+from .limits import MAX_JOBS, MAX_SEATS
 
 VERSION = 1
 KINDS = ("share", "request", "reply", "delegate", "observe")
 BEHAVIORS = ("report", "edit", "check", "observe")
+BINDINGS = {"investigate": "report", "implement": "edit", "verify": "check", "observe": "observe",
+            "consolidate": "report", "adjudicate": "report", "delegate": "report", "preserve-context": "report"}
 MAX_EDGES = 2000
 MAX_GROUP_DEPTH = 16
 OBSERVABLE = ("attempt-started", "attempt-dispatched", "attempt-passed", "attempt-failed",
@@ -41,13 +43,19 @@ def sequence(value, maximum):
 
 
 def role(value):
-    fields(value, ("label", "behaviors"))
+    fields(value, ("label", "behaviors"), ("binding",))
     selected = sequence(value["behaviors"], len(BEHAVIORS))
     if any(not isinstance(item, str) or item not in BEHAVIORS for item in selected) or len(set(selected)) != len(selected):
         raise ValueError("Unknown or duplicate role behavior")
     if not selected:
         raise ValueError("Select at least one role behavior")
-    return dict(label=label(value["label"]), behaviors=[item for item in BEHAVIORS if item in selected])
+    result = dict(label=label(value["label"]), behaviors=[item for item in BEHAVIORS if item in selected])
+    if "binding" in value:
+        binding = value["binding"]
+        if not isinstance(binding, str) or BINDINGS.get(binding) not in selected:
+            raise ValueError("Choose a supported role binding with its required job behavior")
+        result["binding"] = binding
+    return result
 
 
 def validate(raw, seats):
@@ -56,7 +64,7 @@ def validate(raw, seats):
         raise ValueError("Unsupported graph version")
     groups, members = {}, set()
     for item in sequence(raw["groups"], MAX_SEATS):
-        fields(item, ("id", "label", "parent", "members"))
+        fields(item, ("id", "label", "parent", "members"), ("max_members", "max_jobs"))
         key = identifier(item["id"])
         if key in groups or key in seats:
             raise ValueError("Duplicate graph endpoint")
@@ -66,6 +74,11 @@ def validate(raw, seats):
             raise ValueError("Group membership must reference unique seats with one direct group")
         members.update(direct)
         groups[key] = dict(id=key, label=label(item["label"]), parent=parent, members=direct)
+        for field, bound in (("max_members", MAX_SEATS), ("max_jobs", MAX_JOBS)):
+            if field in item:
+                if type(item[field]) is not int or not 1 <= item[field] <= bound:
+                    raise ValueError("Group limit must be a positive integer within the team limit")
+                groups[key][field] = item[field]
     for key in groups:
         seen = {key}
         parent = groups[key]["parent"]
@@ -74,12 +87,10 @@ def validate(raw, seats):
                 raise ValueError("Invalid group parent, cycle or depth")
             seen.add(parent)
             parent = groups[parent]["parent"]
-    expanded = {key: set(item["members"]) for key, item in groups.items()}
+    expanded = group_seats(groups)
     for key, item in groups.items():
-        parent = item["parent"]
-        while parent is not None:
-            expanded[parent].update(item["members"])
-            parent = groups[parent]["parent"]
+        if len(expanded[key]) > item.get("max_members", MAX_SEATS):
+            raise ValueError(f"Group {key} exceeds its nested member limit")
     edges, ids, channels = [], set(), set()
     for item in sequence(raw["edges"], MAX_EDGES):
         fields(item, ("id", "kind", "source", "target", "pass_on"))
@@ -136,16 +147,26 @@ def validate(raw, seats):
     return result
 
 
-def channels(team):
-    seats = {item["id"]: item for item in team["nodes"]}
-    architecture = validate(team["architecture"], seats)
-    groups = {item["id"]: item for item in architecture["groups"]}
+def group_seats(groups):
+    """Expand validated parent links once, including all descendant memberships."""
     expanded = {key: set(item["members"]) for key, item in groups.items()}
     for item in groups.values():
         parent = item["parent"]
         while parent is not None:
             expanded[parent].update(item["members"])
             parent = groups[parent]["parent"]
+    return expanded
+
+
+def channels(team, jobs=None):
+    seats = {item["id"]: item for item in team["nodes"]}
+    architecture = validate(team["architecture"], seats)
+    groups = {item["id"]: item for item in architecture["groups"]}
+    expanded = group_seats(groups)
+    if jobs is not None:
+        for key, item in groups.items():
+            if "max_jobs" in item and sum(job["seat"] in expanded[key] for job in jobs) > item["max_jobs"]:
+                raise ValueError(f"Group {key} exceeds its nested job limit")
     return {(edge["kind"], a, b): edge for edge in architecture["edges"]
             for a in expanded.get(edge["source"], {edge["source"]})
             for b in expanded.get(edge["target"], {edge["target"]})}
@@ -172,6 +193,33 @@ def require_behavior(seat, job):
     behavior = "observe" if "observe_jobs" in job else {"tool": "check", "harness": "report", "edit": "edit"}[job["kind"]]
     if (behavior == "observe" and custom is None) or (custom is not None and behavior not in custom["behaviors"]):
         raise ValueError("Job kind is excluded by the custom role behavior")
+    binding = (custom or {}).get("binding")
+    if binding is None:
+        return
+    # A binding narrows approved inputs and job kinds. It never issues a grant.
+    disclosures = job.get("disclose", [])
+    ordinary = behavior == "report" and "acceptance" not in job and "mcp" not in job
+    valid = BINDINGS.get(binding) == behavior
+    if binding == "investigate":
+        valid = valid and ordinary and not disclosures and not any(
+            key in job for key in ("request_gate", "max_requests", "managed_reply", "restart_context", "fresh_action"))
+    elif binding in ("consolidate", "preserve-context"):
+        minimum = 2 if binding == "consolidate" else 1
+        # A continuation can start with only the selected quorum. Count the
+        # fewest disclosed inputs possible even if every undisclosed slot wins.
+        quorum = job.get("quorum", {})
+        optional = set(quorum.get("members", []))
+        inputs = set(disclosures)
+        available = max(len(inputs.intersection(quorum.get("required_available", []))),
+                        quorum.get("minimum", 0) - len(optional - inputs))
+        valid = (valid and ordinary and len(inputs - optional) + available >= minimum
+                 and "max_requests" not in job and "request_payload" not in job)
+    elif binding == "adjudicate":
+        valid = valid and bool(job.get("acceptance"))
+    elif binding == "delegate":
+        valid = valid and ordinary and "max_requests" in job
+    if not valid:
+        raise ValueError(f"Job does not satisfy the {binding} role binding")
 
 
 TRIGGER_EVENTS = ("attempt-passed", "attempt-failed", "attempt-cancelled", "attempt-interrupted", "job-blocked", "job-skipped")
@@ -365,7 +413,7 @@ def routes(team, jobs, choices):
     """
     from tool_catalog.checks import KEY, digest, validate as validate_value
     seats = {item["id"]: item for item in team["nodes"]}
-    edges = channels(team)
+    edges = channels(team, jobs)
     index = {job["id"]: job for job in jobs}
     # Validate choices before looking across jobs for correlation partners.
     if not isinstance(choices, dict) or not set(choices) <= index.keys():

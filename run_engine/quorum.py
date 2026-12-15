@@ -204,6 +204,10 @@ def available_only(job):
     return job.get("quorum", {}).get("selection") == "reported-available"
 
 
+def recorded_wait(job):
+    return available_only(job) or job.get("wait_for_requests", False)
+
+
 def state(job, states, *, db=None, run=None):
     """Ready, waiting, or impossible. Only declared optional edges may fail."""
     if "observer_trigger" in job or "adaptive_gate" in job:
@@ -215,7 +219,7 @@ def state(job, states, *, db=None, run=None):
     hard = [states[key] for key in job["needs"] if key not in members]
     if any(value not in ("pending", "running", "passed") for value in hard):
         return "blocked", "A prerequisite did not pass"
-    if members and available_only(job):
+    if members and recorded_wait(job):
         # Availability is an explicit response selection rule, not evidence
         # of truth. Evaluate from the same retained snapshot as readiness.
         if any(value != "passed" for value in hard):
@@ -234,9 +238,13 @@ def state(job, states, *, db=None, run=None):
             possible = passed + sum(states[key] in ("pending", "running") for key in members)
         except (ValueError, KeyError, TypeError):
             return "blocked", "Approved availability selection could not be verified"
-        if possible < q["minimum"]:
+        if possible < selection["minimum"]:
+            if job.get("wait_for_requests"):
+                return "blocked", "Cannot satisfy every generated request"
             return "blocked", "Approved reported-available quorum cannot be reached"
-        if passed < q["minimum"]:
+        if passed < selection["minimum"]:
+            if job.get("wait_for_requests"):
+                return "waiting", "Waiting for every generated request"
             return "waiting", "Waiting for reported-available optional replies"
     elif members:
         passed = sum(states[key] == "passed" for key in members)
@@ -301,6 +309,7 @@ def _selection(db, run, job, *, before=None, incomplete=False):
             return None
         raise ValueError("Quorum wait has not opened")
     cutoff = datetime.fromisoformat(window["expires_at"]) if window else None
+    requested = None
     for event in _events_before(db, run, before):
         key, attempt = event.get("job"), event.get("attempt")
         if key not in members:
@@ -308,6 +317,15 @@ def _selection(db, run, job, *, before=None, incomplete=False):
         if event["kind"] == "attempt-started":
             if attempt in starts:
                 raise ValueError("Duplicate quorum member start")
+            if job.get("wait_for_requests"):
+                # Every recipient of this round must agree on the same
+                # demand. The verified report is checked again at release.
+                gate = event["details"].get("request_gate")
+                count = gate.get("requested_count") if isinstance(gate, dict) else None
+                if (type(count) is not int or not q["minimum"] <= count <= len(members) or
+                        (requested is not None and count != requested)):
+                    raise ValueError("Generated request count changed")
+                requested = count
             starts[attempt] = event
         elif event["kind"] == "attempt-passed":
             if key in seen or attempt not in starts or starts[attempt]["job"] != key:
@@ -334,6 +352,8 @@ def _selection(db, run, job, *, before=None, incomplete=False):
                 if typed["status"] != "available":
                     continue
             passed.append(entry)
+    if requested is not None:
+        q["minimum"] = requested
     named = set(q.get("required_available", []))
     if named:
         # Keep journal order. A missing named reply always leaves an empty
@@ -364,6 +384,16 @@ def expired(db, run, job, *, before=None, now=None):
     if datetime.fromisoformat(now or journal.timestamp()) <= datetime.fromisoformat(selection["deadline"]["expires_at"]):
         return None
     return selection
+
+
+def generation_open(db, run, reader, *, before=None, now=None):
+    """A satisfied or expired barrier cannot admit fresh generated work."""
+    snapshot = _selection(db, run, reader, before=before, incomplete=True)
+    if snapshot is None or len(snapshot["selected"]) >= snapshot["minimum"]:
+        return False
+    stamp = datetime.fromisoformat(now or journal.timestamp())
+    return (datetime.fromisoformat(snapshot["deadline"]["opened_at"]) <= stamp <=
+            datetime.fromisoformat(snapshot["deadline"]["expires_at"]))
 
 
 def timeout_proof(db, run, job, event):
@@ -411,9 +441,11 @@ def closure_proof(db, run, plan, job, event):
     return record
 
 
-def verify_reports(project, db, run, selection, *, plan=None):
+def verify_reports(project, db, run, selection, *, plan=None, verified=None):
     # Verify even metadata-only participants, without disclosing report content.
     from .review import candidate_report_bytes
+    if verified is None:
+        verified = set()
     for item in selection.get("considered", selection["selected"]):
         row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=? AND state='passed'",
                          (run, item["attempt"], item["job"])).fetchone()
@@ -425,7 +457,7 @@ def verify_reports(project, db, run, selection, *, plan=None):
             if plan is not None:
                 spec = next(job for job in plan["jobs"] if job["id"] == item["job"])
                 if typed_reply(plan, spec):
-                    proof = response_proof(project, db, run, plan, spec, item["attempt"])
+                    proof = response_proof(project, db, run, plan, spec, item["attempt"], verified=verified)
                     if "considered" in selection and (item["status"] != proof["status"] or
                             item["typed_reply_sha256"] != digest(proof)):
                         raise ValueError("Availability decision status changed")
@@ -486,6 +518,7 @@ def typed_reply(plan, job):
 
 
 def reply_manifest(plan, job, inputs):
+    from . import exchange
     if not typed_reply(plan, job):
         return None
     source = job["request_gate"]
@@ -493,8 +526,12 @@ def reply_manifest(plan, job, inputs):
                 item.get("selection") == "addressed-request" and not item.get("excerpt")]
     if len(selected) != 1:
         raise ValueError("Typed reply requires the exact untruncated addressed question")
-    return dict(correlation=job["graph_routes"][source]["correlation"],
-                request_sha256=message_digest(selected[0]["content"])["message_sha256"])
+    item = selected[0]
+    question = message_digest(item["content"])["message_sha256"]
+    correlation = job["graph_routes"][source]["correlation"]
+    if exchange.stage_for(plan, source):
+        correlation = exchange.work_id(digest(plan), job, item["attempt"], item["candidate"], question)
+    return dict(correlation=correlation, request_sha256=question)
 
 
 def response_document(raw, expected):
@@ -518,18 +555,22 @@ def response_document(raw, expected):
                 bytes=len(raw), authority="reported-status-not-verified-fact")
 
 
-def response_proof(project, db, run, plan, job, attempt):
+def response_proof(project, db, run, plan, job, attempt, *, verified=None):
     """Bind the exact reply bytes to the actual admitted addressed question."""
     from .review import candidate_report_bytes
     if not typed_reply(plan, job):
         raise ValueError("No approved typed reply format")
-    gate = request_proof(project, db, run, plan, job, attempt)
+    gate = request_proof(project, db, run, plan, job, attempt, verified=verified)
     try:
+        if "work_id" in gate:
+            from . import exchange
+            exchange.require_question_dispatch(db, run, plan, job, attempt, gate)
         row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=? AND state='passed'",
                          (run, attempt, job["id"])).fetchone()
         result = json.loads(row["result"])
         raw = candidate_report_bytes(project, run, attempt, result["candidate"])
-        proof = response_document(raw, dict(correlation=gate["correlation"], request_sha256=gate["message_sha256"]))
+        proof = response_document(raw, dict(correlation=gate.get("work_id", gate["correlation"]),
+                                            request_sha256=gate["message_sha256"]))
         terminal, = journal.matching_events(db, run, attempt=attempt, kind="attempt-passed")
         if (terminal["job"] != job["id"] or terminal["details"].get("candidate") != proof["response_sha256"] or
                 terminal["details"].get("typed_reply") != proof or result.get("typed_reply") != proof):
@@ -566,10 +607,21 @@ def request_selection(raw, allowed, *, addressed=False, maximum=None):
     return selected
 
 
-def request_decision(project, db, run, plan, job):
+def selected_messages(raw, plan, source, *, bases=None):
+    from . import exchange
+    stage = exchange.stage_for(plan, source["id"])
+    if stage:
+        return exchange.select(raw, plan, stage, bases=bases)
+    return request_selection(raw, targets(plan, source), addressed=addressed(plan, source),
+                             maximum=source.get("max_requests"))
+
+
+def request_decision(project, db, run, plan, job, *, verified=None):
     """Reconstruct an exact, previously passing request report within this run."""
     from .review import candidate_report_bytes
+    from . import exchange
     source = job["request_gate"]
+    stage = exchange.stage_for(plan, source)
     row = db.execute("SELECT id,job,state,result FROM attempts WHERE run=? AND job=?", (run, source)).fetchall()
     try:
         item, = row
@@ -583,8 +635,19 @@ def request_decision(project, db, run, plan, job):
                 finished["details"]["candidate"] != candidate["sha256"]):
             raise ValueError("Request report ownership changed")
         addressed_format = addressed(plan, source_spec)
-        selected = request_selection(candidate_report_bytes(project, run, attempt, candidate), targets(plan, source_spec),
-                                     addressed=addressed_format, maximum=source_spec.get("max_requests"))
+        bases = {}
+        if stage and stage["round"] > 1:
+            prior = proof(db, run, source_spec, attempt)
+            if verified is None:
+                verified = set()
+            # A prior selection shared by many siblings needs one recursive
+            # check per read transaction. Never cache across claims or reads.
+            if attempt not in verified:
+                verify_reports(project, db, run, prior, plan=plan, verified=verified)
+                verified.add(attempt)
+            bases = exchange.prior_exposure(db, run, plan, source_spec, attempt, prior)
+        selected = selected_messages(candidate_report_bytes(project, run, attempt, candidate),
+                                     plan, source_spec, bases=bases)
     except (OSError, ValueError, KeyError, TypeError, StopIteration, RecursionError) as error:
         raise ValueError("Approved request report could not be verified") from error
     decision = dict(source=source, attempt=attempt, event=finished["id"], report=candidate["sha256"],
@@ -595,11 +658,15 @@ def request_decision(project, db, run, plan, job):
         decision["format"] = "addressed-v2"
         if decision["selected"]:
             decision.update(message_digest(selected[job["id"]]))
+    if stage:
+        decision.update(format="generated-v3", round=stage["round"])
+        if decision["selected"]:
+            decision["work_id"] = exchange.work_id(run, job, attempt, candidate["sha256"], decision["message_sha256"])
     return decision
 
 
-def request_proof(project, db, run, plan, job, attempt=None):
-    decision = request_decision(project, db, run, plan, job)
+def request_proof(project, db, run, plan, job, attempt=None, *, verified=None):
+    decision = request_decision(project, db, run, plan, job, verified=verified)
     kind = "attempt-started" if attempt else "job-skipped"
     records = [e for e in journal.matching_events(db, run, attempt=attempt, kind=kind) if e["job"] == job["id"]]
     if len(records) != 1 or decision["selected"] != bool(attempt) or records[0]["details"].get("request_gate") != decision:
@@ -608,6 +675,11 @@ def request_proof(project, db, run, plan, job, attempt=None):
     ordered = [event["id"] for event in journal.matching_events(db, run)]
     if ordered.index(decision["event"]) >= ordered.index(records[0]["id"]):
         raise ValueError("Request decision precedes its source report")
+    if "work_id" in decision:
+        owner = owners(plan)[job["id"]]
+        reader = next(spec for spec in plan["jobs"] if spec["id"] == owner)
+        if not generation_open(db, run, reader, before=records[0]["id"], now=records[0]["at"]):
+            raise ValueError("Generated work was claimed outside the open wait")
     return decision
 
 

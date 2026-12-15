@@ -38,6 +38,40 @@ class ContractTests(TestCase):
         with self.assertRaises(ValueError):
             contracts.require(dict(self.plan, amendment={}))
 
+    def test_native_parallel_and_retry_reservations(self):
+        plan = dict(self.plan, run_slots=2, jobs=[dict(id="work", seat="one", kind="edit"),
+                    dict(id="verify", seat="two", kind="harness", acceptance={}),
+                    dict(id="local", seat="three", kind="tool")])
+        limits = dict(max_native_parallel=1, max_native_activations=3, verification_reserve={"verify": 2})
+        plan["work_contract"] = contracts.freeze(plan, limits)
+        contracts.require(plan)
+        self.assertEqual(plan["work_contract"]["native_jobs"], ["verify", "work"])
+        for state in ("running", "lease-unconfirmed"):
+            self.assertEqual(contracts.group_parallel_wait(plan, {"work": state}, "verify"), "runtime/native")
+            self.assertIsNone(contracts.group_parallel_wait(plan, {"work": state}, "local"))
+        self.assertIsNone(contracts.group_parallel_wait(plan, {"work": "passed"}, "verify"))
+        self.assertIn("runtime/native", contracts.admission_problem(plan, Counter(work=1), ["work"]))
+        self.assertIsNone(contracts.admission_problem(plan, Counter(work=1), ["verify", "verify", "local"]))
+        for invalid in (dict(max_native_parallel=True), dict(max_native_parallel=3),
+                        dict(max_native_activations=2), dict(max_native_activations=False)):
+            with self.assertRaises(ValueError):
+                contracts.freeze(plan, {**limits, **invalid})
+        plan["work_contract"]["native_jobs"].remove("work")
+        with self.assertRaises(ValueError):
+            contracts.require(plan)
+
+    def test_session_reference_is_scoped_and_redacted(self):
+        from run_engine import diagnostics
+        def opened(scope):
+            events = []
+            stream = diagnostics.Stream("codex", byte_limit=1024, publish=events.append, session_scope=scope)
+            stream.feed(b'{"type":"thread.started","thread_id":"private-key"}\n')
+            self.assertNotIn("private-key", json.dumps(events))
+            return events[0].get("session_ref")
+        self.assertIsNone(opened(None))
+        self.assertEqual(opened("first"), opened("first"))
+        self.assertNotEqual(opened("first"), opened("second"))
+
     def test_protected_claim_and_stable_identity(self):
         used = Counter(work=1)
         self.assertIsNone(contracts.admission_problem(self.plan, used, ["work"]))
@@ -87,6 +121,11 @@ class FoundationTests(TestCase):
         receipt = review.progress_receipt(self.project, run)
         self.assertEqual(receipt["state"], "checks-passed")
         self.assertEqual(receipt["verdict"], None)
+        proof, = receipt["checks"][0]["evidence"]
+        self.assertEqual(proof["run"], run)
+        self.assertEqual(proof["job"], "check")
+        self.assertTrue(proof["attempt"].startswith("a-"))
+        self.assertEqual(len(proof["task"]), 64)
         self.assertNotIn("source.txt", json.dumps(receipt))
         self.assertEqual(self.run_cli(run, "--progress-receipt", "--checkpoint", receipt["id"]), receipt)
         self.assertEqual(runs.perform(self.project, "progress-receipt", dict(id=run)), receipt)
@@ -392,6 +431,15 @@ else:
         role = get(agent["definition"]["role"])
         from team_builder import configurations
         self.assertEqual(configurations.role_version(worker), role["id"])
+        sources = configurations.agent_lineage(ticket["team"])[worker["id"]]
+        self.assertEqual(sources["agent_sha256"], agent["id"])
+        self.assertEqual(sources["setting_sources"]["harness"], "seat")
+        layered = copy.deepcopy(ticket["team"])
+        layered["defaults"] = {"harness": "claude", "model": "first"}
+        layered["role_defaults"][worker["role"]] = {"model": "second"}
+        effective = configurations.agent_lineage(layered)[worker["id"]]
+        self.assertEqual(effective["setting_sources"], {"harness":"seat", "model":"role"})
+        self.assertNotEqual(sources["agent_sha256"], effective["agent_sha256"])
         self.assertEqual(role["definition"]["instructions"], "Reusable fixture guidance")
         updated = put("role", dict(role["definition"], instructions="Revised fixture guidance"))
         self.assertNotEqual(role["id"], updated["id"])

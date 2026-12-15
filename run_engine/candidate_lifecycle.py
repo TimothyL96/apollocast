@@ -30,7 +30,24 @@ def read_scope(project, run):
         yield db, project_db, row, workspace
 
 
-def snapshot(project, db, project_db, run, row, *, approved=False):
+def fork_checks(project_db, run, plan, report):
+    """A fork must reproduce fresh passing observations for every protected check."""
+    required = {key for item in plan["review"]["criteria"] for key in item["evidence"]}
+    pinned = {job["id"]: collective.check_identity(job) for job in plan["jobs"]
+              if job["id"] in required and job.get("candidate") and job.get("check") and job.get("tool_sha256")}
+    checks = {}
+    for (tree, identity), item in collective.protected_observations(project_db, run, plan, report, fresh_only=True):
+        key = item["job"]
+        if (identity != pinned.get(key) or key in checks or item["disposition"] != "pass"
+                or tree != report["handoff"]["delivery"]["target"]):
+            raise ValueError("Candidate fork check evidence conflicts with its protected tree")
+        checks[key] = dict(check=identity, **item)
+    if not pinned or checks.keys() != pinned.keys():
+        raise ValueError("Candidate fork requires fresh protected checks for this run and tree")
+    return [checks[key] for key in sorted(checks)]
+
+
+def snapshot(project, db, project_db, run, row, *, approved=False, checks=None):
     plan = json.loads(row["plan"])
     evaluator = collective.evaluator(plan)
     report = review.build_handoff(project, db, project_db, run, row)
@@ -43,6 +60,8 @@ def snapshot(project, db, project_db, run, row, *, approved=False):
         raise ValueError("Candidate checkpoint requires current verified passing protected evidence")
     if approved and (not verdict or verdict["verdict"] != "approved" or verdict["handoff"] != report["handoff_id"]):
         raise ValueError("Fork export requires the exact current human-approved handoff")
+    if checks is not None:
+        checks.extend(fork_checks(project_db, run, plan, report))
     return dict(run=run, handoff=report["handoff_id"], evidence_revision=handoff["evidence_revision"],
                 evaluator=evaluator, candidate={key: candidate[key] for key in ("id", "base", "target", "commit", "sha256", "bytes")})
 
@@ -126,12 +145,12 @@ def save(project, run, action, *, parent=None, approval):
     return dict(result, saved=True, retention="all-original-run-artifacts-retained")
 
 
-def active(project, db, project_db, run, row, key, *, approved=False):
+def active(project, db, project_db, run, row, key, *, approved=False, checks=None):
     validate(HASH, key, "checkpoint ID")
     saved = records(project_db, run)
     if not saved or saved[-1]["id"] != key or saved[-1]["state"] != "active":
         raise ValueError("Select the current active candidate checkpoint")
-    current = snapshot(project, db, project_db, run, row, approved=approved)
+    current = snapshot(project, db, project_db, run, row, approved=approved, checks=checks)
     if current != saved[-1]["snapshot"]:
         raise ValueError("Candidate checkpoint evidence is stale")
     return current
@@ -139,11 +158,31 @@ def active(project, db, project_db, run, row, key, *, approved=False):
 
 def fork_preview(project, run, checkpoint):
     with read_scope(project, run) as (db, project_db, row, _):
-        selected = active(project, db, project_db, run, row, checkpoint, approved=True)
+        checks = []
+        selected = active(project, db, project_db, run, row, checkpoint, approved=True, checks=checks)
         doc = dict(version=VERSION, kind="reviewed-git-bundle", run=run, checkpoint=checkpoint,
-                   snapshot=selected, ref=FORK_REF, prerequisite=selected["candidate"]["base"],
+                   snapshot=selected, checks=checks, ref=FORK_REF, prerequisite=selected["candidate"]["base"],
                    authority="operator-export-only-no-run-or-budget-transfer")
     return dict(id=digest(doc), **doc)
+
+
+def verify_fork(project, raw, candidate):
+    """Reopen the exact returned bytes without access to the producing repository."""
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BUNDLE:
+        raise ValueError("Invalid reviewed Git bundle size")
+    base, commit = candidate["base"], candidate["commit"]
+    with delivery.repository(project, base) as root:
+        artifact = root / "reviewed.bundle"
+        artifact.write_bytes(raw)
+        source.git(root, "bundle", "verify", str(artifact))
+        refs = source.git(root, "bundle", "unbundle", str(artifact))
+        if refs != (commit + " " + FORK_REF + "\n").encode("ascii"):
+            raise ValueError("Reopened candidate fork ref changed")
+        if (source.git(root, "rev-list", "--parents", "-1", commit).decode("ascii").split() != [commit, base]
+                or source.git(root, "rev-parse", commit + "^{tree}").decode("ascii").strip() != candidate["target"]):
+            raise ValueError("Reopened candidate fork parent or tree changed")
+        # Walk only the objects introduced beyond the approved base.
+        source.git(root, "rev-list", "--objects", "--no-object-names", commit, "^" + base)
 
 
 def fork(project, run, checkpoint, *, approval):
@@ -152,8 +191,9 @@ def fork(project, run, checkpoint, *, approval):
     if proposed["id"] != approval:
         raise Conflict("Candidate fork preview changed")
     with read_scope(project, run) as (db, project_db, row, _):
-        selected = active(project, db, project_db, run, row, checkpoint, approved=True)
-        if selected != proposed["snapshot"]:
+        checks = []
+        selected = active(project, db, project_db, run, row, checkpoint, approved=True, checks=checks)
+        if selected != proposed["snapshot"] or checks != proposed["checks"]:
             raise Conflict("Candidate fork inputs changed")
         plan = json.loads(row["plan"])
         with delivery.resolve(project, db, run, plan) as (candidate, _, root):
@@ -167,14 +207,9 @@ def fork(project, run, checkpoint, *, approval):
             source.git(root, "bundle", "create", str(artifact), FORK_REF, "^" + candidate["base"])
             if artifact.stat().st_size > MAX_BUNDLE:
                 raise ValueError("Reviewed Git bundle exceeds 16 MiB")
-            source.git(root, "bundle", "verify", str(artifact))
-            expected = (candidate["commit"] + " " + FORK_REF + "\n").encode("ascii")
-            if source.git(root, "bundle", "list-heads", str(artifact)) != expected:
-                raise ValueError("Candidate fork ref changed")
             with artifact.open("rb") as stream:
                 raw = stream.read(MAX_BUNDLE + 1)
-            if not raw or len(raw) > MAX_BUNDLE:
-                raise ValueError("Invalid reviewed Git bundle size")
+    verify_fork(project, raw, selected["candidate"])
     if fork_preview(project, run, checkpoint) != proposed:
         raise Conflict("Candidate fork approval changed during export")
     return raw

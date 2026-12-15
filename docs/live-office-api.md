@@ -110,6 +110,9 @@ Request `trace` with the run ID for its first page. To read the rest of that sam
 
 ## Recheck and export
 
+- `preservation-status` takes `id` and `job` for an approved report. It returns the shared checkpoint count, remaining budget, scoped checkpoint references and settlements missing a record.
+- `preservation-verify` takes `id`, `job` and `checkpoint`. It rechecks current access, artifact digests, retained journal prefix, history and claim count. A successful `references-verified` result grants no execution rights.
+- `collective` exposes nine bounded planned relationship lists under `execution.views`. Read the separate observed exchanges for dispatch evidence.
 - `progress-receipt` takes `id` and optional `checkpoint`. It rejects a changed or superseded checkpoint.
 - `trace-otlp` takes `id` and optional `after`, `through`, `limit`. It returns [offline event spans](cognitive-foundation.md#inspect-elapsed-time-and-export-events).
 - `memory-search` takes `id`, `job`, `view_id`, `query`. For `memory-redact`, supply `id`, `job`, current view digest as `approval` and `artifact`. This invalidates derived views. Original evidence remains in the journal.

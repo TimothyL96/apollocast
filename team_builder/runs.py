@@ -18,7 +18,7 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "progress-receipt", "control", "review", "verdict",
+ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
            "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
@@ -231,7 +231,8 @@ def plan_view(plan, *, full_text=False):
                   instructions=instruction_text(seat["instructions"]), note=instruction_text(seat["note"]),
                   settings=settings(seat["effective"]),
                   **({"context": seat["context"]} if "context" in seat else {}),
-                  **({"custom_role": dict(label=display(seat["custom_role"]["label"]), behaviors=seat["custom_role"]["behaviors"])} if "custom_role" in seat else {}),
+                  **({"custom_role": dict(label=display(seat["custom_role"]["label"]), behaviors=seat["custom_role"]["behaviors"],
+                                           **({"binding": seat["custom_role"]["binding"]} if "binding" in seat["custom_role"] else {}))} if "custom_role" in seat else {}),
                   settings_source={key: next((label for values, label in (
                       (seat["settings"], "Seat"), (team["role_defaults"].get(seat["role"], {}), "Role"),
                       (team["defaults"], "Team")) if key in values), None) for key in SETTING_FIELDS})
@@ -271,6 +272,7 @@ def plan_view(plan, *, full_text=False):
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
+                **{name: plan[name] for name in ("preservation", "exchange") if name in plan},
                 **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
                 **({"retry_policy": plan["retry_policy"]} if "retry_policy" in plan else {}),
                 **({"delegation": delegation_view} if delegation_view is not None else {}),
@@ -780,6 +782,8 @@ def perform(project, action, args, *, expected_identity=None):
         "memory-redact": (("id", "job", "approval", "artifact"), ()),
         "memory-remove": (("id", "job", "view_id"), ()),
         "memory-list": (("id", "job"), ("after", "limit")),
+        "preservation-status": (("id", "job"), ()),
+        "preservation-verify": (("id", "job", "checkpoint"), ()),
         "progress-receipt": (("id",), ("checkpoint",)),
         "trace-otlp": (("id",), ("after", "through", "limit")),
         "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
@@ -933,6 +937,12 @@ def perform(project, action, args, *, expected_identity=None):
                                                      query=args.get("query"))
         return foundation.read(project, args["id"]) if action == "foundation" else foundation.scoped(
             project, args["id"], args["job"], query=args.get("query"), checkpoint=args.get("checkpoint"))
+    if action == "preservation-status":
+        from run_engine import memory
+        return memory.preservation_status(project, args["id"], args["job"])
+    if action == "preservation-verify":
+        from run_engine import memory
+        return memory.verify_preservation(project, args["id"], args["job"], args["checkpoint"])
     if action == "progress-receipt":
         return review.progress_receipt(project, args["id"], expected=args.get("checkpoint"))
     if action == "trace-otlp":

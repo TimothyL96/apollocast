@@ -54,6 +54,8 @@ def configure(parser, command):
     actions.add_argument("--progress-receipt", action="store_true", help="recheck evidence and report progress without exporting content")
     actions.add_argument("--foundation", action="store_true", help="inspect G07 identities and resource checkpoint")
     actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
+    actions.add_argument("--preservation-status", metavar="JOB", help="show settled metadata checkpoints and remaining budget")
+    actions.add_argument("--verify-preservation", nargs=2, metavar=("JOB", "CHECKPOINT"), help="revalidate one scoped historical checkpoint")
     actions.add_argument("--memory", metavar="JOB", help="inspect or maintain scoped derived evidence views")
     actions.add_argument("--trace-otlp", action="store_true", help="print one metadata-only OTLP JSON page offline")
     actions.add_argument("--trace", action="store_true", help="inspect a bounded local run trace")
@@ -232,6 +234,15 @@ def execute(args, project):
         else:
             result = collective.inspect(project, args.id, observer=args.observer, after=args.after,
                                         through=args.through, limit=args.limit if args.limit is not None else 50)
+        print(json.dumps(result, indent=2))
+        return 0
+    elif args.preservation_status is not None or args.verify_preservation is not None:
+        from . import memory
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit,
+                                                              args.timezone, args.utc_offset_minutes, args.query, args.checkpoint)):
+            raise ValueError("Preservation inspection does not take run controls, filters or trace pagination")
+        result = (memory.preservation_status(project, args.id, args.preservation_status) if args.preservation_status is not None
+                  else memory.verify_preservation(project, args.id, *args.verify_preservation))
         print(json.dumps(result, indent=2))
         return 0
     elif args.memory is not None:

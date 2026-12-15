@@ -130,12 +130,32 @@
     seats.append(tiles,element("p","Drag one endpoint onto another to prefill a connection, or use the source and target controls. No connection is saved by dragging.","hint"));host.append(seats);
     const node=team.nodes.find(n=>n.id===selected);
     if(node){const role=panel("Custom role · "+name(node));const title=text(role,"Role label",node.custom_role?.label||node.role);const pick=checks(role,"Allowed job behaviors (not permissions)",behaviors.map(k=>[k,k]),node.custom_role?.behaviors||["report","edit","check"]);
-      role.append(button("Set custom role",()=>edit((_,t)=>{t.nodes.find(n=>n.id===selected).custom_role={label:title.value,behaviors:pick()};})),button("Use base role",()=>edit((_,t)=>{delete t.nodes.find(n=>n.id===selected).custom_role;})),button("Duplicate seat configuration",()=>edit((d,t)=>{
+      const binding=select(role,"Job restriction",[
+        ["","Use allowed behaviors"],["investigate","Investigate without earlier findings"],
+        ["implement","Implement changes"],["verify","Run deterministic checks"],
+        ["observe","Observe metadata"],["consolidate","Combine two or more reports"],
+        ["adjudicate","Assess without source access"],["delegate","Request bounded replies"],
+        ["preserve-context","Retain handoff context"]
+      ],node.custom_role?.binding||"");
+      binding.dataset.roleBinding="";
+      role.append(button("Set custom role",()=>edit((_,t)=>{t.nodes.find(n=>n.id===selected).custom_role={label:title.value,behaviors:pick(),...(binding.value?{binding:binding.value}:{})};})),button("Use base role",()=>edit((_,t)=>{delete t.nodes.find(n=>n.id===selected).custom_role;})),button("Duplicate seat configuration",()=>edit((d,t)=>{
         const used=new Set([...t.nodes,...d.groups].map(item=>item.id));let id;do{id=node.role+"-"+t.next_id++;}while(used.has(id));
         const duplicate={...copy(node),id,name_mode:"id",name:"",parent:null,needs:[],note:"",scope:"",tools:[]};t.nodes.push(duplicate);
       })));host.append(role);}
     const groups=panel("Nested groups");const groupChoice=select(groups,"Group",[["","New group"],...a.groups.map(g=>[g.id,g.label])],state.group||"");groupChoice.onchange=()=>{state.group=groupChoice.value;render(host,team,options);};const current=a.groups.find(g=>g.id===groupChoice.value);const groupLabel=text(groups,"Group label",current?.label||"");const parent=select(groups,"Parent group",[["","No parent"],...a.groups.filter(g=>g.id!==current?.id).map(g=>[g.id,g.label])],current?.parent||"");const members=checks(groups,"Direct members",team.nodes.map(n=>[n.id,name(n)]),current?.members||[]);
-    groups.append(button(current?"Update group":"Create group",()=>edit((d)=>{const item={id:current?.id||nextId([...d.groups,...team.nodes],"group-"),label:groupLabel.value,parent:parent.value||null,members:members()};if(current)d.groups=d.groups.map(g=>g.id===current.id?item:g);else d.groups.push(item);})));if(current)groups.append(button("Remove empty, unconnected group",()=>edit(d=>{if(current.members.length||d.groups.some(g=>g.parent===current.id)||d.edges.some(e=>e.source===current.id||e.target===current.id))throw Error("Remove group members, child groups and channels first.");d.groups=d.groups.filter(g=>g.id!==current.id);state.group="";})));host.append(groups);
+    const bounds = {};
+    for (const [key,label] of [["max_members","Maximum seats including child groups"],["max_jobs","Maximum jobs including child groups"]]) {
+      const control = text(groups,label,current?.[key] ?? "");
+      control.type="number"; control.min=1; control.max=500;
+      control.placeholder="No group limit"; control.dataset.groupLimit=key;
+      bounds[key]=control;
+    }
+    groups.append(button(current?"Update group":"Create group",()=>edit((d)=>{const item={id:current?.id||nextId([...d.groups,...team.nodes],"group-"),label:groupLabel.value,parent:parent.value||null,members:members()};
+      for (const [key,control] of Object.entries(bounds)) {
+        if (!control.checkValidity()) throw Error("Use a whole number from 1 to 500.");
+        if (control.value !== "") item[key]=Number(control.value);
+      }
+      if(current)d.groups=d.groups.map(g=>g.id===current.id?item:g);else d.groups.push(item);})));if(current)groups.append(button("Remove empty, unconnected group",()=>edit(d=>{if(current.members.length||d.groups.some(g=>g.parent===current.id)||d.edges.some(e=>e.source===current.id||e.target===current.id))throw Error("Remove group members, child groups and channels first.");d.groups=d.groups.filter(g=>g.id!==current.id);state.group="";})));host.append(groups);
     const channels=panel("Directional connections");const list=element("ul",undefined,"graph-connections");for(const e of a.edges){const row=element("li");row.append(button(`${label(e.source)} → ${label(e.target)} · ${e.kind} · ${e.pass_on}`,()=>{state.edge=e.id;render(host,team,options);}));list.append(row);}channels.append(list);
     const selectedEdge=a.edges.find(e=>e.id===state.edge);
     const source=select(channels,"Source",[["","Choose source"],...endpoints],selectedEdge?.source||state.source||"");source.dataset.graphSource="";

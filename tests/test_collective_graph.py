@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from run_engine import graph
+from run_engine import collective, graph
 from team_builder import configurations, model, store
 
 
@@ -47,6 +47,78 @@ class GraphContracts(TestCase):
                 configurations.lineage(db, pinned["id"], restored)
         raw["nodes"][2]["parent"] = "beta"
         self.assertEqual(graph.projection(model.validate_team(raw))["organization"], [dict(source="beta", target="watch")])
+
+    def test_nested_limits_and_bindings_round_trip_without_grants(self):
+        raw = team()
+        raw["nodes"][0]["custom_role"]["binding"] = "investigate"
+        raw["nodes"][2]["custom_role"]["binding"] = "observe"
+        parent = raw["architecture"]["groups"][0]
+        parent.update(max_members=1, max_jobs=1)
+        with closing(sqlite3.connect(":memory:")) as db:
+            pinned = configurations.pin(db, raw)
+            restored, _ = configurations.restore(db, pinned["id"])
+            self.assertEqual(restored["architecture"], raw["architecture"])
+            self.assertEqual(restored["nodes"][0]["custom_role"], raw["nodes"][0]["custom_role"])
+        authorized = dict(id="one", kind="harness", seat="alpha", needs=[], disclose=[])
+        graph.routes(raw, [authorized], {})
+        with self.assertRaisesRegex(ValueError, "nested job limit"):
+            graph.routes(raw, [authorized, dict(authorized, id="two")], {})
+        parent.update(members=["beta"])
+        with self.assertRaisesRegex(ValueError, "nested member limit"):
+            model.validate_team(raw)
+        for value in (True, -1, 0, 501, 2.5):
+            parent.update(members=[], max_jobs=value)
+            with self.assertRaisesRegex(ValueError, "Group limit"):
+                model.validate_team(raw)
+
+    def test_binding_narrows_the_declared_behavior(self):
+        harness = dict(kind="harness")
+        for binding, valid, invalid in (
+            ("investigate", harness, dict(harness, disclose=["prior"])),
+            ("investigate", harness, dict(harness, restart_context="structured")),
+            ("implement", dict(kind="edit"), harness),
+            ("verify", dict(kind="tool"), harness),
+            ("observe", dict(harness, observe_jobs=["subject"]), harness),
+            ("consolidate", dict(harness, disclose=["x", "y"]), dict(harness, disclose=["x"])),
+            ("adjudicate", dict(harness, acceptance={"check": ["ok"]}), harness),
+            ("delegate", dict(harness, max_requests=1), harness),
+            ("preserve-context", dict(harness, disclose=["x"]), dict(harness, disclose=["x"], max_requests=1)),
+        ):
+            with self.subTest(binding=binding):
+                seat = dict(custom_role=graph.role(dict(label="Same title", behaviors=list(graph.BEHAVIORS), binding=binding)))
+                graph.require_behavior(seat, valid)
+                with self.assertRaisesRegex(ValueError, "role binding"):
+                    graph.require_behavior(seat, invalid)
+        seat = dict(custom_role=dict(label="Combine", behaviors=["report"], binding="consolidate"))
+        job = dict(harness, disclose=["first", "second"], quorum=dict(members=["first", "second", "third"], minimum=2))
+        with self.assertRaisesRegex(ValueError, "consolidate"):
+            graph.require_behavior(seat, job)
+        job["disclose"].append("third")
+        graph.require_behavior(seat, job)
+        for binding in ("verify", "spawn", None):
+            with self.assertRaises(ValueError):
+                graph.role(dict(label="Review", behaviors=["report"], binding=binding))
+
+    def test_bounded_views_do_not_publish_paths_or_grant_order_only_disclosure(self):
+        path = "private/review.txt"
+        jobs = [dict(id="draft", seat="alpha", kind="edit", needs=[], write_paths=[path], files=[dict(path=path)]),
+                dict(id="check", seat="beta", kind="tool", needs=["draft"], candidate=True),
+                dict(id="observe", seat="watch", kind="harness", needs=["draft"], observe_jobs=["draft"],
+                     context=dict(effective=["observer_metadata"], order_only_dependencies=["draft"]))]
+        plan = dict(assignment=dict(team=team()), commit="1" * 40, jobs=jobs,
+                    review=dict(criteria=[dict(id="pass", evidence=["check"])]))
+        views = collective.planned_views(plan)
+        self.assertNotIn(path, repr(views))
+        self.assertEqual(views["repository"]["edges"][0]["source"], views["repository"]["edges"][1]["target"])
+        self.assertEqual(views["dependency"]["total"], 2)
+        self.assertEqual(views["observation"]["total"], 1)
+        self.assertEqual(views["communication"]["total"], 0)
+        self.assertEqual(views["candidate"]["total"], 2)
+        self.assertEqual(views["evidence"]["edges"][0]["target"], "criterion:pass")
+        limited = collective.planned_views(plan, limit=1)
+        self.assertEqual(limited["assignment"]["coverage"], "partial")
+        self.assertEqual(len(limited["assignment"]["edges"]), 1)
+        self.assertEqual(limited["observation"]["coverage"], "complete")
 
     def test_cycles_and_permissions(self):
         for mutator in (

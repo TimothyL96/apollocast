@@ -166,14 +166,32 @@ def role_version(seat):
     return digest(dict(version=VERSION, kind="role", definition=role_definition(seat)))
 
 
+def agent_definition(team, seat):
+    layers = [("team", team["defaults"]), ("role", team["role_defaults"].get(seat["role"], {})),
+              ("seat", seat["settings"])]
+    settings = {key: value for _, values in layers for key, value in values.items()}
+    sources = {key: layer for layer, values in layers for key in values}
+    return dict(role=role_version(seat), settings=settings,
+                **({"context": seat["context"]} if "context" in seat else {})), sources
+
+
+def agent_lineage(team):
+    portable = model.profile_template(team)
+    result = {}
+    for seat in portable["nodes"]:
+        definition, sources = agent_definition(portable, seat)
+        result[seat["id"]] = dict(agent_sha256=digest(dict(version=VERSION, kind="agent", definition=definition)),
+                                  setting_sources=sources)
+    return result
+
+
 def pin(db, team, *, composition=None, workflow_definition=None):
     portable = model.profile_template(team)
     members = []
     for seat in portable["nodes"]:
-        role = put(db, "role", role_definition(seat))
-        settings = {**portable["defaults"], **portable["role_defaults"].get(seat["role"], {}), **seat["settings"]}
-        agent = put(db, "agent", dict(role=role["id"], settings=settings,
-                    **({"context": seat["context"]} if "context" in seat else {})))
+        put(db, "role", role_definition(seat))
+        definition, _ = agent_definition(portable, seat)
+        agent = put(db, "agent", definition)
         members.append(dict(id=seat["id"], parent=seat["parent"], agent=agent["id"],
                             name_mode=seat["name_mode"], name=seat["name"],
                             **({"needs": seat["needs"]} if "architecture" in portable else {})))

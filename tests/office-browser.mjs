@@ -780,7 +780,7 @@ sys.exit(work(Path(project), run, revision))
   diagnosticDraft.team.nodes[1].settings = {harness: "claude", provider: "anthropic", model: "claude-sonnet-4-6"};
   diagnosticDraft.team.nodes[2].settings = {harness: "codex", model: "gpt-apollo-diagnostics"};
   const diagnosticTicket = await api("update", diagnosticDraft);
-  const diagnosticRun = await approve({work_contract: {claim_before: "2099-01-01T00:00:00Z"}, jobs: [
+  const diagnosticRun = await approve({preservation:{jobs:["claude-report"],max_captures:1,fallback:"settlement"},work_contract: {max_native_parallel:2,max_native_activations:3,claim_before: "2099-01-01T00:00:00Z"}, jobs: [
     {id: "claude-report", seat: "worker-2", kind: "harness", instruction: "Return the fixture report.", paths: ["candidate.txt"]},
     {id: "codex-report", seat: "worker-3", kind: "harness", instruction: "Exercise a fixture provider failure.", paths: ["candidate.txt"]},
     {id: "report-followup", seat: "worker-3", kind: "harness", instruction: "Inspect the approved report.",
@@ -805,7 +805,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await detailText("New attempts before"), "2099-01-01T00:00:00Z");
   assert.equal(await detailText("Claim replay"), "pass");
   assert.equal(await detailText("Seat"), "worker-2");
-  assert.equal(await detailText("Native session"), "Unobserved");
+  assert.match(await detailText("Reported session reference"), /^[0-9a-f]{64}$/);
   assert.match(await detailText("Attempt"), /^a-/);
   await click(".identity-digests summary");
   const logicalTask = await detailText("Logical task");
@@ -820,6 +820,8 @@ sys.exit(work(Path(project), run, revision))
   await capture("apollo-cast-task-identity");
   await key("Escape", 27);
   const scope = {id: diagnosticRun.id, job: "claude-report"};
+  const concurrentCheckpoint = await runApi("preservation-status", scope);
+  assert.equal(concurrentCheckpoint.used, 1, JSON.stringify(concurrentCheckpoint));
   const inspected = await runApi("memory", scope);
   const cited = await runApi("memory-save", {...scope, approval: inspected.id, claims: [
     {kind: "unresolved", evidence: [{artifact: inspected.view.archive[0].id, line: 3}], opposes: []}
@@ -827,6 +829,7 @@ sys.exit(work(Path(project), run, revision))
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
   await click("#dialog-body li details summary");
+  assert.equal(await js("document.querySelectorAll('#dialog-body label select option').length >= 9"), true);
   await value("#dialog-body input[type=search]", "data-untrusted");
   await click("#dialog-body form button");
   await wait(text("#dialog-body") + ".includes('Display as text.')");
@@ -930,6 +933,23 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await traceMetric("Observed tool calls"), "0");
   assert.equal(await traceMetric("Reported cost estimate"), "Unknown");
   await click("#view-room");
+
+  const savedRun = await approve({
+    preservation:{jobs:["checkpoint"],max_captures:1,fallback:"settlement"},
+    jobs:[{id:"checkpoint",seat:"worker-2",kind:"harness",instruction:"Return a report.",paths:["candidate.txt"]}]
+  }, diagnosticTicket);
+  await choose(savedRun);
+  await control('[data-control="start"]');
+  await wait(text("#run-state") + " === 'Completed'");
+  await click('[data-focus-key="execution-graph"]');
+  await wait(find("#dialog-body li details summary"));
+  await click("#dialog-body li details summary");
+  await click('[data-focus-key="checkpoint-status"]');
+  await wait(find('[data-focus-key="verify-checkpoint"]'));
+  assert.equal(await detailText("Run checkpoints used"), "1");
+  await click('[data-focus-key="verify-checkpoint"]');
+  await wait("document.querySelector('#dialog-body').textContent.includes('References verified')");
+  await key("Escape",27);
 
   const costDraft = await api("create", {title: "Reported cost precision", profile: "Delivery"});
   costDraft.team.nodes[1].settings = {harness: "claude", provider: "anthropic", model: "claude-zero-fixture-1"};

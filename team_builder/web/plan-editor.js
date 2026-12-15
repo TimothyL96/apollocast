@@ -155,6 +155,13 @@ window.ApolloPlanning = (() => {
       throw Error("A plan can contain up to " + limit + " jobs.");
     }
     if (!object(raw) || !Array.isArray(raw.jobs) ||
+        (raw.preservation !== undefined && (!object(raw.preservation) || !stringList(raw.preservation.jobs) ||
+          !Number.isInteger(raw.preservation.max_captures) || raw.preservation.fallback !== "settlement")) ||
+        (raw.exchange !== undefined && (!object(raw.exchange) || !stringList(raw.exchange.kinds) ||
+          (raw.exchange.rules !== undefined && (!Array.isArray(raw.exchange.rules) ||
+          !raw.exchange.rules.every(rule => object(rule) && typeof rule.member === "string"))) ||
+          !Number.isInteger(raw.exchange.rounds) || typeof raw.exchange.requester !== "string" ||
+          typeof raw.exchange.continuation !== "string")) ||
         (raw.configuration_version !== undefined && typeof raw.configuration_version !== "string") ||
         (raw.work_contract !== undefined && (!object(raw.work_contract) ||
           (raw.work_contract.claim_before !== undefined && typeof raw.work_contract.claim_before !== "string") ||
@@ -490,6 +497,18 @@ window.ApolloPlanning = (() => {
         if (next !== undefined) spec.work_contract.verification_reserve[next] = spec.work_contract.verification_reserve[previous];
         delete spec.work_contract.verification_reserve[previous];
       }
+      if (spec.preservation) {
+        spec.preservation.jobs = revise(spec.preservation.jobs);
+        if (!spec.preservation.jobs.length) delete spec.preservation;
+      }
+      if (spec.exchange) {
+        for (const rule of spec.exchange.rules || []) {
+          if (rule.member === previous) rule.member = next ?? "";
+        }
+        for (const key of ["requester", "continuation"]) {
+          if (spec.exchange[key] === previous) spec.exchange[key] = next ?? "";
+        }
+      }
       if (spec.work_contract?.required_jobs) spec.work_contract.required_jobs = revise(spec.work_contract.required_jobs);
       if (spec.retry_policy) spec.retry_policy.jobs = revise(spec.retry_policy.jobs);
       if (spec.satisfaction) spec.satisfaction = revise(spec.satisfaction);
@@ -690,7 +709,7 @@ window.ApolloPlanning = (() => {
               }
               changed(true);
             });
-          parent.append(element("p", "Use only an explicitly optional quorum member with an approved request edge and correlated reply to the requester seat. The source chooses from frozen slots; no task, tool or budget can be created. Server preview validates the complete exchange.", "hint"));
+          parent.append(element("p", "Use only an explicitly optional quorum member with an approved request edge and correlated reply to the requester seat. Questions stay within approved assignments, tools and budgets. Server preview validates the complete exchange.", "hint"));
         }
       }
       const requestCount = spec.jobs.filter(item => item.request_gate === job.id).length;
@@ -1049,6 +1068,43 @@ window.ApolloPlanning = (() => {
       for (const criterion of review.criteria) criterion.evidence = changeSelection(criterion.evidence, id, false);
       return cleared;
     }
+    function renderExchange(parent) {
+      const requesters = spec.jobs.filter(job => job.max_requests);
+      const readers = spec.jobs.filter(job => job.quorum);
+      if (!spec.exchange && !(requesters.length && readers.length)) return;
+      const area = element("details");
+      area.dataset.exchange = "";
+      area.open = Boolean(spec.exchange);
+      area.append(element("summary", "Repeat a request round"),
+        element("p", "Each extra round reserves a continuation and every reply slot. Check the claim limit and quorum timeout before preview.", "hint"));
+      const mode = selectField(area, "Typed request rounds", [["0","Off"], ...[1,2,3,4].map(n => [String(n), String(n)])],
+        spec.exchange?.rounds ?? 0, value => {
+          if (value === "0") delete spec.exchange;
+          else {
+            spec.exchange ??= {requester: requesters[0]?.id || "", continuation: readers[0]?.id || "", kinds:["clarify"]};
+            spec.exchange.rounds = Number(value);
+          }
+          changed(true);
+          parent.querySelector("[data-rounds]")?.focus();
+        });
+      mode.dataset.rounds = "";
+      if (spec.exchange) {
+        for (const [key, label, jobs] of [["requester","First requester",requesters],["continuation","Final continuation",readers]]) {
+          selectField(area, label, jobs.map(job => [job.id, job.id]), spec.exchange[key],
+            value => { spec.exchange[key] = value; changed(); });
+        }
+        selectField(area, "Replies needed", [["minimum","Approved minimum"],["all-requested","All requested replies"]],
+          spec.exchange.wait || "minimum", value => {
+            if (value === "minimum") delete spec.exchange.wait;
+            else spec.exchange.wait = value;
+            changed();
+          });
+        pickList(area, "Allowed questions", ["clarify","investigate","challenge"].map(id => ({id})),
+          spec.exchange.kinds, values => { spec.exchange.kinds = values; changed(); });
+        if (spec.exchange.rules) area.append(element("pre", JSON.stringify(spec.exchange.rules, null, 2)));
+      }
+      parent.append(area);
+    }
     function editReview() {
       const parent = $("execution-review");
       parent.replaceChildren();
@@ -1072,6 +1128,25 @@ window.ApolloPlanning = (() => {
         parent.querySelector("[data-work-contract-mode]")?.focus();
       });
       mode.dataset.workContractMode = "";
+      const reports = spec.jobs.filter(job => job.kind === "harness" && !job.acceptance);
+      if (reports.length || spec.preservation) {
+        const area = element("details");
+        area.dataset.preservation = "";
+        area.open = Boolean(spec.preservation);
+        area.append(element("summary", "Save report checkpoints"),
+          element("p", "Record references when reports settle. No report text is copied. The limit is shared across selected jobs.", "hint"));
+        const budget = textField(area, "Maximum checkpoints per run", spec.preservation?.max_captures ?? 1, value => {
+          if (spec.preservation) { spec.preservation.max_captures = Number(value); changed(); }
+        });
+        budget.type = "number"; budget.min = 1; budget.max = 8;
+        pickList(area, "Reports to preserve", reports, spec.preservation?.jobs || [], values => {
+          if (values.length) spec.preservation = {jobs:values, max_captures:Number(budget.value), fallback:"settlement"};
+          else delete spec.preservation;
+          changed();
+        });
+        parent.append(area);
+      }
+      renderExchange(parent);
       if (spec.work_contract) {
         if (["minimum", "adaptive"].includes(spec.work_contract.participation)) {
           pickList(parent, "Required jobs", spec.jobs, spec.work_contract.required_jobs || [], values => {
@@ -1090,6 +1165,8 @@ window.ApolloPlanning = (() => {
         parent.append(element("p", "Use YYYY-MM-DDTHH:MM:SSZ. The deadline includes retries and managed children. Running attempts can finish.", "hint"));
         for (const [key, label, max] of [["max_activations", "Maximum total journal claims (optional)", planningLimits().jobs * 3],
           ["max_attempts_per_job", "Maximum claims per job (optional)", 3],
+          ["max_native_parallel", "Concurrent native jobs (optional)", planningLimits().jobs],
+          ["max_native_activations", "Total native attempts including retries (optional)", planningLimits().jobs * 3],
           ["max_depth", "Maximum dependency depth (optional)", planningLimits().jobs]]) {
           const input = textField(parent, label, spec.work_contract[key], value => {
             if (value === "") delete spec.work_contract[key];
@@ -1407,6 +1484,10 @@ window.ApolloPlanning = (() => {
         ["Pinned profile", plan.configuration_lineage?.profile],
         ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
         ["New attempts before", plan.work_contract?.claim_before],
+        ["Concurrent native jobs", plan.work_contract?.max_native_parallel],
+        ["Native attempt limit", plan.work_contract?.max_native_activations],
+        ["Checkpoint budget", plan.preservation ? plan.preservation.max_captures + " across " + plan.preservation.jobs.join(", ") : null],
+        ["Request rounds", plan.exchange?.stages?.map(stage => stage.requester + " to " + stage.continuation).join("\n")],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
         ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent · " + g.jobs.join(", ")).join("\n") : null],
         ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals reserved · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],

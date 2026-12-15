@@ -247,7 +247,7 @@ def evidence_events(db, run):
 def context_observation(project, db, plan, run, job, attempt, combined):
     seat = next(seat for seat in plan["assignment"]["team"]["nodes"] if seat["id"] == job["seat"])
     context.require_manifest(seat, job)
-    if quorum.available_only(job):
+    if job.get("quorum", {}).get("reply_format") == "status-v1":
         quorum.verify_reports(project, db, run, quorum.proof(db, run, job, attempt), plan=plan)
     checks = {item["id"] for item in plan["jobs"] if item.get("candidate")}
     items = scheduler.read_dependency_results(db, run, plan, job, candidate_checks=checks, attempt=attempt)
@@ -751,10 +751,18 @@ def progress_receipt(project, run, *, expected=None):
         report = build_handoff(project, db, project_db, run, row)
         handoff = report["handoff"]
         verdict = report["verdict"]
-        checks = [dict(id=c["id"], state=c["state"], evidence=[
-            dict(job=job, observation_sha256=digest(handoff["jobs"][job]["observation"])
-                 if handoff["jobs"][job]["observation"] is not None else None)
-            for job in c["evidence"]]) for c in handoff["criteria"]]
+        specs = {job["id"]: job for job in plan["jobs"]}
+
+        def evidence(key):
+            info = handoff["jobs"][key]
+            origin = info.get("origin", {}).get("run", run)
+            identity = contracts.identity(plan, origin, specs[key])
+            return dict(job=key, run=origin, task=identity["task"], agent=identity["agent"],
+                        attempt=info["attempt"], observation_sha256=digest(info["observation"])
+                        if info["observation"] is not None else None)
+
+        checks = [dict(id=c["id"], state=c["state"], evidence=[evidence(job) for job in c["evidence"]])
+                  for c in handoff["criteria"]]
         current = not report.get("superseded_by") and closed_for_review(db, run, row)
         if not current:
             state = "superseded" if report.get("superseded_by") else "in-progress"
@@ -767,9 +775,11 @@ def progress_receipt(project, run, *, expected=None):
         else:
             state = "checks-passed"
         candidate = handoff.get("delivery")
-        receipt = dict(version=1, run=run, handoff=report["handoff_id"], source_revision=plan["commit"],
+        receipt = dict(version=2, run=run, handoff=report["handoff_id"], source_revision=plan["commit"],
                        assignment_revision=plan["assignment"]["revision"], evaluator_sha256=digest(plan["review"]),
                        candidate_tree=candidate["target"] if candidate else None,
+                       candidate=dict(id=candidate["id"], commit=candidate["commit"],
+                                      patch=candidate["sha256"], edits=candidate["edits"]) if candidate else None,
                        committed_files=[f["sha256"] for f in handoff["candidates"]],
                        checks=checks, state=state, issue_count=len(handoff["issues"]),
                        verdict=verdict["verdict"] if verdict else None, superseded_by=report.get("superseded_by"),

@@ -73,7 +73,7 @@ def checked_database(path):
     invalid = "Execution database and sidecars must be regular local files"
     for suffix in ("", "-journal", "-wal", "-shm"):
         entry = path.with_name(path.name + suffix)
-        retries = 3 if suffix and os.name == "nt" else 0
+        retries = 3 if suffix else 0
         for retries_left in range(retries, -1, -1):
             try:
                 info = entry.lstat()
@@ -91,8 +91,9 @@ def checked_database(path):
                     break
                 if info.st_nlink != 0 or not retries_left:
                     raise ValueError(invalid)
-            # A Windows sidecar pending deletion can be inaccessible or report
-            # directory-entry metadata without a link count. Recheck its path.
+            # A sidecar being unlinked can report zero links while SQLite
+            # settles. Windows may also report delete-pending access errors.
+            # Recheck only bounded transient cases and fail closed otherwise.
             time.sleep(0.01)
     return path
 

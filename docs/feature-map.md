@@ -2,6 +2,15 @@
 
 This is a maintainer/user map of the implementation, not another backlog. [TODO](../TODO.md) owns acceptance and batch order; all original G01-G11 batches have implementation checkpoints. The [post-G11 closure sequence](../TODO.md#post-g11-closure-sequence) assigns the 116 open mandatory parent/child entries once and retains five optional research entries. This map is evidence and residual limits, not a competing completion checklist. An implemented entry point does not establish native qualification, browser usability or the intended final feature. Tests named here use disposable fixtures unless the historical qualification guide explicitly records live evidence.
 
+### Execution checkpoints for 1A–1D
+
+| Surface | Evidence to inspect | Limit |
+| --- | --- | --- |
+| [Native claims and configuration](cognitive-foundation.md#limit-native-work) | `test_foundation`, `test_foundation_followup`, Office task history | Provider-reported identifiers may be missing. Claims measure attempts. |
+| [Review](cognitive-foundation.md#recheck-a-review) and checkpoints | `test_delivery`, `test_preservation`, `test_sqlite_sidecar_race`, Office graph | Checkpoints retain references. They cannot restore a process or transfer authority. |
+| [Custom graph and candidates](collective-execution.md) | `test_collective_graph`, `test_collective_completion`, `test_collective_g08` | Planned edges describe permissions. Bundle reconstruction checks the exported Git tree. Neither proves runtime isolation. |
+| [Repeated requests](collective-execution.md#generate-follow-up-work-in-the-same-run) | `test_exchange`, `test_quorum`, `test_typed_replies`, Builder draft reload | Tasks need reserved slots. Use exact question rules to constrain forwarded text. |
+
 For [saved claim relationships](cognitive-foundation.md#inspect-approved-inputs-and-claim-relationships), bounded amendments, progress receipts and offline trace pages see [foundation](cognitive-foundation.md#recheck-a-review). For named replies and selection diagnostics see [collective execution](collective-execution.md#require-a-specific-reply). Regression fixtures include `test_execution_acceptance`, `test_run_trace`, `test_memory_lifecycle`, `test_required_replies` and `test_decision_provenance`.
 
 The Builder journey covers [agent resources](user-guide.md#agent-resources) from project setup and seat settings, including the unavailable catalog state. See [native setup](tools.md#shared-guidance-and-native-setup), [delegation](local-delegation.md) and the [single live report](harness-qualification.md#single-codex-report). `test_native_catalog`, `test_shared_guidance`, `test_integrations` and `test_delegation_actor` exercise disposable sources, scope drift and revocation.

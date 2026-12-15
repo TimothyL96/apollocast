@@ -403,6 +403,15 @@ class Projection:
                         type(proof.get("message_bytes")) is not int or not 1 <= proof["message_bytes"] <= 1024):
                     return None
                 expected.update(message_sha256=proof["message_sha256"], message_bytes=proof["message_bytes"])
+        from . import exchange
+        stage = exchange.stage_for(self.plan, source)
+        if stage:
+            if type(proof.get("round")) is not int:
+                return None
+            expected.update(format="generated-v3", round=stage["round"])
+            if selected:
+                expected["work_id"] = exchange.work_id(self.run, spec, proof["attempt"], expected["report"],
+                                                       expected["message_sha256"])
         if (not bounded_id(expected["event"]) or not bounded_id(expected["report"], SHA256) or
                 proof != expected or type(proof.get("selected")) is not bool):
             return None
@@ -548,6 +557,12 @@ class Projection:
             progress = diagnostics.safe_progress(details)
             if progress is None or facts["dispatched_at"] is None or facts["state"] != "running":
                 return False
+            if progress["stage"] == "session-opened":
+                if "session_ref" in facts:
+                    facts["session_ref"] = None
+                    self.clean = False
+                    return False
+                facts["session_ref"] = progress.get("session_ref")
             progress["advice"] = diagnostics.REASONS.get(progress.pop("reason", None))
             visible.update(origin=seat, recipient=actor("scheduler"), progress=progress)
             facts["usage"] = progress.get("usage", facts["usage"])
@@ -886,6 +901,11 @@ class Projection:
                 continue
             states = {name: info["state"] for name, info in self.jobs.items()}
             members = spec.get("quorum", {}).get("members", [])
+            threshold = spec.get("quorum", {}).get("minimum", 0)
+            if spec.get("wait_for_requests"):
+                for item in self.attempts.values():
+                    if item["job"] in members and "request_gate" in item:
+                        threshold = max(threshold, item["request_gate"]["requested_count"])
             needs = [item for item in spec["needs"] if item not in members and (states[item] not in JOB_TERMINAL if "observer_trigger" in spec or "adaptive_gate" in spec else states[item] != "passed")]
             if quorum.available_only(spec):
                 # Only facts already observed at this cursor count, not future
@@ -895,10 +915,10 @@ class Projection:
                 available = {item for item in members if states[item] == "passed" and item in passing}
                 named = set(spec["quorum"].get("required_available", []))
                 # Additional interchangeable replies cannot fill a named slot.
-                need_others = len(available - named) < spec["quorum"]["minimum"] - len(named)
+                need_others = len(available - named) < threshold - len(named)
                 needs.extend(item for item in members if (item in named and item not in available)
                              or (need_others and item not in named and states[item] in ("pending", "running", None)))
-            elif members and sum(states[item] == "passed" for item in members) < spec["quorum"]["minimum"]:
+            elif members and sum(states[item] == "passed" for item in members) < threshold:
                 needs.extend(item for item in members if states[item] in ("pending", "running", None))
             reason = job["reason"]
             if job["state"] == "pending":
@@ -918,7 +938,9 @@ class Projection:
                 elif quorum.parallel_wait(self.plan, states, key):
                     reason, needs = "Optional group capacity is in use", quorum.parallel_wait(self.plan, states, key)
                 elif contracts.group_parallel_wait(self.plan, states, key):
-                    reason, needs = "Organizational subtree capacity is in use", [contracts.group_parallel_wait(self.plan, states, key)]
+                    group = contracts.group_parallel_wait(self.plan, states, key)
+                    reason = "Native capacity is in use" if group == "runtime/native" else "Organizational subtree capacity is in use"
+                    needs = [group]
                 elif active >= self.plan[scope + "_slots"]:
                     # This run's own attempts can prove the cap was full at the trace cursor.
                     reason = scope.capitalize() + " capacity is in use"

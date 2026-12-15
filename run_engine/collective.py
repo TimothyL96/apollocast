@@ -31,6 +31,70 @@ def input_scope(job):
                 adaptive_sources=graph.adaptive_sources(job["adaptive_gate"]) if "adaptive_gate" in job else [])
 
 
+def planned_views(plan, limit=256):
+    """Derive bounded operator views from the frozen plan, never native claims."""
+    from . import context
+
+    sections = ("assignment", "authority", "context", "repository", "observation",
+                "candidate", "evidence", "communication", "dependency")
+    views = {name: dict(edges=[], total=0, coverage="complete") for name in sections}
+
+    def edge(section, source, target, relation):
+        view = views[section]
+        view["total"] += 1
+        if view["total"] > limit:
+            view["coverage"] = "partial"
+        else:
+            view["edges"].append(dict(source=source, target=target, relation=relation))
+
+    seats = {item["id"]: item for item in plan["assignment"]["team"]["nodes"]}
+    for job in plan["jobs"]:
+        key = "job:" + job["id"]
+        seat = seats.get(job["seat"], {})
+        binding = seat.get("custom_role", {}).get("binding")
+        edge("assignment", "seat:" + job["seat"], key, binding or job["kind"])
+        action = ("local-reconstruction" if "merge" in job else "observer-metadata" if "observe_jobs" in job
+                  else "source-blind-acceptance" if "acceptance" in job else
+                  {"tool": "deterministic-check", "harness": "report", "edit": "scoped-edit"}[job["kind"]])
+        edge("authority", key, "action:" + action, "approved-scope")
+        for field, capability in (("mcp", "native-csv"), ("max_requests", "bounded-requests"),
+                                  ("retrieval_query", "targeted-retrieval")):
+            if field in job:
+                edge("authority", key, "action:" + capability, "approved-scope")
+        for name in job.get("context", {}).get("effective", []):
+            edge("context", "input:" + name, key, "approved-input")
+        # Stable only within an approved baseline. Never return path or blob text.
+        def path_id(path):
+            return "file:" + digest([plan["commit"], path])
+        for item in job.get("files", []):
+            edge("repository", path_id(item["path"]), key, "source")
+        for field, operation in (("write_paths", "replace"), ("new_paths", "create")):
+            for path in job.get(field, []):
+                edge("repository", key, path_id(path), operation)
+        for upstream in job["needs"]:
+            edge("dependency", "job:" + upstream, key, "prerequisite")
+        if job["kind"] != "tool":
+            for upstream in context.content_dependencies(job):
+                route = job.get("graph_routes", {}).get(upstream, {})
+                edge("communication", "job:" + upstream, key, route.get("kind", "legacy-disclosure"))
+        for subject in job.get("observe_jobs", []):
+            edge("observation", "job:" + subject, key, "lifecycle-metadata")
+        for subject in input_scope(job)["adaptive_sources"]:
+            edge("observation", "job:" + subject, key, "activation-metadata")
+        if job["kind"] == "edit":
+            edge("candidate", key, "candidate:combined", "propose")
+        for parent in job.get("merge", {}).get("parents", []):
+            edge("candidate", "checkpoint:" + parent["checkpoint"], key, "reconstruct")
+        if job.get("candidate"):
+            edge("candidate", "candidate:combined", key, "check")
+        for evidence in job.get("acceptance", {}):
+            edge("evidence", "job:" + evidence, key, "selected-fields")
+    for criterion in plan.get("review", {}).get("criteria", []):
+        for evidence in criterion["evidence"]:
+            edge("evidence", "job:" + evidence, "criterion:" + criterion["id"], "required")
+    return views
+
+
 def execution_graph(project, db, run, plan):
     """Separate frozen scheduling/disclosure edges from bounded observed exchanges.
 
@@ -70,7 +134,7 @@ def execution_graph(project, db, run, plan):
                                   "settled-metadata" if "observer_trigger" in job or "adaptive_gate" in job else "required-pass",
                                   disclosure="approved-content" if source in disclosed else "order-only",
                                   route=job.get("graph_routes", {}).get(source)))
-    return dict(through=through, authority="operator-only-no-native-access-claim", nodes=nodes,
+    return dict(through=through, authority="operator-only-no-native-access-claim", nodes=nodes, views=planned_views(plan, limit),
                 planned=dict(edges=edges, total=edge_total, coverage="complete" if edge_total <= limit else "partial"),
                 observed=dict(exchanges=exchanges, references=outputs, exchange_total=total, reference_total=output_total,
                               coverage="complete" if complete and view.clean and view.handoff_coverage and

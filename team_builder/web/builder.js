@@ -332,6 +332,7 @@ function profileComparison(before, after, label = "Compare with draft") {
       addDifference(rows, "Name", display(old), display(next));
       addDifference(rows, "Naming", naming[old.name_mode], naming[next.name_mode]);
       addDifference(rows, "Role", roleLabel(old), roleLabel(next));
+      addDifference(rows, "Job restriction", old.custom_role?.binding, next.custom_role?.binding);
       addDifference(rows, "Custom behaviors", (old.custom_role?.behaviors || []).join(", "), (next.custom_role?.behaviors || []).join(", "));
       label = display(old) + " · " + labels[old.role];
     } else {
@@ -1756,7 +1757,12 @@ function renderVersions(selected = "") {
         const row=element("label");const check=element("input");check.type="checkbox";check.value=key;check.checked=key==="report";
         row.append(check,key);capabilities.append(row);return check;
       });form.append(capabilities);
-      build = () => ({base_role:role.value,instructions:text.value,...(label.value.trim()?{custom_role:{label:label.value,behaviors:picks.filter(p=>p.checked).map(p=>p.value)}}:{})});
+      const binding = field(form,"Job restriction",select([["","Use allowed behaviors"],
+        ...["investigate","implement","verify","observe","consolidate","adjudicate","delegate","preserve-context"]
+          .map(key => [key,key])],""));
+      build = () => ({base_role:role.value,instructions:text.value,...(label.value.trim()?{custom_role:{
+        label:label.value,behaviors:picks.filter(p=>p.checked).map(p=>p.value),
+        ...(binding.value ? {binding:binding.value} : {})}}:{})});
     } else if (kind.value === "agent") {
       const role = refs(form,"Role version","role");
       const settings = {};

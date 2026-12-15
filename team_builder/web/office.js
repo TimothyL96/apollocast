@@ -1373,9 +1373,11 @@ function taskHistory(view) {
     const task = view.identities[picker.selectedIndex];
     if (!task) return;
     const attempts = view.attempts.filter(item => item.task === task.task);
+    const lineage = view.agent_lineage?.[task.seat];
     const identity = element("details", null, "identity-digests");
     identity.append(element("summary", "View exact identifiers"), facts([
-      ["Logical task", task.task],
+      ["Logical task", task.task], ["Agent version",lineage?.agent_sha256],
+      ["Settings from",Object.entries(lineage?.setting_sources || {}).map(([key,value]) => key+" ("+value+")").join(", ")],
       ["Role version", task.role_sha256], ["Team snapshot", task.team_sha256],
       ["Saved profile", task.profile], ["Work contract", task.contract_sha256]
     ]));
@@ -1383,7 +1385,7 @@ function taskHistory(view) {
       element("h4", "Recorded attempts (" + attempts.length + ")"));
     for (const attempt of attempts) records.append(facts([
       ["Attempt", attempt.id], ["State", attempt.state],
-      ["Native session", attempt.native_session || (task.kind === "harness" ? "Unobserved" : null)]
+      ["Reported session reference", attempt.native_session || (task.kind === "harness" ? "Unobserved" : null)]
     ]));
     records.append(identity);
   }
@@ -1937,6 +1939,34 @@ function taskInputs(node, run, current) {
     ["Request from", scope.request_from], ["Maximum requests", scope.max_requests], ["Replies needed", scope.quorum],
     ["Observes", scope.observer_subjects.join(", ")], ["Decision sources", scope.adaptive_sources.join(", ")]
   ]));
+  if (state.run?.plan.preservation?.jobs.includes(node.job)) {
+    const output = element("div");
+    details.append(button("Check saved references", async trigger => {
+      trigger.disabled = true;
+      try {
+        const status = await api("preservation-status", {id:run, job:node.job});
+        if (!current()) return;
+        output.replaceChildren(facts([["Run checkpoints used",status.used], ["Remaining",status.remaining],
+          ["Missing checkpoint",status.settled_without_checkpoint.length ? status.missing_reason : null]]));
+        for (const entry of status.checkpoints) {
+          const result = element("p");
+          result.setAttribute("role","status");
+          const verify = button("Verify saved references", async control => {
+            control.disabled = true;
+            try {
+              const proof = await api("preservation-verify", {id:run,job:node.job,checkpoint:entry.id});
+              if (current() && proof.id === entry.id && proof.state === "references-verified")
+                result.textContent = "References verified through event " + proof.captured_through + ".";
+            } catch (error) { if (current()) result.textContent = error.message; }
+            finally { control.disabled = false; }
+          }, "verify-checkpoint");
+          output.append(facts([["Attempt",entry.attempt], ["Through event",entry.through], ["State",entry.state],
+            ["Source revision",entry.source_revision], ["Context pressure",entry.pressure]]), verify, result);
+        }
+      } catch (error) { if (current()) output.textContent = error.message; }
+      finally { trigger.disabled = false; }
+    }, "checkpoint-status"), output);
+  }
   if (scope.lookup) details.append(contextLookup(run, node.job, current));
   item.append(details);
   return item;
@@ -1950,6 +1980,21 @@ async function openExecutionGraph(run,trigger){
     const data=await api("collective",{id:run});if(!current())return;
     const view=data.execution,body=element("div");
     body.append(element("p","Expand a task to check its approved inputs. Observed exchanges below show what Apollo recorded."),facts([["Journal cursor",view.through],["Planned coverage",view.planned.coverage],["Observed coverage",view.observed.coverage]]));
+    if (view.views) {
+      const label = element("label","Show relationships ");
+      const select = element("select");
+      const list = element("ul");
+      const coverage = element("p");
+      for (const key of Object.keys(view.views)) select.add(new Option(key[0].toUpperCase()+key.slice(1),key));
+      select.onchange = () => {
+        const layer = view.views[select.value];
+        coverage.textContent = layer.edges.length + " of " + layer.total + " relationships · " + layer.coverage;
+        list.replaceChildren(...layer.edges.map(edge => element("li",edge.source+" → "+edge.target+" ("+edge.relation+")")));
+      };
+      select.onchange();
+      label.append(select);
+      body.append(label,coverage,list);
+    }
     const jobs = element("ul", null, "task-inputs");
     for (const node of view.nodes) jobs.append(taskInputs(node, run, current));
     body.append(element("h4","Jobs"),jobs,element("h4",`Ordering and disclosure (${view.planned.edges.length} of ${view.planned.total})`));
@@ -2436,7 +2481,15 @@ function reviewReport(report, id, readOnly = false) {
         const states = {"checks-passed": "Checks passed", reported: "Includes unverified reports",
           failed: "Checks failed", unverified: "Evidence incomplete"};
         result.replaceChildren(facts([["Evidence", states[receipt.state] || "Review pending"],
-          ["Progress receipt", receipt.id]]));
+          ["Progress receipt", receipt.id], ["Candidate tree",receipt.candidate_tree],
+          ["Source revision",receipt.source_revision]]));
+        for (const check of receipt.checks) {
+          const detail = element("details");
+          detail.append(element("summary",check.id+" · "+check.state));
+          for (const proof of check.evidence) detail.append(facts([["Job",proof.job],["Attempt",proof.attempt],
+            ["Origin run",proof.run],["Observation digest",proof.observation_sha256]]));
+          result.append(detail);
+        }
       } catch (error) {
         result.textContent = "Could not recheck evidence. " + error.message;
       } finally {

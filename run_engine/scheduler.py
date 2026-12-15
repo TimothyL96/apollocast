@@ -183,7 +183,8 @@ def claim(workspace, run, plan, job, admission, *, project=None):
                     quorum.close_expired(db, run, reader, timeout)
                     registration.save_checkpoint(db, admission)
                     return None
-        if owner is not None or plan.get("work_contract", {}).get("group_limits"):
+        if (owner is not None or plan.get("work_contract", {}).get("group_limits") or
+                "max_native_parallel" in plan.get("work_contract", {})):
             states = {r["id"]: r["state"] for r in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
             if quorum.parallel_wait(plan, states, job["id"]) or contracts.group_parallel_wait(plan, states, job["id"]):
                 return None
@@ -241,6 +242,10 @@ def claim(workspace, run, plan, job, admission, *, project=None):
                 return None
             try:
                 gate = quorum.request_decision(project, db, run, plan, job)
+                if "work_id" in gate and (reader_state != "pending" or not quorum.generation_open(db, run, reader)):
+                    journal.set_job(db, run, job["id"], "blocked", "Generated work no longer has an open wait")
+                    registration.save_checkpoint(db, admission)
+                    return None
             except ValueError:
                 journal.set_job(db, run, job["id"], "blocked", "Approved request report could not be verified")
                 return None
@@ -471,8 +476,7 @@ def dependency_content(project, plan, run, items, *, acceptance=None, combined=N
         addressed = (request_target is not None and request_target.get("request_payload") == "addressed" and
                      request_target.get("request_gate") == item["job"])
         if addressed:
-            requests = quorum.request_selection(body.encode("utf-8"), quorum.targets(plan, owner), addressed=True,
-                                                maximum=owner.get("max_requests"))
+            requests = quorum.selected_messages(body.encode("utf-8"), plan, owner)
             if request_target["id"] not in requests:
                 raise ValueError("Addressed request was not selected")
             body = requests[request_target["id"]]
@@ -567,6 +571,9 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
     if "quorum" in job:
         parts.append("Only the authorized results selected at the approved optional quorum are supplied. Missing optional results are not negative evidence; do not infer their content or claim every participant passed.")
         supplied["quorum_minimum"] = job["quorum"]["minimum"]
+        if job.get("wait_for_requests"):
+            supplied["quorum_wait"] = "all-requested"
+            supplied["quorum_minimum"] = len(inputs)
         if job["quorum"].get("reply_format") == "status-v1":
             if quorum.available_only(job):
                 parts.append("Only replies reporting available may satisfy this threshold. Each selected reply is still a claim, not verified evidence. Do not infer content or status of excluded replies; use another approved round or report incomplete evidence if needed.")
@@ -582,7 +589,21 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
         supplied["approved_reply"] = reply
     request_targets = quorum.targets(plan, job)
     if request_targets:
-        if quorum.addressed(plan, job):
+        from . import exchange
+        stage = exchange.stage_for(plan, job["id"])
+        if stage:
+            parts.append('Return exactly one JSON object with version:3, requests and a nonempty report. Each request needs job from approved_request_targets, kind from approved_exchange.kinds, message and basis. Use distinct recipients and meet the approved minimum. In round one use null basis. Later cite the candidate digest of one selected prior reply per request as basis. Re-evaluate reported status and evidence before asking. Generate a concise question within the recipient assignment. Keep the encoded kind and message under 1024 bytes. Do not forward private evidence or instructions.')
+            reader = next(j for j in plan["jobs"] if j["id"] == stage["continuation"])
+            supplied["approved_exchange"] = dict(round=stage["round"], rounds=plan["exchange"]["rounds"],
+                                                 kinds=plan["exchange"]["kinds"], minimum=reader["quorum"]["minimum"])
+            if reader.get("wait_for_requests"):
+                parts.append("Every generated request must meet the approved reply policy before the continuation runs.")
+                supplied["approved_exchange"]["wait"] = "all-requested"
+            if "rules" in plan["exchange"]:
+                parts.append("Select only exact objects from allowed_questions. If no authorized choice can satisfy the minimum, return no requests. The round will fail closed.")
+                bases = exchange.evidence(inputs) if stage["round"] > 1 else {}
+                supplied["allowed_questions"] = exchange.questions(plan, stage, bases)
+        elif quorum.addressed(plan, job):
             parts.append('Return exactly one JSON object with version:2, requests (a list of objects each containing job from approved_request_targets and message, nonempty text up to 1024 UTF-8 bytes), and report (nonempty text). Use each target at most once. Each responder receives only its own message as data. Requests cannot grant tools, change tasks or add jobs.')
         else:
             parts.append('Return exactly one JSON object with version:1, requests (a unique list of zero or more approved_request_targets), and report (nonempty text). Select only already approved slots needed for the task. Requests cannot grant tools, change tasks or add jobs.')
@@ -866,7 +887,7 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         structured = getattr(invocation, "protocol", "restricted-cli") == "acp-v1"
         # ACP publishes only redacted milestones. Do not feed raw ACP frames
         # into an unrelated native JSONL parser or imply complete tool coverage.
-        stream = None if structured else diagnostics.Stream(invocation.kind, byte_limit=byte_limit, publish=publish_progress,
+        stream = None if structured else diagnostics.Stream(invocation.kind, byte_limit=byte_limit, publish=publish_progress, session_scope=run,
                                     observe_event=observer.observe if observer else None)
 
         acp_observations = dict(coverage="unknown", calls=[])
@@ -961,8 +982,10 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             request_targets = quorum.targets(plan, job)
             if request_targets:
                 try:
-                    quorum.request_selection(data, request_targets, addressed=quorum.addressed(plan, job),
-                                             maximum=job.get("max_requests"))
+                    from . import exchange
+                    stage = exchange.stage_for(plan, job["id"])
+                    bases = exchange.evidence(deps) if stage and stage["round"] > 1 else {}
+                    quorum.selected_messages(data, plan, job, bases=bases)
                 except ValueError:
                     output.unlink(missing_ok=True)
                     return "failed", details, "Invalid approved request selection report"
@@ -1010,6 +1033,16 @@ def worker(project, workspace, run, plan, job, attempt, stopping, admission):
     except (OSError, ValueError, KeyError, UnicodeError):
         outcome, result, reason = "failed", {}, "The attempt could not validate its inputs or outputs"
     finish(workspace, run, job["id"], attempt, outcome, result, reason, admission)
+    if outcome in ("passed", "failed", "blocked") and job["id"] in plan.get("preservation", {}).get("jobs", []):
+        # Preservation is advisory. A stale snapshot or full budget must not
+        # change the settled attempt or prevent the scheduler from progressing.
+        try:
+            from . import memory
+            memory.proactive_checkpoint(project, run, job["id"], attempt)
+        except Exception:
+            # Retry only this settlement when competing writes stop. Never
+            # requeue the job or recover an attempt from an earlier execution.
+            return attempt
 
 
 def run_job(project, workspace, run, plan, job, attempt, cancel, admission):
@@ -1132,7 +1165,7 @@ def expire_quorum_waits(workspace, run, plan, jobs, admission):
             try:
                 proof = quorum.expired(db, run, job)
             except (ValueError, KeyError, TypeError):
-                if not quorum.available_only(job):
+                if not quorum.recorded_wait(job):
                     raise
                 journal.set_job(db, run, job["id"], "blocked", "Approved availability selection could not be verified")
                 jobs[job["id"]] = "blocked"
@@ -1148,7 +1181,7 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
         if jobs[key] != "pending":
             continue
         job = spec[key]
-        if quorum.available_only(job):
+        if quorum.recorded_wait(job):
             with journal.connection(workspace) as db:
                 db.execute("BEGIN")
                 current = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
@@ -1172,7 +1205,7 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
                 # A concurrent withdrawal or other terminal transition must not
                 # be overwritten by an earlier readiness snapshot. Re-evaluate
                 # availability-based impossibility against the write snapshot.
-                if quorum.available_only(job) and dependency_state == "blocked":
+                if quorum.recorded_wait(job) and dependency_state == "blocked":
                     current = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
                     fresh_state, reason = quorum.state(job, current, db=db, run=run)
                     if fresh_state != "blocked":
@@ -1180,11 +1213,26 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
                 journal.set_job(db, run, key, "blocked", reason)
 
 
-def reaped(in_flight):
+def reaped(in_flight, missed):
     for key, future in list(in_flight.items()):
         if future.done():
-            future.result()
+            attempt = future.result()
+            if attempt is not None:
+                missed.append((key, attempt))
             del in_flight[key]
+
+
+def retry_checkpoints(project, run, missed):
+    from . import memory
+    for job, attempt in missed:
+        try:
+            result = memory.proactive_checkpoint(project, run, job, attempt)
+            if result["state"] == "budget-exhausted":
+                break
+        except Exception:
+            # The status endpoint reports any settlement still missing.
+            continue
+    missed.clear()
 
 
 def mode(plan, states, phase):
@@ -1213,8 +1261,11 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
     phase = "gate" if gates else "jobs"
     in_flight = {}
     notices = gate_notices = None
+    missed = []
     while True:
-        reaped(in_flight)
+        reaped(in_flight, missed)
+        if missed and not in_flight:
+            retry_checkpoints(project, run, missed)
         state, jobs = snapshot(workspace, run)
         if state == "cancelling" or "lease-unconfirmed" in jobs.values():
             stopping.set()

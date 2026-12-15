@@ -509,6 +509,9 @@ class DeliveryTests(unittest.TestCase):
         dispositions = {open_finding["id"]: "The amended run's exact-tree check observed all 33 rows."}
         review.decide(self.project, successor, dispositions=dispositions, **action)
         patch = review.inspect(self.project, successor, export_patch=report["handoff_id"])
+        proof = review.progress_receipt(self.project, successor)
+        self.assertEqual(proof["candidate"]["edits"], handoff["delivery"]["edits"])
+        self.assertEqual(proof["candidate"]["id"], handoff["delivery"]["id"])
         self.assertEqual(delivery.reproduce(self.project, patch)["target"], handoff["delivery"]["target"])
 
     def test_amendment_can_carry_proven_edit_from_conflicted_candidate(self):

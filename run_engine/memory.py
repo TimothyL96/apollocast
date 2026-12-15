@@ -7,7 +7,7 @@ import json
 
 from team_builder.run_evidence import preview
 from team_builder.store import database
-from tool_catalog.checks import HASH, digest, validate
+from tool_catalog.checks import HASH, KEY, digest, validate
 
 VERSION = 1
 MAX_VIEW_BYTES = 32 * 1024
@@ -17,6 +17,173 @@ MAX_RECORD_BYTES = 256 * 1024
 MAX_PAGE = 50
 TABLE = "derived_evidence_views"
 REDACTIONS = "scoped_evidence_redactions"
+
+
+PRESERVATION = "proactive_preservation"
+MAX_PRESERVATIONS = 8
+
+
+def preservation_policy(plan, raw):
+    """Freeze a bounded metadata checkpoint fallback, with no inference calls."""
+    if not isinstance(raw, dict) or set(raw) != {"jobs", "max_captures", "fallback"}:
+        raise ValueError("Preservation requires jobs, max_captures and settlement fallback")
+    jobs, limit = raw["jobs"], raw["max_captures"]
+    if (not isinstance(jobs, list) or not jobs or len(jobs) > len(plan["jobs"]) or
+            any(not isinstance(job, str) for job in jobs) or len(set(jobs)) != len(jobs) or
+            type(limit) is not int or not 1 <= limit <= MAX_PRESERVATIONS or raw["fallback"] != "settlement"):
+        raise ValueError("Choose distinct report jobs, one to eight captures and settlement fallback")
+    eligible = {job["id"] for job in plan["jobs"] if job["kind"] == "harness" and "acceptance" not in job}
+    if not set(jobs) <= eligible:
+        raise ValueError("Preservation supports ordinary report jobs only")
+    return dict(version=1, jobs=sorted(jobs), max_captures=limit, fallback="settlement",
+                pressure="unknown", authority="approved-metadata-checkpoint-only")
+
+
+def require_amendment(prior, proposed):
+    """Avoid resetting capture allowances across an approved run successor."""
+    if "preservation" in prior or "preservation" in proposed:
+        raise ValueError("Preservation across amendments is unsupported; use a separately approved run")
+
+
+def _preservation_plan(project, run, job):
+    from . import journal
+    validate(HASH, run, "run ID")
+    validate(KEY, job, "job ID")
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        row = journal.get_run(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+        if digest(plan) != run:
+            raise ValueError("Approved preservation plan changed")
+        policy = plan.get("preservation")
+        if not policy or preservation_policy(plan, {k: policy[k] for k in ("jobs", "max_captures", "fallback")}) != policy:
+            raise ValueError("Run has no valid approved preservation policy")
+        if job not in policy["jobs"]:
+            raise ValueError("Job is outside the approved preservation policy")
+    return workspace, plan, policy
+
+
+def proactive_checkpoint(project, run, job, attempt):
+    """Capture one settled report's scoped references, within the frozen budget.
+
+    The scheduler calls this after settlement. It does not dispatch a model,
+    alter the attempt, extend a budget, or inject text into a future prompt.
+    """
+    from . import continuation, journal, trace
+    if not trace.bounded_id(attempt):
+        raise ValueError("Invalid preservation attempt")
+    workspace, plan, policy = _preservation_plan(project, run, job)
+    spec = next(item for item in plan["jobs"] if item["id"] == job)
+    for _ in range(3):
+        view = inspect(project, run, job)
+        with journal.connection(workspace) as db:
+            db.execute("BEGIN")
+            journal.get_run(db, project, workspace, run)
+            history = continuation.history(project, db, run, spec)
+            current = [item for item in history if item["attempt"] == attempt]
+            if len(current) != 1 or current[0]["state"] not in ("passed", "failed", "blocked"):
+                raise ValueError("Preservation needs one verified settled attempt")
+            pin = continuation.journal_pin(db, run, plan)
+        if pin["through"] == view["view"]["manifest"]["through"]:
+            break
+    else:
+        raise ValueError("The run kept advancing while preserving; a later settlement may retry")
+    doc = dict(version=1, run=run, job=job, attempt=attempt, policy_sha256=digest(policy),
+               trigger="settlement", pressure="unknown", manifest=view["manifest"],
+               journal=pin, history=history, source_revision=plan["commit"],
+               claims=view["view"]["manifest"]["claimed"],
+               authority="scoped-metadata-not-verified-memory")
+    key = digest(doc)
+    encoded = json.dumps(doc, sort_keys=True)
+    if len(encoded.encode("utf-8")) > MAX_RECORD_BYTES:
+        raise ValueError("Preservation checkpoint exceeds its size limit")
+    with database(project) as db:
+        db.execute("BEGIN IMMEDIATE")
+        require_visibility(db, run, job, view)
+        db.execute(f"CREATE TABLE IF NOT EXISTS {PRESERVATION} (run TEXT NOT NULL, job TEXT NOT NULL, "
+                   "attempt TEXT NOT NULL, id TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY(run,attempt))")
+        existing = db.execute(f"SELECT id,document FROM {PRESERVATION} WHERE run=? AND attempt=?", (run, attempt)).fetchone()
+        if existing:
+            prior = json.loads(existing[1])
+            if digest(prior) != existing[0] or prior["job"] != job:
+                raise ValueError("Preservation checkpoint changed")
+            return dict(id=existing[0], state="already-preserved", checkpoint=prior)
+        count = db.execute(f"SELECT count(*) FROM {PRESERVATION} WHERE run=?", (run,)).fetchone()[0]
+        if count >= policy["max_captures"]:
+            return dict(state="budget-exhausted", used=count, limit=policy["max_captures"])
+        db.execute(f"INSERT INTO {PRESERVATION} VALUES (?,?,?,?,?)", (run, job, attempt, key, encoded))
+    return dict(id=key, state="preserved", checkpoint=doc, used=count + 1, limit=policy["max_captures"])
+
+
+def preservation_status(project, run, job):
+    """Inspect this job's bounded checkpoint metadata, never captured content."""
+    from . import journal
+    workspace, _, policy = _preservation_plan(project, run, job)
+    inspect(project, run, job)
+    with journal.connection(workspace) as journal_db:
+        settled = [row[0] for row in journal_db.execute(
+            "SELECT id FROM attempts WHERE run=? AND job=? AND state IN ('passed','failed','blocked') ORDER BY rowid", (run, job))]
+    with database(project, read_only=True) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PRESERVATION,)).fetchone():
+            used = db.execute(f"SELECT count(*) FROM {PRESERVATION} WHERE run=?", (run,)).fetchone()[0]
+            rows = db.execute(f"SELECT id,document FROM {PRESERVATION} WHERE run=? AND job=? ORDER BY rowid", (run, job)).fetchall()
+        else:
+            used, rows = 0, []
+    records = []
+    for key, raw in rows:
+        doc = json.loads(raw)
+        if digest(doc) != key or doc["run"] != run or doc["job"] != job:
+            raise ValueError("Preservation checkpoint changed")
+        records.append(dict(id=key, attempt=doc["attempt"], through=doc["journal"]["through"],
+                            state=doc["history"][-1]["state"], source_revision=doc["source_revision"],
+                            claims=doc["claims"], pressure=doc["pressure"]))
+    captured = {item["attempt"] for item in records}
+    return dict(policy=policy, used=used, remaining=max(0, policy["max_captures"] - used), checkpoints=records,
+                settled_without_checkpoint=[attempt for attempt in settled if attempt not in captured],
+                access="metadata-only; historical checkpoints need current scope and evidence revalidation",
+                missing_reason="unknown; budget exhaustion, scope drift or a capture failure may prevent a checkpoint")
+
+
+def verify_preservation(project, run, job, key):
+    """Revalidate a saved historical reference against current authorization."""
+    from . import continuation, contracts, journal
+    validate(HASH, key, "preservation checkpoint ID")
+    workspace, plan, policy = _preservation_plan(project, run, job)
+    with database(project, read_only=True) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PRESERVATION,)).fetchone():
+            raise ValueError("Unknown preservation checkpoint")
+        row = db.execute(f"SELECT document FROM {PRESERVATION} WHERE run=? AND job=? AND id=?", (run, job, key)).fetchone()
+    if not row:
+        raise ValueError("Unknown preservation checkpoint in this scope")
+    doc = json.loads(row[0])
+    if (digest(doc) != key or doc.get("run") != run or doc.get("job") != job or
+            doc.get("policy_sha256") != digest(policy) or doc.get("source_revision") != plan["commit"]):
+        raise ValueError("Preservation checkpoint changed")
+    current = inspect(project, run, job)
+    current_by_id = {item["id"]: item for item in current["manifest"]["artifacts"]}
+    if any(current_by_id.get(item["id"]) != item for item in doc["manifest"]["artifacts"]):
+        raise ValueError("Preserved artifact is unavailable or outside current scope")
+    spec = next(item for item in plan["jobs"] if item["id"] == job)
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        journal.get_run(db, project, workspace, run)
+        if continuation.journal_pin(db, run, plan, through=doc["journal"]["through"]) != doc["journal"]:
+            raise ValueError("Preservation journal prefix changed")
+        history = continuation.history(project, db, run, spec)
+        if history[:len(doc["history"])] != doc["history"]:
+            raise ValueError("Preserved attempt history changed")
+        claims = sum(contracts.counts(db, run).values())
+        if claims < doc["claims"]:
+            raise ValueError("Preserved cumulative claims regressed")
+    # Confirm the current scope again after the journal snapshot, including any
+    # concurrent visibility or source revision change. No historical text is returned.
+    if inspect(project, run, job)["id"] != current["id"]:
+        raise ValueError("Current scoped evidence changed during validation")
+    return dict(id=key, run=run, job=job, attempt=doc["attempt"],
+                state="references-verified", claimed_at_capture=doc["claims"], claims_now=claims,
+                captured_through=doc["journal"]["through"], pressure="unknown",
+                authority="metadata-only-not-native-resume-or-task-acceptance")
 
 
 def artifact_id(kind, origin):

@@ -214,6 +214,8 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
         spec = draft["spec"]
     draft_revision = draft["revision"] if draft else None
     proposed = planner.make_plan(project, assignment, spec, workspace=workspace, allow_unready=True)
+    from . import memory
+    memory.require_amendment(prior, proposed)
     bounded = "work_contract" in prior or "work_contract" in proposed
     if bounded:
         spent = contracts.amended_claims(db, run, prior, proposed)

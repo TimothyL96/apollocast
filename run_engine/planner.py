@@ -131,7 +131,8 @@ def acceptance_evidence(raw, seat):
 def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None, project_slots=None,
               allow_unready=False):
     validate(KEY, assignment, "assignment ID")
-    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version", "retry_policy"), "execution specification")
+    known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version",
+                                  "retry_policy", "preservation", "exchange"), "execution specification")
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError(f"Plan needs one to {MAX_JOBS} useful jobs")
     workspace, workspace_slots, project_slots = journal.workspace_policy(
@@ -156,6 +157,9 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
             if portable is not None and {key: value for key, value in spec.items() if key != "configuration_version"} != portable:
                 raise ValueError("Pinned workflow specification changed; remove its version or pin an edited copy")
         from . import graph
+        if "exchange" in spec:
+            from . import exchange
+            spec = exchange.expand(spec)
         typed = "architecture" in ticket["team"]
         route_choices = {}
         seats = {s["id"]: s for s in ticket["team"]["nodes"]}
@@ -392,11 +396,19 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["configuration_lineage"] = configuration_lineage
     if any("quorum" in job or "request_gate" in job or "max_requests" in job for job in plan["jobs"]) and "work_contract" not in spec:
         raise ValueError("Optional quorum requires a cumulative work contract")
+    if "exchange" in spec:
+        plan["exchange"] = spec["exchange"]
+        if "wait" in plan["exchange"]:
+            for stage in plan["exchange"]["stages"]:
+                specs[stage["continuation"]]["wait_for_requests"] = True
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
     if "retry_policy" in spec:
         from . import policy
         plan["retry_policy"] = policy.freeze(plan, spec["retry_policy"])
+    if "preservation" in spec:
+        from . import memory
+        plan["preservation"] = memory.preservation_policy(plan, spec["preservation"])
     from . import candidate_lifecycle
     candidate_lifecycle.require_plan(plan)
     from . import fresh_actions, managed_replies

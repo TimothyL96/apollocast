@@ -24,6 +24,12 @@ An exact, fixed plan without delegation can amend instructions while preserving 
 
 All bounded work contracts reject conditional satisfaction skipping. Existing plans without the object retain their prior semantics and serialized form.
 
+### Limit native work
+
+Set `work_contract.max_native_parallel` to cap simultaneous native jobs and `max_native_activations` to cap their total claims, including retries. Both are optional. For example, two independent reports can run serially with one extra retry under `{"max_native_parallel":1,"max_native_activations":3,"max_activations":3}`. Run and team limits still apply. An uncertain exit holds its slot. A settled claim stays charged. Apollo reserves required work, approved quorum members, conditional stages and protected checks before admitting discretionary claims.
+
+These limits cover harness and edit jobs, excluding deterministic merge reconstruction. They cannot be combined with managed descendants or delegation. They count attempts, so provider token, cost and time limits require separate enforcement.
+
 ### Stop admitting attempts at a deadline
 
 Set **Start new attempts before** in the plan editor or add `"claim_before": "2030-01-31T16:00:00Z"` to the work contract. Use an absolute UTC timestamp with whole seconds. Preview and approve the revised plan. The scheduler checks the clock when reserving an attempt. At the deadline, it blocks new claims, including retries. Managed children use the earliest cutoff in their approved lineage. A pause does not extend it. Work already admitted can continue, including preparation and dispatch. A new deadline needs a new approval.
@@ -177,17 +183,25 @@ python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB -
 
 **This deletes every saved derived view for that run and job.** Each saved manifest binds the entire archive. Previously issued view IDs and checkpoints become stale. Use `--remove-memory` instead to delete only one saved view. Redaction leaves the underlying Git objects, journal, review evidence, other jobs and approved dispatch inputs intact. It cannot revoke a grant, recall a previously delivered prompt or erase copies already exported.
 
+### Preserve report checkpoint metadata
+
+An approved execution specification may include `preservation` with `jobs` naming ordinary report tasks, `max_captures` between one and eight and `fallback` set to `settlement`. This freezes a shared per-run capture budget. After an eligible report attempt settles, the scheduler attempts one scoped metadata checkpoint. It records the validated attempt history, journal prefix, source revision and authorized artifact references without starting a model or copying report text into a prompt. The same attempt cannot consume the budget twice. Failed, blocked and successful settled attempts are eligible when their scoped evidence remains valid. Cancellation, incomplete lifecycle or changed source may prevent a checkpoint.
+
+Inspect the remaining budget and checkpoint IDs with `python -I orchestrate.py run PLAN_DIGEST --project PROJECT --preservation-status JOB`. Revalidate one historical record with `python -I orchestrate.py run PLAN_DIGEST --project PROJECT --verify-preservation JOB CHECKPOINT_DIGEST`. Verification checks current scope, retained artifact identities, the captured journal prefix, settled history and non-regressing claims. It returns metadata rather than the captured source text. A changed or withheld artifact invalidates its historical checkpoint.
+
+Context pressure is **unknown** because this route has no qualified live context-window measurement. A missed capture gets one more chance when the scheduler has no jobs in flight. A failed capture leaves the report outcome intact. The approved settlement fallback does not measure pressure. Preservation cannot change the settled attempt or stop scheduling. Status shows the shared budget, checkpoints for the selected job and settled attempts without a checkpoint. A missing checkpoint has an unknown cause. Budget exhaustion and stale evidence are possible causes. These records do not guarantee recovery or native resume. They contain metadata and references, not canonical evidence bytes. Current scope, retained report bytes and provenance must be checked before reuse. The existing structured-restart checks remain authoritative. Amendments cannot add, remove or carry preservation until the capture budget is reconciled across successor runs. A separately approved new run has its own budget.
+
 ### Structured restart
 
 Set `restart_context: "structured"` on an ordinary report job with a cumulative work contract. Retry one explicit root at a time. Descendants restart cold. The retry records settled attempts, evidence references, selected dependency origins, approved goal, source, contract and job digests, and cumulative claims.
 
-In Office, open **Inspect resource envelope** and expand **Task identity and attempts**. Choose a task to compare its attempts. The logical task and seat stay fixed within the approved run. Each attempt has its own ID. The role version identifies the portable role definition. The team snapshot includes assignment-specific settings. A role digest does not establish that a profile was saved or grant access. Checks without a roster have no role. An unobserved native session remains unknown.
+In Office, open **Inspect resource envelope** and expand **Task identity and attempts**. Choose a task to compare its attempts. The logical task and seat stay fixed within the approved run. Each attempt has its own ID. The role version identifies the portable role definition. The team snapshot includes assignment-specific settings. A role digest does not establish that a profile was saved or grant access. Checks without a roster have no role. The agent version covers the portable role, settings and optional context. Setting sources show the winning layer for each key in team, role and seat order. For supported CLI opening events, Apollo hashes the run, provider and reported session identifier into a reference. A repeated reference within one run can flag possible reuse. It does not establish session continuity or independent work. An unobserved session remains unknown.
 
 New version-3 checkpoints bind this identity, including the saved profile when present. Apollo checks it against the frozen plan before admission and again before fresh dispatch. Recomputing the checkpoint digest after changing a role or seat cannot authorize a different task. Version 2 retains the original run and journal checks. Both versions pin the retained journal prefix by cursor, count and content digest, up to 4,096 events and 16 MiB. Apollo revalidates selected dependency contents and origins, previous successful report bytes and claim counts. Version 1 is historical only and needs a newly approved continuation before dispatch.
 
 The fresh turn receives bounded retained metadata and the ordinarily authorized context. It receives no failed raw output or hidden reasoning. Trace records a checkpoint digest. Missing lifecycle evidence blocks restart and claims remain charged. Native resume, compact, fork and steer still require route-specific verification.
 
-No general semantic index, active agent lookup service, proactive/procedural memory, cross-run/team retrieval, verified native fork/restore, canonical archival retention/deletion or broader repository access has been shipped by this checkpoint.
+No general semantic index, active agent lookup service, proactive memory agent or procedural memory, cross-run/team retrieval, verified native fork/restore, canonical archival retention/deletion or broader repository access has been shipped by this checkpoint.
 
 ## Run a paired no-paid fixture
 
@@ -225,4 +239,4 @@ Use `run ID --trace-otlp --limit 50` to print an offline OTLP JSON page. Repeat 
 
 ## Recheck a review
 
-Choose **Recheck evidence** in Live Office or run `run ID --progress-receipt`. Save the returned ID and supply it with `--checkpoint DIGEST` to detect changes. Apollo rebuilds the handoff and binds the receipt to the source, assignment, evaluator, candidate and observation digests. A missing tool receipt prevents a passing result. The human decision is recorded separately and changes the receipt. Only the ordinary review and export controls can release a candidate.
+Choose **Recheck evidence** in Live Office or run `run ID --progress-receipt`. Save the returned ID and supply it with `--checkpoint DIGEST` to detect changes. Apollo rebuilds the handoff and binds the receipt to the source, assignment, evaluator, candidate and observation digests. A missing tool receipt prevents a passing result. Version 2 names the origin run, logical task, agent and attempt for each check and records the combined candidate commit and edit references when available. Rebuild older digests before comparing. The human decision is recorded separately and changes the receipt. Only the ordinary review and export controls can release a candidate.

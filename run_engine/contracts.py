@@ -69,7 +69,7 @@ def verify_window(cutoff, event):
 
 
 def freeze(plan, requested):
-    if not isinstance(requested, dict) or set(requested) - {"claim_before", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "required_jobs", "group_limits", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel"}:
+    if not isinstance(requested, dict) or set(requested) - {"claim_before", "max_native_parallel", "max_native_activations", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "required_jobs", "group_limits", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel"}:
         raise ValueError("Unsupported work contract field or hard limit")
     participation = requested.get("participation", "exact")
     if participation not in ("exact", "minimum", "adaptive"):
@@ -108,6 +108,10 @@ def freeze(plan, requested):
         extra.update(eligible_jobs=sorted(keys), optional_jobs=sorted(optional),
                      admission_policy="static-frozen-leaves-no-dynamic-actions")
     quorum_members = quorum.validate_plan(plan, required)
+    if "exchange" in plan:
+        from . import exchange
+        exchange.require(plan)
+        extra["exchange_sha256"] = digest(plan["exchange"])
     if quorum_members:
         extra["quorum_members"] = sorted(quorum_members)
         extra["admission_policy"] = "frozen-optional-quorum-and-leaves"
@@ -164,6 +168,22 @@ def freeze(plan, requested):
                 initial + children + sum(n - 1 for n in reserve.values()) > total):
             raise ValueError("Invalid protected verification reserve or insufficient total claims")
         extra["verification_reserve"] = dict(sorted(reserve.items()))
+    if "max_native_parallel" in requested or "max_native_activations" in requested:
+        # Count reserved work, including source-blind checks and uncertain
+        # exits. A local deterministic reconstruction never calls a harness.
+        native = {j["id"] for j in jobs if j["kind"] in ("harness", "edit") and "merge" not in j}
+        if not native or children or "delegation" in plan:
+            raise ValueError("Native limits require native jobs without managed descendants or delegation")
+        mandatory = len(native & (required | triggered | quorum_members))
+        mandatory += sum(n - 1 for key, n in extra.get("verification_reserve", {}).items() if key in native)
+        for name, lower, upper in (
+                ("max_native_parallel", 1, min(plan["run_slots"], len(native))),
+                ("max_native_activations", max(1, mandatory), min(total, len(native) * cap))):
+            if name in requested:
+                if type(requested[name]) is not int or not lower <= requested[name] <= upper:
+                    raise ValueError(f"Native limit {name} must be between {lower} and {upper} including reserves")
+                extra[name] = requested[name]
+        extra["native_jobs"] = sorted(native)
     if "max_depth" in requested:
         limit = requested["max_depth"]
         if type(limit) is not int or not 1 <= limit <= MAX_JOBS:
@@ -226,7 +246,7 @@ def freeze(plan, requested):
 
 def require(plan):
     if "work_contract" not in plan:
-        if any("quorum" in job or "request_gate" in job or "max_requests" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
+        if "exchange" in plan or any("quorum" in job or "request_gate" in job or "max_requests" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
             raise ValueError("Optional quorum requires a cumulative work contract")
         return
     actual = plan["work_contract"]
@@ -240,7 +260,7 @@ def require(plan):
                 not set(change.get("carried", {})) <= set(prior)):
             raise ValueError("Invalid cumulative amendment claims")
     requested = {key: actual[key] for key in (
-        "claim_before", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel")
+        "claim_before", "max_native_parallel", "max_native_activations", "max_activations", "max_attempts_per_job", "participation", "verification_reserve", "max_depth", "managed_child_limit", "managed_child_max_depth", "managed_child_max_parallel")
         if key in actual}
     if "group_limits" in actual:
         if (not isinstance(actual["group_limits"], dict) or
@@ -339,6 +359,16 @@ def verify_ancestry(db, run, plan):
     verify_approval(db, run, plan)
 
 
+def resource_groups(contract):
+    yield from contract.get("group_limits", {}).items()
+    if "native_jobs" in contract:
+        # The slash is not a legal group ID. Keep this limit separate from
+        # organization membership while reusing its reservation and replay.
+        limits = {key.replace("native_", ""): contract[key]
+                  for key in ("max_native_parallel", "max_native_activations") if key in contract}
+        yield "runtime/native", dict(jobs=contract["native_jobs"], **limits)
+
+
 def reservation(plan, used):
     contract = plan.get("work_contract")
     if contract is None:
@@ -356,7 +386,7 @@ def reservation(plan, used):
                        for key, n in contract.get("verification_reserve", {}).items())
     children = contract.get("managed_child_limit", 0)
     groups = {}
-    for key, group in contract.get("group_limits", {}).items():
+    for key, group in resource_groups(contract):
         members = set(group["jobs"])
         claimed = sum(used.get(job, 0) for job in members)
         required = members & (set(contract["required_jobs"]) | set(contract.get("quorum_members", [])) | set(contract.get("conditional_observers", [])) | set(contract.get("conditional_actions", [])))
@@ -404,7 +434,7 @@ def admission_problem(plan, used, requested):
 
 def group_parallel_wait(plan, states, job):
     """An uncertain exit remains occupied at every configured ancestor."""
-    for key, group in plan.get("work_contract", {}).get("group_limits", {}).items():
+    for key, group in resource_groups(plan.get("work_contract", {})):
         if job in group["jobs"] and "max_parallel" in group:
             if sum(states.get(member) in ("running", "lease-unconfirmed") for member in group["jobs"]) >= group["max_parallel"]:
                 return key

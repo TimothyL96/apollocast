@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-15 | Bound native work and follow-up requests
+
+Keep native claims separate from local checks and reuse cumulative reservation and replay. Expose the winning setting layer and a run-scoped session reference. Store only scoped metadata at report settlement. Restrict Custom roles by job behavior. Reserve every round before approval so a generated question can change the recipient and wait size without expanding authority. Keep the ordinary single-round route unchanged.
+
 ## 2026-12-15 | Verify focus return before retry
 
 Check that closing the review handoff returns keyboard focus to Review before directing focus to the enabled retry action. Keep the keyboard confirmation and returned-job assertions. The test must not depend on a screenshot delay.

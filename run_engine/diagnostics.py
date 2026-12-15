@@ -129,6 +129,9 @@ def safe_progress(progress):
     if not isinstance(stage, str) or stage not in STAGES:
         return None
     result = dict(stage=stage)
+    session = progress.get("session_ref")
+    if stage == "session-opened" and isinstance(session, str) and re.fullmatch("[0-9a-f]{64}", session):
+        result["session_ref"] = session
     if progress.get("provisional") is True:
         result["provisional"] = True
     reason = progress.get("reason")
@@ -387,7 +390,8 @@ class CodexAcceptance:
 class Stream:
     """Deduplicate milestones and retain the first terminal usage observation."""
 
-    def __init__(self, kind, *, byte_limit, publish, observe_event=None):
+    def __init__(self, kind, *, byte_limit, publish, observe_event=None, session_scope=None):
+        self.session_scope = session_scope
         self.project_event = {"codex": codex_update, "claude": claude_update}[kind]
         self.report = bytearray() if kind == "claude" else None
         self.byte_limit = byte_limit
@@ -441,6 +445,12 @@ class Stream:
         if not progress:
             return
         stage = progress["stage"]
+        if stage == "session-opened" and self.session_scope:
+            name = "thread_id" if self.tool_calls.provider == "codex" else "session_id"
+            raw = event.get(name)
+            if isinstance(raw, str) and 0 < len(raw) <= 128 and raw.strip():
+                token = json.dumps(["session-v1", self.session_scope, self.tool_calls.provider, raw])
+                progress["session_ref"] = hashlib.sha256(token.encode()).hexdigest()
         if stage == "provider-failed" and progress.get("reason") and not self.reason:
             self.reason = progress["reason"]
         usage = progress.pop("usage", None)

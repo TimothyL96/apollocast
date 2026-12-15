@@ -130,6 +130,34 @@ class CandidateLifecycleTests(TestCase):
     setUp = Fixture.setUp
     git = Fixture.git
 
+    def test_concurrent_candidate_indexes_have_separate_writes_and_cleanup(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from run_engine import delivery, source
+
+        rendezvous = Barrier(2, timeout=30)
+
+        def propose(value):
+            with delivery.repository(self.project, self.base) as root:
+                patch = ("diff --git a/query.txt b/query.txt\n--- a/query.txt\n+++ b/query.txt\n"
+                         "@@ -1 +1 @@\n-normalize=false\n+normalize=" + value + "\n").encode("ascii")
+                tree = delivery.apply(root, self.base, patch)
+                rendezvous.wait()
+                self.assertEqual(source.git(root, "show", ":query.txt"), ("normalize=" + value + "\n").encode())
+                return root, tree
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            left, right = pool.map(propose, ["first", "second"])
+        self.assertNotEqual(left[0], right[0])
+        self.assertNotEqual(left[1], right[1])
+        self.assertFalse(left[0].exists() or right[0].exists())
+        self.assertEqual(source.git(self.project, "show", ":query.txt"), b"normalize=false\n")
+        self.assertEqual((self.project / "query.txt").read_bytes(), b"normalize=false\n")
+        with self.assertRaises(delivery.DeliveryError):
+            with delivery.repository(self.project, self.base) as interrupted:
+                delivery.apply(interrupted, self.base, b"invalid patch")
+        self.assertFalse(interrupted.exists())
+
     def candidate(self, path, content, *, expected_state="completed"):
         """Use the real scheduler, scoped patch builder and protected Python check."""
         import subprocess
@@ -247,10 +275,21 @@ class CandidateLifecycleTests(TestCase):
         self.assertEqual(len(life.history(self.project, one)["checkpoints"]), 3)
         handoff = review.inspect(self.project, one)
         review.decide(self.project, one, handoff=handoff["handoff_id"], verdict="approved", by="Operator", note="Checked independent candidate")
+        with mock.patch.object(life.collective, "protected_observations", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "fresh protected checks"):
+                life.fork_preview(self.project, one, restored["id"])
         fork = runs.perform(self.project, "candidate-fork-preview", dict(id=one, checkpoint=restored["id"]))
         with self.assertRaises(ValueError):
             life.fork(self.project, one, restored["id"], approval="0" * 64)
         raw = life.fork(self.project, one, restored["id"], approval=fork["id"])
+        self.assertEqual([item["job"] for item in fork["checks"]], ["check"])
+        self.assertEqual(fork["checks"][0]["disposition"], "pass")
+        self.assertEqual(fork["checks"][0]["run"], one)
+        candidate = restored["snapshot"]["candidate"]
+        with self.assertRaisesRegex(ValueError, "parent or tree"):
+            life.verify_fork(self.project, raw, dict(candidate, target=self.base))
+        with self.assertRaises(ValueError):
+            life.verify_fork(self.project, raw[:-16], candidate)
         bundle = self.area / "candidate.bundle"
         bundle.write_bytes(raw)
         other = self.area / "forked-project"

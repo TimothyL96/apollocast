@@ -1,0 +1,189 @@
+"""Bounded task generation on the real scheduler with one worker slot."""
+import copy
+import json
+from unittest import TestCase, mock
+
+from run_engine import contracts, foundation, journal, review, scheduler, trace
+from tests import test_typed_replies
+
+
+class ExchangeTests(TestCase):
+    for name in ("setUp", "prepare", "git", "new_project", "assignment", "approve", "child", "run_cli",
+                 "setup_plan", "request_plan", "plan", "execute", "setup_typed"):
+        locals()[name] = getattr(test_typed_replies.TypedReplyTests, name)
+    del name
+
+    def configuration(self):
+        ticket, spec = self.setup_typed()
+        spec["exchange"] = dict(requester="required", continuation="reader", rounds=2,
+                                kinds=["clarify", "investigate"])
+        spec["jobs"][3]["max_requests"] = 1
+        spec["jobs"][-1]["quorum"]["timeout_seconds"] = 120
+        spec["work_contract"].update(max_activations=9, max_depth=5)
+        return ticket, spec
+
+    def exercise(self, plan, fault=None):
+        original = scheduler.instruction
+        prompts, outputs = [], {}
+
+        def instruct(*args, **kwargs):
+            result = original(*args, **kwargs)
+            data = json.loads(result.split("\n\n")[-1])
+            key = data["job"].split("FIXTURE-", 1)[-1]
+            prompts.append(data)
+            if "approved_exchange" in data:
+                first = data["approved_exchange"]["round"] == 1
+                task = dict(job="fast" if first else "late-r2", kind="clarify" if first else "investigate",
+                            message="Which file?" if first else "What date?",
+                            basis=None if first else data["dependencies"][0]["candidate"])
+                if not first and fault == "basis":
+                    task["basis"] = "0" * 64
+                if first and fault == "extra":
+                    extra = dict(task, job="late", message="Can you check?")
+                    outputs[key] = json.dumps(dict(version=3, requests=[task, extra], report="With backup"))
+                    return result
+                if first and fault == "grant":
+                    task["paths"] = ["private"]
+                outputs[key] = json.dumps(dict(version=3, requests=[task], report="PRIVATE rationale"))
+            elif "approved_reply" in data:
+                reply = dict(version=1, kind="request-response", **data["approved_reply"],
+                             status="unknown" if key == "fast" else "available",
+                             text="PRIVATE first response" if key == "fast" else "Wednesday")
+                if key == "late" and fault == "replay":
+                    reply["correlation"] = prompts[1]["approved_reply"]["correlation"]
+                outputs[key] = json.dumps(reply)
+            else:
+                outputs[key] = "Final assessment"
+            return result
+
+        with mock.patch.object(scheduler, "instruction", side_effect=instruct):
+            run, result, _ = self.execute(plan, outputs=outputs, late_wait=False)
+        return run, result, prompts
+
+    def test_same_run_followup_rechecks_evidence_and_pins_owner(self):
+        ticket, spec = self.configuration()
+        original = copy.deepcopy(spec)
+        plan = self.plan(ticket, spec)
+        self.assertEqual(spec, original)
+        self.assertEqual(len(plan["jobs"]), 9)
+        self.assertEqual(plan["run_slots"], 1)
+        run, result, prompts = self.exercise(plan)
+        self.assertEqual(result["state"], "completed", result)
+        ask, first, follow, second, final = prompts
+        self.assertEqual(ask["approved_exchange"]["round"], 1)
+        self.assertEqual(follow["approved_exchange"]["round"], 2)
+        self.assertIn("PRIVATE first response", json.dumps(follow))
+        self.assertNotIn("PRIVATE", json.dumps([first, second, final]))
+        self.assertIn("What date?", second["dependencies"][0]["content"])
+        self.assertIn("Wednesday", json.dumps(final))
+        self.assertNotEqual(first["approved_reply"]["correlation"], second["approved_reply"]["correlation"])
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+        events = trace.read(self.project, run, limit=100)["events"]
+        tasks = [e["request_gate"]["work_id"] for e in events if e.get("request_gate", {}).get("selected")]
+        self.assertEqual(tasks, [item["approved_reply"]["correlation"] for item in (first, second)])
+        with journal.connection(journal.location(self.project)) as db:
+            self.assertEqual(sum(contracts.counts(db, run).values()), 5)
+        self.assertEqual(foundation.scoped(self.project, run, "late-r2", query="PRIVATE")["matches_returned"], 0)
+
+    def test_replayed_reply_cannot_satisfy_later_wait(self):
+        run, result, prompts = self.exercise(self.plan(*self.configuration()), "replay")
+        self.assertEqual(len(prompts), 4)
+        self.assertEqual(result["jobs"]["late-r2"]["state"], "failed")
+        self.assertEqual(result["jobs"]["reader"]["state"], "blocked")
+
+    def test_selected_backup_is_never_dispatched_after_success(self):
+        ticket, spec = self.configuration()
+        spec["jobs"][3]["max_requests"] = 2
+        run, result, prompts = self.exercise(self.plan(ticket, spec), "extra")
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(result["jobs"]["late"]["state"], "blocked")
+        self.assertEqual(len(prompts), 5)
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+
+    def test_dynamic_wait_tracks_two_then_one_selected_reply_in_the_same_run(self):
+        ticket, spec = self.configuration()
+        spec["exchange"]["wait"] = "all-requested"
+        spec["jobs"][3]["max_requests"] = 2
+        plan = self.plan(ticket, spec)
+        run, result, prompts = self.exercise(plan, "extra")
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual([item["quorum_minimum"] for item in prompts if "quorum_wait" in item], [2, 1])
+        self.assertEqual([len(item["dependencies"]) for item in prompts if "quorum_wait" in item], [2, 1])
+        events = trace.read(self.project, run, limit=100)["events"]
+        self.assertEqual([e["quorum"]["minimum"] for e in events if "quorum" in e], [2, 1])
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+
+    def rules(self):
+        ticket, spec = self.configuration()
+        spec["exchange"]["rules"] = [
+            dict(when="initial", member="fast", kind="clarify", message="Which file?"),
+            dict(when="unknown", member="late", kind="investigate", message="What date?"),
+            dict(when="stale", member="fast", kind="clarify", message="Check timestamp")]
+        return ticket, spec
+
+    def test_only_status_matched_questions_and_exact_exposure_survive_replay(self):
+        plan = self.plan(*self.rules())
+        run, result, prompts = self.exercise(plan)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(prompts[2]["allowed_questions"], [dict(job="late-r2", message="What date?",
+                         kind="investigate", basis=prompts[2]["dependencies"][0]["candidate"])])
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+        with journal.connection(journal.location(self.project), write=True) as db:
+            event, = [e for e in journal.matching_events(db, run, kind="attempt-dispatched") if e["job"] == "reader-r1"]
+            event["details"]["communications"] = []
+            db.execute("UPDATE events SET document=? WHERE run=? AND id=?", (journal.encoded(event), run, event["id"]))
+        with self.assertRaises(ValueError):
+            foundation.scoped(self.project, run, "late-r2", query="date")
+        self.assertTrue(review.inspect(self.project, run)["handoff"]["issues"])
+
+    def test_rules_deny_unapproved_redisclosure_even_with_a_valid_basis(self):
+        ticket, spec = self.rules()
+        spec["exchange"]["rules"][1]["message"] = "Ask about a checksum"
+        _, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(result["jobs"]["reader-r1"]["state"], "failed")
+
+    def test_rules_cannot_depend_on_status_hidden_from_the_requester(self):
+        ticket, spec = self.rules()
+        spec["jobs"][-1]["quorum"]["selection"] = "reported-available"
+        with self.assertRaisesRegex(ValueError, "rules cannot meet"):
+            self.plan(ticket, spec)
+
+    def test_forged_responder_delivery_blocks_release_even_with_matching_candidate(self):
+        run, result, _ = self.exercise(self.plan(*self.configuration()))
+        self.assertEqual(result["state"], "completed", result)
+        with journal.connection(journal.location(self.project), write=True) as db:
+            event, = [e for e in journal.matching_events(db, run, kind="attempt-dispatched") if e["job"] == "fast"]
+            event["details"]["communications"][0]["origin"]["seat"] = "late"
+            db.execute("UPDATE events SET document=? WHERE run=? AND id=?", (journal.encoded(event), run, event["id"]))
+        with self.assertRaises(ValueError):
+            foundation.scoped(self.project, run, "reader", query="Wednesday")
+        self.assertTrue(review.inspect(self.project, run)["handoff"]["issues"])
+
+    def test_forged_basis_cannot_release_second_recipient(self):
+        _, result, prompts = self.exercise(self.plan(*self.configuration()), "basis")
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(result["jobs"]["reader-r1"]["state"], "failed")
+
+    def test_generated_task_cannot_add_a_grant(self):
+        _, result, prompts = self.exercise(self.plan(*self.configuration()), "grant")
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(result["jobs"]["required"]["state"], "failed")
+
+    def test_expansion_never_relaxes_existing_limits_or_routes(self):
+        ticket, template = self.configuration()
+        for change in (lambda s: s["work_contract"].update(max_activations=8),
+                       lambda s: s["work_contract"].update(max_depth=4),
+                       lambda s: s["exchange"].update(rounds=5),
+                       lambda s: s["exchange"].update(kinds=["write"]),
+                       lambda s: s["jobs"][0].update(routes={}),
+                       lambda s: s["jobs"][-1]["quorum"].pop("timeout_seconds"),
+                       lambda s: s["jobs"][0].update(disclose=["required", "late"])):
+            spec = copy.deepcopy(template)
+            change(spec)
+            with self.assertRaises(ValueError):
+                self.plan(ticket, spec)
+        plan = self.plan(ticket, template)
+        plan["exchange"]["stages"][1]["members"].reverse()
+        with self.assertRaises(ValueError):
+            contracts.require(plan)
