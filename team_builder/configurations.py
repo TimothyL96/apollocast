@@ -177,11 +177,19 @@ def agent_definition(team, seat):
 
 def agent_lineage(team):
     portable = model.profile_template(team)
+    originals = {node["id"]: node for node in team["nodes"]}
     result = {}
     for seat in portable["nodes"]:
         definition, sources = agent_definition(portable, seat)
+        original = originals[seat["id"]]
+        setup = model.seat_setup(original)
+        overrides = {key: original[key]["mode"] for key in ("context_override", "instructions_override")
+                     if key in original}
         result[seat["id"]] = dict(agent_sha256=digest(dict(version=VERSION, kind="agent", definition=definition)),
-                                  setting_sources=sources)
+                                  setting_sources=sources, overrides=overrides,
+                                  context_default=setup["context_default_source"],
+                                  instructions_default=setup["instructions_default_source"],
+                                  context_mode=setup["effective_context"]["mode"])
     return result
 
 

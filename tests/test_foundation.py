@@ -71,6 +71,19 @@ class ContractTests(TestCase):
         self.assertIsNone(opened(None))
         self.assertEqual(opened("first"), opened("first"))
         self.assertNotEqual(opened("first"), opened("second"))
+        events = []
+        stream = diagnostics.Stream("codex", byte_limit=1024, publish=events.append, session_scope="first")
+        stream.feed(b'{"type":"thread.started","thread_id":"private-key"}\n' * 3)
+        self.assertEqual(events, [dict(stage="session-opened", session_ref=opened("first")),
+                                  dict(stage="session-opened")])
+
+    def test_duplicate_identity_or_changed_evaluator_cannot_rebind_a_contract(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate task"):
+            contracts.freeze(dict(self.plan, jobs=self.plan["jobs"] * 2), {})
+        for change in ({"review": {"criteria": []}}, {"commit": "d" * 40},
+                       {"assignment": dict(self.plan["assignment"], revision=2)}):
+            with self.assertRaisesRegex(ValueError, "contract changed"):
+                contracts.require(dict(self.plan, **change))
 
     def test_protected_claim_and_stable_identity(self):
         used = Counter(work=1)
@@ -440,6 +453,13 @@ else:
         effective = configurations.agent_lineage(layered)[worker["id"]]
         self.assertEqual(effective["setting_sources"], {"harness":"seat", "model":"role"})
         self.assertNotEqual(sources["agent_sha256"], effective["agent_sha256"])
+        layered["nodes"][1].update(instructions_override=dict(mode="add", text="Check a private canary."),
+                                   context_override=dict(mode="replace", inputs=["source"]))
+        overridden = configurations.agent_lineage(layered)[worker["id"]]
+        self.assertEqual(overridden["overrides"], {"instructions_override":"add", "context_override":"replace"})
+        self.assertEqual(overridden["instructions_default"], "profile")
+        self.assertNotIn("private canary", json.dumps(overridden))
+        self.assertNotEqual(effective["agent_sha256"], overridden["agent_sha256"])
         self.assertEqual(role["definition"]["instructions"], "Reusable fixture guidance")
         updated = put("role", dict(role["definition"], instructions="Revised fixture guidance"))
         self.assertNotEqual(role["id"], updated["id"])

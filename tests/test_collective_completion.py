@@ -183,7 +183,9 @@ class CandidateLifecycleTests(TestCase):
                      paths=[path], write_paths=[path]),
                 dict(id="check", kind="tool", seat="reviewer-4", instruction="Verify candidate settings",
                      tool=ref, candidate=True, input={}, needs=["edit"])]
-        spec = dict(jobs=jobs, review=dict(authors=["edit"], reviewer="reviewer-4", criteria=[dict(
+        spec = dict(jobs=jobs, work_contract=dict(max_native_parallel=1, max_native_activations=1,
+                    max_activations=2, verification_reserve={"check":1}),
+                    review=dict(authors=["edit"], reviewer="reviewer-4", criteria=[dict(
             id="valid", requested="Both settings valid", evidence=["check"])]))
         plan = planner.make_plan(self.project, ticket["id"], spec)
         run = digest(plan)
@@ -199,6 +201,7 @@ class CandidateLifecycleTests(TestCase):
 
         def execute(invocation, *, output, stdout, started, **options):
             self.assertTrue(started())
+            stdout(b'{"type":"thread.started","thread_id":"fixture-candidate-session"}\n')
             output.write_bytes(invocation.content)
             return "passed", None
 
@@ -217,7 +220,7 @@ class CandidateLifecycleTests(TestCase):
         return run, status
 
     def test_checkpoint_prune_restore_verified_fork_and_disjoint_merge(self):
-        from run_engine import candidate_lifecycle as life, edits, source
+        from run_engine import candidate_lifecycle as life, edits, foundation, source
         from team_builder import runs
         (self.project / "merge-check.py").write_text(
             "from pathlib import Path\n"
@@ -240,6 +243,23 @@ class CandidateLifecycleTests(TestCase):
             self.assertTrue(life.history(self.project, run)["available"])
             return dict(run=run, checkpoint=record["id"])
         a, b, c = [capture(run) for run in (one, two, three)]
+        before = foundation.read(self.project, one)
+        editor, checker = before["attempts"]
+        self.assertEqual((editor["job"], checker["job"]), ("edit", "check"))
+        self.assertEqual(before["claim_replay"], "pass")
+        self.assertEqual(before["reservation"]["remaining"], 0)
+        self.assertNotEqual(editor["agent"], checker["agent"])
+        self.assertNotEqual(editor["task"], checker["task"])
+        self.assertEqual(len(editor["native_session"]), 64)
+        self.assertIsNone(checker["native_session"])
+        self.assertNotIn("fixture-candidate-session", json.dumps(before))
+        replica = foundation.read(self.project, three)["attempts"][0]
+        for field in ("agent", "task", "native_session", "id"):
+            self.assertNotEqual(editor[field], replica[field])
+        receipt = review.progress_receipt(self.project, one)
+        self.assertEqual(receipt["candidate"]["edits"][0]["attempt"], editor["id"])
+        proof, = receipt["checks"][0]["evidence"]
+        self.assertEqual((proof["task"], proof["attempt"]), (checker["task"], checker["id"]))
         with self.assertRaisesRegex(ValueError, "human-approved"):
             life.fork_preview(self.project, one, a["checkpoint"])
         merged = runs.perform(self.project, "candidate-merge", dict(id=one, checkpoints=[a, b]))
@@ -286,6 +306,12 @@ class CandidateLifecycleTests(TestCase):
         self.assertEqual(fork["checks"][0]["disposition"], "pass")
         self.assertEqual(fork["checks"][0]["run"], one)
         candidate = restored["snapshot"]["candidate"]
+        self.assertEqual(receipt["candidate"]["id"], candidate["id"])
+        self.assertEqual(fork["checks"][0]["attempt"], checker["id"])
+        after = foundation.read(self.project, one)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["contract"], before["contract"])
+        self.assertEqual(after["reservation"], before["reservation"])
         with self.assertRaisesRegex(ValueError, "parent or tree"):
             life.verify_fork(self.project, raw, dict(candidate, target=self.base))
         with self.assertRaises(ValueError):

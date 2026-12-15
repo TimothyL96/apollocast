@@ -808,6 +808,8 @@ sys.exit(work(Path(project), run, revision))
   assert.match(await detailText("Reported session reference"), /^[0-9a-f]{64}$/);
   assert.match(await detailText("Attempt"), /^a-/);
   await click(".identity-digests summary");
+  assert.match(await detailText("Agent version"), /^[0-9a-f]{64}$/);
+  assert.match(await detailText("Settings from"), /harness \(seat\)/);
   const logicalTask = await detailText("Logical task");
   const teamSnapshot = await detailText("Team snapshot");
   assert.match(logicalTask, /^[0-9a-f]{64}$/);

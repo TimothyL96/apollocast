@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-15 | Verify logical identity and reusable configuration
+
+The candidate fixture follows distinct editor and checker attempts across prune, restore and verified export with no new claims. An identical edit in another run has separate identities. Duplicate jobs, changed contract inputs and ambiguous provider openings have negative checks. Legacy imports, composition, role edits, assignment override provenance, frozen versions, retirement and rejected authority fields cover configuration reuse. See [1A evidence](../../TODO.md#post-g11-closure-sequence) and the foundation, team Builder and collective completion suites. P09.1c and P09.1d remain open.
+
 ## 2026-12-15 | Bound native work and follow-up requests
 
 The 1A–1D checkpoint adds task and candidate provenance, native claim limits, scoped report checkpoints, Custom restrictions, graph views, bundle reconstruction and repeated typed questions. Focused tests cover protected retry refusal, prefix drift, withheld evidence, replayed replies and corrupt bundles. Browser fixtures exercise draft reload and reference verification. An earlier overlapping report fixture missed a checkpoint. Added bounded rechecks and a retry after concurrent work settles. The original SQLite sidecar transient was not conclusively attributed. Native session recovery, spend enforcement, arbitrary message isolation, descendant recovery and full acceptance remain open. See [the current tracker](../../TODO.md#post-g11-closure-sequence).

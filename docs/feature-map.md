@@ -1,12 +1,12 @@
 # Current feature and verification map
 
-This is a maintainer/user map of the implementation, not another backlog. [TODO](../TODO.md) owns acceptance and batch order; all original G01-G11 batches have implementation checkpoints. The [post-G11 closure sequence](../TODO.md#post-g11-closure-sequence) assigns the 116 open mandatory parent/child entries once and retains five optional research entries. This map is evidence and residual limits, not a competing completion checklist. An implemented entry point does not establish native qualification, browser usability or the intended final feature. Tests named here use disposable fixtures unless the historical qualification guide explicitly records live evidence.
+This is a maintainer/user map of the implementation, not another backlog. [TODO](../TODO.md) owns acceptance and batch order; all original G01-G11 batches have implementation checkpoints. The [post-G11 closure sequence](../TODO.md#post-g11-closure-sequence) assigns the 114 open mandatory parent/child entries once and retains five optional research entries. This map is evidence and residual limits, not a competing completion checklist. An implemented entry point does not establish native qualification, browser usability or the intended final feature. Tests named here use disposable fixtures unless the historical qualification guide explicitly records live evidence.
 
 ### Execution checkpoints for 1A–1D
 
 | Surface | Evidence to inspect | Limit |
 | --- | --- | --- |
-| [Native claims and configuration](cognitive-foundation.md#limit-native-work) | `test_foundation`, `test_foundation_followup`, Office task history | Provider-reported identifiers may be missing. Claims measure attempts. |
+| [Native claims and configuration](cognitive-foundation.md#limit-native-work) | `test_foundation`, `test_foundation_followup`, Office task history | P09.1a and P09.1b cover identity and versioned configuration. See also `test_team_builder` and the candidate lifecycle in `test_collective_completion`. Provider-reported identifiers may be missing. Claims measure attempts. |
 | [Review](cognitive-foundation.md#recheck-a-review) and checkpoints | `test_delivery`, `test_preservation`, `test_sqlite_sidecar_race`, Office graph | Checkpoints retain references. They cannot restore a process or transfer authority. |
 | [Custom graph and candidates](collective-execution.md) | `test_collective_graph`, `test_collective_completion`, `test_collective_g08` | Planned edges describe permissions. Bundle reconstruction checks the exported Git tree. Neither proves runtime isolation. |
 | [Repeated requests](collective-execution.md#generate-follow-up-work-in-the-same-run) | `test_exchange`, `test_quorum`, `test_typed_replies`, Builder draft reload | Tasks need reserved slots. Use exact question rules to constrain forwarded text. |

@@ -1378,6 +1378,10 @@ function taskHistory(view) {
     identity.append(element("summary", "View exact identifiers"), facts([
       ["Logical task", task.task], ["Agent version",lineage?.agent_sha256],
       ["Settings from",Object.entries(lineage?.setting_sources || {}).map(([key,value]) => key+" ("+value+")").join(", ")],
+      ["Instruction default",lineage?.instructions_default], ["Context default",lineage?.context_default],
+      ["Context mode",lineage?.context_mode],
+      ["Assignment overrides",Object.entries(lineage?.overrides || {}).map(([key,value]) =>
+        key.replace("_override","")+" ("+value+")").join(", ")],
       ["Role version", task.role_sha256], ["Team snapshot", task.team_sha256],
       ["Saved profile", task.profile], ["Work contract", task.contract_sha256]
     ]));

@@ -78,6 +78,8 @@ def freeze(plan, requested):
         raise ValueError("Bounded participation is incompatible with conditional satisfaction skipping")
     jobs = plan["jobs"]
     keys = {j["id"] for j in jobs}
+    if len(keys) != len(jobs):
+        raise ValueError("Duplicate task identity")
     required = keys
     extra = {}
     if "claim_before" in requested:

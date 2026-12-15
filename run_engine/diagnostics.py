@@ -446,6 +446,13 @@ class Stream:
             return
         stage = progress["stage"]
         if stage == "session-opened" and self.session_scope:
+            # One bounded conflict marker lets replay withdraw the reference.
+            # Never publish the identifier from a second opening.
+            if stage in self.seen:
+                if "ambiguous-opening" not in self.seen:
+                    self.seen.add("ambiguous-opening")
+                    self.publish(dict(stage=stage))
+                return
             name = "thread_id" if self.tool_calls.provider == "codex" else "session_id"
             raw = event.get(name)
             if isinstance(raw, str) and 0 < len(raw) <= 128 and raw.strip():
