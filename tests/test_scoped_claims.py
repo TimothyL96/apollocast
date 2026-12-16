@@ -1,9 +1,10 @@
 """Replay targeted prompts and operator citations without widening disclosure."""
 import json
+import re
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
-from run_engine import adapters, foundation, journal, memory, planner, process, repository_map, scheduler
+from run_engine import review, adapters, foundation, journal, memory, planner, process, repository_map, scheduler
 from team_builder import runs
 from team_builder.store import perform
 from tests import test_foundation
@@ -11,15 +12,16 @@ from tool_catalog.checks import digest
 
 
 class ScopedClaimTests(TestCase):
-    for name in ("setUp", "prepare", "git", "new_project", "assignment", "approve", "plan"):
+    for name in ("setUp", "prepare", "git", "new_project", "assignment", "approve", "plan", "scope_job"):
         locals()[name] = getattr(test_foundation.FoundationTests, name)
     del name
 
-    def targeted(self):
-        (self.project / "scope.py").write_text("def undisclosed_symbol(): pass\n# NEEDLE north\n# NEEDLE " +
-                                               "a" * 620 + "\n# NEEDLE east\n# NEEDLE south\n# NEEDLE omitted\n")
-        self.git(self.project, "add", "scope.py")
-        self.git(self.project, "commit", "-qm", "Targeted evidence")
+    def targeted(self, *, shared=False, fact="west"):
+        if not (self.project / "scope.py").exists():
+            (self.project / "scope.py").write_text("def undisclosed_symbol(): pass\n# NEEDLE north\n# NEEDLE " +
+                                                   "a" * 620 + "\n# NEEDLE east\n# NEEDLE south\n# NEEDLE omitted\n")
+            self.git(self.project, "add", "scope.py")
+            self.git(self.project, "commit", "-qm", "Targeted evidence")
         ticket = self.assignment(profile="Delivery")
         for seat in ticket["team"]["nodes"]:
             seat["settings"] = dict(harness="codex", provider="chatgpt")
@@ -27,11 +29,15 @@ class ScopedClaimTests(TestCase):
         jobs = [dict(id=key, kind="harness", seat=seat, instruction=key, paths=["scope.py"])
                 for key, seat in (("private", "worker-2"), ("public", "worker-3"), ("reader", "coordinator-1"))]
         jobs[-1].update(needs=["private", "public"], disclose=["public"], retrieval_query="NEEDLE")
+        if shared:
+            jobs[-1].pop("retrieval_query")
+            jobs[-1]["disclose"] = ["private", "public"]
         plan = planner.make_plan(self.project, ticket["id"], dict(jobs=jobs), allow_unready=True)
         run = self.approve(plan)
         waiting = memory.inspect(self.project, run, "reader")
-        self.assertEqual(waiting["view"]["targeted_selection"]["phase"], "waiting-for-inputs")
-        self.assertFalse(waiting["view"]["archive"])
+        if not shared:
+            self.assertEqual(waiting["view"]["targeted_selection"]["phase"], "waiting-for-inputs")
+            self.assertFalse(waiting["view"]["archive"])
         prompts = {}
 
         def adapter(seat, *, prompt, **kwargs):
@@ -41,9 +47,16 @@ class ScopedClaimTests(TestCase):
 
         def execute(invocation, *, output, started, **kwargs):
             self.assertTrue(started())
-            text = {"worker-2": "NEEDLE private_fact", "worker-3": "uncited_fact\nNEEDLE west",
-                    "coordinator-1": "Read north and west"}
-            output.write_text(text[invocation.seat], encoding="utf-8")
+            text = {"worker-2": "NEEDLE private_fact", "worker-3": "uncited_fact\nNEEDLE " + fact,
+                    "coordinator-1": "Ordinary reader"}
+            if not shared and invocation.seat == "coordinator-1":
+                # Only facts delivered to the reader can contribute to its answer.
+                facts = sorted(set(re.findall(r"NEEDLE (north|west|private_fact|omitted)", prompts[invocation.seat])))
+                text[invocation.seat] = " + ".join(facts) or "insufficient"
+            if shared:
+                text["worker-2"] = "x" * (scheduler.PROMPT_RECEIPTS_LIMIT - 7)
+                text["worker-3"] = "visible\nundelivered_fact"
+            output.write_bytes(text[invocation.seat].encode("utf-8"))
             return "passed", None
 
         ready = {job["id"]: {"ready": True} for job in jobs}
@@ -54,6 +67,66 @@ class ScopedClaimTests(TestCase):
         self.assertEqual(status["state"], "completed", status)
         return run, prompts["coordinator-1"]
 
+    def test_identical_seat_names_cannot_transfer_references_across_assignments(self):
+        first, _ = self.targeted()
+        a = memory.inspect(self.project, first, "reader")
+        citation = dict(artifact=a["view"]["archive"][-1]["id"], line=2)
+        claim = dict(kind="finding", evidence=[citation], opposes=[])
+        saved = memory.save(self.project, first, "reader", approval=a["id"], claims=[claim])
+        second, prompt = self.targeted(fact="other_assignment")
+        self.assertIn("NEEDLE other_assignment", prompt)
+        self.assertNotIn("NEEDLE west", prompt)
+        b = memory.inspect(self.project, second, "reader")
+        self.assertEqual(a["view"]["manifest"]["source_revision"], b["view"]["manifest"]["source_revision"])
+        self.assertEqual(memory.load(self.project, first, "reader", saved["id"])["claims"][0]["evidence"], [citation])
+        self.assertNotIn("NEEDLE west", json.dumps(b))
+        with self.assertRaises(ValueError):
+            memory.save(self.project, second, "reader", approval=b["id"], claims=[claim])
+        with self.assertRaises(ValueError):
+            runs.perform(self.project, "memory-load", dict(id=second, job="reader", view_id=saved["id"]))
+
+    def test_ordinary_lookup_preserves_shared_dispatch_budget_after_withholding(self):
+        run, prompt = self.targeted(shared=True)
+        self.assertIn("visible", prompt)
+        self.assertNotIn("undelivered_fact", prompt)
+        args = dict(id=run, job="reader", query="undelivered")
+        for action in ("context-map", "memory"):
+            self.assertNotIn("undelivered_fact", json.dumps(runs.perform(self.project, action, args)))
+        view = memory.inspect(self.project, run, "reader")
+        first, second = view["view"]["archive"][-2:]
+        self.assertEqual(second["text"], "visible")
+        self.assertTrue(second["truncated"])
+        memory.redact(self.project, run, "reader", approval=view["id"], artifact=first["id"])
+        fresh = memory.inspect(self.project, run, "reader")
+        self.assertEqual(fresh["view"]["archive"][-1]["text"], "visible")
+        self.assertNotIn("undelivered_fact", json.dumps(fresh))
+
+    def test_planted_facts_reach_the_reader_but_never_the_metadata_channels(self):
+        from tests import test_delegation_mcp as mcp
+        run, _ = self.targeted()
+        with journal.connection(journal.location(self.project)) as db:
+            row = db.execute("SELECT id,result FROM attempts WHERE run=? AND job='reader'", (run,)).fetchone()
+            result = json.loads(row["result"])
+            answer = review.candidate_report_bytes(self.project, run, row["id"], result["candidate"])
+            self.assertEqual(answer, b"north + west")
+            for event in journal.matching_events(db, run):
+                self.assertNotIn("private_fact", json.dumps(event))
+        for action in ("status", "trace", "trace-otlp", "foundation", "collective"):
+            summary = runs.perform(self.project, action, dict(id=run))
+            for fact in ("private_fact", "NEEDLE west", "uncited_fact"):
+                self.assertNotIn(fact, json.dumps(summary), action)
+        # A live local delegation grant for another assignment cannot request
+        # the reader's results, or invoke operator-only lookup functions.
+        ticket, _ = mcp.DelegationTests.saved(self)
+        grant = mcp.DelegationTests.grant(self, ticket)
+        session = mcp.DelegationTests.connect(self, grant)
+        for name, args in (("apollo_get_result", dict(proposal=run)),
+                           ("apollo_get_evidence", dict(query=run)),
+                           ("memory", dict(id=run, job="reader"))):
+            result = mcp.call(session, name, **args)
+            self.assertTrue(result.get("isError") or "error" in result, result)
+            self.assertNotIn("private_fact", json.dumps(result))
+
     def test_targeted_map_archive_and_search_preserve_recipient_scope(self):
         run, prompt = self.targeted()
         args = dict(id=run, job="reader", query="uncited_fact")
@@ -61,6 +134,12 @@ class ScopedClaimTests(TestCase):
         mapped = runs.perform(self.project, "context-map", args)
         self.assertEqual(mapped["targeted_selection"]["phase"], "dispatch-recorded")
         self.assertEqual(mapped["matches_returned"], 0)
+        self.assertEqual(mapped["evidence_lookup"]["status"], "insufficient-coverage")
+        self.assertEqual(mapped["evidence_lookup"]["order_only"], 1)
+        retained = runs.perform(self.project, "context-map", dict(args, query="west"))["evidence_lookup"]
+        self.assertEqual(retained["holders"], [dict(job="public", holder="worker-3", lines=[2])])
+        self.assertEqual(retained["factual_sufficiency"], "unknown")
+        self.assertNotIn("private", json.dumps(retained))
         for text in (prompt, json.dumps(view), json.dumps(mapped)):
             for hidden in ("private_fact", "uncited_fact", "undisclosed_symbol", "NEEDLE omitted"):
                 self.assertNotIn(hidden, text)
@@ -95,6 +174,48 @@ class ScopedClaimTests(TestCase):
             db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
         with self.assertRaisesRegex(ValueError, "dispatch evidence"):
             memory.load(self.project, run, "reader", saved["id"])
+
+    def test_map_uses_only_approved_blobs_and_labels_reflection_and_partial_files(self):
+        sources = {
+            "pkg/gateway.py": "from typing import Protocol\nclass Gateway(Protocol):\n    def send(self): ...\n",
+            "tests/test_gateway.py": "from pkg.gateway import Gateway as Client\nClient()\ngetattr(obj, name)()\n",
+            "pyproject.toml": "[project]\n",
+            "broken.py": "def incomplete(",
+            "hidden.py": "class HiddenCredential: pass",
+        }
+        for path, text in sources.items():
+            dest = self.project / path
+            dest.parent.mkdir(exist_ok=True)
+            dest.write_text(text, encoding="utf-8")
+        self.git(self.project, "add", *sources)
+        self.git(self.project, "commit", "-qm", "Scope map fixture")
+        ticket = self.assignment(profile="Delivery")
+        job = dict(id="reader", kind="harness", seat="worker-2", instruction="Inspect",
+                   paths=[p for p in sources if p != "hidden.py"])
+        run = self.approve(self.plan(ticket, [job]))
+        args = dict(id=run, job="reader", query="Gateway")
+        view = runs.perform(self.project, "context-map", args)
+        index = view["repository"]
+        files = {item["path"]: item for item in index["files"]}
+        self.assertEqual(set(files), set(job["paths"]))
+        self.assertEqual(files["pkg/gateway.py"]["module"], "pkg.gateway")
+        self.assertEqual(files["tests/test_gateway.py"]["kind"], "test")
+        self.assertEqual(files["pyproject.toml"]["kind"], "build")
+        self.assertEqual(files["broken.py"]["coverage"], "parse-failed")
+        self.assertTrue(index["lookup"]["incomplete"])
+        symbols = index["lookup"]["symbols"]
+        self.assertTrue(any(s.get("interface_hint") == "Protocol" for s in symbols))
+        self.assertTrue(any(s.get("qualified_name") == "Gateway.send" for s in symbols))
+        self.assertEqual(index["lookup"]["calls"][0]["inferred_definition"]["path"], "pkg/gateway.py")
+        for call in index["calls"]:
+            if call["callee"] != "Client":
+                self.assertNotIn("inferred_definition", call)
+        self.assertNotIn("HiddenCredential", json.dumps(view))
+        self.assertEqual(index["source_revision"], view["manifest"]["source_revision"])
+        (self.project / "pkg/gateway.py").write_text("class Other: pass", encoding="utf-8")
+        self.git(self.project, "commit", "-qam", "Replace interface")
+        with self.assertRaises(ValueError):
+            runs.perform(self.project, "context-map", args)
 
     def test_removal_during_lookup_cannot_return_a_deleted_record(self):
         ticket = self.assignment(profile="Delivery")

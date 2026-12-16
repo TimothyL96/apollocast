@@ -2045,6 +2045,9 @@ function contextLookup(run, job, current) {
       const count = view.matches_returned;
       output.replaceChildren(element("p", count + (count === 1 ? " match" : " matches") +
         (view.retrieval_coverage.status === "partial" ? " in a partial search" : " in approved inputs")));
+      if (view.evidence_lookup?.status === "insufficient-coverage") {
+        output.append(element("p", "Some inputs were unavailable or shortened. The missing text may still appear in the original report."));
+      }
       for (const call of view.repository?.lookup?.calls || []) {
         const hint = call.inferred_definition;
         if (hint) output.append(element("p",call.source + ":" + call.line + " · " + call.callee +

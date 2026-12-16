@@ -364,6 +364,37 @@ class TraceTests(unittest.TestCase):
         self.assertIsNone(unknown["cost"]["reported_usd"])
         self.assertEqual(unknown["tokens"]["attempts_unknown"], 1)
 
+    def test_repeated_provider_request_keeps_dispatches_and_withdraws_conflicting_totals(self):
+        from run_engine import diagnostics
+
+        def observed(run, value):
+            events = []
+            stream = diagnostics.Stream("codex", byte_limit=4096, publish=events.append, session_scope=run)
+            event = dict(type="turn.completed", request_id="private-reference", usage=dict(input_tokens=value))
+            stream.feed((json.dumps(event) + "\n").encode())
+            self.assertNotIn("private-reference", json.dumps(events))
+            return events[0]
+
+        self.assertNotEqual(observed(self.run, 5)["request_ref"], observed("other", 5)["request_ref"])
+        with journal.connection(self.workspace, write=True) as db:
+            for job, value in ((self.source, 5), (self.reader, 5)):
+                attempt, _ = self.start(db, job)
+                self.dispatch(db, job, attempt)
+                self.record(db, "attempt-progress", job=job["id"], attempt=attempt, **observed(self.run, value))
+                self.finish(db, job, attempt, "failed")
+        result = trace.read(self.project, self.run)
+        self.assertEqual(result["observations"]["model_dispatches"], 2)
+        self.assertEqual(result["observations"]["repeated_requests"], 1)
+        self.assertEqual(result["usage"]["tokens"]["reported"]["input_tokens"], 5)
+        self.assertEqual(result["usage"]["model_requests"]["observed"], 1)
+        with journal.connection(self.workspace, write=True) as db:
+            event = next(journal.matching_events(db, self.run, attempt=attempt, kind="attempt-progress"))
+            event["details"] = observed(self.run, 7)
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
+        result = trace.read(self.project, self.run)
+        self.assertEqual(result["observations"]["conflicting_attempts"], 2)
+        self.assertFalse(result["usage"]["tokens"]["reported"])
+
     def test_split_attempt_keeps_retained_reported_totals_partial(self):
         with journal.connection(self.workspace, write=True) as db:
             old, _ = self.start(db, self.source)

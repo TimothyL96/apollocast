@@ -109,8 +109,11 @@ def _read_run(project, workspace, db, run):
     states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
     used = contracts.counts(db, run)
     identities = contracts.bound_identities(plan, run)
+    models, tools = projection.calls()
+    by_claim = {call["claim_event"]: call for call in models if call.get("claim_event")}
     attempts = []
     for key, observed in projection.attempts.items():
+        observed = by_claim.get(observed.get("claim_event"), observed)
         if observed["job"] not in projection.specs:
             continue
         claims = observed["claimed_at"]
@@ -122,11 +125,12 @@ def _read_run(project, workspace, db, run):
                              claim_event=observed.get("claim_event"), dispatch_event=observed.get("dispatch_event"),
                              terminal_event=observed.get("terminal_event"), last_event=last.get(key),
                              usage=observed["usage"], references=observed["references"],
+                             request_ref=observed.get("request_ref"), repeat_request=observed.get("repeat_request", False),
+                             request_conflict=observed.get("request_conflict", False),
                              native_session=observed.get('session_ref')))
     retained = {row[0]: (row[1], row[2]) for row in db.execute(
         "SELECT id,job,state FROM attempts WHERE run=?", (run,))}
     observed_states = {item["id"]: (item["job"], item["state"]) for item in attempts}
-    models, tools = projection.calls()
     required = plan.get("work_contract", {}).get("required_jobs", [])
     passed = [key for key in required if states.get(key) == "passed"]
     full = projection.complete and projection.clean and retained == observed_states and claim_replay != "fail"
@@ -327,6 +331,27 @@ def verify_origin(db, run, owner, item, *, state="passed"):
     return finished[0]["id"]
 
 
+def lookup_evidence(files, handoffs, query, withheld, excluded):
+    """Describe a lexical question within this grant, without inferring factual completeness."""
+    gaps = []
+    holders = []
+    for item in files + handoffs:
+        lookup = item["lookup"]
+        origin = dict(job=item["job"], holder=item["holder"]) if "job" in item else dict(path=item["path"])
+        if item["matches"]:
+            holders.append(dict(**origin, lines=[hit["redacted_view_line"] for hit in item["matches"]]))
+        if "job" in item and item["status"] != "verified-retained":
+            gaps.append(dict(**origin, reason=item["status"]))
+        elif any(hit["truncated"] for hit in item["matches"]):
+            gaps.append(dict(**origin, reason="partial-line"))
+        elif lookup["omitted_matches"] or lookup["source_incomplete"]:
+            gaps.append(dict(**origin, reason="partial-input"))
+    status = ("not-requested" if query is None else "matches" if holders else
+              "insufficient-coverage" if gaps or withheld else "no-match-in-authorized-inputs")
+    return dict(status=status, holders=holders, gaps=gaps, withheld=withheld,
+                order_only=excluded, factual_sufficiency="unknown")
+
+
 def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive=False):
     """Inspect only a job's approved source and selected prerequisite evidence.
 
@@ -377,7 +402,7 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
         budget = memory.MAX_VIEW_BYTES
         targeted = "retrieval_query" in job
         from . import quorum
-        attempt = journal.job_attempt(db, run, plan, job)[0] if targeted or "quorum" in job or "request_gate" in job else None
+        attempt = journal.job_attempt(db, run, plan, job)[0]
         if attempt and job.get("quorum", {}).get("reply_format") == "status-v1":
             quorum.verify_reports(project, db, run, quorum.proof(db, run, job, attempt["id"]), plan=plan)
         released = set(quorum.dependencies(db, run, job, attempt["id"] if attempt else None))
@@ -386,9 +411,9 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 quorum.request_proof(project, db, run, plan, job, attempt["id"])
             else:
                 released.clear()
-        if targeted:
+        if targeted or context.content_dependencies(job):
             from . import retrieval
-            targeted_reports, targeted_files, projection = retrieval.scoped_selection(
+            delivered, targeted_files, projection = retrieval.scoped_selection(
                 project, db, run, plan, job, released, attempt)
 
         def archive_item(kind, origin, text, *, incomplete=False, selected=None):
@@ -446,16 +471,16 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                     record["lookup"] = dict(status=record["status"], omitted_matches=None, source_incomplete=True)
                     handoffs.append(record)
                     continue
-                selected = targeted_reports.get(dep) if targeted else None
-                if targeted and selected is None:
-                    record.update(status="waiting-for-inputs",
-                                  lookup=dict(status="waiting-for-inputs", omitted_matches=None, source_incomplete=True))
+                selected = delivered.get(dep) if targeted else None
+                if dep not in delivered:
+                    record.update(status=projection["phase"],
+                                  lookup=dict(status=projection["phase"], omitted_matches=None, source_incomplete=True))
                     handoffs.append(record)
                     continue
                 if targeted:
                     data = dict(content=retrieval.projected_text(selected), excerpt=True, selection="redacted-lexical")
                 else:
-                    data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
+                    data = delivered[dep]
                 if quorum.typed_reply(plan, owner):
                     record["typed_reply"] = quorum.response_proof(project, db, run, plan, owner, item["attempt"])
                 selection = lexical(data["content"], query, MAX_MATCHES - found, incomplete=data["excerpt"])
@@ -470,18 +495,21 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 record["lookup"] = dict(status="not-requested" if query is None else record["status"],
                                         omitted_matches=None, source_incomplete=True)
             handoffs.append(record)
+        order_only = context.manifest(seat, job)["order_only_dependencies"]
         # Check the mutable project revision again before returning a live view.
         preparation.require_head(project, plan)
         return dict(version=VERSION, checkpoint=key, manifest=manifest, identity=contracts.identity(plan, run, job),
-                    source=files, handoffs=handoffs, order_only=context.manifest(seat, job)["order_only_dependencies"],
+                    source=files, handoffs=handoffs, order_only=order_only,
+                    evidence_lookup=lookup_evidence(files, handoffs, query, len(withheld), len(order_only)),
                     visibility_sha256=visibility, withheld_artifacts=len(withheld),
                     repository=repository_map.build(files, plan["commit"], scope=scope, query=query),
                     coverage="approved-snapshot-only", match_limit=MAX_MATCHES, matches_returned=found,
                     retrieval_coverage=dict(status="not-requested" if query is None else "partial" if withheld or any(
                         item["lookup"]["source_incomplete"] or item["lookup"]["omitted_matches"] for item in files+handoffs)
                         else "complete-within-authorized-lexical-snapshot",
-                        excluded_order_only=len(context.manifest(seat, job)["order_only_dependencies"])),
+                        excluded_order_only=len(order_only)),
                     match_limit_reached=found >= MAX_MATCHES,
                     native_isolation="unverified", continuation="inspection-only",
-                    **({"targeted_selection": projection} if targeted else {}),
+                    **({"targeted_selection": projection} if targeted else
+                       {"handoff_selection": projection} if context.content_dependencies(job) else {}),
                     **({"archive": archive} if include_archive else {}))

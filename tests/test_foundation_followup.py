@@ -348,6 +348,9 @@ else:
             restarted = dict(scheduler.execute(self.project,run,expected=queued["control"]["event"]), control=queued["control"])
             self.assertEqual(restarted["state"],"completed",restarted)
             self.assertEqual(restarted["control"]["structured_restart"]["manifest"]["previous"][0]["state"],"failed")
+            replay = memory.inspect(self.project,run,"reader")["view"]
+            self.assertEqual(replay["targeted_selection"]["phase"], "dispatch-recorded")
+            self.assertNotIn("PRIVATE-PLANTED-FACT", json.dumps(replay))
             final = foundation.read(self.project,run)
             self.assertEqual(final["claimed"],4)
             self.assertGreater(final["exposure"]["count"], 0)

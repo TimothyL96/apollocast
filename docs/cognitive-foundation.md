@@ -123,6 +123,10 @@ The job still waits for both prerequisites. Only the selected prerequisite outpu
 
 Ordinary source-enabled reports can additionally set `retrieval_query` to a nonempty literal query of at most 128 characters. This opt-in replaces full source snapshot delivery and selected ordinary dependency bodies with bounded, redacted lexical excerpts (up to 24 matching lines across inputs, four per artifact, 512 bytes per line, and 32 KiB for dependency selection bodies). Source remains the approved Git revision; selected dependencies are still verified against the journal. Match line/column coordinates refer to the redacted view, not raw source. Missing, truncated and exhausted results are explicit. The trace distinguishes transformed handoff bytes from raw report delivery. Source-blind acceptance, edit, candidate and native-tool routes do not support this mode. It is not semantic or interactive agent retrieval, an access expansion or a native host-isolation guarantee.
 
+An ordinary reader shares a 32 KiB handoff allowance across reports in scheduler order. Withholding an earlier report during inspection does not give the next report a larger allowance. If inputs are pending or unsupported, lookup cannot reconstruct that combination. Check `handoff_selection` or `targeted_selection` for the dispatch phase. A saved view created under older limits may require rebuilding.
+
+The `evidence_lookup` field lists visible holders and matching line numbers, plus known gaps. An empty search with incomplete coverage cannot establish that a fact is absent. In the [two-assignment fixture](../tests/test_scoped_claims.py), an instrumented reader combines a fact from a source with one from a report. The fixture tests disclosure and utilization in that reader. Actual provider utilization remains unknown.
+
 ## Inspect identities, evidence and scoped context
 
 ```sh
@@ -254,6 +258,8 @@ In `run ID --foundation`, `bottlenecks.wait_overlap` measures time from run admi
 Use `run ID --trace-otlp --limit 50` to print an offline OTLP JSON page. Repeat with `--through` fixed to the first page's upper bound and `--after` set to the previous `apollo.next_after`. Stop when that attribute disappears. Each event becomes a point span. The export hashes job and attempt references and omits authored content. Timestamps and repeated references can still reveal activity. Page coverage is partial for a tail or a truncated page. Summary coverage describes the retained history separately.
 
 Use `run ID --trace-retain --through N` to save a metadata page locally. Optional `--after` and `--limit` select the page. Use `--trace-pages` to list up to 64 pages per run, `--trace-load PAGE` to revalidate one against the journal and `--trace-remove PAGE` to delete that copy. Each page is limited to 128 KiB. Removing the copy leaves the canonical journal and any exports intact.
+
+When a terminal event includes an explicit `request_id`, the stream records a digest scoped to the run and adapter. Repeated identical usage counts once. Conflicting reports for the same ID withdraw the corresponding totals. Every attempt still consumes its claim. Sessions, messages and transport IDs cannot establish request identity. Adapters may supply no request ID.
 
 Trace events link admission, claim, dispatch and settlement. A parent may precede the current page. Missing milestones stay unknown. Duplicate usage withdraws the ambiguous total, and late progress cannot change a settled attempt. The foundation view separates reported charges, unknown estimates, local receipts and observed native calls. Neither a subscription nor a zero reported cost establishes personal billing. The contention view counts a wait only while the same seat runs the same pinned tool. Failure links identify failed mandatory prerequisites at the time of blocking.
 

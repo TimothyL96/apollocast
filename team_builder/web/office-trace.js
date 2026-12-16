@@ -106,6 +106,10 @@ const OfficeTrace = (() => {
       counts.append(element("summary","Dispatch and reporting gaps"),
         element("p", observations.model_dispatches + " model dispatches · " + observations.unknown_sessions +
           " without a confirmed session · " + observations.unknown_generations + " without a confirmed generation"));
+      if (observations.repeated_requests || observations.conflicting_attempts) {
+        counts.append(element("p", observations.repeated_requests + " repeated request IDs · " +
+          observations.conflicting_attempts + " attempts excluded for conflicting reports"));
+      }
       for (const [reason, count] of Object.entries(observations.rejected))
         counts.append(element("p", reason.replaceAll("-"," ") + " · " + count));
       area.append(counts);

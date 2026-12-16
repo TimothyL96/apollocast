@@ -153,7 +153,9 @@ def build(files, revision, *, scope=None, query=None):
             "tests" in path.parts or "test" in path.parts or path.name.startswith("test_") or
             path.stem.endswith("_test")) else "source"
         inventory.append(dict(path=entry["path"], blob=entry["blob"], kind=kind,
-                              folder=path.parent.as_posix(), coverage=entry["symbols"]["coverage"]))
+                              folder=path.parent.as_posix(),
+                              module=(module(entry["path"]) or None) if path.suffix == ".py" else None,
+                              coverage=entry["symbols"]["coverage"]))
         if path.suffix == ".py":
             name = module(entry["path"])
             if name:
@@ -218,7 +220,7 @@ def lookup(files, edges, calls, query):
     hits, related = [], set()
     for entry in files:
         path = entry["path"]
-        if term in path.casefold():
+        if term in path.casefold() or (path.endswith(".py") and term in module(path).casefold()):
             related.add(path)
         for item in entry["symbols"]["items"]:
             name = item.get("qualified_name") or item.get("name")

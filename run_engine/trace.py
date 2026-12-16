@@ -588,6 +588,8 @@ class Projection:
                     self.clean = False
                     return False
                 facts["usage"] = progress["usage"]
+                if "request_ref" in progress:
+                    facts["request_ref"] = progress["request_ref"]
             facts["generation_observed"] |= progress["stage"] == "turn-completed" and not progress.get("provisional", False)
             if "tool_calls" in progress:
                 if facts["tool_calls"] is not None:
@@ -833,12 +835,17 @@ class Projection:
         models, _ = self.calls()
         opened = sum(bool(item.get("session_ref")) for item in models)
         completed = sum(item["generation_observed"] for item in models)
+        conflicts = any(item.get("request_conflict") for item in models)
         return dict(version=1, policy_sha256=self.policy, admitted_attempts=len(self.attempts),
                     model_dispatches=sum(item["dispatch_cursor"] is not None for item in models),
+                    request_refs=len({m["request_ref"] for m in models if m.get("request_ref")}),
+                    requests_unknown=sum(not m.get("request_ref") for m in models),
+                    repeated_requests=sum(m.get("repeat_request", False) for m in models),
+                    conflicting_attempts=sum(m.get("request_conflict", False) for m in models),
                     reported_sessions=opened, unknown_sessions=len(models) - opened,
                     observed_generations=completed, unknown_generations=len(models) - completed,
                     rejected=dict(self.rejected), stages=dict(self.stage_counts),
-                    coverage="complete" if self.complete and self.clean else "partial",
+                    coverage="complete" if self.complete and self.clean and not conflicts else "partial",
                     basis="retained-journal-only")
 
     def observe(self, event):
@@ -1080,6 +1087,25 @@ class Projection:
                     tools.append(attempt)
             elif attempt["dispatch_cursor"] is not None or attempt["state"] == "lease-unconfirmed":
                 models.append(attempt)
+        # Keep every dispatch and tool receipt. Collapse only the generation
+        # and reported usage of an explicitly repeated request in this run.
+        # Copies keep the replay prefix independent of subsequent observations.
+        indexed = {}
+        conflicts = set()
+        for index, call in enumerate(models):
+            ref = call.get("request_ref")
+            if not ref:
+                continue
+            first = indexed.setdefault(ref, index)
+            if first == index:
+                continue
+            original = models[first]
+            if call["usage"] != original["usage"] or call["generation_observed"] != original["generation_observed"]:
+                conflicts.add(ref)
+            models[index] = dict(call, usage=None, generation_observed=False, repeat_request=True)
+        if conflicts:
+            models = [dict(call, usage=None, generation_observed=False, request_conflict=True)
+                      if call.get("request_ref") in conflicts else call for call in models]
         return models, tools
 
     def unknown_tool_attempts(self):

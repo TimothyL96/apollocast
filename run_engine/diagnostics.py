@@ -129,6 +129,10 @@ def safe_progress(progress):
     if not isinstance(stage, str) or stage not in STAGES:
         return None
     result = dict(stage=stage)
+    request = progress.get("request_ref")
+    if (stage in ("turn-completed", "provider-failed") and isinstance(request, str)
+            and re.fullmatch("[0-9a-f]{64}", request)):
+        result["request_ref"] = request
     session = progress.get("session_ref")
     if stage == "session-opened" and isinstance(session, str) and re.fullmatch("[0-9a-f]{64}", session):
         result["session_ref"] = session
@@ -445,6 +449,13 @@ class Stream:
         if not progress:
             return
         stage = progress["stage"]
+        # Only an explicit terminal request ID can join two usage observations.
+        # Session, turn, message and transport IDs have different lifetimes.
+        if stage in ("turn-completed", "provider-failed") and self.session_scope:
+            raw = event.get("request_id")
+            if isinstance(raw, str) and 0 < len(raw) <= 128 and raw.strip():
+                token = json.dumps(["request-v1", self.session_scope, self.tool_calls.provider, raw])
+                progress["request_ref"] = hashlib.sha256(token.encode()).hexdigest()
         if stage == "session-opened" and self.session_scope:
             # One bounded conflict marker lets replay withdraw the reference.
             # Never publish the identifier from a second opening.

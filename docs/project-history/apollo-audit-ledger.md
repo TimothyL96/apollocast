@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Preserve the shared disclosure limit
+
+A two-report regression first reproduced disclosure beyond the shared 32 KiB budget. The corrected projection passed all eight scoped tests on Windows and Linux, including cross-assignment and MCP denial. Linux passed trace (21), foundation (26), delivery (15), quorum (26), delegation (9), exchange (12), typed replies (3), population (1) and memory (7). The Office Chromium journey passed. P09.2, P09.3 with P09.3b–c, and P09.5a–b cover these local routes. P09.4a still requires canonical retention and deletion. Native isolation and provider-specific qualification stay open.
+
 ## 2026-12-17 | Recheck trace, disclosure and candidate recovery
 
 P09.2a–d, P09.3a and P09.6a passed focused checks on retained evidence. Linux suites covered trace (20), execution timing (8), foundation (17 + 9), memory and scoped claims (7 + 4), preservation (11), review (11) and collective recovery (10). Windows also passed the ten recovery and coordination tests. Both Chromium journeys and 32 JavaScript tests passed. P09.2 cross-attempt provider identity, P09.3b–c disclosure, qualified native lifecycle and automatic rollback remain open. No live inference was used.
