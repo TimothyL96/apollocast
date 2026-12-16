@@ -444,7 +444,7 @@ def group_parallel_wait(plan, states, job):
     return None
 
 
-def conflicting_sessions(db, run):
+def conflicting_sessions(db, run, *, required=None):
     """Identify later uses of a reported run-scoped session and ambiguous openings.
 
     Missing references cannot establish independence. Keep provider identifiers
@@ -452,7 +452,17 @@ def conflicting_sessions(db, run):
     """
     from . import diagnostics, journal
     opened, references, conflicts = set(), set(), set()
-    for event in journal.matching_events(db, run, kind="attempt-progress"):
+    missing = dict(required or {})
+    active = set()
+    for event in journal.matching_events(db, run):
+        key = event["attempt"]
+        if key in missing and event["job"] == missing[key]:
+            if event["kind"] == "attempt-dispatched":
+                active.add(key)
+            elif event["kind"].startswith("attempt-") and event["kind"] != "attempt-progress":
+                active.discard(key)
+        if event["kind"] != "attempt-progress":
+            continue
         progress = diagnostics.safe_progress(event["details"])
         if not progress or progress["stage"] != "session-opened":
             continue
@@ -462,7 +472,9 @@ def conflicting_sessions(db, run):
         opened.add(key)
         if reference:
             references.add(reference)
-    return conflicts
+            if key in active and event["job"] == missing.get(key):
+                missing.pop(key, None)
+    return conflicts.union(missing)
 
 
 def verify_group_limits(db, run, plan):
@@ -509,9 +521,11 @@ def verify_group_limits(db, run, plan):
                 raise ValueError("Resource group terminal event has no matching claim")
             del active[attempt]
             settled[attempt] = kind[len("attempt-"):]
+    strict = graph.session_jobs(plan)
+    required = {key: job for key, job in started.items() if job in strict}
     if "architecture" in plan["assignment"]["team"] and any(
-            settled.get(key) == "passed" for key in conflicting_sessions(db, run)):
-        raise ValueError("Reused or ambiguous native session cannot provide an independent result")
+            settled.get(key) == "passed" for key in conflicting_sessions(db, run, required=required)):
+        raise ValueError("Missing, reused or ambiguous native session evidence cannot provide an independent result")
     actual = {row["id"]: row for row in db.execute("SELECT id,job,state FROM attempts WHERE run=?", (run,))}
     if set(actual) != set(started) or any(started[key] != row["job"] or
             row["state"] != (settled[key] if key in settled else

@@ -111,6 +111,26 @@ def planned_views(plan, limit=256):
     return views
 
 
+def session_coverage(plan, view, complete):
+    """Count reported openings across a run and nested groups, never concurrency."""
+    from collections import Counter
+    team = plan["assignment"]["team"]
+    groups = graph.group_seats({item["id"]: item for item in team.get("architecture", {}).get("groups", [])})
+    records = [(view.specs[item["job"]]["seat"], item.get("session_ref"))
+               for item in view.attempts.values() if item["dispatch_cursor"] is not None
+               and view.specs[item["job"]]["kind"] == "harness"]
+    counts = Counter(ref for _, ref in records if ref)
+
+    def summarize(entries):
+        known = [ref for _, ref in entries if ref]
+        return dict(dispatches=len(entries), distinct=len(set(known)), unknown=len(entries)-len(known),
+                    repeated_in_run=sum(counts[ref] > 1 for ref in known))
+
+    return dict(coverage="complete" if complete and view.clean else "partial", run=summarize(records),
+                groups={key: summarize([item for item in records if item[0] in seats]) for key, seats in groups.items()},
+                authority="reported-openings-only")
+
+
 def execution_graph(project, db, run, plan):
     """Separate frozen scheduling/disclosure edges from bounded observed exchanges.
 
@@ -214,7 +234,7 @@ def execution_graph(project, db, run, plan):
                                   disclosure="approved-content" if source in disclosed else "order-only",
                                   route=job.get("graph_routes", {}).get(source)))
     return dict(through=through, authority="operator-only-no-native-access-claim", nodes=nodes, views=planned_views(plan, limit),
-                recorded_views=recorded,
+                recorded_views=recorded, sessions=session_coverage(plan, view, complete),
                 planned=dict(edges=edges, total=edge_total, coverage="complete" if edge_total <= limit else "partial"),
                 observed=dict(exchanges=exchanges, references=outputs, exchange_total=total, reference_total=output_total,
                               coverage="complete" if complete and view.clean and view.handoff_coverage and
@@ -249,6 +269,10 @@ def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
                 continue
             item = {key: event[key] for key in ("cursor", "id", "at", "kind", "job", "attempt", "state")}
             item["subject"] = subject
+            if policy.get("decisions") and event["kind"] in ("attempt-started", "job-skipped"):
+                for field in ("observer_trigger", "adaptive_gate"):
+                    if field in event:
+                        item["decision"] = dict(kind=field, selected=event[field]["selected"])
             if policy["mode"] == "advisory" and event["kind"] in ADVICE:
                 item["advice"] = dict(action=ADVICE[event["kind"]], authority="operator-proposal-only")
             visible.append(item)

@@ -48,6 +48,29 @@ class GraphContracts(TestCase):
         raw["nodes"][2]["parent"] = "beta"
         self.assertEqual(graph.projection(model.validate_team(raw))["organization"], [dict(source="beta", target="watch")])
 
+    def test_nested_session_policy_requires_eligible_route_and_original_contract(self):
+        raw = team()
+        raw["architecture"]["groups"][0]["require_session_ref"] = True
+        saved = model.validate_team(raw)
+        with closing(sqlite3.connect(":memory:")) as db:
+            pinned = configurations.pin(db, saved)
+            restored, _ = configurations.restore(db, pinned["id"])
+            self.assertTrue(restored["architecture"]["groups"][0]["require_session_ref"])
+        saved["nodes"][0]["effective"] = dict(harness="codex")
+        plan = dict(assignment=dict(team=saved), jobs=[dict(id="report", seat="alpha", kind="harness")])
+        self.assertEqual(graph.session_jobs(plan), {"report"})
+        graph.require_role_limits(plan, 1)
+        with self.assertRaisesRegex(ValueError, "contract"):
+            graph.require_role_limits(plan, None)
+        with self.assertRaisesRegex(ValueError, "contract"):
+            graph.require_role_limits(dict(plan, amendment={"parent": "older"}), 1)
+        saved["nodes"][0]["effective"] = dict(harness="other")
+        with self.assertRaisesRegex(ValueError, "Codex"):
+            graph.require_role_limits(plan, 1)
+        raw["architecture"]["groups"][0]["require_session_ref"] = 1
+        with self.assertRaises(ValueError):
+            model.validate_team(raw)
+
     def test_nested_limits_and_bindings_round_trip_without_grants(self):
         raw = team()
         raw["nodes"][0]["custom_role"]["binding"] = "investigate"

@@ -29,6 +29,20 @@
       (a.observers || []).some(o => o.seat === id));
   }
   // Positions are deliberately derived, never an authority or configuration field.
+  function observerChannels(architecture, seat) {
+    const groups=new Set();
+    let group=architecture.groups.find(item=>item.members.includes(seat));
+    while (group && !groups.has(group.id)) {
+      groups.add(group.id);
+      group=architecture.groups.find(item=>item.id===group.parent);
+    }
+    return architecture.edges.filter(edge=>edge.kind==="observe" && (edge.target===seat || groups.has(edge.target)));
+  }
+  function layoutOrder(ids, order = []) {
+    const remaining = new Set(ids);
+    const retained = order.filter(id => remaining.delete(id));
+    return retained.concat([...remaining]);
+  }
   function positions(ids, columns = 3) {
     return ids.map((id,i) => ({id,x:90 + 180*(i%columns),y:45+90*Math.floor(i/columns)}));
   }
@@ -126,9 +140,14 @@
     const back=button("Undo graph edit",undo),forward=button("Redo graph edit",redo);back.disabled=!canUndo;forward.disabled=!canRedo;
     const layer=select(toolbar,"Diagram layer",[["all","All"],["organization","Reporting"],["dependencies","Seat prerequisites"],["membership","Group membership"],["channels","Channels"],["observe","Observation"]],state.layer||"all");
     layer.onchange=()=>{state.layer=layer.value;render(host,team,options);host.querySelector("[data-graph-layer]")?.focus();};layer.dataset.graphLayer="";
-    toolbar.append(back,forward,button("Auto-arrange",()=>{state.compact=!state.compact;render(host,team,options);}));host.append(toolbar);
+    toolbar.append(back,forward,button("Auto-arrange",()=>{
+      state.order = [];
+      state.compact = !state.compact;
+      redraw();
+    }));
+    host.append(toolbar);
     host.append(element("p","Planned relationships only. Reporting, prerequisites and directed channels are independent. Connections do not grant tools, access or execution authority.","hint"));
-    const shown=state.layer||"all", ids=endpoints.map(([id])=>id), cols=state.compact?2:3;
+    const shown=state.layer||"all", ids=endpoints.map(([id])=>id);
     const lines=relationships(team).filter(e=>shown==="all"||(shown==="channels"?kinds.includes(e.kind)&&e.kind!=="observe":shown===e.kind));
     const page=diagramPage(endpoints,lines,state.query||"",state.page||0);
     const search=element("form",undefined,"graph-tools"), query=text(search,"Find diagram endpoint",state.query||"",160);
@@ -138,17 +157,80 @@
     const prev=button("Previous endpoints",()=>{state.page=page.index-1;render(host,team,options);host.querySelector("[data-graph-query]")?.focus();});prev.disabled=page.index===0;
     const next=button("Next endpoints",()=>{state.page=page.index+1;render(host,team,options);host.querySelector("[data-graph-query]")?.focus();});next.disabled=page.index+1>=page.pages;
     search.append(prev,next);host.append(search,element("p",`${page.visible.length} visible of ${page.matched} matching / ${ids.length} total endpoints · Page ${page.index+1} of ${page.pages} · ${page.omitted} relationships outside this diagram. All channels remain in the connection list.`,"hint"));
-    const pos=positions(page.visible.map(([id])=>id),cols), lookup=new Map(pos.map(p=>[p.id,p]));
     const svg=(tag,attrs)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;};
-    const drawing=svg("svg",{viewBox:`0 0 ${cols*180} ${Math.max(90,Math.ceil(pos.length/cols)*90)}`,role:"img","aria-label":"Planned architecture diagram; use the endpoint and connection forms below for editing."});
-    const defs=svg("defs",{});const mark=svg("marker",{id:"graph-arrow",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:6,markerHeight:6,orient:"auto-start-reverse"});mark.append(svg("path",{d:"M0 0 L10 5 L0 10 Z",fill:"context-stroke"}));defs.append(mark);drawing.append(defs);
-    for(const [i,e] of page.shown.entries()) {
-      const p=lookup.get(e.source),q=lookup.get(e.target);if(!p||!q)continue;
-      const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
-      const start=[p.x+ux*35,p.y+uy*25],end=[q.x-ux*39,q.y-uy*28],bend=12+(i%4)*5;
-      const path=svg("path",{d:`M${start.join(" ")} Q${(p.x+q.x)/2-uy*bend} ${(p.y+q.y)/2+ux*bend} ${end.join(" ")}`,class:`graph-line graph-${e.kind}`,"marker-end":"url(#graph-arrow)"});const title=svg("title",{});title.textContent=`${label(e.source)} -> ${label(e.target)}: ${e.kind}`;path.append(title);drawing.append(path);
+    const drawing=svg("svg",{role:"group","aria-label":"Planned architecture. Choose two endpoints to prepare a connection."});
+    const layout=element("div",undefined,"graph-tools");
+    const visibleIds=page.visible.map(([id])=>id);
+    const moving=select(layout,"Diagram position",page.visible,visibleIds[0] || "");
+    moving.dataset.diagramPosition="";
+    const previous=button("Move earlier",()=>move(-1));
+    const later=button("Move later",()=>move(1));
+    const notice=element("span",undefined,"hint");
+    notice.setAttribute("role","status");
+    layout.append(previous,later,notice);
+    host.append(layout);
+    let first=null;
+    function order() { return layoutOrder(visibleIds,state.order); }
+    function refreshMovement() {
+      const index=order().indexOf(moving.value);
+      previous.disabled=index<1;
+      later.disabled=index<0 || index===visibleIds.length-1;
+      notice.textContent=index<0 ? "No endpoints" : "Position "+(index+1)+" of "+visibleIds.length+" in this view";
     }
-    for(const p of pos) {const group=svg("g",{});group.append(svg("rect",{x:p.x-56,y:p.y-18,width:112,height:36,rx:7,class:"graph-node"}));const title=svg("text",{x:p.x,y:p.y+4,"text-anchor":"middle"});title.textContent=label(p.id).slice(0,17);group.append(title);drawing.append(group);}
+    moving.onchange=refreshMovement;
+    function move(delta) {
+      const visible=order(), here=visible.indexOf(moving.value), other=visible[here+delta];
+      if (here<0 || !other) return;
+      const sequence=layoutOrder(ids,state.order);
+      const i=sequence.indexOf(moving.value), j=sequence.indexOf(other);
+      [sequence[i],sequence[j]]=[sequence[j],sequence[i]];
+      state.order=sequence;
+      redraw();
+      moving.focus();
+    }
+    function connect(id) {
+      if (selectedEdge) { notice.textContent="Choose New connection before selecting endpoints."; return; }
+      if (!first || first===id) {
+        first=first ? null : id;
+        for (const item of drawing.querySelectorAll("g")) item.setAttribute("aria-pressed",String(item.dataset.endpoint===first));
+        notice.textContent=first ? "From "+label(id)+". Choose a destination." : "Connection cancelled.";
+        return;
+      }
+      source.value=first;
+      target.value=id;
+      first=null;
+      for (const item of drawing.querySelectorAll("g")) item.setAttribute("aria-pressed","false");
+      notice.textContent="Review the channel and content before adding.";
+      source.focus();
+    }
+    function redraw() {
+      const cols=state.compact?2:3;
+      const pos=positions(order(),cols), lookup=new Map(pos.map(p=>[p.id,p]));
+      drawing.replaceChildren();
+      drawing.setAttribute("viewBox",`0 0 ${cols*180} ${Math.max(90,Math.ceil(pos.length/cols)*90)}`);
+      const defs=svg("defs",{});const mark=svg("marker",{id:"graph-arrow",viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:6,markerHeight:6,orient:"auto-start-reverse"});mark.append(svg("path",{d:"M0 0 L10 5 L0 10 Z",fill:"context-stroke"}));defs.append(mark);drawing.append(defs);
+      for(const [i,e] of page.shown.entries()) {
+        const p=lookup.get(e.source),q=lookup.get(e.target);if(!p||!q)continue;
+        const dx=q.x-p.x,dy=q.y-p.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
+        const start=[p.x+ux*35,p.y+uy*25],end=[q.x-ux*39,q.y-uy*28],bend=12+(i%4)*5;
+        const path=svg("path",{d:`M${start.join(" ")} Q${(p.x+q.x)/2-uy*bend} ${(p.y+q.y)/2+ux*bend} ${end.join(" ")}`,class:`graph-line graph-${e.kind}`,"marker-end":"url(#graph-arrow)"});const title=svg("title",{});title.textContent=`${label(e.source)} -> ${label(e.target)}: ${e.kind}`;path.append(title);drawing.append(path);
+      }
+      for(const p of pos) {
+        const group=svg("g",{role:"button",tabindex:0,"aria-label":"Connect "+label(p.id),
+          "aria-pressed":p.id===first,"data-endpoint":p.id});
+        group.append(svg("rect",{x:p.x-56,y:p.y-18,width:112,height:36,rx:7,class:"graph-node"}));
+        const title=svg("text",{x:p.x,y:p.y+4,"text-anchor":"middle"});
+        title.textContent=label(p.id).slice(0,17);
+        group.append(title);
+        group.onclick=()=>connect(p.id);
+        group.onkeydown=e=>{
+          if ((e.key==="Enter" || e.key===" ") && !e.repeat) { e.preventDefault(); connect(p.id); }
+        };
+        drawing.append(group);
+      }
+      refreshMovement();
+    }
+    redraw();
     host.append(drawing);
     const seats=panel("Endpoints");const tiles=element("div",undefined,"graph-endpoints");
     for(const [id,title] of page.visible) {
@@ -157,7 +239,7 @@
       tile.ondragover=e=>{if(e.dataTransfer.types.includes("application/x-apollo-endpoint"))e.preventDefault();};
       tile.ondrop=e=>{const source=e.dataTransfer.getData("application/x-apollo-endpoint");if(!ids.includes(source)||source===id)return;e.preventDefault();state.source=source;state.target=id;state.edge="";render(host,team,options);host.querySelector("[data-graph-source]")?.focus();};tiles.append(tile);
     }
-    seats.append(tiles,element("p","Drag one endpoint onto another to prefill a connection, or use the source and target controls. No connection is saved by dragging.","hint"));host.append(seats);
+    seats.append(tiles,element("p","Choose two diagram nodes, drag between endpoint buttons, or fill in Source and Target. Review the connection before adding it. Moving nodes changes only this view.","hint"));host.append(seats);
     const node=team.nodes.find(n=>n.id===selected);
     if(node){const role=panel("Custom role · "+name(node));const title=text(role,"Role label",node.custom_role?.label||node.role);const pick=checks(role,"Allowed job behaviors (not permissions)",behaviors.map(k=>[k,k]),node.custom_role?.behaviors||["report","edit","check"]);
       const binding=select(role,"Job restriction",[
@@ -175,6 +257,9 @@
         const duplicate={...copy(node),id,name_mode:"id",name:"",parent:null,needs:[],note:"",scope:"",tools:[]};t.nodes.push(duplicate);
       })));host.append(role);}
     const groups=panel("Nested groups");const groupChoice=select(groups,"Group",[["","New group"],...a.groups.map(g=>[g.id,g.label])],state.group||"");groupChoice.onchange=()=>{state.group=groupChoice.value;render(host,team,options);};const current=a.groups.find(g=>g.id===groupChoice.value);const groupLabel=text(groups,"Group label",current?.label||"");const parent=select(groups,"Parent group",[["","No parent"],...a.groups.filter(g=>g.id!==current?.id).map(g=>[g.id,g.label])],current?.parent||"");const members=checks(groups,"Direct members",team.nodes.map(n=>[n.id,name(n)]),current?.members||[]);
+    const requireSession = checks(groups,"Report evidence",
+      [["required","Require a distinct reported session reference for each Codex report, including child groups"]],
+      current?.require_session_ref ? ["required"] : []);
     const bounds = {};
     for (const [key,label] of [["max_members","Maximum seats including child groups"],["max_jobs","Maximum jobs including child groups"]]) {
       const control = text(groups,label,current?.[key] ?? "");
@@ -183,6 +268,7 @@
       bounds[key]=control;
     }
     groups.append(button(current?"Update group":"Create group",()=>edit((d)=>{const item={id:current?.id||nextId([...d.groups,...team.nodes],"group-"),label:groupLabel.value,parent:parent.value||null,members:members()};
+      if (requireSession().length) item.require_session_ref=true;
       for (const [key,control] of Object.entries(bounds)) {
         if (!control.checkValidity()) throw Error("Use a whole number from 1 to 500.");
         if (control.value !== "") item[key]=Number(control.value);
@@ -201,9 +287,35 @@
     const observerSeats=team.nodes.filter(n=>n.custom_role?.behaviors.includes("observe"));
     const obs=panel("Observer subscriptions");obs.append(element("p","Create observe channels from subjects to observer seats first. These subscriptions expose recorded metadata, not native steering or automatic advice execution.","hint"));
     const observer=select(obs,"Observer seat",[["","Choose observer"],...observerSeats.map(n=>[n.id,name(n)])],state.observer||"");observer.onchange=()=>{state.observer=observer.value;render(host,team,options);};
-    if(observer.value){const old=(a.observers||[]).find(o=>o.seat===observer.value);const mode=select(obs,"Mode",[["passive","Passive"],["advisory","Advisory"]],old?.mode||"passive");const cadence=select(obs,"Cadence",[["live","Live metadata"],["final","Final only"]],old?.cadence||"live");const chooseEvents=checks(obs,"Lifecycle events",events.map(e=>[e,e]),old?.events||events);const limit=element("input");limit.type="number";limit.min=1;limit.max=100;limit.value=old?.limit||50;field(obs,"Maximum events per inspection",limit);obs.append(button("Set subscription",()=>edit(d=>{d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);d.observers.push({seat:observer.value,mode:mode.value,cadence:cadence.value,events:chooseEvents(),limit:Number(limit.value)});})),button("Remove explicit subscription",()=>edit(d=>{d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);})));}
+    if (observer.value) {
+      const old=(a.observers||[]).find(o=>o.seat===observer.value);
+      const mode=select(obs,"Mode",[["passive","Passive"],["advisory","Advisory"]],old?.mode||"passive");
+      const cadence=select(obs,"Cadence",[["live","Live metadata"],["final","Final only"]],old?.cadence||"live");
+      const incoming=observerChannels(a,observer.value);
+      const scope=select(obs,"Observe via",[["all","All incoming observation channels"],["selected","Selected channels only"]],
+        old?.edge_ids ? "selected" : "all");
+      const subset=element("div");
+      const chosen=checks(subset,"Incoming channels",incoming.map(e=>[e.id,label(e.source)+" · "+e.id]),old?.edge_ids||[]);
+      obs.append(subset);
+      scope.onchange=()=>{subset.hidden=scope.value!=="selected";};
+      scope.onchange();
+      const chooseEvents=checks(obs,"Lifecycle events",events.map(e=>[e,e]),old?.events||events);
+      const decisions=checks(obs,"Operator view",[["show","Include conditional decisions on start or skip"]],old?.decisions?["show"]:[]);
+      const limit=element("input");
+      limit.type="number";limit.min=1;limit.max=100;limit.value=old?.limit||50;
+      field(obs,"Maximum events per inspection",limit);
+      obs.append(button("Set subscription",()=>edit(d=>{
+        const item={seat:observer.value,mode:mode.value,cadence:cadence.value,events:chooseEvents(),limit:Number(limit.value)};
+        if (scope.value==="selected") item.edge_ids=chosen();
+        if (decisions().length) item.decisions=true;
+        d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);
+        d.observers.push(item);
+      })),button("Remove explicit subscription",()=>edit(d=>{
+        d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);
+      })));
+    }
     host.append(obs);
   }
-  const api={roleRules,initial,connection,references,positions,diagramPage,relationships,history,render};
+  const api={roleRules,initial,connection,references,observerChannels,layoutOrder,positions,diagramPage,relationships,history,render};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.ApolloGraph=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

@@ -16,7 +16,7 @@ class ScopedClaimTests(TestCase):
         locals()[name] = getattr(test_foundation.FoundationTests, name)
     del name
 
-    def targeted(self, *, shared=False, fact="west", preserve=False):
+    def targeted(self, *, shared=False, fact="west", preserve=False, reviewed=False):
         if not (self.project / "scope.py").exists():
             (self.project / "scope.py").write_text("def undisclosed_symbol(): pass\n# NEEDLE north\n# NEEDLE " +
                                                    "a" * 620 + "\n# NEEDLE east\n# NEEDLE south\n# NEEDLE omitted\n")
@@ -25,6 +25,11 @@ class ScopedClaimTests(TestCase):
         ticket = self.assignment(profile="Delivery")
         for seat in ticket["team"]["nodes"]:
             seat["settings"] = dict(harness="codex", provider="chatgpt")
+        if reviewed:
+            ticket["team"]["nodes"][0]["custom_role"] = dict(
+                label="Memory", behaviors=["report"], binding="preserve-context", max_jobs=1)
+            ticket["team"]["architecture"] = dict(version=1, groups=[], edges=[
+                dict(id="public-context", source="worker-3", target="coordinator-1", kind="share", pass_on="targeted")])
         ticket = perform(self.project, "update", ticket)
         jobs = [dict(id=key, kind="harness", seat=seat, instruction=key, paths=["scope.py"])
                 for key, seat in (("private", "worker-2"), ("public", "worker-3"), ("reader", "coordinator-1"))]
@@ -33,6 +38,11 @@ class ScopedClaimTests(TestCase):
             jobs[-1].pop("retrieval_query")
             jobs[-1]["disclose"] = ["private", "public"]
         spec = dict(jobs=jobs)
+        if reviewed:
+            spec["review"] = dict(authors=["private", "public", "reader"], criteria=[
+                dict(id="summary", requested="Check preserved summary", evidence=["reader"])])
+            spec["preservation"] = dict(jobs=["public", "reader"], max_captures=2, fallback="settlement")
+            spec["work_contract"] = dict(max_activations=3, max_attempts_per_job=1)
         if preserve:
             spec["preservation"] = dict(jobs=["public"], max_captures=1, fallback="settlement")
         plan = planner.make_plan(self.project, ticket["id"], spec, allow_unready=True)
@@ -263,6 +273,26 @@ class ScopedClaimTests(TestCase):
 
     child = test_foundation.FoundationTests.child
     run_cli = test_foundation.FoundationTests.run_cli
+
+    def test_retiring_disclosed_input_invalidates_review_and_export(self):
+        from run_engine import report_archive
+        run, _ = self.targeted(reviewed=True)
+        status = memory.preservation_status(self.project, run, "reader")
+        self.assertEqual(status["used"], 2)
+        before = review.progress_receipt(self.project, run)
+        proposal = report_archive.retire(self.project, run, "public")
+        report_archive.retire(self.project, run, "public", approval=proposal["id"])
+        after = review.progress_receipt(self.project, run)
+        self.assertGreater(after["issue_count"], before["issue_count"])
+        self.assertEqual(after["state"], "unverified")
+        with self.assertRaises(ValueError):
+            review.progress_receipt(self.project, run, expected=before["id"])
+        for key in ("export_handoff", "export_patch", "export"):
+            with self.assertRaises(ValueError):
+                review.inspect(self.project, run, **{key: before["handoff"]})
+        with self.assertRaises(ValueError):
+            review.decide(self.project, run, handoff=before["handoff"], verdict="approved",
+                          by="Fixture", note="Stale review")
 
     def test_retirement_rechecks_replacement_after_isolation(self):
         from run_engine import report_archive

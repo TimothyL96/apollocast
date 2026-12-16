@@ -834,6 +834,8 @@ sys.exit(work(Path(project), run, revision))
   ]});
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
+  assert.match(await js(text("#dialog-body")), /Reported sessions .*journal coverage/);
+  assert.match(await js(text("#dialog-body")), /distinct references .*unknown .*with reuse/);
   await click("#dialog-body li details summary");
   assert.equal(await js("document.querySelectorAll('#dialog-body label select option').length >= 17"), true);
   await js(`(() => {

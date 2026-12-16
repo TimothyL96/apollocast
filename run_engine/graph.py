@@ -76,11 +76,31 @@ def role(value):
     return result
 
 
+def session_jobs(plan):
+    team = plan.get("assignment", {}).get("team", {})
+    groups = {item["id"]: item for item in team.get("architecture", {}).get("groups", [])}
+    strict = {key for key, item in groups.items() if item.get("require_session_ref")}
+    if not strict:
+        return set()
+    members = group_seats(groups)
+    seats = set().union(*(members[key] for key in strict))
+    return {item["id"] for item in plan["jobs"] if item["seat"] in seats and item["kind"] == "harness"}
+
+
 def require_role_limits(plan, attempt_cap):
     """Check all expanded jobs per seat. A reusable role cannot increase a plan limit."""
     from collections import Counter
     seats = plan.get("assignment", {}).get("team", {}).get("nodes", [])
     roles = {seat["id"]: seat["custom_role"] for seat in seats if "custom_role" in seat}
+    strict = session_jobs(plan)
+    if strict:
+        owners = {seat["id"]: seat for seat in seats}
+        if attempt_cap is None or plan.get("amendment"):
+            raise ValueError("Required session evidence needs an original cumulative work contract")
+        for job in plan["jobs"]:
+            if job["id"] in strict and (owners[job["seat"]].get("effective", {}).get("harness") != "codex" or
+                                        "mcp" in job or "acceptance" in job):
+                raise ValueError("Required session evidence supports ordinary Codex reports only")
     if not roles:
         return
     counts = Counter()
@@ -114,7 +134,7 @@ def validate(raw, seats):
         raise ValueError("Unsupported graph version")
     groups, members = {}, set()
     for item in sequence(raw["groups"], MAX_SEATS):
-        fields(item, ("id", "label", "parent", "members"), ("max_members", "max_jobs"))
+        fields(item, ("id", "label", "parent", "members"), ("max_members", "max_jobs", "require_session_ref"))
         key = identifier(item["id"])
         if key in groups or key in seats:
             raise ValueError("Duplicate graph endpoint")
@@ -124,6 +144,10 @@ def validate(raw, seats):
             raise ValueError("Group membership must reference unique seats with one direct group")
         members.update(direct)
         groups[key] = dict(id=key, label=label(item["label"]), parent=parent, members=direct)
+        if "require_session_ref" in item:
+            if item["require_session_ref"] is not True:
+                raise ValueError("Session evidence must be explicitly required or omitted")
+            groups[key]["require_session_ref"] = True
         for field, bound in (("max_members", MAX_SEATS), ("max_jobs", MAX_JOBS)):
             if field in item:
                 if type(item[field]) is not int or not 1 <= item[field] <= bound:
@@ -179,9 +203,14 @@ def validate(raw, seats):
     if "observers" in raw:
         observers = []
         eligible = {target for kind, _, target in channels if kind == "observe"}
+        incoming = {}
+        for edge in edges:
+            if edge["kind"] == "observe":
+                for target in expanded.get(edge["target"], {edge["target"]}):
+                    incoming.setdefault(target, set()).add(edge["id"])
         seen = set()
         for item in sequence(raw["observers"], MAX_SEATS):
-            fields(item, ("seat", "mode", "cadence", "events", "limit"))
+            fields(item, ("seat", "mode", "cadence", "events", "limit"), ("edge_ids", "decisions"))
             seat = identifier(item["seat"])
             events = sequence(item["events"], len(OBSERVABLE))
             if (seat not in eligible or seat in seen or item["mode"] not in ("passive", "advisory") or
@@ -193,6 +222,16 @@ def validate(raw, seats):
             seen.add(seat)
             observers.append(dict(seat=seat, mode=item["mode"], cadence=item["cadence"],
                                   events=[event for event in OBSERVABLE if event in events], limit=item["limit"]))
+            if "edge_ids" in item:
+                selected = sequence(item["edge_ids"], MAX_EDGES)
+                if (not selected or any(not isinstance(key, str) or key not in incoming[seat] for key in selected)
+                        or len(selected) != len(set(selected))):
+                    raise ValueError("Select distinct incoming observation channels")
+                observers[-1]["edge_ids"] = list(selected)
+            if "decisions" in item:
+                if item["decisions"] is not True or not {"attempt-started", "job-skipped"}.intersection(events):
+                    raise ValueError("Decision metadata requires start or skip events")
+                observers[-1]["decisions"] = True
         result["observers"] = observers
     return result
 
@@ -229,8 +268,9 @@ def observers(team):
     routes = channels(team)
     configured = {item["seat"]: item for item in team["architecture"].get("observers", [])}
     result = {}
-    for kind, subject, observer in routes:
-        if kind == "observe":
+    for (kind, subject, observer), edge in routes.items():
+        selected = configured.get(observer, {}).get("edge_ids")
+        if kind == "observe" and (selected is None or edge["id"] in selected):
             result.setdefault(observer, []).append(subject)
     return [dict(configured.get(key, dict(seat=key, mode="passive", cadence="live",
                                          events=list(OBSERVABLE), limit=50)),

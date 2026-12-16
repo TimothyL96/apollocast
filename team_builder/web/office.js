@@ -2171,6 +2171,16 @@ async function openExecutionGraph(run,trigger){
     const data=await api("collective",{id:run});if(!current())return;
     const view=data.execution,body=element("div");
     body.append(element("p","Expand a task to check its approved inputs. Observed exchanges below show what Apollo recorded."),facts([["Journal cursor",view.through],["Planned coverage",view.planned.coverage],["Observed coverage",view.observed.coverage]]));
+    if (view.sessions) {
+      const panel = element("details");
+      panel.append(element("summary","Reported sessions · "+view.sessions.coverage+" journal coverage"),
+        element("p","Counts cover report dispatches. Nested groups overlap. Reuse counts every dispatch sharing a reference in this run. Distinct references cannot establish isolation or concurrency."));
+      for (const [key, record] of [["Whole run",view.sessions.run],...Object.entries(view.sessions.groups)]) {
+        panel.append(element("p", key+" · "+record.dispatches+" dispatches · "+record.distinct+
+          " distinct references · "+record.unknown+" unknown · "+record.repeated_in_run+" with reuse"));
+      }
+      body.append(panel);
+    }
     if (view.views) {
       const label = element("label","Show relationships ");
       const select = element("select");
@@ -2257,9 +2267,15 @@ async function openObserver(run, seat, trigger) {
       const subscription = result.observer;
       body.append(facts([["Mode",subscription.mode], ["When",subscription.cadence],
         ["Subjects",subscription.subjects.join(", ")], ["Allowed events",subscription.events.join(", ")],
+        ["Observation channels", subscription.edge_ids?.join(", ") || "All incoming observation channels"],
+        ["Conditional decisions",subscription.decisions ? "Selected or held" : "Excluded"],
         ["Events per page",subscription.limit], ["Audience","Operator only"]]));
       const list=element("ul");
-      for(const item of result.observations) list.append(element("li",item.kind+" · "+item.job+" · "+item.subject+(item.advice?" · proposed "+item.advice.action:"")));
+      for (const item of result.observations) {
+        const decision = item.decision ? " · " + (item.decision.kind === "adaptive_gate" ? "Action" : "Observation") +
+          (item.decision.selected ? " selected" : " held") : "";
+        list.append(element("li",item.kind+" · "+item.job+" · "+item.subject+decision+(item.advice?" · proposed "+item.advice.action:"")));
+      }
       body.append(list);
       if(!result.observations.length)body.append(element("p","No matching events in this page."));
       if(result.observer.mode==="advisory"&&result.observations.some(item=>item.kind==="attempt-failed")&&state.replay===null)

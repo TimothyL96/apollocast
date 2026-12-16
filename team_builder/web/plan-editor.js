@@ -1667,6 +1667,13 @@ window.ApolloPlanning = (() => {
         ["Reset below", plan.series?.rearm_below],
         ["Checkpoint threshold (prompt bytes)", plan.preservation?.minimum_prompt_bytes],
         ["Checkpoint budget", plan.preservation ? plan.preservation.max_captures + " across " + plan.preservation.jobs.join(", ") : null],
+        ["Require distinct reported sessions", plan.collective?.groups?.filter(group=>group.require_session_ref).map(group=>group.id).join(", ")],
+        ["Question selection", plan.exchange ? (plan.exchange.selection === "rule-order" ? "Approved rule order" : "Requester choice") : null],
+        ["Question rules", plan.exchange?.rules?.map((rule,index) =>
+          (index+1)+". "+rule.when+(rule.from_member ? " from "+rule.from_member : "")+" → "+rule.member+" · "+rule.kind+" · "+rule.message).join("\n")],
+        ["Recipient text limits", plan.exchange?.limits ? Object.entries(plan.exchange.limits).map(([key,limits]) =>
+          key+" · "+limits.question_bytes+" question bytes · "+limits.reply_text_bytes+" reply bytes").join("\n") : null],
+        ["Wait policy", plan.exchange ? (plan.exchange.wait === "all-requested" ? "All requested replies" : "Approved minimum") : null],
         ["Request rounds", plan.exchange?.stages?.map(stage => stage.requester + " to " + stage.continuation).join("\n")],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],
         ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent · " + g.jobs.join(", ")).join("\n") : null],
@@ -1696,6 +1703,7 @@ window.ApolloPlanning = (() => {
             ["Quorum reply protocol", job.quorum?.reply_format === "status-v1" ? "Typed responses; reported status, not verified fact" : null],
             ["Quorum selection",job.quorum?.selection === "reported-available" ? "Reported available only" : null],
             ["Replies that must be available", job.quorum?.required_available?.join(", ") || null],
+            ["Recent settled subjects", job.observer_trigger?.event_window ?? job.adaptive_gate?.event_window],
             ["Measured pressure",(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) ? resourceDescription(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate) : null],
             ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null,"readiness-paths"], ["Reviewed managed reply",job.managed_reply?.proposal], ["Reply correlation",job.managed_reply?.correlation],
             ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null,"readiness-paths"],

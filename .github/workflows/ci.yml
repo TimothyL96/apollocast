@@ -26,6 +26,10 @@ jobs:
             python: '3.12'
           - os: macos-latest
             python: '3.12'
+            shard: '1/2'
+          - os: macos-latest
+            python: '3.12'
+            shard: '2/2'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

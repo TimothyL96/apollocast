@@ -116,6 +116,14 @@ class ExchangeTests(TestCase):
             with self.assertRaises(ValueError):
                 self.plan(ticket, spec)
 
+    def test_wait_cycle_from_requester_back_to_its_continuation_is_refused(self):
+        ticket, spec = self.configuration()
+        requester = next(job for job in spec["jobs"] if job["id"] == "required")
+        requester.update(needs=["reader"], disclose=[])
+        with self.assertRaises(ValueError) as error:
+            self.plan(ticket, spec)
+        self.assertRegex(str(error.exception), "cycle|cyclic|circular|Cycle")
+
     def test_same_run_followup_rechecks_evidence_and_pins_owner(self):
         ticket, spec = self.configuration()
         original = copy.deepcopy(spec)
@@ -135,6 +143,16 @@ class ExchangeTests(TestCase):
         self.assertNotEqual(first["approved_reply"]["correlation"], second["approved_reply"]["correlation"])
         self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
         events = trace.read(self.project, run, limit=100)["events"]
+        active, finished = set(), []
+        for event in events:
+            if event["kind"] == "attempt-started":
+                self.assertFalse(active, "A waiting requester retained the only available slot")
+                active.add(event["attempt"])
+            elif event["kind"] == "attempt-passed":
+                active.remove(event["attempt"])
+                finished.append(event["job"])
+        self.assertFalse(active)
+        self.assertEqual(finished, ["required", "fast", "reader-r1", "late-r2", "reader"])
         tasks = [e["request_gate"]["work_id"] for e in events if e.get("request_gate", {}).get("selected")]
         self.assertEqual(tasks, [item["approved_reply"]["correlation"] for item in (first, second)])
         with journal.connection(journal.location(self.project)) as db:

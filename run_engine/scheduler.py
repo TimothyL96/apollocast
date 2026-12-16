@@ -332,9 +332,12 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
         slot = quorum.cancellation_request(db, run, job, attempt, reconcile=True)
         if state == "passed" and not slot:
             plan = json.loads(db.execute("SELECT plan FROM execution WHERE id=?", (run,)).fetchone()[0])
+            from . import graph
+            required = {attempt: job} if job in graph.session_jobs(plan) else {}
             if ("work_contract" in plan and "architecture" in plan["assignment"]["team"] and
-                    attempt in contracts.conflicting_sessions(db, run)):
-                state, reason = "failed", "The reported native session was reused or ambiguous"
+                    attempt in contracts.conflicting_sessions(db, run, required=required)):
+                state, reason = "failed", ("Missing or conflicting required session evidence" if required else
+                                           "The reported native session was reused or ambiguous")
                 result = {key: value for key, value in result.items() if key not in ("candidate", "typed_reply")}
         if slot and state != "lease-unconfirmed":
             # Resolve the result/cancel race under the same write transaction.

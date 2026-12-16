@@ -94,6 +94,27 @@ class ExchangeLimits(TestCase):
         locals()[name] = getattr(test_exchange.ExchangeTests, name)
     del name
 
+    def test_nested_session_requirement_denies_missing_opening_and_rechecks_history(self):
+        ticket, spec = self.setup_plan()
+        arch = ticket["team"]["architecture"]
+        arch["groups"] = [dict(id="population", label="Team", parent=None, members=[], require_session_ref=True),
+                          dict(id="inner", label="Replicas", parent="population", members=["fast", "late"])]
+        ticket = perform(self.project, "update", ticket)
+        plan = self.plan(ticket, spec)
+        opened = dict(type="thread.started", thread_id="scoped-session")
+        run, result, prompts = self.execute(plan, late_wait=False, telemetry={"fast": [opened]})
+        self.assertEqual(result["jobs"]["late"]["state"], "failed")
+        self.assertEqual(result["jobs"]["fast"]["state"], "passed")
+        self.assertNotIn("RESULT-late", str(prompts))
+        with journal.connection(journal.location(self.project), write=True) as db:
+            contracts.verify_group_limits(db, run, plan)
+            event = next(e for e in journal.matching_events(db, run, kind="attempt-progress")
+                         if e["details"].get("session_ref"))
+            event["details"].pop("session_ref")
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
+            with self.assertRaisesRegex(ValueError, "session"):
+                contracts.verify_group_limits(db, run, plan)
+
     def test_duplicate_session_is_rejected_before_private_handoff(self):
         ticket, spec = self.setup_plan()
         ticket["team"]["slots"] = 1
@@ -103,6 +124,9 @@ class ExchangeLimits(TestCase):
         run, result, prompts = self.execute(plan, late_wait=False, telemetry={"fast": [opened], "late": [opened]})
         states = [result["jobs"][key]["state"] for key in ("fast", "late")]
         self.assertCountEqual(states, ["passed", "failed"])
+        from run_engine import collective
+        metrics = collective.inspect(self.project, run)["execution"]["sessions"]["run"]
+        self.assertEqual(metrics, dict(dispatches=5, distinct=1, unknown=3, repeated_in_run=2))
         self.assertEqual(len(prompts), 1)
         failed = ("fast", "late")[states.index("failed")]
         self.assertNotIn("RESULT-" + failed, str(prompts))

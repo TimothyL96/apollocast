@@ -17,6 +17,21 @@ test("two-way and request/reply presets are directed independent policies",()=>{
   assert.equal(graph.connection(empty,"alpha","watch","observe","full-authorized").edges[0].pass_on,"none");
 });
 
+test("observer choices follow only incoming observation edges including ancestor groups",()=>{
+  const graphSpec={groups:[{id:"top",parent:null,members:[]},{id:"inner",parent:"top",members:["watch"]}],
+    edges:[{id:"a",kind:"observe",target:"top"},{id:"b",kind:"share",target:"watch"},
+      {id:"c",kind:"observe",target:"watch"},{id:"d",kind:"observe",target:"other"}]};
+  assert.deepEqual(graph.observerChannels(graphSpec,"watch").map(item=>item.id),["a","c"]);
+});
+
+test("diagram positions do not reorder the team or revive removed endpoints",()=>{
+  const ids=Object.freeze(["lead","worker","group","new"]);
+  const previous=Object.freeze(["group","gone","worker","group"]);
+  assert.deepEqual(graph.layoutOrder(ids,previous),["group","worker","lead","new"]);
+  assert.deepEqual(graph.layoutOrder(["lead","worker"],previous),["worker","lead"]);
+  assert.deepEqual(graph.layoutOrder(ids),[...ids]);
+});
+
 test("explicit references block silent removal and layout is presentation only",()=>{
   const a=graph.connection(graph.initial(),"alpha","beta","share","targeted");
   a.groups.push({id:"group",members:["gamma"]});

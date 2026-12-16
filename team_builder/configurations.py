@@ -531,10 +531,14 @@ def compose_preview(db, versions, *, slots, include_workflows=False):
             groups.append(dict(group, id=group_ids[group['id']],
                                parent=group_ids[group['parent']] if group['parent'] else prefix,
                                members=[seat_ids[k] for k in group['members']]))
+        edge_ids = {}
         for i, edge in enumerate(architecture['edges'], 1):
-            edges.append(dict(edge, id=f'{prefix}-edge-{i}', source=endpoint_ids[edge['source']], target=endpoint_ids[edge['target']]))
+            edge_ids[edge["id"]] = f'{prefix}-edge-{i}'
+            edges.append(dict(edge, id=edge_ids[edge["id"]], source=endpoint_ids[edge['source']], target=endpoint_ids[edge['target']]))
         for observer in architecture.get('observers', []):
             observers.append(dict(observer, seat=seat_ids[observer['seat']]))
+            if "edge_ids" in observer:
+                observers[-1]["edge_ids"] = [edge_ids[key] for key in observer["edge_ids"]]
         components.append(dict(profile=key, population=prefix, seats=seat_ids, groups=group_ids,
                                source_workflow=workflow))
     architecture = dict(version=graph.VERSION, groups=groups, edges=edges)

@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Scope observer channels and session evidence
+
+On [809c154](https://github.com/TimothyL96/apollocast/actions/runs/49864029748), all eight Windows Python partitions passed. Python 3.8 covered 635 tests with 47 skips. Its longest partition ran for 584 seconds. Ubuntu Python and all three browser jobs passed. The delivery revision splits macOS Python into two required partitions.
+
+The scoped evidence suite (12) now includes a memory role, stale review and export refusal. The recovery suite (10) compares original and reconstructed trees, failed counterexamples and distinct verification attempts. The exchange suite (19) checks single-slot order and rejects a circular wait. Population (2) and admission (10) fixtures cover separate copies, nested session requirements, a missing reference on replay, scoped decisions and forbidden observation edges. All passed on Linux. The browser graph fixture tests view-only movement and keyboard connection preparation. These results apply to bounded local mechanisms. Wider native evidence and the remaining P10 criteria are tracked in [TODO](../../TODO.md).
+
 ## 2026-12-17 | Retire reports and replay bounded team decisions
 
 A restricted Codex CLI 0.166.0 preflight passed before four live reports in disposable synthetic projects. Cold retry `e6d36baa` and structured retry `6e9f03da` each followed an injected failure before provider launch. Both returned the exact three-byte missing ID. Only the latter had a structured checkpoint (`5253adf4`). A separate two-seat run `3fa800d9` supplied the inventory only to the first seat and delivered its report to the second. Both returned the expected ID. One exposure, three settlements and two verified checkpoints were recorded. The local scope check passed on unchanged committed paths. It did not score the answers. These are observations from disposable runs. No native resume, host isolation, judge independence or session portability was established.

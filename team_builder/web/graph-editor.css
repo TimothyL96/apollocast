@@ -2,6 +2,8 @@
 .graph-tools .field{min-width:min(9rem,100%);flex:1;margin:0}
 .graph-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem;min-width:0;width:100%;padding:.4rem}
 .graph-editor svg{width:100%;height:auto;max-height:36rem;border:1px solid var(--line,#8993a1);border-radius:.5rem}
+.graph-editor svg g[role=button]{cursor:pointer;touch-action:manipulation}
+.graph-editor svg g:is(:focus-visible,[aria-pressed=true]) .graph-node{stroke:#1460a8;stroke-width:3}
 .graph-node{fill:var(--surface,#f5f6f8);stroke:#8290a3;stroke-width:1.3}
 .graph-editor svg text{font:11px system-ui;fill:#29384c}
 .graph-line{fill:none;stroke:#64748b;stroke-width:1.5}

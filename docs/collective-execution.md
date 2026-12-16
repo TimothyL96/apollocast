@@ -367,6 +367,20 @@ Select one of the eight named Graph profiles and configure its actual seats/runt
 
 Office's **Prepare fresh action** inspector or `python -I orchestrate.py run RUN_ID --project PROJECT --fresh-action options.json` generates an editable one-job report specification with `fresh_action: {"kind":"replicate","run":"RUN_DIGEST","job":"ORIGIN_JOB"}`. Options select `kind`, `job`, `target` and optional `instruction`, `paths`, `query`. `replicate` preserves exact original explicit task, paths and query; `investigate`, `escalate-fresh` and `reassign-settled` require an explicit new task and cannot widen the original source scope. Reassignment is limited to an unsuccessful settled origin; none of these actions alters its attempts or claims. Use a different eligible configured seat, same assignment and source revision, isolated report route, no inherited report, tool, dependency or native state. Origin metadata, terminal event, revision, job digest and consumed claims are pinned and rechecked at approval and dispatch. Import, preview, approve and start separately with its own single-activation/attempt review contract. No automatic stronger-model selection is inferred. Existing retry, pause/cancel, evidence release and candidate actions retain their independent admission paths.
 
+## Position nodes and inspect reported sessions
+
+In Builder, choose a diagram endpoint and use **Move earlier** or **Move later**. **Auto-arrange** resets the view and switches the column count. These controls only affect positioning for the current assignment in the open page. They do not reorder the team, change group membership or mark a saved profile as edited. Choose two diagram nodes by click, tap, Enter or Space to fill in Source and Target. Inspect the content policy before adding the connection. The list remains available when the diagram is filtered.
+
+A group can opt into `require_session_ref: true`. This requires an original cumulative contract and ordinary Codex reports. Nested groups inherit the requirement. Each passing report needs one run-scoped reference recorded after dispatch, before settlement, and distinct from earlier openings. Missing, ambiguous or repeated references block that result. The attempt stays charged. Replay checks the evidence again. Leaving this off retains the previous handling of missing identifiers.
+
+In Office, open **Job and evidence graph** and expand **Reported sessions**. Compare dispatches with distinct, unknown and reused references. A reused reference flags every dispatch sharing that reference, including the first. Nested totals overlap. An opening identifies a reported session. It cannot establish host isolation, simultaneous execution or provider behavior.
+
+## Narrow an observer subscription
+
+In **Observer subscriptions**, choose **Selected channels only** to pin incoming observation edge IDs in `edge_ids`. A channel to an ancestor group is eligible. Empty, repeated, missing and unrelated IDs are refused. Omitting the field selects all authorized incoming observation channels. Workflow composition remaps the IDs. A narrower selection can invalidate an existing observer job or retry proposal.
+
+For the operator view, enable `decisions: true` with start or skip events. Only the conditional trigger type and selection outcome accompany matching lifecycle records. Private reports, other votes and advice content remain outside the subscription. This option does not alter native observer prompts.
+
 ## Inspect relationships and exchanged text
 
 Office separates planned organization, membership and disclosure from recorded dispatch, disclosure, observation, decision and settlement events. Check the event position before comparing views. A configured channel alone tells you nothing about a particular delivery.
@@ -433,7 +447,7 @@ All watched subjects and advisors are exact dependencies and settle before a dec
 
 A saved report workflow may include `series`, `exchange` and `preservation`. Reopen it against the selected assignment and preview the plan again. A composition may remap one ordered series. Combining checkpoint policies requires enough capacity for every selected job under the single-claim contract. Competing series, shared exchange schedules and ambiguous checkpoint budgets are refused.
 
-In a bounded graph, a repeated reported session reference within a run or an ambiguous opening disqualifies the affected result. This check happens after observation. It cannot isolate a provider before dispatch or compare unrelated runs. A missing identifier leaves independence unknown.
+In a bounded graph, a repeated reported session reference within a run or an ambiguous opening disqualifies the affected result. This check happens after observation. It cannot isolate a provider before dispatch or compare unrelated runs. A missing identifier leaves independence unknown. A group with [required evidence](#position-nodes-and-inspect-reported-sessions) refuses that result.
 
 Use the [configuration guide](cognitive-foundation.md#compose-and-pin-reusable-configuration) to preview and save a composition of two to eight existing profile versions. Repeated copies are independent groups with remapped members, channels and observer references. No inter-group channel or inherited tool grant is invented. A portable read-only report workflow can pin the actual approved-specification inputs for existing quorum, retry and conditional observer/action policies, then preview the exact specification against a matching assignment and its current revision. Save/reopen and Start remain distinct. This supports reusable experimental configurations without conferring execution authority.
 

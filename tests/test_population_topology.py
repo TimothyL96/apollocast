@@ -15,8 +15,33 @@ class PopulationTopologyTests(TestCase):
         locals()[name] = getattr(test_adaptive_workflows.AdaptiveWorkflowTests, name)
     del name
 
+    def test_subscriptions_cannot_add_subjects_or_hide_origin_from_required_observer(self):
+        ticket, spec = self.setup_policy()
+        arch = ticket["team"]["architecture"]
+        policy = next(item for item in arch["observers"] if item["seat"] == "watch-a")
+        for keys in ([], ["fast-watch-b"], ["unknown"], ["fast-watch-a", "fast-watch-a"]):
+            policy["edge_ids"] = keys
+            with self.assertRaises(ValueError):
+                perform(self.project, "update", ticket)
+        policy["edge_ids"] = ["fast-watch-a"]
+        policy["decisions"] = True
+        with self.assertRaisesRegex(ValueError, "Decision metadata"):
+            perform(self.project, "update", ticket)
+        del policy["decisions"]
+        ticket = perform(self.project, "update", ticket)
+        with self.assertRaisesRegex(ValueError, "subject scope"):
+            self.plan(ticket, spec)
+
     def test_composed_populations_isolate_observers_and_bound_dissent(self):
         ticket, spec = self.setup_policy()
+        arch = ticket["team"]["architecture"]
+        arch["groups"].append(dict(id="investigators", label="Investigators", members=["fast", "late"],
+                                   parent=None, require_session_ref=True))
+        arch["edges"].append(dict(id="extra-observe", kind="observe", source="late",
+                                  target="supervisor", pass_on="none"))
+        supervisor = next(item for item in arch["observers"] if item["seat"] == "supervisor")
+        supervisor.update(decisions=True, edge_ids=["watch-a-supervisor"])
+        supervisor["events"].append("attempt-started")
         late = next(seat for seat in ticket['team']['nodes'] if seat['id'] == 'late')
         late['context']['inputs'].append('dependency_outputs')
         ticket['team']['architecture']['edges'].append(dict(id='direct-evidence', kind='share',
@@ -50,6 +75,7 @@ class PopulationTopologyTests(TestCase):
             key = seats[invocation.seat]
             index, original = variants[key]
             prompts[key] = invocation.supplied
+            stdout(json.dumps(dict(type="thread.started", thread_id="session-" + key)).encode() + b"\n")
             if original in ('watch-a', 'watch-b'):
                 target = collective.advice_target(plan, jobs[key])
                 choice = 'oppose' if index == 1 and original == 'watch-b' else 'support'
@@ -88,6 +114,11 @@ class PopulationTopologyTests(TestCase):
         self.assertEqual(denied['council']['reason'], 'opposing-advice')
         self.assertEqual(foundation.read(self.project, run)['reservation']['claimed'], 12)
         graph = collective.inspect(self.project, run)["execution"]
+        self.assertEqual(graph["sessions"]["run"], dict(dispatches=12, distinct=12, unknown=0, repeated_in_run=0))
+        for component in populations:
+            metrics = graph["sessions"]["groups"][component["population"]]
+            self.assertEqual(metrics["distinct"], sum(key in prompts for key in component["jobs"].values()))
+        self.assertNotIn("session-" + first["fast"], json.dumps(graph))
         nodes = {node["job"]: node for node in graph["nodes"]}
         applied = nodes[first["action"]]["intervention"]
         recorded = graph["recorded_views"]
@@ -107,6 +138,16 @@ class PopulationTopologyTests(TestCase):
         events = trace.read(self.project, run, limit=100)['events']
         self.assertTrue(any(e['job'] == first['action'] and e['kind'] == 'attempt-started' for e in events))
         self.assertFalse(any(e['job'] == second['action'] and e['kind'] == 'attempt-started' for e in events))
+
+        for population in populations:
+            watcher = population["seats"]["supervisor"]
+            after, decisions = 0, []
+            while after is not None:
+                result = collective.inspect(self.project, run, observer=watcher, after=after)
+                self.assertEqual(result["observer"]["subjects"], [population["seats"]["watch-a"]])
+                decisions.extend(item["decision"] for item in result["observations"] if "decision" in item)
+                after = result["next_after"]
+            self.assertEqual(decisions, [dict(kind="observer_trigger", selected=True)])
 
         from run_engine import journal
         watch = first["watch-a"]

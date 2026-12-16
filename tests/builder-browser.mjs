@@ -1732,6 +1732,20 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     await click('#palette button[aria-label="Add Worker"]');
   }
   await wait("document.querySelectorAll('.graph-endpoints button').length===2");
+  const graphBefore = await js("JSON.stringify(draft.team)");
+  const visibleOrder = "Array.from(document.querySelectorAll('.graph-editor svg g[data-endpoint]'), g=>g.dataset.endpoint)";
+  const originalOrder = await js(visibleOrder);
+  await graphButton("Move later");
+  assert.deepEqual(await js(visibleOrder),[...originalOrder].reverse());
+  await graphButton("Auto-arrange");
+  assert.deepEqual(await js(visibleOrder),originalOrder);
+  await js(`(() => {
+    const nodes=document.querySelectorAll('.graph-editor svg g[data-endpoint]');
+    nodes[1].dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    nodes[0].dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  })()`);
+  assert.equal(await js("document.querySelector('[data-graph-source]').value"), originalOrder[1]);
+  assert.equal(await js("JSON.stringify(draft.team)"),graphBefore);
   await click(".graph-endpoints button");
   await wait("!!document.querySelector('[data-role-jobs]')");
   await js("document.querySelector('[data-role-jobs]').value='2';document.querySelector('[data-role-attempts]').value='1'");
