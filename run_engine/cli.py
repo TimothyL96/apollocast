@@ -37,7 +37,9 @@ def configure(parser, command):
     actions.add_argument("--run-policy", metavar="DIGEST", help="advance eligible preapproved retry steps in the foreground until blocked or exhausted")
     actions.add_argument("--collective", action="store_true", help="inspect planned collective topology or scoped observer events")
     actions.add_argument("--observer-retry", metavar="SEAT", help="preview a scoped advisory observer retry proposal")
-    parser.add_argument("--observer-approve", metavar="DIGEST", help="apply an exact observer-linked retry proposal")
+    actions.add_argument("--observer-cancel-slot", nargs=2, metavar=("SEAT", "JOB"),
+                         help="preview cancellation of one observed active optional slot")
+    parser.add_argument("--observer-approve", metavar="DIGEST", help="apply an exact observer-linked control proposal")
     actions.add_argument("--fresh-action", metavar="FILE", help="prepare an editable separately approved action specification")
     parser.add_argument("--reverse-ballot", action="store_true", help="reverse candidate presentation for --ballot-input")
     actions.add_argument("--ballot-input", action="append", metavar="RUN", help="prepare exact candidate metadata for separately approved report voters")
@@ -46,6 +48,7 @@ def configure(parser, command):
     parser.add_argument("--save-decision", metavar="DIGEST", help="save the exact candidate decision preview")
     actions.add_argument("--compare-candidate", action="append", metavar="RUN", help="compare approved candidate runs without applying them")
     actions.add_argument("--candidate-checkpoint", metavar="FILE", help="preview capture, prune or restore of an exact candidate checkpoint")
+    actions.add_argument("--action-proposal", metavar="FILE", help="preview a typed action with kind and options")
     actions.add_argument("--candidate-history", action="store_true", help="inspect candidate checkpoint history")
     actions.add_argument("--candidate-fork", metavar="CHECKPOINT", help="preview or export a human-reviewed candidate Git bundle")
     actions.add_argument("--candidate-merge", metavar="FILE", help="preview a compatible combined candidate, without approval or export")
@@ -109,8 +112,8 @@ def execute(args, project):
             raise ValueError("--fork-approve requires --candidate-fork")
         if args.save_decision is not None and args.candidate_decision is None:
             raise ValueError("--save-decision requires --candidate-decision")
-        if args.observer_approve is not None and args.observer_retry is None:
-            raise ValueError("--observer-approve requires --observer-retry")
+        if args.observer_approve is not None and args.observer_retry is None and args.observer_cancel_slot is None:
+            raise ValueError("--observer-approve requires --observer-retry or --observer-cancel-slot")
         if args.observer is not None and not args.collective:
             raise ValueError("--observer requires --collective")
         if (args.query is not None or (args.checkpoint is not None and not args.progress_receipt)) and args.context_map is None and args.memory is None:
@@ -156,6 +159,12 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.action_proposal is not None:
+        from . import actions
+        request = read_document(args.action_proposal, limit=256 * 1024)
+        planner.known_fields(request, ("kind", "options"), (), "action proposal")
+        print(json.dumps(actions.prepare(project, args.id, **request), indent=2))
+        return 0
     elif args.retire_report is not None:
         from . import report_archive
         if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit,
@@ -233,11 +242,15 @@ def execute(args, project):
         result = policy.inspect(project, args.id) if args.policy else policy.advance(project, args.id, args.advance_policy)
         print(json.dumps(result, indent=2))
         return 0 if args.policy or result["control"]["outcome"] == "accepted" else 1
-    elif args.observer_retry is not None:
+    elif args.observer_retry is not None or args.observer_cancel_slot is not None:
         from . import collective
         if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):
-            raise ValueError("Observer retry uses its exact proposal digest")
-        if args.observer_approve is None:
+            raise ValueError("Observer control uses its exact proposal digest")
+        if args.observer_cancel_slot is not None:
+            observer, job = args.observer_cancel_slot
+            result = (collective.cancel_proposal(project, args.id, observer, job) if args.observer_approve is None else
+                      collective.cancel_observed(project, args.id, observer, job, args.observer_approve))
+        elif args.observer_approve is None:
             result = collective.retry_proposal(project, args.id, args.observer_retry)
         else:
             result = collective.retry_observed(project, args.id, args.observer_retry, args.observer_approve)

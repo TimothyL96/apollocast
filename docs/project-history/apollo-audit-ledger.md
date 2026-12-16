@@ -3,6 +3,14 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Execution completeness on supported routes
+
+Base `97617b4`. The eleven Batch 1 items cover 1C (one), 1D (two), 1E (five) and 1F (three). See the [execution map](../feature-map.md#execution-controls) and [remaining implementation](../../TODO.md#post-g11-closure-sequence). The backlog has 47 mandatory items and five optional research entries.
+
+Local Windows runs passed the graph contracts, controller series, exchange, candidate recovery, decision guards, population topology, observer controls, integrated collective fixtures and run API. The quorum suite passed 26 and skipped its POSIX-only supervised process. A separate 47-test collective run overlapped changes to the observer response. Its in-process response lacked fields returned by the newly loaded CLI. The exact observer test passed on a fresh run. The other 44 passed and two POSIX cases skipped. The standalone fresh-action process fixture also requires POSIX.
+
+All 35 JavaScript tests passed. Both builder and Office browser journeys passed using Chromium Headless Shell. Edge exited before the automation endpoint opened and the regular Chromium attempts timed out on first load. The checks use disposable projects. No new live harness calls or platform qualification. Full cross-platform regression belongs to the pushed revision’s CI.
+
 ## 2026-12-17 | Separate implementation from manual review
 
 The [implementation backlog](../../TODO.md) counts 58 remaining deliverables. Ten parent summaries and thirteen manual scenarios previously counted among the 81 open criteria are outside that count. The [manual scenarios](../human-verification.md) retain the original IDs. Reclassification makes no claim about passing a check.

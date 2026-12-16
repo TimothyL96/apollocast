@@ -774,7 +774,8 @@ def cancellation_request(db, run, key, attempt, *, reconcile=False):
                 event.get("details", {}).get("expected") != row[1] or
                 event.get("kind") != "control-accepted" or event.get("job") != key or
                 event.get("details", {}).get("action") != "cancel-slot" or
-                event["details"].get("slot_cancellation") != pin):
+                event["details"].get("slot_cancellation") != pin or
+                event["details"].get("observer_proposal") != response.get("observer_proposal")):
             raise ValueError("Optional cancellation receipt does not match the journal")
         matches.append(dict(event=response["event"], **pin))
     if not reconcile and not matches:
@@ -833,8 +834,15 @@ def cancellation_proof(project, db, run, plan, job, control):
     record = dict(event=control["id"], **expected)
     replay = db.execute("SELECT response FROM controls WHERE run=? AND action='cancel-slot' AND expected=? AND job=?",
                         (run, previous, job["id"])).fetchone()
-    if replay is None or json.loads(replay[0]) != dict(action="cancel-slot", outcome="accepted", reason=None,
-                                                       event=control["id"], slot_cancellation=expected):
+    response = dict(action="cancel-slot", outcome="accepted", reason=None, event=control["id"], slot_cancellation=expected)
+    if "observer_proposal" in control["details"]:
+        from . import collective
+        proposal = control["details"]["observer_proposal"]
+        if not isinstance(proposal, dict) or proposal != collective.slot_proposal(
+                plan, run, proposal.get("observer"), job, attempt, previous, prior):
+            raise ValueError("Optional cancellation observer evidence changed")
+        response["observer_proposal"] = proposal
+    if replay is None or json.loads(replay[0]) != response:
         raise ValueError("Optional cancellation control receipt changed")
     return record
 

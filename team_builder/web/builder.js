@@ -589,9 +589,7 @@ function parentChoices(id) {
 function add(role, parent) {
   const maxSeats = catalog.planning_limits.seats;
   if (nodes().length >= maxSeats) { say("This team already has " + maxSeats + " seats."); return; }
-  let id;
-  do { id = role + "-" + draft.team.next_id++; } while (seat(id) || draft.team.architecture?.groups.some(g => g.id === id));
-  nodes().push({id, role, parent, name_mode:"id", name:"", instructions:"", note:"", scope:"", needs:[], tools:[], settings:{}});
+  const id = ApolloGraph.appendSeat(draft.team,role,parent);
   $("add-seat").open = false;
   selected = id; selectionTrigger = null; changed(); render(); focusSeat();
 }
@@ -841,7 +839,7 @@ function tree() {
     const move = direction => work(async () => {
       if (await graphHistory.move(direction, draft.team, previewTeam)) { changed(); render(); }
     });
-    ApolloGraph.render(editor, draft.team, {state:graphState, name:display, selected, choose:id=>selectSeat(id,true),
+    ApolloGraph.render(editor, draft.team, {state:graphState, roles, labels, name:display, selected, choose:id=>selectSeat(id,true),
       apply, report:say, undo:()=>move("undo"), redo:()=>move("redo"), canUndo:graphHistory.canUndo(), canRedo:graphHistory.canRedo()});
   } else if (typedGraph() && hierarchy && occupied) {
     area.replaceChildren(...nodes().filter(n => n.parent === null).map(branch));

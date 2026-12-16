@@ -268,6 +268,16 @@ class ExchangeTests(TestCase):
         self.assertEqual(len(prompts), 3)
         self.assertEqual(result["jobs"]["reader-r1"]["state"], "failed")
 
+    def test_follow_up_threshold_counts_distinct_respondents_only(self):
+        from run_engine import exchange
+        rule = dict(when="unknown", member="b", kind="clarification", message="Clarify", minimum_replies=2)
+        stages = [dict(round=1, members=["a", "b"]), dict(round=2, members=["a-r2", "b-r2"])]
+        plan = dict(exchange=dict(stages=stages, rules=[rule]))
+        bases = {"one": ("unknown", "a"), "two": ("unknown", "a")}
+        self.assertEqual(exchange.questions(plan, stages[1], bases), [])
+        bases["two"] = ("unknown", "b")
+        self.assertEqual([q["job"] for q in exchange.questions(plan, stages[1], bases)], ["b-r2", "b-r2"])
+
     def test_ordered_rules_bind_prior_owner_and_choose_first_matching_question(self):
         ticket, spec = self.rules()
         policy = spec["exchange"]

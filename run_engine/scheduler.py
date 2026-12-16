@@ -472,6 +472,23 @@ def validated_receipt(project, plan, run, owner, item, *, candidate=None):
     return receipt
 
 
+def project_report(body, route):
+    """Filter before retrieval, prompt budgeting, evidence lookup and dispatch."""
+    policy = route.get("pass_on")
+    if policy == "assignment-only":
+        raise ValueError("Assignment-only routes cannot deliver report content")
+    if policy == "minimal":
+        return journal.encoded({"state": "passed"})
+    if policy == "custom":
+        from .structured_reports import strict_object
+        report = strict_object(body.encode("utf-8"))
+        fields = route["report_fields"]
+        if any(not isinstance(report.get(name), str) for name in fields):
+            raise ValueError("Missing or non-text custom handoff field")
+        return journal.encoded({name: report[name] for name in fields})
+    return body
+
+
 def dependency_content(project, plan, run, items, *, acceptance=None, combined=None, request_target=None):
     payload = []
     budget = PROMPT_RECEIPTS_LIMIT
@@ -517,6 +534,8 @@ def dependency_content(project, plan, run, items, *, acceptance=None, combined=N
             candidate = item["candidate"]
             body = review.candidate_report_bytes(project, origin_run, item["attempt"], candidate).decode("utf-8")
             reference = dict(candidate=candidate["sha256"])
+        if request_target is not None:
+            body = project_report(body, request_target.get("graph_routes", {}).get(item["job"], {}))
         addressed = (request_target is not None and request_target.get("request_payload") == "addressed" and
                      request_target.get("request_gate") == item["job"])
         if addressed:

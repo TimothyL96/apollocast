@@ -122,7 +122,7 @@ function facts(fields) {
 }
 
 async function api(action, values = {}, signal) {
-  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
+  const timeout = AbortSignal.timeout(["plan", "approve", "action-proposal", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
   const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     background: action === "status" || action === "trace",
@@ -1560,7 +1560,7 @@ function openFreshAction(run, trigger) {
   function field(label,tag="input"){const wrap=element("label",label),input=element(tag);wrap.append(input);body.append(wrap);return input;}
   function option(select,value,label){const opt=element("option",label||value);opt.value=value;select.append(opt);}
   const kind=field("Action","select");
-  for(const name of ["replicate","investigate","reassign-settled","escalate-fresh"])option(kind,name);
+  for(const name of ["replicate","investigate","retrieve","reassign-settled","escalate-fresh"])option(kind,name);
   const origin=field("Settled origin report","select");
   for(const job of run.plan.jobs.filter(job=>job.kind==="harness"&&!job.acceptance&&!job.mcp&&!job.observe_jobs&&!job.managed_reply&&!job.fresh_action))option(origin,job.id,job.id+" · "+job.seat);
   const target=field("Different configured seat","select"), instruction=field("Explicit task (leave blank to replicate)","textarea"), paths=field("Approved source paths (one per line; leave blank to replicate)","textarea"), query=field("Optional lexical query");
@@ -1579,13 +1579,17 @@ function openFreshAction(run, trigger) {
       if(instruction.value.trim()||kind.value!=="replicate")options.instruction=instruction.value;
       if(paths.value.trim()||kind.value!=="replicate")options.paths=paths.value.split("\n").map(value=>value.trim()).filter(Boolean);
       if(query.value.trim())options.query=query.value.trim();
-      const data=await api("fresh-action",{id:run.id,options});if(!current())return;
+      const action={"reassign-settled":"reassign","escalate-fresh":"escalate"}[options.kind]||options.kind;
+      delete options.kind;
+      const proposal=await api("action-proposal",{id:run.id,kind:action,options});
+      if(!current())return;
+      const data=proposal.preview;
       const spec=element("textarea");spec.rows=10;spec.readOnly=true;spec.value=JSON.stringify(data.spec,null,2);spec.setAttribute("aria-label","Fresh action import specification");
       const download=button("Download specification JSON",()=>{
         if(!current())return;const url=URL.createObjectURL(new Blob([spec.value],{type:"application/json"}));
         const link=element("a");link.href=url;link.download="apollo-fresh-action-"+data.id.slice(0,12)+".json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
       });
-      output.append(facts([["Exact preview",data.id],["Origin attempt",data.origin.attempt],["Target",data.origin.target],["Coverage",data.origin.coverage]]),element("p","Download the JSON, then use Setup's specification import. Nothing is saved, approved or started."),spec,download);
+      output.append(facts([["Proposal",proposal.id],["Exact preview",data.id],["Origin attempt",data.origin.attempt],["Target",data.origin.target],["Coverage",data.origin.coverage]]),element("p","Download the JSON, then use Setup's specification import. Nothing is saved, approved or started."),spec,download);
       setText(status,"Preview ready.");
     }catch(error){if(current())setText(status,error.message);}finally{prepare.disabled=false;}
   });
@@ -1756,6 +1760,7 @@ function openCandidateComparison(run, trigger) {
   }
   const add=button("Add ballot",addBallot);advanced.append(add);
   const reportFields=element("div");const reportRefs=field(reportFields,"Reviewed source run and job (RUN JOB, one per line)","textarea");
+  const specialists = field(reportFields,"Required specialists (voter ID and exact role label, one per line)","textarea");
   const paired = checkOption(reportFields,"Check each voter again with the candidates in reverse order");
   const reverseRefs = field(reportFields,"Reverse-order run and job (RUN JOB, one per line)","textarea");
   const reverseInput = field(reportFields,"Reverse-order ballot instruction","textarea");
@@ -1778,16 +1783,43 @@ function openCandidateComparison(run, trigger) {
   }),element("p","Paste the exact instruction into separately approved isolated report jobs with role-only context and one attempt each. Review the resulting JSON before citing the run and job. No votes are automatically generated."));
   advanced.append(reportFields);const syncMode=()=>{reportFields.hidden=mode.value!=="reports";ballots.hidden=mode.value==="reports";add.hidden=mode.value==="reports";};mode.onchange=syncMode;syncMode();advanced.hidden=true;body.append(advanced);
   const investigations=field(body,"Investigation run IDs (same exact trees, separately pinned checks)","textarea");investigations.rows=3;investigations.parentElement.hidden=true;
+  const factRules = field(body,"Required facts (fact ID, check digest and 1–4 fresh runs per tree, one per line, up to 8 runs total)","textarea");
+  factRules.parentElement.hidden = true;
   const assessment = field(body,"Compare with saved parent preference","select");
   assessment.append(new Option("Do not compare",""),new Option("Require agreement","require-agreement"),
     new Option("Use checks if they disagree","use-checks"));
   assessment.parentElement.hidden = true;
   method.onchange = () => {
     advanced.hidden = ["evidence-only","distinguishing-checks"].includes(method.value);
-    assessment.parentElement.hidden = investigations.parentElement.hidden = method.value !== "distinguishing-checks";
+    factRules.parentElement.hidden = assessment.parentElement.hidden = investigations.parentElement.hidden = method.value !== "distinguishing-checks";
   };
   const parent=field(body,"Parent decision digest (optional, same ordered candidate pool)");
   const result=element("section");const current=()=>inspectIsCurrent(run,selection,ticket);const split=input=>input.value.trim().split(/\s+/).filter(Boolean);
+  function reuseRules(policy) {
+    // Copy decision requirements only. Every witness and candidate must be selected again.
+    method.value=policy.method;
+    mode.value=policy.report_ballots ? "reports" : "declared";
+    required.value=(policy.required_voters||[]).join(" ");
+    veto.value=(policy.veto_voters||[]).join(" ");
+    minimum.value=policy.minimum_sources ?? 1;
+    sensitivity.checked=Boolean(policy.diagnostics);
+    support.value=policy.safeguards?.minimum_first_choices ?? "";
+    lead.value=policy.safeguards?.minimum_lead ?? "";
+    stable.checked=Boolean(policy.safeguards?.require_stability);
+    consensus.checked=Boolean(policy.safeguards?.require_consensus);
+    paired.checked=Boolean(policy.reverse_ballots);
+    specialists.value=Object.entries(policy.specialists||{}).map(([id,role])=>id+" "+role).join("\n");
+    factRules.value=(policy.required_facts||[]).map(f=>[f.id,f.check,f.minimum_runs].join(" ")).join("\n");
+    assessment.value=policy.escalation || "";
+    for(const input of [ids,excluded,parent,investigations,reportRefs,reverseRefs,reverseInput,ballotInstruction]) input.value="";
+    rows.length=0;
+    ballots.replaceChildren();
+    method.onchange();
+    syncMode();
+    paired.onchange();
+    result.replaceChildren(element("p","Rules copied. Choose the candidate runs and supply new evidence before previewing."));
+    ids.focus();
+  }
   function show(data,args){
     const outcome=data.outcome, comparison=data.comparison;
     result.replaceChildren(element("h3",outcome.reason),element("p",data.current===false?"Historical decision; no longer current.":"Advice only; human review is still required."),facts([
@@ -1803,6 +1835,11 @@ function openCandidateComparison(run, trigger) {
     ]));
     if (outcome.audit) {
       const audit = outcome.audit;
+      for (const specialist of audit.specialists || []) {
+        const source = outcome.report_sources.find(item => item.voter === specialist.voter);
+        result.append(facts([["Required specialist",specialist.voter+" · "+specialist.role],
+          ["Role match",specialist.state], ["Recorded role",source?.role], ["Rubric digest",source?.rubric_sha256]]));
+      }
       result.append(element("h4","Decision safeguards"),facts([
         ["First-choice sources",audit.first_choice_sources], ["Eligible trees",audit.protected_eligible_trees], ["Leading tree before safeguards",audit.provisional_tree],
         ["Held-out result",audit.selected_success], ["Winning margin",audit.margin], ["Reasons to abstain",audit.holds.join(", ")],
@@ -1828,6 +1865,14 @@ function openCandidateComparison(run, trigger) {
       result.append(panel);
     }
     if(outcome.distinguishing_matrix){
+      for (const slot of outcome.distinguishing_matrix.filter(item => item.fact)) {
+        result.append(facts([["Required fact",slot.fact.id],["Tree",slot.tree],["Check",slot.check],
+          ["Fresh runs",slot.fact.runs.length+" of "+slot.fact.minimum_runs+" required"],
+          ["Coverage",slot.fact.covered?"Complete":"Incomplete"],["Observed result",slot.state]]));
+      }
+      for (const request of outcome.evidence_requests || []) {
+        result.append(element("p","Separate approval needed for "+request.additional_runs+" additional run(s) of "+request.fact+" on "+request.tree+"."));
+      }
       result.append(element("h4","Distinguishing check evidence"),element("p","Separate protected check executions; not a new approval or a claim of universal correctness."));
       for(const slot of outcome.distinguishing_matrix)result.append(facts([["Exact tree",slot.tree],["Check",slot.check],["State",slot.state],["Fresh receipts",slot.observations.map(item=>item.disposition+" · "+item.run+" / "+item.job+" / "+item.receipt).join("\n")],["Contradictory retained receipts",slot.conflicting_observations?.map(item=>item.disposition+" · "+item.run+" / "+item.job+" / "+item.receipt).join("\n")]]));
     }
@@ -1843,6 +1888,7 @@ function openCandidateComparison(run, trigger) {
         ["Criteria",Object.entries(candidate.criteria).map(([key,value])=>key+": "+value).join("\n")],
         ["Review",candidate.human_verdict||"No human verdict"],["Issues",candidate.issues.join("\n")]]));result.append(item);
     }
+    if(!args) result.append(button("Reuse rules and clear evidence",()=>reuseRules(outcome.request)));
     if(args){const status=element("p");status.setAttribute("role","status");const save=button("Save exact decision preview",async()=>{
       if(!current()||!controlsReady())return;save.disabled=true;
       try{const saved=await api("candidate-decision",{...args,approval:data.id});if(current())show(saved);}
@@ -1855,6 +1901,11 @@ function openCandidateComparison(run, trigger) {
       const policy={method:method.value,excluded:split(excluded)};
       if (method.value === "distinguishing-checks") {
         policy.investigations = split(investigations);
+        if (factRules.value.trim()) policy.required_facts = factRules.value.trim().split(/\r?\n/).map(line => {
+          const parts = line.trim().split(/\s+/);
+          if (parts.length !== 3) throw Error("Enter a fact ID, check digest and minimum run count per line");
+          return {id:parts[0],check:parts[1],minimum_runs:Number(parts[2])};
+        });
         if (assessment.value) Object.assign(policy,{assess_parent:true, escalation:assessment.value});
       }
       else if(method.value!=="evidence-only"){
@@ -1871,6 +1922,15 @@ function openCandidateComparison(run, trigger) {
             return {run:parts[0],job:parts[1]};
           });
           policy.report_ballots = refs(reportRefs);
+          if (specialists.value.trim()) {
+            const roles = specialists.value.trim().split(/\r?\n/).map(line => {
+              const match = line.trim().match(/^(\S+)\s+(.+)$/);
+              if (!match) throw Error("Enter a voter ID and expected role label on each line");
+              return match.slice(1);
+            });
+            policy.specialists = Object.fromEntries(roles);
+            if (Object.keys(policy.specialists).length !== roles.length) throw Error("Use distinct specialist voter IDs");
+          }
           if (paired.checked) policy.reverse_ballots = refs(reverseRefs);
         }
         else policy.ballots=rows.map(row=>({voter:row.voter.value.trim(),source:row.source.value.trim(),...(row.origins.value.trim()?{origins:split(row.origins)}:{}),ranking:split(row.ranking),veto:split(row.veto)}));
@@ -1898,9 +1958,19 @@ async function openCandidateLifecycle(run, trigger) {
       body.append(element("p","Capture, prune or restore availability of this verified candidate. Pruning does not delete original run evidence or reset resource use."),facts([
         ["Current checkpoint",view.head||"Not captured"],["Available",view.available?"Yes":"No"],["Evidence current",view.current?"Yes":"No"],
       ]));
+      if(view.fallback) {
+        const recovery=view.fallback;
+        body.append(element("h3","Recovery after a failed check"),facts([
+          ["Decision",recovery.state],["Reason",recovery.reason],["Retained tree",recovery.target],
+          ["Checkpoint",recovery.checkpoint?.checkpoint],["Failed receipts",recovery.counterexamples?.map(item=>item.receipt).join(", ")]
+        ]),element("p","The failed run stays intact. Review a new plan and run fresh checks before delivery."));
+      }
       for(const entry of view.checkpoints){
         const item=element("section",null,"candidate-item");item.append(element("strong",entry.sequence+" · "+entry.action),facts([
-          ["Checkpoint",entry.id],["State",entry.state],["Tree",entry.snapshot.candidate.target],["Handoff",entry.snapshot.handoff]
+          ["Checkpoint",entry.id],["State",entry.state],["Tree",entry.snapshot.candidate.target],["Handoff",entry.snapshot.handoff],
+          ["Charged attempts",entry.snapshot.execution?.charged_attempts ?? "Unrecorded"],
+          ["Reported session openings",entry.snapshot.execution?.reported_openings ?? "Unrecorded"],
+          ["Protected evidence",Object.keys(entry.snapshot.execution?.checks || {}).join(", ") || "See handoff"]
         ]));body.append(item);
       }
       const latest=view.checkpoints.at(-1);
@@ -1956,7 +2026,7 @@ async function openCandidateLifecycle(run, trigger) {
           }catch(error){if(current())result.replaceChildren(element("p",error.message));}
         }));
       }
-      const recoveryLabel=element("label","Retained alternatives (run ID and active checkpoint ID per line)");
+      const recoveryLabel=element("label","Retained alternatives (one run and checkpoint ID per line, or leave blank to find matching checkpoints)");
       const recoveryRefs=element("textarea");recoveryRefs.rows=3;recoveryLabel.append(recoveryRefs);body.append(recoveryLabel);
       const decisionLabel = element("label","Saved decision ID for multiple eligible trees (optional)");
       const decisionId = element("input");
@@ -1970,7 +2040,11 @@ async function openCandidateLifecycle(run, trigger) {
           const checkpoints=lines.map(([run,checkpoint])=>({run,checkpoint}));
           const request = {checkpoints,recheck:true,rollback_from:run};
           if (decisionId.value.trim()) request.recovery_decision = decisionId.value.trim();
-          const preview=await api("candidate-merge",{id:run,...request});if(!current())return;
+          if (!checkpoints.length && request.recovery_decision) throw Error("List the exact ordered checkpoints for a saved decision.");
+          const preview=checkpoints.length ? await api("candidate-merge",{id:run,...request}) :
+            (await api("action-proposal",{id:run,kind:"rollback",options:{}})).preview;
+          if(!current())return;
+          request.checkpoints=preview.recovery.checkpoints;
           result.replaceChildren(element("p","Recovery reconstructs the selected eligible tree in a fresh plan. It does not rewrite this run, restore a native session, or revert the working repository."),facts([["Recovery preview",preview.id],["Failed tree",preview.recovery.failed_tree],["Selected tree",preview.target],["Failed check receipts",preview.recovery.counterexamples.map(item=>item.receipt).join("\n")],["Executable text edit",preview.edit.blocked||"Within existing limits"]]));
           if(!preview.edit.blocked)result.append(element("pre",JSON.stringify({kind:"edit",paths:preview.edit.write_paths,write_paths:preview.edit.write_paths,new_paths:preview.edit.new_paths,merge:{...request,approval:preview.id}},null,2)));
         }catch(error){if(current())result.replaceChildren(element("p",error.message));}
@@ -2208,7 +2282,7 @@ async function openExecutionGraph(run,trigger){
       body.append(label,coverage,list);
     }
     const series = state.run?.plan.series;
-    if (series) body.append(facts([["Stage order",series.jobs.join(" → ")],["Maximum starts",series.max_activations],
+    if (series) body.append(facts([["Stage order",series.jobs.join(" → ")],["Peer fallback",series.first_success ? "Stop at first passing report" : "Stop on failure"],["Maximum starts",series.max_activations],
       ["Progress milestones",series.milestones?.join(", ")],
       ["Stop on identical reports",series.stop_on_repeat ? "Yes" : null], ["Reset below",series.rearm_below],
       ["Cooldown (stages)",series.cooldown_stages], ["Stop on rising usage",series.stop_on_increase ? "Yes" : null]]));
@@ -2231,28 +2305,32 @@ async function openExecutionGraph(run,trigger){
   }catch(error){if(current())replaceDialog("Job and evidence graph",element("p",error.message));}
 }
 
-async function openObserverRetry(run,seat,trigger){
+async function openObserverControl(run,seat,trigger,job=null){
   const ticket=++dialogTicket,selection=runSelection;
   const current=()=>inspectIsCurrent(run,selection,ticket);
-  openDialog("Observer-linked retry",element("p","Checking scoped observation and approved policy…"),trigger);
+  const title=job?"Cancel an observed optional slot":"Observer-linked retry";
+  const action=job?"observer-cancel-slot":"observer-retry";
+  const args={id:run,observer:seat,...(job?{job}:{})};
+  openDialog(title,element("p","Checking scoped observation and approved policy…"),trigger);
   try{
-    const view=await api("observer-retry",{id:run,observer:seat});if(!current())return;
+    const view=await api(action,args);if(!current())return;
     const body=element("div"),status=element("p");status.setAttribute("role","status");
-    body.append(element("p","The observer does not authorize work. You may confirm this one exact already bounded retry; the existing scheduler and capacity limits remain authoritative."),facts([
-      ["Observer",view.observer],["Subject",view.subject],["Failure event",view.observation],
+    body.append(element("p",job?"Request cancellation of this active optional attempt. Its charge remains and the required participation threshold still applies.":"Confirm one bounded retry within the approved scheduler and capacity limits."),facts([
+      ["Observer",view.observer],["Subject",view.subject],[job?"Start event":"Failure event",view.observation],
+      ["Attempt",view.action.attempt],
       ["Job",view.action.job],["Proposal",view.id],["Policy proposal",view.policy_proposal]
     ]));
-    const confirm=button("Confirm exact observed retry",async()=>{
+    const confirm=button(job?"Confirm optional slot cancellation":"Confirm exact observed retry",async()=>{
       if(!current()||!controlsReady()||state.catchingUp||state.replay!==null)return;
       confirm.disabled=true;state.busy=true;
       try{
-        const response=await api("observer-retry",{id:run,observer:seat,approval:view.id});if(!current())return;
-        if(response.control.outcome==="accepted"){$("inspect-dialog").close();notice("Observer-linked retry accepted.");}
+        const response=await api(action,{...args,approval:view.id});if(!current())return;
+        if(response.control.outcome==="accepted"){$("inspect-dialog").close();notice(job?"Optional slot cancellation requested.":"Observer-linked retry accepted.");}
         else setText(status,response.control.reason||response.control.outcome);
       }catch(error){if(current()){setText(status,error.message);confirm.disabled=false;}}
       finally{state.busy=false;if(state.id===run&&runSelection===selection)await restartPoll();else render();}
-    },null,"primary");body.append(confirm,status);replaceDialog("Observer-linked retry",body);
-  }catch(error){if(current())replaceDialog("Observer-linked retry",element("p",error.message));}
+    },null,"primary");body.append(confirm,status);replaceDialog(title,body);
+  }catch(error){if(current())replaceDialog(title,element("p",error.message));}
 }
 
 async function openObserver(run, seat, trigger) {
@@ -2263,13 +2341,31 @@ async function openObserver(run, seat, trigger) {
       const result = await api("collective", {id:run, observer:seat, after, ...(through===undefined?{}:{through})});
       if(ticket!==dialogTicket)return;
       const body=element("div");
-      body.append(element("p",result.status+" · operator-only metadata; no native exposure or steering."));
+      body.append(element("p",result.status+" · Operator inspection sends no messages to observers."));
       const subscription = result.observer;
+      const placement = result.placement;
+      const runtime = placement.runtime;
       body.append(facts([["Mode",subscription.mode], ["When",subscription.cadence],
         ["Subjects",subscription.subjects.join(", ")], ["Allowed events",subscription.events.join(", ")],
         ["Observation channels", subscription.edge_ids?.join(", ") || "All incoming observation channels"],
         ["Conditional decisions",subscription.decisions ? "Selected or held" : "Excluded"],
-        ["Events per page",subscription.limit], ["Audience","Operator only"]]));
+        ["Events per page",subscription.limit],
+        ["Audience",(subscription.controls?.audience==="isolated-observer"||placement.jobs.length)?"Operator and approved isolated observer jobs":"Operator only"],
+        ["Actions",placement.actions.join(", ") || (subscription.mode==="advisory"?"Advice only":"Observe only")],
+        ["Activation limit",subscription.controls?.max_activations ?? "Work contract"],
+        ["Intervention limit",subscription.controls?.max_interventions ?? "Approved retry policy"],
+        ["Configured harness",runtime.harness], ["Configured model",runtime.model], ["Reasoning effort",runtime.reasoning],
+        ["Seat context",placement.context.join(", ") || "No optional inputs"]]));
+      for (const job of placement.jobs) body.append(facts([["Observer job",job.job],["Watches",job.subjects.join(", ")],
+        ["Trigger",job.trigger ? job.trigger.minimum+" matching · "+job.trigger.events.join(", ") : "After successful prerequisites"],
+        ["Recent settlements",job.trigger?.event_window],["Resource condition",describeResourceGate(job.trigger?.resource_gate)],
+        ["Timeout (seconds)",job.timeout_seconds], ["Council vote",job.council?"Requested":"None"]]));
+      for (const event of result.activations) body.append(facts([["Observer job",event.job],["Activity",event.kind],
+        ["Elapsed (ms)",event.elapsed_ms],["Metadata events delivered",event.exposure?.events]]));
+      for (const vote of result.votes) body.append(facts([["Council recommendation",vote.recommendation],
+        ["Proposal",vote.proposal],["Action",vote.job],["Decision",vote.selected?"Selected":"Held"],["Decision event",vote.event]]));
+      for (const effect of result.effects) body.append(facts([["Operator-approved action",effect.action],
+        ["Job",effect.job],["Observation",effect.observation],["Proposal",effect.proposal],["Approval event",effect.approval]]));
       const list=element("ul");
       for (const item of result.observations) {
         const decision = item.decision ? " · " + (item.decision.kind === "adaptive_gate" ? "Action" : "Observation") +
@@ -2278,8 +2374,14 @@ async function openObserver(run, seat, trigger) {
       }
       body.append(list);
       if(!result.observations.length)body.append(element("p","No matching events in this page."));
-      if(result.observer.mode==="advisory"&&result.observations.some(item=>item.kind==="attempt-failed")&&state.replay===null)
-        body.append(button("Inspect eligible retry",item=>openObserverRetry(run,seat,item),"observer-retry"));
+      if(placement.actions.includes("retry")&&result.observations.some(item=>item.kind==="attempt-failed")&&state.replay===null)
+        body.append(button("Inspect eligible retry",item=>openObserverControl(run,seat,item),"observer-retry"));
+      if(placement.actions.includes("cancel-slot")&&state.replay===null) {
+        for (const item of result.observations) {
+          if(item.kind==="attempt-started"&&state.run?.jobs?.[item.job]?.cancellable_slot)
+            body.append(button("Inspect cancellation of "+item.job,trigger=>openObserverControl(run,seat,trigger,item.job),"observer-cancel-slot"));
+        }
+      }
       if(result.next_after!==null&&result.next_after!==undefined)body.append(button("Next observed event page",()=>load(result.next_after,result.through),"observer-next"));
       replaceDialog("Observer · "+seat,body);
     } catch(error) {if(ticket===dialogTicket)replaceDialog("Observer · "+seat,element("p",error.message));}

@@ -38,11 +38,15 @@ def policy(raw):
         if not isinstance(rules, list) or not 1 <= len(rules) <= 64:
             raise ValueError("Choose one to 64 exchange rules")
         for item in rules:
-            if (not isinstance(item, dict) or set(item) - {"from_member"} != {"when", "member", "kind", "message"} or
+            if (not isinstance(item, dict) or set(item) - {"from_member", "minimum_replies"} != {"when", "member", "kind", "message"} or
                     item["when"] not in ("initial", *quorum.REPLY_STATUSES) or item["kind"] not in kinds or
                     not isinstance(item["message"], str)):
                 raise ValueError("Invalid exchange question rule")
             validate(KEY, item["member"], "exchange question recipient")
+            if "minimum_replies" in item and (
+                    type(item["minimum_replies"]) is not int or not 1 <= item["minimum_replies"] <= 64 or
+                    item["when"] == "initial" or "from_member" in item):
+                raise ValueError("Reply thresholds require a follow-up across distinct respondents")
             if "from_member" in item:
                 validate(KEY, item["from_member"], "prior exchange respondent")
                 if item["when"] == "initial":
@@ -172,6 +176,10 @@ def require(plan):
             # unknown, stale or unavailable replies as evidence.
             statuses = {"available"} if quorum.available_only(source) else quorum.REPLY_STATUSES
             possible = {f"{s}-{key}": (s, key) for s in statuses for key in source.get("quorum", {}).get("members", [])}
+            if stage["round"] > 1 and any(
+                    r.get("minimum_replies", 1) > min(len(source["quorum"]["members"]), cap)
+                    for r in rule["rules"]):
+                raise ValueError("Reply threshold exceeds the available respondent slots")
             eligible = {item["job"] for item in questions(plan, stage, possible)}
             if len(eligible) < q["minimum"] or not set(q.get("required_available", [])) <= eligible:
                 raise ValueError("Exchange question rules cannot meet the approved threshold")
@@ -220,6 +228,8 @@ def questions(plan, stage, bases=None):
         else:
             matching = [key for key, (status, respondent) in bases.items() if status == rule["when"]
                         and ("from_member" not in rule or respondent == previous[rule["from_member"]])]
+            if len({bases[key][1] for key in matching}) < rule.get("minimum_replies", 1):
+                continue
             if exchange.get("selection") == "rule-order":
                 # Deterministic even if the dispatch and journal enumerate replies differently.
                 matching = sorted(matching)[:1]

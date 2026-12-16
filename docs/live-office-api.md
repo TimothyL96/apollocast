@@ -81,6 +81,12 @@ Optional `guidance` arrays of local resource IDs on a team, seat or ordinary har
 
 Before approval, `plan.review_checkpoint` describes the review included in the plan digest. It lists author job and seat IDs, the reviewer seat when configured, criteria and their cited job IDs, and committed candidate paths, blob IDs, SHA-256 digests, and byte counts. The `observations` map resolves each cited job to its seat, kind, and tool and input digests when applicable. Requested observations and displayed paths filter recognized sensitive patterns and flag redaction. The checkpoint preview contains evidence requirements and file identities. Actual observations come from run attempts.
 
+## Typed action previews
+
+Send `{"id":"RUN_ID","kind":"rollback","options":{}}` to `POST /api/runs-action-proposal`. The [action catalogue](collective-execution.md#propose-an-action) defines options. The response includes `revision`, `reserve`, `route`, `preview` and `requires_new_plan`. A preview never executes the action. Refresh after a revision change and submit approvals through the owning route.
+
+For an authorized advisory observer use `POST /api/runs-observer-cancel-slot` with `id`, `observer` and `job`. Inspect the active attempt, observation and proposal before repeating with its digest in `approval`. A changed attempt or exhausted intervention allowance blocks the request.
+
 ## Provider access
 
 `POST /api/providers-status` takes an empty JSON object and returns provider metadata for the explicit `X-Builder-Project`. Every provider action requires the builder token and an explicit project. Saving and removal also require the exact loopback browser origin and the current `expected_revision` from status. A stale revision returns a conflict. Refresh before retrying.

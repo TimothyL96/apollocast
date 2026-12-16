@@ -13,6 +13,13 @@
     while (used.has(prefix + i)) i++;
     return prefix + i;
   }
+  function appendSeat(team, role, parent=null) {
+    const used=new Set([...team.nodes,...(team.architecture?.groups || [])].map(item=>item.id));
+    let id;
+    do { id=role+"-"+team.next_id++; } while(used.has(id));
+    team.nodes.push({id,role,parent,name_mode:"id",name:"",instructions:"",note:"",scope:"",needs:[],tools:[],settings:{}});
+    return id;
+  }
   function connection(architecture, source, target, kind, pass_on) {
     if (!source || !target || source === target) throw Error("Choose different source and target endpoints.");
     const result = copy(architecture);
@@ -231,7 +238,29 @@
       refreshMovement();
     }
     redraw();
-    host.append(drawing);
+    const palette=element("div",undefined,"graph-tools");
+    const roleType="application/x-apollo-role";
+    const addRole=role=>{
+      if (options.roles?.includes(role)) edit((_,draft)=>appendSeat(draft,role));
+    };
+    for (const role of options.roles || []) {
+      const add=button("Add "+options.labels[role],()=>addRole(role));
+      add.draggable=true;
+      add.ondragstart=event=>{
+        event.dataTransfer.setData(roleType,role);
+        event.dataTransfer.effectAllowed="copy";
+      };
+      palette.append(add);
+    }
+    drawing.ondragover=event=>{
+      if (event.dataTransfer.types.includes(roleType)) event.preventDefault();
+    };
+    drawing.ondrop=event=>{
+      if (!event.dataTransfer.types.includes(roleType)) return;
+      event.preventDefault();
+      addRole(event.dataTransfer.getData(roleType));
+    };
+    host.append(palette,element("p","Select a role or drag it onto the diagram to add an independent seat. Set its reporting parent and group separately.","hint"),drawing);
     const seats=panel("Endpoints");const tiles=element("div",undefined,"graph-endpoints");
     for(const [id,title] of page.visible) {
       const tile=button(title,()=>{if(team.nodes.some(n=>n.id===id))choose(id);else {state.group=id;render(host,team,options);}});tile.setAttribute("aria-label","Inspect "+title);tile.setAttribute("aria-pressed",String(id===selected||id===state.group));
@@ -279,9 +308,26 @@
     const source=select(channels,"Source",[["","Choose source"],...endpoints],selectedEdge?.source||state.source||"");source.dataset.graphSource="";
     const target=select(channels,"Target",[["","Choose target"],...endpoints],selectedEdge?.target||state.target||"");
     const kind=select(channels,"Channel type",[...kinds.map(k=>[k,k]),...(!selectedEdge?[["both","Two-way sharing"],["exchange","Request + reply-only"]]:[])],selectedEdge?.kind||"share");
-    const pass=select(channels,"Content policy",[["none","No content"],["targeted","Targeted approved excerpts"],["full-authorized","Full authorized report"]],selectedEdge?.pass_on||"full-authorized");
-    kind.onchange=()=>{pass.disabled=kind.value==="observe";};kind.onchange();
-    channels.append(button(selectedEdge?"Update connection":"Add connection",()=>edit(d=>{if(selectedEdge){const e=d.edges.find(e=>e.id===selectedEdge.id);Object.assign(e,{source:source.value,target:target.value,kind:kind.value,pass_on:kind.value==="observe"?"none":pass.value});}else Object.assign(d,connection(d,source.value,target.value,kind.value,pass.value));})),button("Swap direction in form",()=>{const prev=source.value;source.value=target.value;target.value=prev;}));
+    const pass=select(channels,"Content policy",[["none","No content"],["assignment-only","Assignment only"],["minimal","Passing status only"],["custom","Named report fields"],["targeted","Targeted approved excerpts"],["full-authorized","Full authorized report"]],selectedEdge?.pass_on||"full-authorized");
+    const names=text(channels,"Shared text fields (comma separated)",(selectedEdge?.report_fields||[]).join(", "),1056);
+    function refreshPolicy(){
+      pass.disabled=kind.value==="observe";
+      names.parentElement.hidden=pass.disabled||pass.value!=="custom";
+    }
+    kind.onchange=pass.onchange=refreshPolicy;
+    refreshPolicy();
+    channels.append(button(selectedEdge?"Update connection":"Add connection",()=>edit(d=>{
+      const policy=kind.value==="observe"?"none":pass.value;
+      const first=d.edges.length;
+      if(selectedEdge){
+        const edge=d.edges.find(e=>e.id===selectedEdge.id);
+        Object.assign(edge,{source:source.value,target:target.value,kind:kind.value,pass_on:policy});
+      }else Object.assign(d,connection(d,source.value,target.value,kind.value,policy));
+      for(const edge of selectedEdge?[d.edges.find(e=>e.id===selectedEdge.id)]:d.edges.slice(first)){
+        if(policy==="custom")edge.report_fields=names.value.split(",").map(name=>name.trim());
+        else delete edge.report_fields;
+      }
+    })),button("Swap direction in form",()=>{const prev=source.value;source.value=target.value;target.value=prev;}));
     if(selectedEdge)channels.append(button("New connection",()=>{state.edge="";render(host,team,options);}),button("Remove connection",()=>edit(d=>{d.edges=d.edges.filter(e=>e.id!==selectedEdge.id);state.edge="";})));
     host.append(channels);
     const observerSeats=team.nodes.filter(n=>n.custom_role?.behaviors.includes("observe"));
@@ -304,10 +350,36 @@
       const limit=element("input");
       limit.type="number";limit.min=1;limit.max=100;limit.value=old?.limit||50;
       field(obs,"Maximum events per inspection",limit);
+      const grant = old?.controls;
+      const scopeMode = select(obs,"Observer permissions",[["default","Use subscription defaults"],
+        ["explicit","Set audience and action limits"]],grant ? "explicit" : "default");
+      const authority = element("fieldset");
+      authority.append(element("legend","Observer limits"));
+      const audience = select(authority,"Metadata audience",[["operator","Operator only"],
+        ["isolated-observer","Operator and approved isolated observer jobs"]],grant?.audience || "operator");
+      const actions = checks(authority,"Advisory actions",[["vote","Council vote on one approved action"],
+        ["retry","Propose retry after a failed attempt"],["cancel-slot","Propose cancellation after an optional slot starts"]],
+        grant?.actions || []);
+      const numberLimit = (label,value,max) => {
+        const input=element("input");
+        input.type="number"; input.min=0; input.max=max; input.value=value;
+        field(authority,label,input);
+        return input;
+      };
+      const claims = numberLimit("Observer activations per run (0 for operator only)",grant?.max_activations ?? 0,32);
+      const interventions = numberLimit("Confirmed retries and cancellations per run",grant?.max_interventions ?? 0,8);
+      authority.append(element("p","Votes need live isolated jobs. Retries and cancellations require the corresponding lifecycle events, a positive limit and exact operator confirmation.","hint"));
+      obs.append(authority);
+      const defaults = element("p","Advisory defaults allow council voting on approved live jobs and proposals for an eligible failed retry. Cancellation always needs explicit permission.","hint");
+      obs.append(defaults);
+      scopeMode.onchange=()=>{authority.hidden=scopeMode.value!=="explicit";defaults.hidden=!authority.hidden;};
+      scopeMode.onchange();
       obs.append(button("Set subscription",()=>edit(d=>{
         const item={seat:observer.value,mode:mode.value,cadence:cadence.value,events:chooseEvents(),limit:Number(limit.value)};
         if (scope.value==="selected") item.edge_ids=chosen();
         if (decisions().length) item.decisions=true;
+        if (scopeMode.value==="explicit") item.controls={audience:audience.value,actions:actions(),
+          max_activations:Number(claims.value),max_interventions:Number(interventions.value)};
         d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);
         d.observers.push(item);
       })),button("Remove explicit subscription",()=>edit(d=>{
@@ -316,6 +388,6 @@
     }
     host.append(obs);
   }
-  const api={roleRules,initial,connection,references,observerChannels,layoutOrder,positions,diagramPage,relationships,history,render};
+  const api={appendSeat,roleRules,initial,connection,references,observerChannels,layoutOrder,positions,diagramPage,relationships,history,render};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.ApolloGraph=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

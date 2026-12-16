@@ -5,6 +5,16 @@ import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 const graph = createRequire(import.meta.url)("../team_builder/web/graph-editor.js");
 
+test("palette creates independent seats without reusing group IDs or authority",()=>{
+  const team={nodes:[],architecture:{groups:[{id:"worker-1"}]},next_id:1};
+  assert.equal(graph.appendSeat(team,"worker"),"worker-2");
+  assert.equal(graph.appendSeat(team,"reviewer","worker-2"),"reviewer-3");
+  assert.equal(team.nodes[0].parent,null);
+  assert.equal(team.nodes[1].parent,"worker-2");
+  assert.deepEqual(team.nodes[0].tools,[]);
+  assert.deepEqual(team.nodes[0].needs,[]);
+});
+
 test("two-way and request/reply presets are directed independent policies",()=>{
   const empty=graph.initial();
   const pair=graph.connection(empty,"alpha","beta","both","targeted");

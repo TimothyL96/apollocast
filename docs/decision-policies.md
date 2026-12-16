@@ -2,6 +2,14 @@
 
 Use **Compare candidates** in Live Office to compare two to eight runs from one project. Keep the same baseline, goal and protected evaluation criteria. Apollo reconstructs the candidate trees and checks their receipts. A failing tree cannot win a vote. Contradictory protected receipts disqualify every copy of the disputed tree. The original runs, failed checks and minority preferences remain available for review.
 
+## Observer limits and evidence requirements
+
+Select incoming observation channels and the permitted events in Architecture. Optional `controls` set the audience (`operator` or `isolated-observer`), actions (`vote`, `retry`, `cancel-slot`), `max_activations` (0–32) and `max_interventions` (0–8). Passive subscriptions cannot intervene. Live cancellation requires a scoped start event for a running optional slot. An operator must confirm the exact proposal. The claim stays charged through cancellation. Inspect observed events, advice, selected actions and accepted controls separately in Office.
+
+For reviewed ballots, set `specialists` to a mapping from required voter IDs to exact role labels. Missing or mismatched specialists hold selection. Inspect the rubric digest, candidate order and repeat results. Use **Reuse rules and clear evidence** on a loaded decision to copy its preferences and thresholds without carrying forward candidate runs, votes, check runs or a parent decision.
+
+For `distinguishing-checks`, supply up to 32 entries in `required_facts`. Each entry names a distinct `id`, exact protected `check` digest and `minimum_runs` from one to four per tree. The entire investigation pool still has an eight-run limit. Missing reproductions appear in `evidence_requests`. A duplicate receipt or another job from the same run cannot count as a fresh reproduction. One eligible run must pass all required checks together. Disputes, missing evidence or multiple winners prevent selection. These results describe the inspected checks and make no claim of statistical independence.
+
 ## Choose the evidence you need
 
 | Method | What can produce a recommendation | When Apollo abstains |

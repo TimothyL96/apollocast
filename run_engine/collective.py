@@ -259,12 +259,34 @@ def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
     policy = policies[observer]
     trace.number(limit, "limit", 1, trace.PAGE_LIMIT)
     view = trace.read(project, run, after=after, through=through, limit=min(limit, policy["limit"]))
-    visible = []
+    visible, effects, activations, votes = [], [], [], []
     owners = {item["id"]: item["seat"] for item in plan["jobs"]}
+    seat = next(item for item in team["nodes"] if item["id"] == observer)
+    observer_jobs = {job["id"]: job for job in plan["jobs"] if job["seat"] == observer and "observe_jobs" in job}
+    placement = dict(runtime={key: value for key, value in seat.get("effective", {}).items()
+                              if key in ("harness", "model", "reasoning")},
+                     context=seat.get("effective_context", {}).get("inputs", []),
+                     actions=graph.observer_actions(policy),
+                     jobs=[dict(job=key, trigger=job.get("observer_trigger"), subjects=job["observe_jobs"],
+                                timeout_seconds=job.get("timeout_seconds"), council=bool(advice_target(plan, job)))
+                           for key, job in observer_jobs.items()])
     ready = policy["cadence"] == "live" or view["summary"]["state"] in FINAL
     if ready:
         for event in view["events"]:
             subject = owners.get(event["job"])
+            gate = event.get("adaptive_gate", {})
+            for vote in gate.get("council", {}).get("votes", []):
+                if vote["seat"] == observer:
+                    votes.append(dict(event=event["id"], job=event["job"], proposal=vote.get("proposal"),
+                                      recommendation=vote["recommendation"], selected=gate["selected"]))
+            proposal = event.get("observer_proposal")
+            if proposal and proposal["observer"] == observer:
+                effects.append(dict(approval=event["id"], proposal=proposal["id"], action=event["action"],
+                                    observation=proposal["observation"], job=event["job"]))
+            if event["job"] in observer_jobs and event["kind"].startswith("attempt-"):
+                activations.append(dict(job=event["job"], kind=event["kind"], event=event["id"],
+                                        elapsed_ms=event.get("timing", {}).get("elapsed_ms"),
+                                        exposure=event.get("observer_metadata")))
             if subject not in policy["subjects"] or event["kind"] not in policy["events"]:
                 continue
             item = {key: event[key] for key in ("cursor", "id", "at", "kind", "job", "attempt", "state")}
@@ -277,10 +299,65 @@ def inspect(project, run, *, observer=None, after=0, through=None, limit=50):
                 item["advice"] = dict(action=ADVICE[event["kind"]], authority="operator-proposal-only")
             visible.append(item)
     return dict(run=run, observer=policy, through=view["through"], cursor=view["cursor"],
+                placement=placement, effects=effects, activations=activations, votes=votes,
                 next_after=view["next_after"] if ready else None,
                 status="observed-metadata" if ready else "waiting-for-final-state",
                 coverage=view["summary"]["coverage"], observations=visible, authority="operator-only",
                 native_exposure="not-performed")
+
+
+def require_intervention(policy, action, events):
+    if action not in graph.observer_actions(policy):
+        raise ValueError("Observer subscription excludes this intervention")
+    if "controls" not in policy:
+        return
+    used = sum(event["kind"] == "control-accepted" and
+               event["details"].get("observer_proposal", {}).get("observer") == policy["seat"] for event in events)
+    if used >= policy["controls"]["max_interventions"]:
+        raise ValueError("Observer intervention limit reached")
+
+
+def slot_proposal(plan, run, observer, job, attempt, revision, prior):
+    """Reconstruct the exact optional slot proposal from the approved scope and prior events."""
+    policy = next((p for p in graph.observers(plan["assignment"]["team"]) if p["seat"] == observer), None)
+    if (not policy or job["seat"] not in policy["subjects"] or policy["cadence"] != "live" or
+            "attempt-started" not in policy["events"]):
+        raise ValueError("Observer has no eligible scoped start observation")
+    require_intervention(policy, "cancel-slot", prior)
+    starts = [e["id"] for e in prior if e["kind"] == "attempt-started" and e["job"] == job["id"]
+              and e["attempt"] == attempt]
+    if len(starts) != 1:
+        raise ValueError("Observer start evidence changed")
+    action = dict(action="cancel-slot", job=job["id"], attempt=attempt, revision=revision, trigger_event=starts[0])
+    doc = dict(version=1, run=run, observer=observer, observation=starts[0], subject=job["seat"],
+               subscription=digest(policy), action=action, authority="operator-confirmation-required-no-observer-grant")
+    return dict(id=digest(doc), **doc)
+
+
+def cancel_proposal(project, run, observer, job):
+    from . import quorum
+    workspace = journal.location(project)
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        row = journal.get_run(db, project, workspace, run)
+        plan = json.loads(row["plan"])
+        graph.require_plan(plan)
+        selected = next((j for j in plan["jobs"] if j["id"] == job), None)
+        if row["state"] != "running" or not selected or journal.superseded_by(db, run):
+            raise ValueError("Choose an active optional slot in a current run")
+        pin = quorum.cancel_active(project, db, run, plan, job)
+        return slot_proposal(plan, run, observer, selected, pin["attempt"], journal.revision(db, run),
+                             list(journal.matching_events(db, run)))
+
+
+def cancel_observed(project, run, observer, job, approval):
+    from . import recovery
+    validate(HASH, approval, "observer cancellation proposal digest")
+    proposed = cancel_proposal(project, run, observer, job)
+    if proposed["id"] != approval:
+        raise ValueError("Observer cancellation proposal changed")
+    return recovery.control(project, run, "cancel-slot", revision=proposed["action"]["revision"], job=job,
+                            observer_proposal=proposed)
 
 
 def retry_proposal(project, run, observer):
@@ -306,6 +383,7 @@ def retry_proposal(project, run, observer):
                 "attempt-failed" not in configured["events"] or journal.revision(db, run) != action["revision"] or
                 (configured["cadence"] == "final" and row["state"] not in FINAL)):
             raise ValueError("Observer has no eligible scoped failure observation at this revision")
+        require_intervention(configured, "retry", journal.matching_events(db, run, kind="control-accepted"))
         events = list(journal.matching_events(db, run, attempt=action["attempt"], kind="attempt-failed"))
         if len(events) != 1 or events[0]["id"] != action["trigger_event"] or events[0]["job"] != job["id"]:
             raise ValueError("Observer failure evidence changed")

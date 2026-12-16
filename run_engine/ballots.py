@@ -35,7 +35,7 @@ def prepare(project, runs, *, reverse=False):
     return input_for(collective.compare(project, runs), reverse=reverse)
 
 
-def acquire(project, comparison, references, *, reverse=False, paired=False):
+def acquire(project, comparison, references, *, reverse=False, paired=False, specialists=False):
     from . import selection
     if not isinstance(references, list) or not 1 <= len(references) <= selection.MAX_BALLOTS:
         raise ValueError("Select one to 32 reviewed report ballots")
@@ -89,6 +89,9 @@ def acquire(project, comparison, references, *, reverse=False, paired=False):
                               role=seat["role"], instructions=job.get("seat_instructions", ""),
                               runtime=seat["effective"], context=job.get("context"), baseline=plan["commit"],
                               timeout=job.get("timeout_seconds"))
+                if specialists:
+                    rubric["custom_role"] = seat.get("custom_role")
+                    proofs[-1]["role"] = (seat.get("custom_role") or {}).get("label", seat["role"])
                 proofs[-1].update(rubric_sha256=digest(rubric), presentation="reversed" if reverse else "original")
     return ballots, proofs
 

@@ -280,6 +280,36 @@ def decision_diagnostics(comparison, normalized, outcome):
                 scope="deterministic-sensitivity-of-recorded-preferences-not-judge-validity")
 
 
+def fact_requirements(raw):
+    """A fact names an exact protected check, never a claim or confidence score."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 32:
+        raise ValueError("Choose one to 32 required facts")
+    facts, names = {}, set()
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"id", "check", "minimum_runs"}:
+            raise ValueError("Each required fact needs an ID, check digest and minimum fresh runs")
+        validate(KEY, item["id"], "fact ID")
+        validate(HASH, item["check"], "fact check digest")
+        if (item["id"] in names or item["check"] in facts or type(item["minimum_runs"]) is not int
+                or not 1 <= item["minimum_runs"] <= 4):
+            raise ValueError("Use distinct facts and checks with one to four fresh runs per tree")
+        facts[item["check"]] = item
+        names.add(item["id"])
+    return facts
+
+
+def fact_evidence(requirement, receipts):
+    # Fresh protected observations come from the reconstructed check pool.
+    # A repeated receipt or a second check job in one run adds no reproduction.
+    origins = {}
+    for item in receipts:
+        origins.setdefault(item["receipt"], item["run"])
+    runs = sorted(set(origins.values()))
+    return dict(**requirement, runs=runs, receipts=sorted(origins),
+                covered=len(runs) >= requirement["minimum_runs"],
+                scope="fresh-protected-executions; statistical-independence-unknown")
+
+
 def adjudicate(project, runs, comparison, requested, *, prior=None):
     """Compare separately executed distinguishing checks on exact eligible trees.
 
@@ -288,6 +318,7 @@ def adjudicate(project, runs, comparison, requested, *, prior=None):
     into verification. Results are scoped to the operator-selected check pool.
     """
     policy = dict(requested)
+    facts = fact_requirements(policy.pop("required_facts")) if "required_facts" in policy else {}
     if prior is not None:
         if policy.pop("assess_parent", None) is not True:
             raise ValueError("Choose whether to assess the prior decision")
@@ -310,6 +341,8 @@ def adjudicate(project, runs, comparison, requested, *, prior=None):
     baselines = {item["base"] for item in eligible.values()}
     if len(trees) < 2 or len(baselines) != 1:
         raise ValueError("Distinguishing checks require at least two distinct eligible candidate trees with one baseline")
+    if any(item["minimum_runs"] * len(trees) > 8 for item in facts.values()):
+        raise ValueError("Required fact coverage exceeds the eight investigation runs allowed for this pool")
     base_checks = collective.compare(project, runs, include_checks=True)
     # The ordinary comparison must not change while we acquire its check set.
     if {k: v for k, v in base_checks.items() if k not in ("required_checks", "verified_checks", "evaluation_contract")} != comparison:
@@ -325,7 +358,9 @@ def adjudicate(project, runs, comparison, requested, *, prior=None):
     for item in evidence["candidates"]:
         if item["candidate"] and (item["candidate"]["base"] not in baselines or item["candidate"]["target"] not in trees):
             raise ValueError("Investigation candidate is outside the exact original tree pool")
-    checks = set(evidence["required_checks"])
+    # An absent named check remains visible as missing evidence, even when
+    # every check in the supplied investigation happened to pass.
+    checks = set(evidence["required_checks"]) | facts.keys()
     by_slot = {(item["tree"], item["check"]): item["observations"] for item in evidence["verified_checks"]}
     conflicts = {(item["tree"], item["check"]): item["observations"] for item in evidence.get("protected_conflicts", [])}
     original_receipts = {(item["tree"], item["check"]): item["observations"] for item in base_checks["verified_checks"]}
@@ -333,7 +368,7 @@ def adjudicate(project, runs, comparison, requested, *, prior=None):
                  if item["run"] in evidence["eligible_runs"] and item["candidate"] is not None}
     matrix, passing, incomplete, disputed = [], [], [], []
     for tree in sorted(trees):
-        states = []
+        states, missing_fact = [], False
         # A successful tree needs one complete eligible recheck. Never splice
         # partial passes from different failed or superseded runs into a pass.
         complete = {run for run, target in witnesses.items() if target == tree}
@@ -350,14 +385,20 @@ def adjudicate(project, runs, comparison, requested, *, prior=None):
                 conflict = [*original_observations, *(conflict or receipts)]
             if conflict:
                 state = "conflict"
+            fact = fact_evidence(facts[check], receipts) if check in facts else None
+            if fact and not fact["covered"] and state != "conflict":
+                # Preserve the observed disposition, including a minority
+                # counterexample, when more independent runs are required.
+                missing_fact = True
             states.append(state)
             matrix.append(dict(tree=tree, check=check, state=state, observations=receipts,
+                               **({"fact": fact} if fact else {}),
                                **({"conflicting_observations": conflict} if conflict else {})))
-        if "missing" in states:
+        if "missing" in states or missing_fact:
             incomplete.append(tree)
         if "conflict" in states:
             disputed.append(tree)
-        if states and all(state == "pass" for state in states):
+        if states and not missing_fact and all(state == "pass" for state in states):
             if complete:
                 passing.append(tree)
             else:
@@ -378,6 +419,13 @@ def adjudicate(project, runs, comparison, requested, *, prior=None):
                    investigation=evidence, distinguishing_matrix=matrix, missing_trees=incomplete, disputed_trees=disputed,
                    selected_tree=selected, selected_runs=sorted(run for run, item in eligible.items() if item["target"] == selected),
                    reason=reason, authority="verified-distinguishing-checks-in-selected-pool; advice-only-human-review-required")
+    if facts:
+        outcome["request"]["required_facts"] = list(facts.values())
+        outcome["evidence_requests"] = [
+            dict(tree=slot["tree"], fact=slot["fact"]["id"], check=slot["check"],
+                 additional_runs=slot["fact"]["minimum_runs"] - len(slot["fact"]["runs"]),
+                 authority="separate-approval-required")
+            for slot in matrix if "fact" in slot and not slot["fact"]["covered"] and slot["state"] != "conflict"]
     if prior is not None:
         assess_preference(outcome, prior, trees, passing, escalation)
     return outcome
@@ -399,6 +447,8 @@ def assess_preference(outcome, prior, trees, passing, escalation):
         return
     if prior["missing_voters"]:
         reason = "missing-required-voters"
+    elif any(item["state"] != "matched" for item in prior.get("audit", {}).get("specialists", [])):
+        reason = "abstain-unconfirmed-specialist"
     elif checked in prior["vetoed_trees"]:
         reason = "abstain-mandatory-veto"
     elif escalation == "require-agreement" and checked != choice:
@@ -447,17 +497,38 @@ def preview(project, runs, requested, *, parent=None):
             raise ValueError("Use report ballots instead of operator declarations, with a preference, majority or ranked policy")
         references = requested["report_ballots"]
         paired = "reverse_ballots" in requested
-        derived, proofs = ballots.acquire(project, comparison, references, paired=paired)
-        effective = {key: value for key, value in requested.items() if key not in ("report_ballots", "reverse_ballots")}
-        if paired:
+        specialists = "specialists" in requested
+        derived, proofs = ballots.acquire(project, comparison, references, paired=paired or specialists,
+                                          specialists=specialists)
+        effective = {key: value for key, value in requested.items()
+                     if key not in ("report_ballots", "reverse_ballots", "specialists")}
+        if paired or specialists:
             effective.setdefault("safeguards", {})
         outcome = tally(comparison, dict(effective, ballots=derived))
         outcome["request"].pop("ballots")
         outcome["request"]["report_ballots"] = references
         outcome["report_sources"] = proofs
+        if specialists:
+            requirements = requested["specialists"]
+            if not isinstance(requirements, dict) or not 1 <= len(requirements) <= MAX_BALLOTS:
+                raise ValueError("Specify one to 32 required specialist voters and role labels")
+            by_voter = {proof["voter"]: proof for proof in proofs}
+            checks = []
+            for voter, role in sorted(requirements.items()):
+                validate(KEY, voter, "specialist voter")
+                if not isinstance(role, str) or not role.strip() or len(role) > 120:
+                    raise ValueError("Specify the expected specialist role label")
+                proof = by_voter.get(voter)
+                state = ("missing" if not proof else "role-mismatch" if proof["role"] != role else "matched")
+                checks.append(dict(voter=voter, role=role, state=state))
+            outcome["request"]["specialists"] = requirements
+            outcome["audit"]["specialists"] = checks
+            if any(item["state"] != "matched" for item in checks):
+                hold(outcome, "abstain-unconfirmed-specialist")
         if paired:
             reverse = requested["reverse_ballots"]
-            reverse_proofs = [] if reverse == [] else ballots.acquire(project, comparison, reverse, paired=True, reverse=True)[1]
+            reverse_proofs = [] if reverse == [] else ballots.acquire(
+                project, comparison, reverse, paired=True, reverse=True, specialists=specialists)[1]
             checks = ballots.order_checks(proofs, reverse_proofs)
             outcome["request"]["reverse_ballots"] = reverse
             outcome["reverse_sources"] = reverse_proofs

@@ -2,6 +2,14 @@
 
 The [implementation sequence](../TODO.md#post-g11-closure-sequence) tracks product and documentation changes. [Human verification](human-verification.md) covers manual testing and release decisions. This map describes current behavior and limits. Tests use disposable fixtures unless the evidence identifies a live run.
 
+### Execution controls
+
+| Surface | Implementation and evidence | Boundary |
+| --- | --- | --- |
+| [Handoffs and peer fallback](collective-execution.md#directional-handoffs-and-fallback) | `graph.py`, `scheduler.py`, `exchange.py`, `controller.py`. See `test_quorum`, `test_controller_series` and `test_exchange`. | Preapproved report slots only. A passing report cannot validate its own claims. |
+| [Retained recovery and proposals](collective-execution.md#propose-an-action) | `actions.py`, `candidate_lifecycle.py`, `test_collective_g08`, `test_fresh_actions` | Recovery selects a checkpoint for new verification. Approval and budgets stay bound to the original operation. |
+| [Observer and decision controls](decision-policies.md#observer-limits-and-evidence-requirements) | `test_observer_controls`, `test_collective_integrated`, `test_decision_guards`, `test_population_topology` | Scoped operator confirmation and protected evidence. Provider independence remains unknown. |
+
 ### Execution checkpoints for 1A–1F
 
 | Surface | Evidence to inspect | Limit |

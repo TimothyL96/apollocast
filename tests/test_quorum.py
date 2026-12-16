@@ -113,6 +113,30 @@ class QuorumTests(TestCase):
             status = scheduler.execute(self.project, run)
         return run, status, observed
 
+    def test_filtered_graph_handoffs_replay_only_selected_content(self):
+        ticket, _ = self.setup_plan()
+        edges = ticket["team"]["architecture"]["edges"]
+        policies = {"fast": "custom", "late": "minimal", "bad": "assignment-only"}
+        for edge in edges:
+            edge["pass_on"] = policies[edge["source"]]
+            if edge["source"] == "fast":
+                edge["report_fields"] = ["answer"]
+            if edge["source"] == "bad":
+                edge["source"] = "required"
+        ticket = perform(self.project, "update", ticket)
+        jobs = [dict(id=k, seat=k, kind="harness", instruction="FIXTURE-" + k, paths=[])
+                for k in ("fast", "late", "required", "reader")]
+        jobs[-1].update(needs=["fast","late","required"], disclose=["fast","late","required"])
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=4),
+                    review=dict(authors=["reader"], criteria=[dict(id="answer", requested="Answer", evidence=["reader"])]))
+        run, result, observed = self.execute(self.plan(ticket, spec), late_wait=False,
+            outputs={"fast": '{"answer":"visible","private":"secret"}'})
+        self.assertEqual(result["state"], "completed", result)
+        delivered = {d["job"]:json.loads(d["content"]) for d in observed[0]["dependencies"]}
+        self.assertEqual(delivered, {"fast":{"answer":"visible"}, "late":{"state":"passed"}})
+        self.assertNotIn("secret", json.dumps(observed))
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+
     def test_early_quorum_pins_only_selected_content_and_review(self):
         ticket, spec = self.setup_plan()
         draft = plan_drafts.save(self.project, ticket['id'], ticket['revision'], 0, spec)

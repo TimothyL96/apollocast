@@ -28,6 +28,26 @@ def team():
 
 
 class GraphContracts(TestCase):
+    def test_directional_filters_are_bound_and_exclude_private_fields(self):
+        from run_engine import context, scheduler
+        raw = team()
+        raw["architecture"]["edges"] = [dict(id="data", kind="share", source="alpha",
+            target="beta", pass_on="custom", report_fields=["answer"])]
+        jobs = [dict(id="start", kind="harness", seat="alpha", needs=[], disclose=[]),
+                dict(id="end", kind="harness", seat="beta", needs=["start"], disclose=["start"])]
+        saved = model.validate_team(raw)
+        route = graph.routes(saved, jobs, {})["end"]["start"]
+        self.assertEqual(scheduler.project_report('{"answer":"ok","private":"hidden"}', route), '{"answer":"ok"}')
+        for bad in ('{}', '{"answer":{}}', '{"answer":"a","answer":"b"}'):
+            with self.assertRaises(ValueError):
+                scheduler.project_report(bad, route)
+        self.assertEqual(scheduler.project_report("private", dict(pass_on="minimal")), '{"state":"passed"}')
+        job = dict(jobs[1], graph_routes={"start": dict(pass_on="assignment-only")})
+        self.assertEqual(context.content_dependencies(job), [])
+        raw["architecture"]["edges"][0]["kind"] = "request"
+        with self.assertRaises(ValueError):
+            model.validate_team(raw)
+
     def test_rootless_forest_group_resolution_and_round_trip(self):
         raw = team()
         normalized = model.validate_team(raw)

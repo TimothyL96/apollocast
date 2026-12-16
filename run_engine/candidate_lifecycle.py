@@ -47,7 +47,25 @@ def fork_checks(project_db, run, plan, report):
     return [checks[key] for key in sorted(checks)]
 
 
-def snapshot(project, db, project_db, run, row, *, approved=False, checks=None):
+def execution_receipt(db, run, plan, handoff):
+    """Bind all attempts, including failed retries, without exporting native identifiers."""
+    from . import diagnostics
+    attempts = [dict(attempt=key, job=job, state=state) for key, job, state in db.execute(
+        "SELECT id,job,state FROM attempts WHERE run=? ORDER BY rowid", (run,))]
+    openings = []
+    for event in journal.matching_events(db, run, kind="attempt-progress"):
+        progress = diagnostics.safe_progress(event["details"])
+        if progress and progress["stage"] == "session-opened":
+            openings.append((event["job"], event["attempt"], event["id"], progress.get("session_ref")))
+    evidence = sorted({key for criterion in handoff["criteria"] for key in criterion["evidence"]})
+    checks = {key: digest(handoff["jobs"][key]) for key in evidence}
+    return dict(attempts_sha256=digest(attempts), openings_sha256=digest(openings),
+                reported_openings=len(openings), checks=checks, contract_sha256=digest(plan.get("work_contract")),
+                charged_attempts=len(attempts) + sum(plan.get("amendment", {}).get("prior_claims", {}).values()),
+                authority="no-session-resume-or-budget-refund")
+
+
+def snapshot(project, db, project_db, run, row, *, approved=False, checks=None, original=None):
     plan = json.loads(row["plan"])
     evaluator = collective.evaluator(plan)
     report = review.build_handoff(project, db, project_db, run, row)
@@ -62,7 +80,10 @@ def snapshot(project, db, project_db, run, row, *, approved=False, checks=None):
         raise ValueError("Fork export requires the exact current human-approved handoff")
     if checks is not None:
         checks.extend(fork_checks(project_db, run, plan, report))
-    return dict(run=run, handoff=report["handoff_id"], evidence_revision=handoff["evidence_revision"],
+    # Old approved plans retain their exact snapshot format on replay.
+    receipt = {} if original is not None and "execution" not in original else {
+        "execution": execution_receipt(db, run, plan, handoff)}
+    return dict(**receipt, run=run, handoff=report["handoff_id"], evidence_revision=handoff["evidence_revision"],
                 evaluator=evaluator, candidate={key: candidate[key] for key in ("id", "base", "target", "commit", "sha256", "bytes")})
 
 
@@ -95,12 +116,27 @@ def history(project, run):
         valid = False
         if current:
             try:
-                valid = current["snapshot"] == snapshot(project, db, project_db, run, row)
+                valid = current["snapshot"] == snapshot(project, db, project_db, run, row, original=current["snapshot"])
             except (OSError, ValueError):
                 pass
-        return dict(run=run, checkpoints=saved, head=current["id"] if current else None,
-                    available=bool(current and current["state"] == "active" and valid), current=valid,
-                    retention="all-original-run-artifacts-retained")
+        result = dict(run=run, checkpoints=saved, head=current["id"] if current else None,
+                      available=bool(current and current["state"] == "active" and valid), current=valid,
+                      retention="all-original-run-artifacts-retained")
+        failed = row["state"] in ("failed", "blocked") and json.loads(row["plan"]).get("delivery")
+    if failed:
+        # Select a recovery head for inspection only. No grant to mutate a run,
+        # spend another claim or replace evidence in the failed catalogue.
+        try:
+            preview = rollback_preview(project, run)
+            recovery = preview["recovery"]
+            result["fallback"] = dict(state="held" if preview["edit"].get("blocked") else "selected",
+                                      reason=preview["edit"].get("blocked") or "verified-regression",
+                                      checkpoint=recovery["selected"], target=preview["target"],
+                                      counterexamples=recovery["counterexamples"], preview=preview["id"],
+                                      authority=recovery["authority"])
+        except ValueError as error:
+            result["fallback"] = dict(state="held", reason=str(error))
+    return result
 
 
 def preview(project, run, action, *, parent=None):
@@ -120,7 +156,7 @@ def preview(project, run, action, *, parent=None):
             # Removal from the catalogue is permitted even for stale evidence.
             selected = prior["snapshot"]
         else:
-            selected = snapshot(project, db, project_db, run, row)
+            selected = snapshot(project, db, project_db, run, row, original=prior and prior["snapshot"])
             if prior and selected != prior["snapshot"]:
                 raise ValueError("Cannot restore stale or changed candidate evidence")
         doc = dict(version=VERSION, run=run, sequence=len(saved) + 1, action=action, parent=parent,
@@ -138,11 +174,11 @@ def save(project, run, action, *, parent=None, approval):
     with journal.connection(workspace, write=True) as evidence, database(project) as db:
         db.execute("BEGIN IMMEDIATE")
         row = journal.get_run(evidence, project, workspace, run)
-        if action != "prune" and snapshot(project, evidence, db, run, row) != doc["snapshot"]:
+        previous = records(db, run)
+        if action != "prune" and snapshot(project, evidence, db, run, row, original=previous[-1]["snapshot"] if previous else None) != doc["snapshot"]:
             raise Conflict("Candidate evidence changed before saving the checkpoint")
         db.execute(f"CREATE TABLE IF NOT EXISTS {TABLE} (id TEXT PRIMARY KEY, run TEXT NOT NULL, "
                    "sequence INTEGER NOT NULL, document TEXT NOT NULL, UNIQUE(run,sequence))")
-        previous = records(db, run)
         if (previous[-1]["id"] if previous else None) != parent or len(previous) + 1 != doc["sequence"]:
             raise Conflict("Candidate checkpoint revision changed")
         db.execute(f"INSERT INTO {TABLE} VALUES (?,?,?,?)", (approval, run, doc["sequence"], journal.encoded(doc)))
@@ -156,7 +192,8 @@ def active(project, db, project_db, run, row, key, *, approved=False, checks=Non
     saved = records(project_db, run)
     if not saved or saved[-1]["id"] != key or saved[-1]["state"] != "active":
         raise ValueError("Select the current active candidate checkpoint")
-    current = snapshot(project, db, project_db, run, row, approved=approved, checks=checks)
+    current = snapshot(project, db, project_db, run, row, approved=approved, checks=checks,
+                       original=saved[-1]["snapshot"])
     if current != saved[-1]["snapshot"]:
         raise ValueError("Candidate checkpoint evidence is stale")
     return current
@@ -381,6 +418,31 @@ def _requested_merge(project, runs, *, recheck=False, rollback_from=None, recove
     doc = {key: value for key, value in preview.items() if key != "id"}
     doc["recovery"] = recovery
     return dict(id=digest(doc), **doc), proposal
+
+
+def rollback_preview(project, run):
+    """Select the complete active pool for the same goal, base and protected evaluator."""
+    refs = []
+    with read_scope(project, run) as (db, project_db, row, workspace):
+        plan = json.loads(row["plan"])
+        identity = collective.evaluator(plan)
+        if not journal.exists_table(project_db, TABLE):
+            raise ValueError("No retained candidates")
+        candidates = project_db.execute(f"SELECT DISTINCT run FROM {TABLE} WHERE run<>? ORDER BY run LIMIT 257",
+                                        (run,)).fetchall()
+        if len(candidates) > 256:
+            raise ValueError("Choose an explicit recovery pool for large catalogues")
+        for (origin,) in candidates:
+            latest = records(project_db, origin)[-1]
+            if latest["state"] != "active" or latest["snapshot"]["evaluator"] != identity:
+                continue
+            original = json.loads(journal.get_run(db, project, workspace, origin)["plan"])
+            if collective.evaluator(original) != identity:
+                raise ValueError("Retained evaluator changed")
+            refs.append(dict(run=origin, checkpoint=latest["id"]))
+    # Never silently drop stale or conflicting candidates. Freeze the exact pool
+    # for the normal fresh-plan admission and replay path.
+    return merge_preview(project, refs, recheck=True, rollback_from=run)
 
 
 def merge_preview(project, runs, *, recheck=False, rollback_from=None, recovery_decision=None):

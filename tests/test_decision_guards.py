@@ -93,6 +93,61 @@ class DecisionGuards(TestCase):
             with self.assertRaises(ValueError):
                 selection.tally(self.comparison, dict(policy, ballots=[dict(votes[0], origins=bad)]))
 
+    def test_each_required_fact_needs_fresh_distinct_executions_for_every_tree(self):
+        original, extra = digest("base"), digest("export")
+        base = dict(self.comparison, required_checks=[original], verified_checks=[],
+                    evaluation_contract=dict(base="d" * 40, goal={}, criteria=[dict(id="original")]))
+        extra_pool = copy.deepcopy(base)
+        extra_pool.update(evaluator="e" * 64, required_checks=[original, extra], candidates=[], eligible_runs=[])
+        extra_pool["evaluation_contract"]["criteria"].append(dict(id="new"))
+        investigations = [key * 64 for key in "4567"]
+        for index, tree in enumerate((self.first, self.second)):
+            runs = investigations[index * 2:index * 2 + 2]
+            extra_pool["candidates"].extend(dict(base["candidates"][index], run=key) for key in runs)
+            if not index:
+                extra_pool["eligible_runs"].extend(runs)
+            for check in (original, extra):
+                disposition = "fail" if check == extra and index else "pass"
+                observations = [dict(run=key, disposition=disposition, receipt=digest([key, check])) for key in runs]
+                extra_pool["verified_checks"].append(dict(tree=tree, check=check, observations=observations))
+        fact = dict(id="export", check=extra, minimum_runs=2)
+
+        def decide(*facts):
+            with mock.patch.object(collective, "compare", side_effect=[base, extra_pool]):
+                policy = dict(method="distinguishing-checks", investigations=investigations, required_facts=list(facts))
+                return selection.adjudicate(None, [self.a, self.b, self.rejected], self.comparison, policy)
+
+        self.assertEqual(decide(fact)["selected_tree"], self.first)
+        short = decide(dict(fact, minimum_runs=3))
+        self.assertIsNone(short["selected_tree"])
+        self.assertEqual([item["state"] for item in short["distinguishing_matrix"] if "fact" in item],
+                         ["pass", "fail"])
+        more = dict(id="unmeasured", check=digest("needed"), minimum_runs=1)
+        held = decide(fact, more)
+        self.assertIsNone(held["selected_tree"])
+        self.assertEqual([item["fact"] for item in held["evidence_requests"]], ["unmeasured"] * 2)
+        for invalid in (dict(fact, minimum_runs=True), dict(fact, minimum_runs=5), dict(fact, check="claim"),
+                        dict(fact, confidence=1)):
+            with self.assertRaises(ValueError):
+                decide(invalid)
+        with self.assertRaises(ValueError):
+            decide(fact, dict(fact, id="copy"))
+        larger = dict(self.comparison, eligible_runs=[self.a, self.b, self.rejected])
+        with self.assertRaisesRegex(ValueError, "eight investigation runs"):
+            selection.adjudicate(None, larger["eligible_runs"], larger, dict(
+                method="distinguishing-checks", investigations=investigations,
+                required_facts=[dict(fact, minimum_runs=3)]))
+        first, repeat = extra_pool["verified_checks"][1]["observations"]
+        receipt = repeat["receipt"]
+        repeat["receipt"] = first["receipt"]
+        result = decide(fact)
+        self.assertEqual(result["reason"], "missing-distinguishing-evidence")
+        self.assertEqual(result["evidence_requests"][0]["additional_runs"], 1)
+        repeat.update(receipt=receipt, run=first["run"])
+        self.assertIsNone(decide(fact)["selected_tree"])
+        repeat.update(disposition="fail", run=investigations[1])
+        self.assertEqual(decide(fact)["reason"], "conflicting-distinguishing-checks")
+
     def test_original_failure_and_fragmented_new_passes_cannot_select(self):
         base = dict(self.comparison, required_checks=["base"], verified_checks=[],
                     evaluation_contract=dict(base="d" * 40, goal={}, criteria=[dict(id="original")]))
@@ -199,6 +254,20 @@ class PresentationTests(TestCase):
             biased = self.reviewed_ballot(reverse, favor_first=True)
             changed = self.reviewed_ballot(reverse, rubric="Use another rubric")
             policy = dict(method="preference", report_ballots=[primary], reverse_ballots=[matching])
+            scoped = dict(policy, specialists={"judge": "worker"})
+            verified = selection.preview(self.project, pool, scoped)
+            self.assertEqual(verified["outcome"]["audit"]["specialists"][0]["state"], "matched")
+            self.assertEqual(verified["outcome"]["selected_runs"], [pool[0]])
+            saved = selection.save(self.project, pool, scoped, approval=verified["id"])
+            self.assertTrue(selection.load(self.project, pool[0], saved["id"])["current"])
+            for roles in ({"judge": "reviewer"}, {"absent": "worker"}):
+                held = selection.preview(self.project, pool, dict(policy, specialists=roles))["outcome"]
+                self.assertIsNone(held["selected_tree"])
+                self.assertEqual(held["reason"], "abstain-unconfirmed-specialist")
+                checked = dict(selected_tree=pool[0][:40], selected_runs=[pool[0]], request={},
+                               missing_trees=[], disputed_trees=[])
+                selection.assess_preference(checked, held, {key[:40] for key in pool}, [pool[0][:40]], "use-checks")
+                self.assertIsNone(checked["selected_tree"])
             result = selection.preview(self.project, pool, policy)
             outcome = result["outcome"]
             self.assertEqual(outcome["selected_runs"], [pool[0]])

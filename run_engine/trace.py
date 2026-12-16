@@ -758,12 +758,14 @@ class Projection:
                     proposal.get("observer") not in {item["id"] for item in self.plan["assignment"]["team"]["nodes"]}):
                 return False
             pinned = proposal.get("action")
-            if (not isinstance(pinned, dict) or digest(pinned) != proposal["policy_proposal"] or
+            if (action not in ("retry", "cancel-slot") or not isinstance(pinned, dict) or
+                    (action == "retry" and digest(pinned) != proposal.get("policy_proposal")) or
                     pinned.get("trigger_event") != proposal["observation"] or pinned.get("job") != event["job"] or
                     pinned.get("revision") != details.get("expected") or
                     proposal.get("subject") != self.specs.get(event["job"], {}).get("seat")):
                 return False
-            visible["observer_proposal"] = {key: proposal[key] for key in ("id", "observer", "observation", "subject", "policy_proposal")}
+            visible["observer_proposal"] = {key: proposal[key] for key in
+                                            ("id", "observer", "observation", "subject", "policy_proposal") if key in proposal}
         if event["job"] is not None:
             visible["affected_seat"] = self.specs[event["job"]]["seat"]
         if kind == "control-accepted":

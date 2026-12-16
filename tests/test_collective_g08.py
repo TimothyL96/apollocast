@@ -288,6 +288,13 @@ class RecoveryTests(TestCase):
         checkpoint=life.preview(self.project,good,'capture');life.save(self.project,good,'capture',approval=checkpoint['id'])
         refs=[dict(run=good,checkpoint=checkpoint['id'])]
         preview=runs.perform(self.project,'candidate-merge',dict(id=bad,checkpoints=refs,recheck=True,rollback_from=bad))
+        proposed = runs.perform(self.project, "action-proposal", dict(id=bad, kind="rollback", options={}))
+        self.assertEqual(proposed["preview"], preview)
+        self.assertTrue(proposed["requires_new_plan"])
+        execution = checkpoint["snapshot"]["execution"]
+        self.assertGreaterEqual(execution["charged_attempts"], 2)
+        self.assertTrue(execution["checks"])
+        self.assertEqual(preview["parents"][0]["snapshot"]["execution"], execution)
         best = review.progress_receipt(self.project, good)
         failed = review.progress_receipt(self.project, bad)
         self.assertEqual(best["state"], "checks-passed")

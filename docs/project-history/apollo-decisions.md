@@ -5,6 +5,12 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-17 | Execution completeness on supported routes
+
+Use the same frozen job graph for directional report filtering, evidence thresholds, optional peer fallback and scoped advisory intervention. Let human reviewers copy decision rules without reusing the original ballots or passing status. A fresh protected check can disqualify a candidate even when every preference supports it.
+
+Bind new checkpoints to the original attempts, session observations, cumulative charges and checks. Select the retained recovery tree from the protected comparison. Rebuilding or exporting it still requires the owning approval route. Typed proposals share those routes and cannot grant execution with a preview digest. Keep account and host capabilities in Batch 2.
+
 ## 2026-12-17 | Separate implementation from manual review
 
 Human reviewers own manual testing, qualification and the release decision. Track product and documentation deliverables once, with automated coverage alongside the relevant implementation. Keep runtime approval and protected checks in force.

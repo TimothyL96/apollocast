@@ -393,6 +393,15 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
                         details["observer_proposal"] = observer_proposal
                     if automatic_policy is not None:
                         details["automatic_policy"] = automatic_policy
+            if outcome == "accepted" and action == "cancel-slot" and observer_proposal is not None:
+                from . import collective
+                plan = json.loads(row["plan"])
+                selected = next(item for item in plan["jobs"] if item["id"] == job)
+                verified = collective.slot_proposal(plan, run, observer_proposal.get("observer"), selected,
+                    details["slot_cancellation"]["attempt"], expected, list(journal.matching_events(db, run)))
+                if observer_proposal != verified:
+                    raise ValueError("Observer cancellation does not match this exact active slot")
+                details["observer_proposal"] = verified
             if outcome == "accepted" and action in DISPATCH:
                 details["pending_admission"] = True
         if stale:
@@ -425,7 +434,10 @@ def control(project, run, action, *, revision, job=None, dispatch=True, allow_at
         validate(HASH, policy_proposal, "policy proposal digest")
         if action != "retry" or allow_attempt_progress:
             raise ValueError("A policy proposal supports only an exact retry")
-    if observer_proposal is not None:
+    if observer_proposal is not None and action == "cancel-slot":
+        if not isinstance(observer_proposal, dict) or not isinstance(observer_proposal.get("action"), dict):
+            raise ValueError("Expected an exact observer cancellation proposal")
+    elif observer_proposal is not None:
         from . import collective
         if not isinstance(observer_proposal, dict) or policy_proposal is None:
             raise ValueError("Observer intervention requires the existing retry policy")

@@ -41,6 +41,9 @@ class PopulationTopologyTests(TestCase):
                                   target="supervisor", pass_on="none"))
         supervisor = next(item for item in arch["observers"] if item["seat"] == "supervisor")
         supervisor.update(decisions=True, edge_ids=["watch-a-supervisor"])
+        for observer in arch["observers"]:
+            observer["controls"] = dict(audience="isolated-observer", max_activations=1, max_interventions=0,
+                                        actions=["vote"] if observer["mode"] == "advisory" else [])
         supervisor["events"].append("attempt-started")
         late = next(seat for seat in ticket['team']['nodes'] if seat['id'] == 'late')
         late['context']['inputs'].append('dependency_outputs')
@@ -139,7 +142,20 @@ class PopulationTopologyTests(TestCase):
         self.assertTrue(any(e['job'] == first['action'] and e['kind'] == 'attempt-started' for e in events))
         self.assertFalse(any(e['job'] == second['action'] and e['kind'] == 'attempt-started' for e in events))
 
-        for population in populations:
+        for index, population in enumerate(populations):
+            advisor = population["seats"]["watch-b"]
+            after, votes, exposures = 0, [], []
+            while after is not None:
+                inspection = collective.inspect(self.project, run, observer=advisor, after=after)
+                self.assertEqual(inspection["placement"]["actions"], ["vote"])
+                self.assertEqual(inspection["placement"]["runtime"]["harness"], "codex")
+                self.assertNotIn("PRIVATE-POPULATION", json.dumps(inspection))
+                votes.extend(inspection["votes"])
+                exposures.extend(item["exposure"] for item in inspection["activations"] if item["exposure"])
+                after = inspection["next_after"]
+            self.assertEqual([vote["recommendation"] for vote in votes], ["oppose" if index == 1 else "support"])
+            self.assertEqual(votes[0]["selected"], index == 0)
+            self.assertEqual(len(exposures), 1)
             watcher = population["seats"]["supervisor"]
             after, decisions = 0, []
             while after is not None:

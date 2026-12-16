@@ -48,6 +48,22 @@ class ControllerSeriesTests(TestCase):
             return {event["job"]: event for event in journal.matching_events(db, run)
                     if event["kind"] in ("attempt-started", "job-skipped") and "adaptive_gate" in event["details"]}
 
+    def test_proposals_cannot_dispatch_or_spend_reserved_attempts(self):
+        from team_builder import runs
+        ticket, spec = self.spec()
+        run = self.approve(self.plan(ticket, spec))
+        request = dict(id=run, kind="stop", options={})
+        proposed = runs.perform(self.project, "action-proposal", request)
+        self.assertEqual(proposed["preview"], dict(action="cancel"))
+        self.assertEqual(proposed["reserve"]["protected_actions"], 3)
+        self.assertEqual(proposed, runs.perform(self.project, "action-proposal", request))
+        self.assertEqual(runs.perform(self.project, "status", dict(id=run))["state"], "approved")
+        for kind, options in (("continue", {}), ("restart", {"job":"fast"}), ("unknown", {}),
+                              ("retrieve", {}), ("delegate", {"approval":run}), ("stop", {"job":"fast"}),
+                              ("verify", {"checkpoints":[]}), ("merge", {"checkpoints":[{"run":run}]})):
+            with self.assertRaises(ValueError):
+                runs.perform(self.project, "action-proposal", dict(id=run, kind=kind, options=options))
+
     def test_limit_and_journal_replay_are_bound_to_prior_stages(self):
         ticket, spec = self.spec()
         plan = self.plan(ticket, spec)
@@ -98,6 +114,16 @@ class ControllerSeriesTests(TestCase):
         self.assertEqual(status["jobs"]["bad"]["state"], "failed")
         self.assertEqual(status["jobs"]["stage2"]["state"], "skipped")
         self.assertEqual(self.gate_events(run)["stage2"]["details"]["adaptive_gate"]["series"]["reason"], "prior-failure")
+
+    def test_peer_fallback_preserves_failure_and_stops_at_first_success(self):
+        ticket, spec = self.spec(first="bad", limit=3)
+        spec["series"]["first_success"] = True
+        run, status, _ = self.execute(self.plan(ticket, spec), late_wait=False, readers=("fast", "stage2"))
+        self.assertEqual(status["jobs"]["bad"]["state"], "failed")
+        self.assertEqual(status["jobs"]["stage2"]["state"], "passed")
+        self.assertEqual(status["jobs"]["stage3"]["state"], "skipped")
+        proof = self.gate_events(run)["stage3"]["details"]["adaptive_gate"]["series"]
+        self.assertEqual((proof["reason"], proof["used"]), ("settled-by-peer", 2))
 
     def test_invalid_series_is_rejected_before_approval(self):
         ticket, spec = self.spec()

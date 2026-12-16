@@ -213,6 +213,19 @@ class AdjudicationTests(TestCase):
         request=dict(method='distinguishing-checks',investigations=[first,second]);decision=selection.preview(self.project,[a,b],request)
         self.assertEqual(decision['outcome']['selected_runs'],[a],decision)
         self.assertEqual(len(decision['outcome']['distinguishing_matrix']),4)
+        extra = next(slot["check"] for slot in decision["outcome"]["distinguishing_matrix"]
+                     if any(item["job"] == "extra" for item in slot["observations"]))
+        fact = dict(id="export", check=extra, minimum_runs=1)
+        args = dict(id=a, alternatives=[b], policy=dict(request, required_facts=[fact]))
+        scoped = runs.perform(self.project, "candidate-decision", args)
+        self.assertEqual(scoped["outcome"]["selected_runs"], [a])
+        runs.perform(self.project, "candidate-decision", dict(args, approval=scoped["id"]))
+        self.assertTrue(selection.load(self.project, a, scoped["id"])["current"])
+        repeat = dict(request, required_facts=[dict(fact, minimum_runs=2)], assess_parent=True, escalation="use-checks")
+        pending = selection.preview(self.project, [a, b], repeat, parent=parent["id"])["outcome"]
+        self.assertIsNone(pending["selected_tree"])
+        self.assertIsNone(pending["parent_assessment"]["oracle_success"])
+        self.assertEqual(len(pending["evidence_requests"]), 2)
         saved=selection.save(self.project,[a,b],request,approval=decision['id']);self.assertTrue(selection.load(self.project,a,saved['id'])['current'])
         with self.assertRaises(ValueError):selection.preview(self.project,[a,b],dict(request,excluded=[b]))
         assessment = dict(request, assess_parent=True)
@@ -244,6 +257,7 @@ class AdjudicationTests(TestCase):
         attempt=failed['jobs']['replay']['attempts'][0]['id'];path=scheduler.attempt_path(self.project,second,attempt)/edits.PATCH
         path.write_bytes(path.read_bytes()+b'tampered\n')
         self.assertFalse(selection.load(self.project,a,saved['id'])['current'])
+        self.assertFalse(selection.load(self.project,a,scoped['id'])['current'])
         self.assertIsNone(selection.preview(self.project,[a,b],request)['outcome']['selected_tree'])
         self.assertFalse(selection.load(self.project, a, checked["id"])["current"])
         incomplete = selection.preview(self.project, [a, b], assessment, parent=parent["id"])

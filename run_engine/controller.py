@@ -7,7 +7,7 @@ from . import journal
 
 
 def validate(policy, jobs):
-    if not isinstance(policy, dict) or set(policy) - {"milestones", "stop_on_repeat", "rearm_below", "cooldown_stages", "stop_on_increase"} != {"jobs", "max_activations"}:
+    if not isinstance(policy, dict) or set(policy) - {"first_success", "milestones", "stop_on_repeat", "rearm_below", "cooldown_stages", "stop_on_increase"} != {"jobs", "max_activations"}:
         raise ValueError("A controller series requires ordered jobs and an activation limit")
     keys, limit = policy["jobs"], policy["max_activations"]
     if (not isinstance(keys, list) or not 2 <= len(keys) <= 8 or
@@ -18,6 +18,14 @@ def validate(policy, jobs):
         job = jobs[key]
         if ("observer_trigger" in job) == ("adaptive_gate" in job):
             raise ValueError("Every series stage must be a conditional observer or adaptive report")
+    if type(policy.get("first_success", False)) is not bool:
+        raise ValueError("Select a boolean first-success policy")
+    if policy.get("first_success"):
+        gates = [jobs[key].get("adaptive_gate", {}) for key in keys]
+        if (any("source" not in gate for gate in gates) or len({gate["source"] for gate in gates}) != 1
+                or len({jobs[key]["seat"] for key in keys}) != len(keys)
+                or "milestones" in policy):
+            raise ValueError("Fallback requires distinct report seats with a shared origin and no milestone chain")
     if "milestones" in policy:
         markers = policy["milestones"]
         if (not isinstance(markers, list) or not 1 <= len(markers) <= 32 or
@@ -113,7 +121,11 @@ def progress_stop(prior, markers):
 def apply(policy, prior, proof):
     used = sum(item["attempt"] is not None for item in prior)
     reason = "eligible"
-    if any(item["state"] not in ("passed", "skipped") for item in prior):
+    fallback = policy.get("first_success")
+    allowed = ("passed", "skipped", "failed") if fallback else ("passed", "skipped")
+    if fallback and any(item["state"] == "passed" for item in prior):
+        reason = "settled-by-peer"
+    elif any(item["state"] not in allowed for item in prior):
         reason = "prior-failure"
     elif used >= policy["max_activations"]:
         reason = "activation-limit"
@@ -191,7 +203,7 @@ def evaluate(db, run, plan, job, proof, before, project):
                 digest(actual) != digest(expected)):
             raise ValueError("Prior controller decision changed")
         record = dict(job=key, attempt=attempt, state=state)
-        if (policy.get("stop_on_repeat") or policy.get("milestones")) and state == "passed":
+        if (policy.get("stop_on_repeat") or policy.get("milestones") or policy.get("first_success")) and state == "passed":
             from . import review
             result = db.execute("SELECT result FROM attempts WHERE run=? AND id=?", (run, attempt)).fetchone()
             candidate = json.loads(result[0])["candidate"]

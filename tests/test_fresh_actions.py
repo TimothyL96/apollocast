@@ -59,6 +59,14 @@ else:
             self.assertEqual(status['state'],'completed',status)
             options=dict(kind='replicate',job='origin-job',target='target')
             preview=runs.perform(self.project,'fresh-action',dict(id=run,options=options))
+            proposal = runs.perform(self.project, "action-proposal",
+                                    dict(id=run, kind="replicate", options=dict(job="origin-job", target="target")))
+            self.assertEqual(proposal["preview"], preview)
+            self.assertTrue(proposal["requires_new_plan"])
+            for kind, args in (("stop", {}), ("continue", {}), ("unknown", {}), ("retrieve", {}),
+                               ("delegate", {"approval": run}), ("prune", {"approval": run})):
+                with self.assertRaises(ValueError):
+                    runs.perform(self.project, "action-proposal", dict(id=run, kind=kind, options=args))
             self.assertFalse(preview['approved']);self.assertFalse(preview['started'])
             self.assertEqual(preview['spec']['jobs'][0]['paths'],['source.txt'])
             with self.assertRaises(ValueError):

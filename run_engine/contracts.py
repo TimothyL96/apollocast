@@ -426,6 +426,13 @@ def admission_problem(plan, used, requested):
         proposed[key] += 1
         if proposed[key] + plan.get("amendment", {}).get("prior_claims", {}).get(key, 0) > contract["max_attempts_per_job"]:
             return "Work contract per-job activation limit reached"
+    for policy in plan.get("assignment", {}).get("team", {}).get("architecture", {}).get("observers", []):
+        if "controls" in policy:
+            # Keep one activation for every unstarted observer job on this seat.
+            charges = sum(max(1, proposed[job["id"]]) for job in plan["jobs"]
+                          if job["seat"] == policy["seat"] and "observe_jobs" in job)
+            if charges > policy["controls"]["max_activations"]:
+                return "Observer activation limit or protected reserve reached"
     remaining = reservation(plan, proposed)
     if remaining["remaining"] < remaining["protected_unstarted"] + remaining.get("protected_verification", 0) + remaining.get("protected_managed_children", 0):
         return "Work contract activation limit or protected reserve reached"

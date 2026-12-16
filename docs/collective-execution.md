@@ -2,6 +2,46 @@
 
 This guide describes the implemented manually configured collective path and bounded follow-up mechanisms. The [complete architecture target](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [Custom builder design](design-research.md#custom-architecture-builder) are broader. [TODO](../TODO.md) retains their acceptance gates. No additional model, paid service or intelligent picker is required to configure these primitives. Native dispatch still needs its existing qualified account, executable, source and tool permissions; a group is not an OS sandbox.
 
+## Directional handoffs and fallback
+
+In Architecture, add a seat by choosing a role or dragging it onto the diagram. A new seat starts without a parent, task dependencies or tool grants. Choose a group explicitly. Use the connection form to set each direction independently. The same draft validation and undo history cover pointer and keyboard changes.
+
+For an ordinary report share, choose the smallest useful payload.
+
+| Content policy | What reaches the receiving job |
+| --- | --- |
+| `none` | No channel for content. Keep a scheduling dependency separately. |
+| `assignment-only` | The receiver waits for the prerequisite and works from its approved assignment without the earlier report. |
+| `minimal` | Only the passing status in the report body. The handoff still identifies the job, attempt and source digest. |
+| `targeted` | Excerpts selected by the approved retrieval query. |
+| `custom` | One to sixteen top-level text fields named in `report_fields`. The report must be a JSON object within 8 KiB. Missing or repeated keys and non-text selections fail closed. |
+| `full-authorized` | Authorized report content within the prompt budget. |
+
+The three filtered share modes apply to ordinary reports outside request barriers. They cannot change standing instructions, release addressed messages, modify source-blind review or confer tool access. Filtering precedes retrieval and prompt assembly. Selected text can still contain sensitive information. Review what an author is allowed to put in each field.
+
+For a follow-up question, set `minimum_replies` to require a matching status from that many distinct supplied respondents in the last round. Use either this threshold or a named `from_member`. The chosen question still binds an exact reply digest. Unknown and denied responses can trigger clarification without satisfying a requirement for available evidence.
+
+For ordered fallback, set `series.first_success` to true. Choose two to eight distinct optional report seats watching the same source. Each may have a different approved task, event trigger or escalation role. A failed report lets the next eligible seat claim its own reserved slot. A passed report closes later slots with `settled-by-peer`. Skipped slots consume no activation. Interruption and cancellation cannot trigger a fallback through this rule. Do not combine it with a milestone chain. Success here means a report was produced. Independent evaluation and human review still govern delivery.
+
+## Propose an action
+
+Use `run RUN_ID --action-proposal FILE` with the usual project selection, or the [Office API](live-office-api.md#typed-action-previews). A file containing `{"kind":"rollback","options":{}}` asks Apollo to find a retained alternative after a verified regression. The response binds the run revision, reserve, proposed operation and destination. Use the destination’s own approval and execution flow. The proposal ID cannot start work.
+
+| Kind | Options | Destination |
+| --- | --- | --- |
+| `continue`, `stop` | Empty object | Resume a paused run or cancel eligible work |
+| `restart` | `job` | Retry with the original restart policy and remaining allowance |
+| `replicate`, `investigate`, `retrieve`, `reassign`, `escalate` | `job`, `target`, and applicable `instruction`, `paths`, `query` | New report plan. Retrieval requires a query. Replication preserves the task. Reassignment requires a failed or blocked origin. |
+| `delegate`, `disclose` | Managed `grant` or evidence `query` respectively | Reviewed child plan or exact evidence release |
+| `capture`, `prune`, `restore` | Current `parent` after capture | Checkpoint history |
+| `fork`, `promote` | Active `checkpoint` | Reviewed bundle or patch export after exact human approval |
+| `verify`, `merge` | `checkpoints` array with this run first | Fresh plan for one exact recheck or compatible parents |
+| `rollback` | Empty object | Fresh protected recheck of the uniquely eligible retained tree |
+
+New checkpoints bind reported session openings, ordered attempts, cumulative claims including earlier amendments, protected evidence hashes and the work contract. Earlier checkpoints retain their original format. No restoration refunds claims, clones native state or discards rejected work.
+
+When inspecting a failed or blocked delivery, Apollo automatically evaluates the active checkpoints in the project with the same base, goal and protected evaluator. A fresh undisputed failed check must identify the regression. Only one eligible alternative tree may become the recovery choice. The catalogue holds on missing evidence, conflicting results, over seven matching alternatives or over 256 other runs with checkpoints. Use an explicit ordered pool and reviewed decision when needed. Inspect the selected tree and failed receipts before approving a new plan. The failed run and working files stay unchanged.
+
 ## Limit requests and decide when to continue
 
 For a requester with three approved responders, set **Maximum requests this round** to two (`"max_requests": 2` on the requester). Set the continuation’s minimum replies to one or two. Preview rejects limits that make the combined thresholds impossible, including when several continuations share requesters. The requester chooses the recipients at runtime. An over-limit report fails as a whole before any of its requests are released. Selecting too few can still block the continuation. The limit grants no new targets and does not release protected claims. Author rounds separately or [repeat a typed exchange template](#generate-follow-up-work-in-the-same-run).

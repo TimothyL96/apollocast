@@ -167,11 +167,19 @@ def validate(raw, seats):
             raise ValueError(f"Group {key} exceeds its nested member limit")
     edges, ids, channels = [], set(), set()
     for item in sequence(raw["edges"], MAX_EDGES):
-        fields(item, ("id", "kind", "source", "target", "pass_on"))
+        fields(item, ("id", "kind", "source", "target", "pass_on"), ("report_fields",))
         key, origin, target = (identifier(item[name]) for name in ("id", "source", "target"))
         kind, policy = item["kind"], item["pass_on"]
-        if key in ids or kind not in KINDS or policy not in ("none", "full-authorized", "targeted"):
+        if key in ids or kind not in KINDS or policy not in ("none", "full-authorized", "targeted", "assignment-only", "minimal", "custom"):
             raise ValueError("Invalid or duplicate graph edge")
+        if policy in ("assignment-only", "minimal", "custom") and kind != "share":
+            raise ValueError("Filtered handoffs require ordinary share channels")
+        if ("report_fields" in item) != (policy == "custom"):
+            raise ValueError("Only custom sharing requires named report fields")
+        if policy == "custom":
+            names = [identifier(name) for name in sequence(item["report_fields"], 16)]
+            if not names or len(set(names)) != len(names):
+                raise ValueError("Select one to sixteen distinct report fields")
         if kind == "observe" and policy != "none":
             raise ValueError("Only metadata observation is supported")
         def resolve(endpoint):
@@ -195,6 +203,8 @@ def validate(raw, seats):
                     raise ValueError("Observation target requires an explicit observe behavior")
         ids.add(key)
         edges.append(dict(id=key, kind=kind, source=origin, target=target, pass_on=policy))
+        if policy == "custom":
+            edges[-1]["report_fields"] = names
     # Reply-only is a separate permission, never an independent initiating channel.
     if any(kind == "reply" and ("request", b, a) not in channels and ("delegate", b, a) not in channels
            for kind, a, b in channels):
@@ -210,7 +220,7 @@ def validate(raw, seats):
                     incoming.setdefault(target, set()).add(edge["id"])
         seen = set()
         for item in sequence(raw["observers"], MAX_SEATS):
-            fields(item, ("seat", "mode", "cadence", "events", "limit"), ("edge_ids", "decisions"))
+            fields(item, ("seat", "mode", "cadence", "events", "limit"), ("edge_ids", "decisions", "controls"))
             seat = identifier(item["seat"])
             events = sequence(item["events"], len(OBSERVABLE))
             if (seat not in eligible or seat in seen or item["mode"] not in ("passive", "advisory") or
@@ -222,6 +232,25 @@ def validate(raw, seats):
             seen.add(seat)
             observers.append(dict(seat=seat, mode=item["mode"], cadence=item["cadence"],
                                   events=[event for event in OBSERVABLE if event in events], limit=item["limit"]))
+            if "controls" in item:
+                controls = item["controls"]
+                fields(controls, ("audience", "actions", "max_activations", "max_interventions"))
+                actions = sequence(controls["actions"], 3)
+                audience = controls["audience"]
+                activations, interventions = controls["max_activations"], controls["max_interventions"]
+                if (audience not in ("operator", "isolated-observer") or
+                        any(action not in ("vote", "retry", "cancel-slot") for action in actions) or
+                        len(set(actions)) != len(actions) or (actions and item["mode"] != "advisory") or
+                        type(activations) is not int or not 0 <= activations <= 32 or
+                        type(interventions) is not int or not 0 <= interventions <= 8 or
+                        (audience == "isolated-observer") != (activations > 0) or
+                        (item["cadence"] == "final" and (activations or "cancel-slot" in actions)) or
+                        ("vote" in actions and not activations) or
+                        ("retry" in actions and "attempt-failed" not in events) or
+                        ("cancel-slot" in actions and "attempt-started" not in events) or
+                        bool({"retry", "cancel-slot"}.intersection(actions)) != bool(interventions)):
+                    raise ValueError("Observer actions must match the audience, advisory mode, events and limits")
+                observers[-1]["controls"] = dict(controls, actions=list(actions))
             if "edge_ids" in item:
                 selected = sequence(item["edge_ids"], MAX_EDGES)
                 if (not selected or any(not isinstance(key, str) or key not in incoming[seat] for key in selected)
@@ -276,6 +305,17 @@ def observers(team):
                                          events=list(OBSERVABLE), limit=50)),
                  subjects=sorted(subjects), authority="metadata-only-operator-view")
             for key, subjects in sorted(result.items())]
+
+
+def observer_actions(policy):
+    # Preserve existing approved advisory profiles. Cancellation always needs
+    # a new explicit subscription and exact operator confirmation.
+    if policy["mode"] != "advisory":
+        return []
+    if "controls" in policy:
+        return policy["controls"]["actions"]
+    return (["retry"] if "attempt-failed" in policy["events"] else []) + (
+        ["vote"] if policy["cadence"] == "live" else [])
 
 
 def require_behavior(seat, job):
@@ -390,6 +430,13 @@ def observer_inputs(team, jobs, job):
     policy = next((p for p in observers(team) if p["seat"] == seat["id"]), None)
     if policy is None or policy["cadence"] != "live":
         raise ValueError("Observer activation requires an explicit live metadata subscription")
+    if "controls" in policy:
+        count = sum(other["seat"] == seat["id"] and "observe_jobs" in other for other in jobs)
+        if count > policy["controls"]["max_activations"]:
+            raise ValueError("Observer audience or activation limit excludes these jobs")
+        if ("vote" not in observer_actions(policy) and any(
+                job["id"] in other.get("adaptive_gate", {}).get("council", {}).get("advisors", []) for other in jobs)):
+            raise ValueError("Observer subscription excludes council voting")
     index = {item["id"]: item for item in jobs}
     for key in selected:
         origin = index.get(key)
@@ -583,6 +630,12 @@ def routes(team, jobs, choices):
             if edge["pass_on"] == "targeted" and (not job.get("retrieval_query") or "acceptance" in job):
                 raise ValueError("Targeted graph channel requires an ordinary targeted retrieval job")
             record = dict(kind=kind, edge=edge["id"], pass_on=edge["pass_on"])
+            if edge["pass_on"] in ("assignment-only", "minimal", "custom"):
+                if (any(entry["kind"] != "harness" or "acceptance" in entry or "mcp" in entry
+                        for entry in (owner, job)) or "quorum" in job or "request_gate" in job):
+                    raise ValueError("Filtered sharing requires ordinary reports outside request barriers")
+                if edge["pass_on"] == "custom":
+                    record["report_fields"] = edge["report_fields"]
             if kind != "share":
                 def ordinary(item):
                     return item["kind"] == "harness" and "acceptance" not in item and "mcp" not in item

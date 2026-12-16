@@ -167,6 +167,7 @@ window.ApolloPlanning = (() => {
     if (!object(raw) || !Array.isArray(raw.jobs) ||
         (raw.series !== undefined && (!object(raw.series) || !stringList(raw.series.jobs) ||
           !Number.isInteger(raw.series.max_activations) ||
+          (raw.series.first_success !== undefined && typeof raw.series.first_success !== "boolean") ||
           (raw.series.milestones !== undefined && !ids(raw.series.milestones,32)) ||
           (raw.series.stop_on_repeat !== undefined && typeof raw.series.stop_on_repeat !== "boolean") ||
           (raw.series.cooldown_stages !== undefined && !Number.isInteger(raw.series.cooldown_stages)) ||
@@ -1103,7 +1104,7 @@ window.ApolloPlanning = (() => {
       area.dataset.series = "";
       area.open = Boolean(spec.series);
       area.append(element("summary", "Run conditional stages in order"),
-        element("p","Select two to eight stages in execution order. Each waits for the previous stage to settle. A failure stops the series. Skipped stages use no claims.", "hint"));
+        element("p","Select two to eight stages in execution order. Each waits for the previous stage to settle. A failure stops the series unless peer fallback is enabled. Skipped stages use no claims.", "hint"));
       const order = element("p");
       order.setAttribute("aria-live","polite");
       const describe = () => {
@@ -1119,6 +1120,13 @@ window.ApolloPlanning = (() => {
       const label = element("label");
       label.append(repeat," Stop after two identical reports");
       area.append(label);
+      const fallback = element("input");
+      fallback.type = "checkbox";
+      fallback.checked = Boolean(spec.series?.first_success);
+      fallback.onchange = updateOptions;
+      const fallbackLabel = element("label");
+      fallbackLabel.append(fallback," Try another approved seat after failure. Stop at the first passing report.");
+      area.append(fallbackLabel);
       const milestones = textField(area, "Progress milestone IDs (optional, one per line)",
         spec.series?.milestones?.join("\n"), () => updateOptions(), true);
       milestones.dataset.milestones = "";
@@ -1137,6 +1145,8 @@ window.ApolloPlanning = (() => {
       area.append(element("p","Use the same resource condition on each stage. After a start, another stage must measure below this value before the next activation.", "hint"));
       function updateOptions() {
         if (!spec.series) return;
+        if (fallback.checked) spec.series.first_success = true;
+        else delete spec.series.first_success;
         if (milestones.value.trim()) spec.series.milestones = milestones.value.trim().split(/\s+/);
         else delete spec.series.milestones;
         if (increase.checked) spec.series.stop_on_increase = true;
@@ -1227,16 +1237,24 @@ window.ApolloPlanning = (() => {
           selectField(row,"When",options(["initial","available","unavailable","denied","unknown","stale"]),
             rule.when,value => {
               rule.when = value;
-              if (value === "initial") delete rule.from_member;
+              if (value === "initial") { delete rule.from_member; delete rule.minimum_replies; }
               changed(true);
             });
           if (rule.when !== "initial") {
             selectField(row,"Prior respondent",[["","Any eligible respondent"],...options(members)],
               rule.from_member || "",value => {
-                if (value) rule.from_member = value;
+                if (value) { rule.from_member = value; delete rule.minimum_replies; }
                 else delete rule.from_member;
+                changed(true);
+              });
+            if (!rule.from_member) {
+              const minimum=textField(row,"Minimum distinct matching respondents",rule.minimum_replies ?? 1,value=>{
+                if (Number(value) === 1) delete rule.minimum_replies;
+                else rule.minimum_replies=Number(value);
                 changed();
               });
+              minimum.type="number"; minimum.min=1; minimum.max=members.length;
+            }
           }
           selectField(row,"Ask",options(members),rule.member,value => { rule.member = value; changed(); });
           selectField(row,"Question type",options(exchange.kinds),rule.kind,value => { rule.kind = value; changed(); });
@@ -1660,6 +1678,7 @@ window.ApolloPlanning = (() => {
         ["Native attempt limit", plan.work_contract?.max_native_activations],
         ["Conditional stages", plan.series ? plan.series.jobs.join(" → ") : null],
         ["Shared stage limit", plan.series?.max_activations],
+        ["Peer fallback", plan.series?.first_success ? "Try the next eligible seat after failure. Stop on first pass." : null],
         ["Progress milestones", plan.series?.milestones?.join(", ")],
         ["Stop on identical reports", plan.series?.stop_on_repeat ? "Yes" : null],
         ["Cooldown (stages)", plan.series?.cooldown_stages],
@@ -1670,7 +1689,7 @@ window.ApolloPlanning = (() => {
         ["Require distinct reported sessions", plan.collective?.groups?.filter(group=>group.require_session_ref).map(group=>group.id).join(", ")],
         ["Question selection", plan.exchange ? (plan.exchange.selection === "rule-order" ? "Approved rule order" : "Requester choice") : null],
         ["Question rules", plan.exchange?.rules?.map((rule,index) =>
-          (index+1)+". "+rule.when+(rule.from_member ? " from "+rule.from_member : "")+" → "+rule.member+" · "+rule.kind+" · "+rule.message).join("\n")],
+          (index+1)+". "+rule.when+(rule.minimum_replies ? " × "+rule.minimum_replies : "")+(rule.from_member ? " from "+rule.from_member : "")+" → "+rule.member+" · "+rule.kind+" · "+rule.message).join("\n")],
         ["Recipient text limits", plan.exchange?.limits ? Object.entries(plan.exchange.limits).map(([key,limits]) =>
           key+" · "+limits.question_bytes+" question bytes · "+limits.reply_text_bytes+" reply bytes").join("\n") : null],
         ["Wait policy", plan.exchange ? (plan.exchange.wait === "all-requested" ? "All requested replies" : "Approved minimum") : null],
@@ -1713,7 +1732,7 @@ window.ApolloPlanning = (() => {
             ["Advisory council", job.adaptive_gate?.council ? job.adaptive_gate.council.minimum_support+" support · "+job.adaptive_gate.council.advisors.join(", ")+" · opposition or unavailable advice holds" : null],
             ["Observer trigger", job.observer_trigger ? job.observer_trigger.minimum + " matching distinct subjects · " + job.observer_trigger.events.join(", ") : null],
             ["Observed metadata", job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
-            ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
+            ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.report_fields ? " ("+route.report_fields.join(", ")+")" : "")+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],
             ["Permission profile", job.acceptance_profile],
             ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance), "readiness-paths"],
             ["Requested read paths", ApolloReadiness.pathLines(job.paths), "readiness-paths"],

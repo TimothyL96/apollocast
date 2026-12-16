@@ -18,9 +18,9 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
+ACTIONS = {"action-proposal", "integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
            "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "report-retirement", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
-           *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
+           "observer-cancel-slot", *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
 
@@ -766,6 +766,7 @@ def perform(project, action, args, *, expected_identity=None):
         "managed-collect": (("id", "grant"), ("approval",)),
         "managed-cancel": (("id",), ("approval",)),
         "managed-child": (("id", "grant"), ("approval",)),
+        "action-proposal": (("id", "kind", "options"), ()),
         "fresh-action": (("id", "options"), ()),
         "candidate-decision": (("id", "alternatives", "policy"), ("parent", "approval")),
         "candidate-decision-load": (("id", "decision"), ()),
@@ -775,6 +776,7 @@ def perform(project, action, args, *, expected_identity=None):
         "candidate-merge": (("id", "checkpoints"), ("recheck", "rollback_from", "recovery_decision")),
         "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
         "observer-retry": (("id", "observer"), ("approval",)),
+        "observer-cancel-slot": (("id", "observer", "job"), ("approval",)),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint", "candidate_checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
         "report-retirement": (("id", "job"), ("approval",)),
@@ -863,6 +865,9 @@ def perform(project, action, args, *, expected_identity=None):
             if "readiness" in child:
                 child["readiness"] = readiness_text(child["readiness"])
         return result
+    if action == "action-proposal":
+        from run_engine import actions
+        return actions.prepare(project, args["id"], args["kind"], args["options"])
     if action == "fresh-action":
         from run_engine import fresh_actions
         return fresh_actions.propose(project, args["id"], args["options"])
@@ -908,6 +913,15 @@ def perform(project, action, args, *, expected_identity=None):
         if "approval" in args:
             return selection.save(project, pool, args["policy"], approval=args["approval"], parent=args.get("parent"))
         return selection.preview(project, pool, args["policy"], parent=args.get("parent"))
+    if action == "observer-cancel-slot":
+        from run_engine import collective
+        proposed = collective.cancel_proposal(project, args["id"], args["observer"], args["job"])
+        if "approval" not in args:
+            return proposed
+        if args["approval"] != proposed["id"]:
+            raise ValueError("Observer cancellation proposal changed")
+        return apply_control(project, dict(id=args["id"], action="cancel-slot", job=args["job"],
+                                           revision=proposed["action"]["revision"]), observer_proposal=proposed)
     if action == "observer-retry":
         from run_engine import collective
         if "approval" not in args:
