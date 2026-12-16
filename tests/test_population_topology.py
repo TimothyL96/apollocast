@@ -87,6 +87,29 @@ class PopulationTopologyTests(TestCase):
         self.assertFalse(denied['selected'])
         self.assertEqual(denied['council']['reason'], 'opposing-advice')
         self.assertEqual(foundation.read(self.project, run)['reservation']['claimed'], 12)
+        graph = collective.inspect(self.project, run)["execution"]
+        nodes = {node["job"]: node for node in graph["nodes"]}
+        applied = nodes[first["action"]]["intervention"]
+        self.assertEqual(applied["state"], "passed")
+        self.assertTrue(applied["dispatch"] and applied["terminal"])
+        self.assertEqual(applied["coverage"], "complete")
+        held = nodes[second["action"]]["intervention"]
+        self.assertEqual(held["council"]["reason"], "opposing-advice")
+        self.assertIsNone(held["dispatch"])
+        self.assertIsNone(held["attempt"])
+        self.assertNotIn("PRIVATE-POPULATION", json.dumps(graph))
         events = trace.read(self.project, run, limit=100)['events']
         self.assertTrue(any(e['job'] == first['action'] and e['kind'] == 'attempt-started' for e in events))
         self.assertFalse(any(e['job'] == second['action'] and e['kind'] == 'attempt-started' for e in events))
+
+        from run_engine import journal
+        watch = first["watch-a"]
+        observed = nodes[watch]["exposure"]
+        self.assertGreater(observed["events"], 0)
+        with journal.connection(journal.location(self.project), write=True) as db:
+            event = next(item for item in journal.matching_events(db, run) if item["id"] == observed["event"])
+            event["details"]["observer_metadata"]["sha256"] = "0" * 64
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(event), event["id"]))
+        updated = collective.inspect(self.project, run)["execution"]
+        self.assertNotIn("exposure", next(node for node in updated["nodes"] if node["job"] == watch))
+        self.assertEqual(foundation.read(self.project, run)["coverage"], "partial")

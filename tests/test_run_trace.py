@@ -316,6 +316,35 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(waiting["reader"]["reason"], "Waiting for prerequisites")
         self.assertEqual(waiting["source"]["reason"], "Waiting for dispatch")
 
+    def test_causal_links_stay_stable_across_pages_and_observation_gaps(self):
+        with journal.connection(self.workspace, write=True) as db:
+            self.record(db, "run-started")
+            attempt, start = self.start(db, self.source)
+            self.record(db, "attempt-progress", job="source", attempt=attempt, stage="turn-started")
+            dispatched = self.dispatch(db, self.source, attempt)
+            def progress():
+                return self.record(db, "attempt-progress", job="source", attempt=attempt, stage="turn-started")[1]
+            accepted = progress()
+            progress()
+            self.finish(db, self.source, attempt, "failed")
+            late = progress()
+        before = trace.read(self.project, self.run, through=accepted)
+        after = trace.read(self.project, self.run, through=late)
+        self.assertEqual(before["observations"]["rejected"], {"before-dispatch": 1})
+        self.assertEqual(after["observations"]["rejected"], {
+            "before-dispatch": 1, "duplicate-progress": 1, "late-progress": 1})
+        self.assertEqual(after["observations"]["stages"], {"turn-started": 1})
+        self.assertEqual(after["observations"]["unknown_sessions"], 1)
+        self.assertEqual(after["observations"]["unknown_generations"], 1)
+        by_cursor = {item["cursor"]: item for item in after["events"]}
+        self.assertEqual(by_cursor[dispatched]["causal"]["parent"], by_cursor[start]["id"])
+        self.assertEqual(by_cursor[accepted]["causal"]["parent"], by_cursor[dispatched]["id"])
+        page = trace.read(self.project, self.run, after=dispatched, limit=1, through=late)
+        self.assertEqual(page["events"][0]["causal"], before["events"][-1]["causal"])
+        spans = trace.otlp(self.project, self.run, through=late)["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        self.assertEqual(spans[-1]["parentSpanId"], spans[-2]["parentSpanId"])
+        self.assertEqual(spans[-2]["parentSpanId"], spans[-3]["spanId"])
+
     def test_duplicate_usage_withdraws_ambiguous_charge_and_late_progress_cannot_restore_it(self):
         with journal.connection(self.workspace, write=True) as db:
             attempt, _ = self.start(db, self.source)
@@ -494,6 +523,38 @@ class TraceTests(unittest.TestCase):
                                  "--project", str(self.project), "--trace-otlp", "--through", str(cursor)],
                                 text=True, capture_output=True, check=True, timeout=15)
         self.assertEqual(json.loads(result.stdout), page)
+
+    def test_retained_page_rechecks_scope_and_can_be_removed_without_changing_history(self):
+        from run_engine import trace_archive
+        from team_builder.store import database
+        with journal.connection(self.workspace, write=True) as db:
+            _, cursor = self.record(db, "run-started", reason="private canary")
+        args = dict(id=self.run, through=cursor)
+        before = trace.read(self.project, self.run, through=cursor)
+        saved = runs.perform(self.project, "trace-retain", args)
+        self.assertEqual(saved, runs.perform(self.project, "trace-retain", args))
+        self.assertEqual(runs.perform(self.project, "trace-pages", dict(id=self.run))["pages"], [saved])
+        access = dict(id=self.run, page=saved["id"])
+        with self.assertRaises(Missing):
+            runs.perform(self.other, "trace-load", access)
+        with self.assertRaises(ValueError):
+            runs.perform(self.project, "trace-retain", dict(args, through=cursor + 1))
+        with journal.connection(self.workspace, write=True) as db:
+            self.record(db, "run-paused")
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "orchestrate.py"), "run", self.run,
+                                 "--project", str(self.project), "--trace-load", saved["id"]],
+                                text=True, capture_output=True, check=True, timeout=15)
+        self.assertEqual(json.loads(result.stdout), trace.otlp(self.project, self.run, through=cursor))
+        with database(self.project) as db:
+            row = db.execute(f"SELECT document FROM {trace_archive.TABLE} WHERE id=?", (saved["id"],)).fetchone()
+            self.assertNotIn("private canary", row[0])
+            db.execute(f"UPDATE {trace_archive.TABLE} SET document='{{}}' WHERE id=?", (saved["id"],))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            runs.perform(self.project, "trace-load", access)
+        self.assertEqual(runs.perform(self.project, "trace-remove", access)["journal"], "unchanged")
+        with self.assertRaises(ValueError):
+            runs.perform(self.project, "trace-load", access)
+        self.assertEqual(before, trace.read(self.project, self.run, through=cursor))
 
     def test_cli_and_api_share_the_projection(self):
         args = dict(id=self.run, after=0, limit=1, through=1, timezone="UTC")

@@ -169,6 +169,13 @@ class Projection:
         self.day_events = []
         self.route_counts = Counter()
         self.handoff_coverage = complete
+        self.admission_id = None
+        self.intent_ids = set()
+        self.rejected = Counter()
+        self.stage_counts = Counter()
+        self.policy = digest(dict(version=1, plan=run, contract=plan.get("work_contract"),
+                                  review=plan.get("review"), series=plan.get("series"),
+                                  exchange=plan.get("exchange"), retry=plan.get("retry_policy")))
 
     def change_job(self, key, state, reason, event):
         self.jobs[key] = dict(state=state, reason=reason)
@@ -482,15 +489,21 @@ class Projection:
                 visible["harness"] = harness
             if "observer_input" in spec:
                 observed = details.get("observer_metadata")
-                if (isinstance(observed, dict) and bounded_id(observed.get("sha256"), SHA256) and
-                        observed.get("jobs") == spec["observer_input"]["jobs"] and
-                        type(observed.get("events")) is int and type(observed.get("total")) is int and
-                        0 <= observed["events"] <= spec["observer_input"]["limit"] and observed["total"] >= observed["events"]):
+                from . import collective
+                try:
+                    snapshot = collective.observation_snapshot(self.db, self.run, self.plan, spec, key, project=self.project)
+                    expected = dict(sha256=digest(snapshot), jobs=snapshot["jobs"],
+                                    events=len(snapshot["events"]), total=snapshot["total"])
+                except (ValueError, KeyError, TypeError, OSError):
+                    self.clean = False
+                    return False
+                if isinstance(observed, dict) and digest(observed) == digest(expected):
                     visible["observer_metadata"] = dict(sha256=observed["sha256"], jobs=observed["jobs"],
                                                         events=observed["events"], total=observed["total"],
                                                         authority="metadata-only-dispatched")
                 else:
                     self.clean = False
+                    return False
             question = self.plan.get("delegation", {}).get("question")
             if question is not None:
                 proposal = self.plan["delegation"]
@@ -815,10 +828,72 @@ class Projection:
         visible["state"] = self.state
         return True
 
+    def observations(self):
+        """Summarize the retained prefix only. An absent milestone is unknown."""
+        models, _ = self.calls()
+        opened = sum(bool(item.get("session_ref")) for item in models)
+        completed = sum(item["generation_observed"] for item in models)
+        return dict(version=1, policy_sha256=self.policy, admitted_attempts=len(self.attempts),
+                    model_dispatches=sum(item["dispatch_cursor"] is not None for item in models),
+                    reported_sessions=opened, unknown_sessions=len(models) - opened,
+                    observed_generations=completed, unknown_generations=len(models) - completed,
+                    rejected=dict(self.rejected), stages=dict(self.stage_counts),
+                    coverage="complete" if self.complete and self.clean else "partial",
+                    basis="retained-journal-only")
+
     def observe(self, event):
         if event is None:
+            self.rejected["invalid-record"] += 1
             self.clean = False
             return None
+        kind, key = event["kind"], event["attempt"]
+        facts = self.attempts.get(key)
+        if kind == "attempt-progress" and facts and facts["job"] == event["job"]:
+            if facts["state"] != "running" or facts["dispatched_at"] is None:
+                self.rejected["late-progress" if facts["state"] != "running" else "before-dispatch"] += 1
+                self.clean = False
+                return None
+            progress = diagnostics.safe_progress(event["details"])
+            if progress:
+                stage = progress["stage"]
+                # Duplicate usage and session openings must go through the
+                # withdrawal logic. Other repeats have no new evidence.
+                if ((stage, progress.get("provisional", False)) in facts.get("stages", ()) and "usage" not in progress
+                        and stage != "session-opened" and "tool_calls" not in progress):
+                    self.rejected["duplicate-progress"] += 1
+                    self.clean = False
+                    return None
+        visible = self._observe(event)
+        if visible is None:
+            self.rejected["unverified-progress" if kind == "attempt-progress" else "unverified-event"] += 1
+            return None
+        parent = None
+        if kind == "control-accepted":
+            self.intent_ids.add(event["id"])
+        elif kind == "run-started":
+            intent = event["details"].get("intent")
+            if isinstance(intent, str) and intent in self.intent_ids:
+                parent = intent
+            self.admission_id = event["id"]
+        elif kind.startswith("run-"):
+            parent = self.admission_id
+            if kind[4:] in RUN_TERMINAL:
+                self.admission_id = None
+        elif kind == "attempt-started":
+            parent = self.admission_id
+            self.attempts[key]["claim_event"] = event["id"]
+        elif facts and facts["job"] == event["job"] and (kind.startswith("attempt-") or kind == "dependency-handoff"):
+            parent = facts.get("dispatch_event") or facts.get("claim_event")
+            if kind == "attempt-dispatched":
+                facts["dispatch_event"] = event["id"]
+            elif kind == "attempt-progress":
+                stage = visible["progress"]["stage"]
+                facts.setdefault("stages", []).append((stage, visible["progress"].get("provisional", False)))
+                self.stage_counts[stage] += 1
+        visible["causal"] = dict(version=1, parent=parent, policy_sha256=self.policy)
+        return visible
+
+    def _observe(self, event):
         self.last_at = event["at"]
         kind, key, details = event["kind"], event["job"], event["details"]
         spec = self.specs.get(key)
@@ -1159,7 +1234,7 @@ def read(project, run, *, after=0, through=None, limit=50, timezone_name="UTC", 
                     ordering=[dict(job=key, seat=job["seat"],
                                    requires=[dict(job=source, seat=view.specs[source]["seat"]) for source in job["needs"]])
                               for key, job in view.specs.items()] if has_approval else [],
-                    summary=view.summary(clock), today=view.today(date, zone, timezone_name, basis),
+                    observations=view.observations(), summary=view.summary(clock), today=view.today(date, zone, timezone_name, basis),
                     usage=view.usage(models, tools), routes=view.routes(models, tools))
 
 
@@ -1188,9 +1263,13 @@ def otlp(project, run, **bounds):
             if event[key] is not None:
                 attrs.append(dict(key="apollo." + key, value=dict(stringValue=digest([run, key, event[key]]))))
         kind = event["kind"] if event["kind"] in PORTABLE_EVENTS else "other"
+        cause = event["causal"]
+        attrs.append(dict(key="apollo.policy", value=dict(stringValue=cause["policy_sha256"])))
         spans.append(dict(traceId=trace_id, spanId=digest([run, event["id"]])[:16],
                           name="apollo." + kind, kind=1, startTimeUnixNano=str(nanos),
                           endTimeUnixNano=str(nanos), attributes=attrs))
+        if cause["parent"]:
+            spans[-1]["parentSpanId"] = digest([run, cause["parent"]])[:16]
     after = bounds.get("after", 0)
     complete = after == 0 and page["next_after"] is None and page["summary"]["coverage"] == "complete"
     attributes = [dict(key="apollo.after", value=dict(intValue=str(after))),

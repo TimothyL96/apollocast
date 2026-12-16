@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Recheck trace, disclosure and candidate recovery
+
+P09.2a–d, P09.3a and P09.6a passed focused checks on retained evidence. Linux suites covered trace (20), execution timing (8), foundation (17 + 9), memory and scoped claims (7 + 4), preservation (11), review (11) and collective recovery (10). Windows also passed the ten recovery and coordination tests. Both Chromium journeys and 32 JavaScript tests passed. P09.2 cross-attempt provider identity, P09.3b–c disclosure, qualified native lifecycle and automatic rollback remain open. No live inference was used.
+
 ## 2026-12-17 | Verify reusable role limits
 
 P09.1 contract evidence includes pinned role restoration, rejected tool and attempt mismatches, approved local execution, two rounds of addressed specialist work and a rendered Builder save and reload. The broader P10.1b library and native independence checks remain open.

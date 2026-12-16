@@ -112,6 +112,35 @@ class WaitOverlapAcceptance(unittest.TestCase):
         attempts["a1"]["ended_at"] = None
         self.assertIsNone(bottlenecks.observed_path(graph, attempts, windows, [t(0)], True)["elapsed_ms"])
 
+    def test_contention_excludes_other_seats_and_preparation(self):
+        plan, attempts, waits = self.inputs()
+        for job in plan["jobs"]:
+            job.update(kind="tool", tool_sha256="a"*64)
+        for item in attempts.values():
+            item.update(dispatched_at=item["claimed_at"])
+        attempts["a1"]["dispatched_at"] = self.timestamp(3)
+        observed = bottlenecks.tool_waits(plan, attempts, waits, True)
+        self.assertEqual((observed["wait_ms"], observed["affected"]), (1000, 1))
+        self.assertEqual(observed["internal_queue"], "unknown")
+        plan["jobs"][2]["tool_sha256"] = "b"*64
+        self.assertEqual(bottlenecks.tool_waits(plan, attempts, waits, True)["wait_ms"], 0)
+        attempts["a1"]["dispatched_at"] = None
+        self.assertIsNone(bottlenecks.tool_waits(plan, attempts, waits, True)["wait_ms"])
+
+    def test_failure_links_do_not_cross_retry_or_optional_member(self):
+        plan = dict(jobs=[dict(id="a", needs=[]), dict(id="b", needs=[]),
+                          dict(id="c", needs=["a","b"], quorum=dict(members=["b"]))])
+        def event(key, job, kind):
+            return dict(id=key, job=job, kind=kind, details=dict(reason="A prerequisite did not pass"))
+        records = [event("one", "a", "attempt-failed"), event("two", "b", "attempt-failed"),
+                   event("three", "c", "job-blocked"), event("four", "a", "attempt-started"),
+                   event("five", "c", "job-blocked")]
+        result = bottlenecks.failure_links(plan, records, True)
+        self.assertEqual([link["event"] for link in result["links"]], ["three"])
+        self.assertEqual([item["event"] for item in result["links"][0]["prerequisites"]], ["one"])
+        self.assertEqual(result["unresolved"], 1)
+        self.assertFalse(bottlenecks.failure_links(plan, records, False)["links"])
+
     def test_missing_replayed_or_invalid_claim_proof_fails_closed(self):
         plan, attempts, waits = self.inputs()
         variants = [(plan, attempts, waits[:-1], True, 0),

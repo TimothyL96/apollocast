@@ -75,3 +75,55 @@ def committed(project, job, remaining):
         remaining -= len(selected["matches"])
         result.append(dict(file=entry, **selected))
     return result
+
+
+def projected_text(selection):
+    """Preserve citation coordinates without exposing unselected text."""
+    parts, previous = [], 0
+    for hit in selection["matches"]:
+        line = hit["redacted_view_line"]
+        parts.extend(("\n" * (line - previous - int(not previous)),
+                      " " * (hit["redacted_view_column"] - 1), hit["text"]))
+        previous = line
+    return "".join(parts)
+
+
+def scoped_selection(project, db, run, plan, job, released, attempt):
+    """Reconstruct targeted delivery in scheduler order, including withheld inputs' budget.
+
+    A second lookup query can narrow this selection but cannot recover omitted
+    lines. Pending inputs must not create headroom that the real prompt lacks.
+    """
+    from . import context, journal, scheduler
+    from tool_catalog.checks import digest
+    keys = [key for key in context.content_dependencies(job) if key in released]
+    states = {row["id"]: row["state"] for row in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
+    proof = dict(query_sha256=digest(job["retrieval_query"]), phase="approved-selection",
+                 native_utilization="unknown")
+    if (("quorum" in job or "request_gate" in job) and not attempt or
+            any(states.get(key) != "passed" for key in keys)):
+        return {}, {}, dict(proof, phase="waiting-for-inputs")
+    items = scheduler.read_dependency_results(db, run, plan, job, candidate_checks=(),
+                                              attempt=attempt["id"] if attempt else None, only=keys)
+    inputs = scheduler.context_inputs(project, plan, run, job, items, None)
+    selected, remaining = dependencies(job, inputs)
+    if attempt:
+        events = list(journal.matching_events(db, run, attempt=attempt["id"], kind="attempt-dispatched"))
+        if events:
+            event, = events
+            if (event["run"] != run or event["job"] != job["id"] or event["details"].get("seat") != job["seat"] or
+                    digest(event["details"].get("communications")) !=
+                    digest(scheduler.dispatch_communications(plan, run, selected, items))):
+                raise ValueError("Targeted dependency dispatch evidence changed")
+            from . import review
+            context_pin = review.context_observation(project, db, plan, run, job, attempt["id"], None)
+            if event["details"].get("context_proof") != context_pin:
+                raise ValueError("Targeted prompt evidence changed")
+            proof.update(phase="dispatch-recorded", event=event["id"], attempt=attempt["id"],
+                         context_proof=context_pin["id"])
+        elif attempt["state"] == "passed":
+            raise ValueError("Missing targeted dispatch evidence")
+    reports = {item["job"]: json.loads(item["content"]) if item["content"] else
+               dict(status=item["selection_status"], matches=[]) for item in selected}
+    files = {item["file"]["path"]: item for item in committed(project, job, remaining)}
+    return reports, files, proof

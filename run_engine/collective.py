@@ -106,7 +106,7 @@ def execution_graph(project, db, run, plan):
     records, complete = trace.trace_window(db, run, through)
     view = trace.Projection(db, run, plan, complete, project)
     exchanges, outputs, total, output_total = [], [], 0, 0
-    stages = {}
+    stages, interventions, exposures = {}, {}, {}
     limit = 256
     for record in records:
         visible = view.observe(trace.decode(record, run, view.specs))
@@ -114,9 +114,26 @@ def execution_graph(project, db, run, plan):
             continue
         for field in ("observer_trigger", "adaptive_gate"):
             decision = visible.get(field)
+            if decision:
+                council = decision.get("council")
+                summary = dict(event=visible["id"], attempt=visible["attempt"], selected=decision["selected"],
+                               sources=[item["event"] for item in decision["sources"]],
+                               matched=decision["matched"], vetoed=decision.get("vetoed", []),
+                               trigger=decision["trigger"], dispatch=None, authority="approved-conditional-task")
+                if council:
+                    summary["council"] = {key: council[key] for key in ("support", "minimum_support", "reason")}
+                if "resource" in decision:
+                    summary["resource"] = resource_summary(decision["resource"])
+                interventions[visible["job"]] = summary
             if decision and "series" in decision:
                 stages[visible["job"]] = dict(**decision["series"], selected=decision["selected"],
                                               event=visible["id"], matched=decision["matched"])
+        if visible["kind"] == "attempt-dispatched":
+            decision = interventions.get(visible["job"])
+            if decision and decision["attempt"] == visible["attempt"]:
+                decision["dispatch"] = visible["id"]
+            if "observer_metadata" in visible:
+                exposures[visible["job"]] = dict(event=visible["id"], **visible["observer_metadata"])
         for item in visible.get("handoffs", []):
             total += 1
             if len(exchanges) < limit:
@@ -126,7 +143,17 @@ def execution_graph(project, db, run, plan):
                 output_total += 1
                 if len(outputs) < limit:
                     outputs.append(dict(cursor=visible["cursor"], event=visible["id"], reference=item))
+    for record in interventions.values():
+        attempt = view.attempts.get(record["attempt"])
+        record["coverage"] = "complete" if complete and view.clean else "partial"
+        if attempt:
+            record["state"] = attempt["state"]
+            record["elapsed_ms"] = trace.elapsed(attempt["claimed_at"], attempt["ended_at"])
+            record["usage"] = attempt["usage"]
+            record["terminal"] = attempt.get("terminal_event")
     nodes = [dict(job=job["id"], seat=job["seat"], kind=job["kind"],
+                  **({"intervention": interventions[job["id"]]} if job["id"] in interventions else {}),
+                  **({"exposure": exposures[job["id"]]} if job["id"] in exposures else {}),
                   **({"series": stages[job["id"]]} if job["id"] in stages else {}),
                   scope=input_scope(job), state=view.jobs[job["id"]]["state"], source_files=len(job.get("files", []))) for job in plan["jobs"]]
     edges = []

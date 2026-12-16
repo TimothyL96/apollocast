@@ -208,6 +208,13 @@ class ReviewedMapTests(TestCase):
         self.assertEqual([item["path"] for item in view["source"]], ["table.txt"])
         self.assertEqual(view["source"][0]["matches"][0]["text"], "export=33")
         self.assertNotIn("FIXTURE_SOURCE_CANARY", json.dumps(view))
+        citation = view["source"][0]["matches"][0]["citation"]
+        self.assertEqual(citation["candidate"], view["candidate"])
+        self.assertEqual(citation["source_revision"], self.base)
+        self.assertEqual(citation["checkpoint"], pin)
+        self.assertEqual(citation["redacted_view_line"], 2)
+        repeated = runs.perform(self.project, "context-map", dict(args, query="33"))
+        self.assertEqual(citation, repeated["source"][0]["matches"][0]["citation"])
         with self.assertRaises(ValueError):
             runs.perform(self.project, "context-map", dict(args, job="check"))
         prune = candidate_lifecycle.preview(self.project, run, "prune", parent=pin)

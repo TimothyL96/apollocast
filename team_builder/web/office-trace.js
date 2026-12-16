@@ -91,7 +91,7 @@ const OfficeTrace = (() => {
     return usd.format(value);
   }
 
-  function renderUsage(usage) {
+  function renderUsage(usage, observations) {
     const area = $("trace-usage");
     const metrics = element("dl", null, "trace-metrics");
     const tokens = Object.entries(usage.tokens?.reported || {}).map(([key, count]) =>
@@ -101,6 +101,15 @@ const OfficeTrace = (() => {
       metric("Reported cost estimate", costEstimate(usage.cost?.reported_usd), attemptCoverage(usage.cost)));
     area.replaceChildren(element("h3", "Observed usage"), metrics,
       element("p", "Totals reflect local records. Billed cost is unknown.", "trace-note"));
+    if (observations) {
+      const counts = element("details");
+      counts.append(element("summary","Dispatch and reporting gaps"),
+        element("p", observations.model_dispatches + " model dispatches · " + observations.unknown_sessions +
+          " without a confirmed session · " + observations.unknown_generations + " without a confirmed generation"));
+      for (const [reason, count] of Object.entries(observations.rejected))
+        counts.append(element("p", reason.replaceAll("-"," ") + " · " + count));
+      area.append(counts);
+    }
   }
 
   function renderDay(day, replay, offset) {
@@ -293,6 +302,13 @@ const OfficeTrace = (() => {
       ];
       for (const fact of facts.filter(Boolean)) details.append(element("span", fact));
       if (details.childElementCount) item.append(details);
+      if (event.causal) {
+        const evidence = element("details");
+        evidence.append(element("summary","Event references"), element("p","Event " + event.id));
+        if (event.causal.parent) evidence.append(element("p","Parent " + event.causal.parent));
+        evidence.append(element("p","Policy " + event.causal.policy_sha256));
+        item.append(evidence);
+      }
       if (event.reason) item.append(element("p", event.reason));
       if (event.next_action) item.append(element("p", event.next_action, "trace-note"));
       if (event.progress?.advice && event.progress.advice !== event.reason) {
@@ -411,7 +427,7 @@ const OfficeTrace = (() => {
           context.overviewAt = data.captured_at;
           renderState(data.summary, context.more && !historical && context.overviewAt);
           renderDay(data.today, historical, args.utc_offset_minutes);
-          renderUsage(data.usage);
+          renderUsage(data.usage, data.observations);
           renderRoutes(data.routes);
           context.coverage = data.summary.coverage;
           if (!context.ready) renderOrdering(data.ordering);

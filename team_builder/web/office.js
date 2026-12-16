@@ -1438,6 +1438,30 @@ async function openResourceEnvelope(id, trigger) {
       ["Members", group.jobs.join(", ")], ["Claims", group.claimed], ["Maximum claims", group.max_activations],
       ["Maximum concurrent", group.max_parallel], ["Protected claims", group.protected], ["Discretionary", group.discretionary]
     ]));
+    const accounting = view.bottlenecks;
+    const contention = accounting.tool_contention;
+    if (contention?.coverage === "complete") body.append(facts([
+      ["Attempts waiting on the same seat and tool", contention.affected],
+      ["Combined waiting time (ms)", contention.wait_ms]
+    ]));
+    if (accounting.dispatch_by_route) {
+      const local = accounting.dispatch_by_route.local_tool;
+      const harness = accounting.dispatch_by_route.harness;
+      body.append(element("h4", "Dispatch to settlement"), facts([
+        ["Local tools (ms)",local.observed_ms ?? "Unknown"],
+        ["Harness tasks (ms)",harness.observed_ms ?? "Unknown"],
+        ["Local tool times missing",local.latency.unknown], ["Harness times missing",harness.latency.unknown]
+      ]), element("p", "Totals add each attempt separately. Overlapping attempts can exceed elapsed time."));
+    }
+    if (accounting.failure_links?.links.length) {
+      const blockers = element("details");
+      blockers.append(element("summary", "Blocked tasks and earlier failures"));
+      for (const link of accounting.failure_links.links) blockers.append(facts([
+        ["Blocked task",link.job], ["Event",link.event],
+        ["Prerequisites",link.prerequisites.map(source=>source.job + " · " + source.event).join("\n")]
+      ]));
+      body.append(blockers);
+    }
     const path = view.bottlenecks.observed_path;
     if (path?.steps.length) body.append(element("h4","Last prerequisite to finish at each step"),
       facts([["Task order", path.jobs.join(" → ")], ["Admission to last completion (ms)",path.elapsed_ms],
@@ -1921,15 +1945,21 @@ async function openCandidateLifecycle(run, trigger) {
       }
       const recoveryLabel=element("label","Retained alternatives (run ID and active checkpoint ID per line)");
       const recoveryRefs=element("textarea");recoveryRefs.rows=3;recoveryLabel.append(recoveryRefs);body.append(recoveryLabel);
+      const decisionLabel = element("label","Saved decision ID for multiple eligible trees (optional)");
+      const decisionId = element("input");
+      decisionLabel.append(decisionId);
+      body.append(decisionLabel);
       body.append(button("Preview retained candidate recovery",async()=>{
         result.replaceChildren(element("p","Checking counterexample and retained alternatives…"));
         try{
           const lines=recoveryRefs.value.trim().split(/\n/).filter(line=>line.trim()).map(line=>line.trim().split(/\s+/));
           if(lines.some(parts=>parts.length!==2))throw Error("Use one run ID and one checkpoint ID per line.");
           const checkpoints=lines.map(([run,checkpoint])=>({run,checkpoint}));
-          const preview=await api("candidate-merge",{id:run,checkpoints,recheck:true,rollback_from:run});if(!current())return;
-          result.replaceChildren(element("p","Recovery reconstructs the one eligible retained tree in a fresh plan. It does not rewrite this run, restore a native session, or revert the working repository."),facts([["Recovery preview",preview.id],["Failed tree",preview.recovery.failed_tree],["Selected tree",preview.target],["Failed check receipts",preview.recovery.counterexamples.map(item=>item.receipt).join("\n")],["Executable text edit",preview.edit.blocked||"Within existing limits"]]));
-          if(!preview.edit.blocked)result.append(element("pre",JSON.stringify({kind:"edit",paths:preview.edit.write_paths,write_paths:preview.edit.write_paths,new_paths:preview.edit.new_paths,merge:{checkpoints,recheck:true,rollback_from:run,approval:preview.id}},null,2)));
+          const request = {checkpoints,recheck:true,rollback_from:run};
+          if (decisionId.value.trim()) request.recovery_decision = decisionId.value.trim();
+          const preview=await api("candidate-merge",{id:run,...request});if(!current())return;
+          result.replaceChildren(element("p","Recovery reconstructs the selected eligible tree in a fresh plan. It does not rewrite this run, restore a native session, or revert the working repository."),facts([["Recovery preview",preview.id],["Failed tree",preview.recovery.failed_tree],["Selected tree",preview.target],["Failed check receipts",preview.recovery.counterexamples.map(item=>item.receipt).join("\n")],["Executable text edit",preview.edit.blocked||"Within existing limits"]]));
+          if(!preview.edit.blocked)result.append(element("pre",JSON.stringify({kind:"edit",paths:preview.edit.write_paths,write_paths:preview.edit.write_paths,new_paths:preview.edit.new_paths,merge:{...request,approval:preview.id}},null,2)));
         }catch(error){if(current())result.replaceChildren(element("p",error.message));}
       }));
       body.append(result);replaceDialog("Candidate checkpoints",body);
@@ -1971,7 +2001,7 @@ function contextLookup(run, job, current) {
         if (page.next_after) output.append(button("More views", () => citations(page.next_after)));
         return;
       }
-      const result = await api("memory-search", {id: run, job, view_id: viewId, query: input.value});
+      const result = await api("memory-search", {id: run, job, view_id: viewId, query: input.value, include_related:true});
       if (!current() || serial !== request) return;
       output.replaceChildren(element("p", result.matches.length ? "Cited lines selected by the operator." : "No match in cited lines."));
       for (const match of result.matches) {
@@ -1982,6 +2012,17 @@ function contextLookup(run, job, current) {
           ["Opposes", match.opposes.join("\n")], ["Opposed by", match.opposed_by.join("\n")]]));
         output.append(element("strong", match.kind + " from " + source + ", line " + match.evidence.line),
           element("pre", match.text + (match.truncated ? " [excerpt]" : "")), details);
+      }
+      if (result.related?.length) {
+        const related = element("details");
+        related.append(element("summary","Alternative and opposing claims (" + result.related.length + ")"));
+        for (const entry of result.related) {
+          const source = entry.file || entry.holder || "Handoff";
+          related.append(element("strong",entry.kind + " from " + source + ", line " + entry.evidence.line),
+            element("pre", entry.text + (entry.truncated ? " [excerpt]" : "")), facts([["Claim",entry.claim]]));
+        }
+        if (result.omitted_related) related.append(element("p",result.omitted_related + " more references omitted."));
+        output.append(related);
       }
       if (result.omitted_matches) output.append(element("p", result.omitted_matches + " more matches omitted."));
       output.append(facts([["Saved view", viewId], ["Checkpoint", result.checkpoint]]));
@@ -2044,9 +2085,27 @@ function taskInputs(node, run, current) {
     ["Request from", scope.request_from], ["Maximum requests", scope.max_requests], ["Replies needed", scope.quorum],
     ["Observes", scope.observer_subjects.join(", ")], ["Decision sources", scope.adaptive_sources.join(", ")]
   ]));
+  if (node.exposure) {
+    const exposure = node.exposure;
+    details.append(facts([["Observed tasks",exposure.jobs.join(", ")],
+      ["Lifecycle events delivered",exposure.events + " of " + exposure.total], ["Delivery event",exposure.event]]));
+  }
+  if (node.intervention) {
+    const action = node.intervention;
+    const result = action.dispatch ? "Dispatched" : action.selected ? "Selected, dispatch unconfirmed" : "Held";
+    details.append(element("h4","Conditional task"), facts([
+      ["Decision",result], ["Decision evidence",action.sources.join("\n")],
+      ["Trigger",action.trigger.events.join(", ")], ["Minimum matches",action.trigger.minimum],
+      ["Vetoed by",action.vetoed.join(", ")], ["Council",action.council?.reason.replaceAll("-"," ")],
+      ["Usage threshold",action.resource?.policy.minimum], ["Measured usage",action.resource?.value],
+      ["Dispatch event",action.dispatch], ["Settlement event",action.terminal], ["Elapsed (ms)",action.elapsed_ms],
+      ["Reported cost (USD)",action.usage?.reported_cost_usd], ["Record coverage",action.coverage]
+    ]));
+  }
   if (node.series) {
     const stage = node.series;
     const reason = {"awaiting-reset":"Waiting for a lower measurement", "repeated-report":"Previous reports matched",
+      cooldown:"Skipping the configured number of stages", "resource-increase":"Measured usage increased",
       "prior-failure":"Earlier stage failed", "activation-limit":"Shared limit reached",
       eligible:stage.selected ? "Stage admitted" : "Conditions not met"};
     details.append(facts([["Stage",stage.position],["Earlier starts",stage.used],["Shared limit",stage.limit],
@@ -2164,6 +2223,10 @@ async function openObserver(run, seat, trigger) {
       if(ticket!==dialogTicket)return;
       const body=element("div");
       body.append(element("p",result.status+" · operator-only metadata; no native exposure or steering."));
+      const subscription = result.observer;
+      body.append(facts([["Mode",subscription.mode], ["When",subscription.cadence],
+        ["Subjects",subscription.subjects.join(", ")], ["Allowed events",subscription.events.join(", ")],
+        ["Events per page",subscription.limit], ["Audience","Operator only"]]));
       const list=element("ul");
       for(const item of result.observations) list.append(element("li",item.kind+" · "+item.job+" · "+item.subject+(item.advice?" · proposed "+item.advice.action:"")));
       body.append(list);

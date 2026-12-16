@@ -791,6 +791,7 @@ sys.exit(work(Path(project), run, revision))
   await click("#view-trace");
   await wait("document.querySelectorAll('#trace-events [data-kind=attempt-dispatched]').length === 2");
   const overlap = await js("Array.from(document.querySelectorAll('#trace-events [data-kind=attempt-dispatched]'), row => row.textContent)");
+  assert.ok(overlap.every(row=>row.includes("Parent e-") && row.includes("Policy ")));
   assert.ok(overlap.some(event => /Scheduler → Atlas · claude-report.*Attempt a-/.test(event)), overlap.join("\n"));
   assert.ok(overlap.some(event => /Scheduler → Rook · codex-report.*Attempt a-/.test(event)), overlap.join("\n"));
   assert.equal(await traceMetric("Observed model generations"), "Unknown");
@@ -805,6 +806,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await detailText("New attempts before"), "2099-01-01T00:00:00Z");
   assert.equal(await detailText("Claim replay"), "pass");
   assert.equal(await detailText("Plans"), "1");
+  assert.match(await detailText("Harness tasks (ms)"), /^\d+$/);
   assert.equal(await detailText("Outstanding attempts"), "0");
   assert.equal(await detailText("Seat"), "worker-2");
   assert.match(await detailText("Reported session reference"), /^[0-9a-f]{64}$/);

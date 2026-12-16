@@ -6,6 +6,7 @@ execute tools/models, grant access, or assert native session portability.
 
 import ast
 import json
+import math
 from collections import deque
 from pathlib import PurePosixPath
 
@@ -118,7 +119,9 @@ def _read_run(project, workspace, db, run):
         attempts.append(dict(id=key, **identities[observed["job"]],
                              state=observed["state"], preparation_ms=trace.elapsed(claims, dispatch),
                              execution_ms=trace.elapsed(dispatch, end), elapsed_ms=trace.elapsed(claims, end),
-                             last_event=last.get(key), usage=observed["usage"], references=observed["references"],
+                             claim_event=observed.get("claim_event"), dispatch_event=observed.get("dispatch_event"),
+                             terminal_event=observed.get("terminal_event"), last_event=last.get(key),
+                             usage=observed["usage"], references=observed["references"],
                              native_session=observed.get('session_ref')))
     retained = {row[0]: (row[1], row[2]) for row in db.execute(
         "SELECT id,job,state FROM attempts WHERE run=?", (run,))}
@@ -142,12 +145,13 @@ def _read_run(project, workspace, db, run):
                   outstanding=db.execute("SELECT count(*) FROM attempts WHERE run=? AND state IN (?,?)",
                                          (run, *scheduler.ACTIVE)).fetchone()[0],
                   attempts=attempts, usage=projection.usage(models, tools),
+                  observations=projection.observations(),
                   exposure=dict(transfers=transfers, count=exposure_count, phase="dispatch",
                                 coverage="complete" if full and projection.handoff_coverage and
                                 exposure_count == len(transfers) else "partial"),
                   coverage="complete" if full else "partial",
                   configuration_lineage=plan.get("configuration_lineage"),
-                  resource_observation=resource_observation(models, full),
+                  resource_observation=resource_observation(models, full, tools),
                   bottlenecks=bottlenecks.project(plan, observed_events, projection.attempts, states, full),
                   admission_time=bottlenecks.admission_time(observed_events, full, row["state"]),
                   mechanism_acceptance="not-evaluated", task_outcome="not-evaluated",
@@ -164,7 +168,7 @@ def _read_run(project, workspace, db, run):
     return result
 
 
-def resource_observation(models, complete):
+def resource_observation(models, complete, tools=()):
     """Separate reported fields, missing fields and known zero; never sum
     unlike provider fields or infer subscription charges."""
     from .diagnostics import TOKEN_FIELDS
@@ -177,7 +181,21 @@ def resource_observation(models, complete):
                              attempts_missing=len(models)-len(values),
                              coverage="complete" if settled and len(values) == len(models) and values else
                              "not-applicable" if complete and not models else "partial" if values else "unknown")
-    return dict(fields=fields, observed_model_attempts=len(models),
+    costs = [call["usage"]["reported_cost_usd"] for call in models
+             if call.get("usage") and "reported_cost_usd" in call["usage"]]
+    charge = dict(reported_usd=math.fsum(costs) if costs else None, estimated_usd=None,
+                  attempts_reported=len(costs), attempts_missing=len(models) - len(costs),
+                  coverage="complete" if settled and costs and len(costs) == len(models) else
+                  "not-applicable" if complete and not models else "partial" if costs else "unknown",
+                  subscription="unknown", personal_charge="not-established")
+    # A native permission request is not evidence of a completed call.
+    summaries = [call.get("tool_calls") or {} for call in models]
+    external = sum(item["kind"] != "acp-permission" for summary in summaries for item in summary.get("calls", ()))
+    return dict(fields=fields, observed_model_attempts=len(models), charge=charge,
+                tools=dict(local_dispatches=sum(call["dispatch_cursor"] is not None for call in tools),
+                           local_receipts=sum("receipt" in call["references"] for call in tools),
+                           native_calls_observed=external,
+                           native_attempts_unknown=sum(s.get("coverage") != "complete" for s in summaries)),
                 attempt_population="complete" if complete else "partial-retained",
                 basis="provider-reported-per-field; cache-and-reasoning-may-be-subsets",
                 billable_cost="not-established", quota="unknown")
@@ -357,25 +375,9 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
         files, handoffs, found = [], [], 0
         archive = []
         budget = memory.MAX_VIEW_BYTES
-        def archive_item(kind, origin, text, *, incomplete=False):
-            nonlocal budget
-            if include_archive:
-                item = memory.artifact(kind, origin, text, budget, incomplete=incomplete)
-                archive.append(item)
-                budget -= len(item["text"].encode("utf-8"))
-        for entry in job["files"] if context.includes(job, "source") else []:
-            source.safe_path(entry["path"])
-            origin = dict(source_revision=plan["commit"], file=entry)
-            if memory.artifact_id("committed-source", origin) in withheld:
-                continue
-            text = source.contents(project, entry).decode("utf-8")
-            selection = lexical(text, query, MAX_MATCHES - found)
-            found += len(selection["matches"])
-            files.append(dict(**entry, symbols=repository_map.analyze(scope, entry, text, symbols), matches=selection["matches"],
-                              lookup={k: v for k, v in selection.items() if k != "matches"}))
-            archive_item("committed-source", origin, text)
+        targeted = "retrieval_query" in job
         from . import quorum
-        attempt = journal.job_attempt(db, run, plan, job)[0] if "quorum" in job or "request_gate" in job else None
+        attempt = journal.job_attempt(db, run, plan, job)[0] if targeted or "quorum" in job or "request_gate" in job else None
         if attempt and job.get("quorum", {}).get("reply_format") == "status-v1":
             quorum.verify_reports(project, db, run, quorum.proof(db, run, job, attempt["id"]), plan=plan)
         released = set(quorum.dependencies(db, run, job, attempt["id"] if attempt else None))
@@ -384,6 +386,41 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                 quorum.request_proof(project, db, run, plan, job, attempt["id"])
             else:
                 released.clear()
+        if targeted:
+            from . import retrieval
+            targeted_reports, targeted_files, projection = retrieval.scoped_selection(
+                project, db, run, plan, job, released, attempt)
+
+        def archive_item(kind, origin, text, *, incomplete=False, selected=None):
+            nonlocal budget
+            if include_archive:
+                if selected is not None:
+                    incomplete = selected.get("source_incomplete", False)
+                item = memory.artifact(kind, origin, text, budget, incomplete=incomplete)
+                if selected is not None:
+                    item["selection"] = selected["status"]
+                    item["partial_lines"] = [hit["redacted_view_line"] for hit in selected["matches"] if hit["truncated"]]
+                archive.append(item)
+                budget -= len(item["text"].encode("utf-8"))
+        for entry in job["files"] if context.includes(job, "source") else []:
+            source.safe_path(entry["path"])
+            origin = dict(source_revision=plan["commit"], file=entry)
+            if memory.artifact_id("committed-source", origin) in withheld:
+                continue
+            selected = targeted_files.get(entry["path"]) if targeted else None
+            if targeted and selected is None:
+                continue
+            if targeted:
+                text = retrieval.projected_text(selected)
+                parsed = dict(coverage="targeted-excerpts-only", items=[])
+            else:
+                text = source.contents(project, entry).decode("utf-8")
+                parsed = repository_map.analyze(scope, entry, text, symbols)
+            selection = lexical(text, query, MAX_MATCHES - found, incomplete=targeted)
+            found += len(selection["matches"])
+            files.append(dict(**entry, symbols=parsed, matches=selection["matches"],
+                              lookup={k: v for k, v in selection.items() if k != "matches"}))
+            archive_item("committed-source", origin, text, selected=selected)
         for dep in context.content_dependencies(job):
             owner = owners[dep]
             status = db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, dep)).fetchone()
@@ -409,7 +446,16 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                     record["lookup"] = dict(status=record["status"], omitted_matches=None, source_incomplete=True)
                     handoffs.append(record)
                     continue
-                data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
+                selected = targeted_reports.get(dep) if targeted else None
+                if targeted and selected is None:
+                    record.update(status="waiting-for-inputs",
+                                  lookup=dict(status="waiting-for-inputs", omitted_matches=None, source_incomplete=True))
+                    handoffs.append(record)
+                    continue
+                if targeted:
+                    data = dict(content=retrieval.projected_text(selected), excerpt=True, selection="redacted-lexical")
+                else:
+                    data, = scheduler.dependency_content(project, plan, run, [item], request_target=job)
                 if quorum.typed_reply(plan, owner):
                     record["typed_reply"] = quorum.response_proof(project, db, run, plan, owner, item["attempt"])
                 selection = lexical(data["content"], query, MAX_MATCHES - found, incomplete=data["excerpt"])
@@ -419,7 +465,7 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                               matches=selection["matches"], truncated=data["excerpt"],
                               lookup={k: v for k, v in selection.items() if k != "matches"},
                               content_scope=data.get("selection", "authorized-report-or-receipt"))
-                archive_item("retained-handoff", origin, data["content"], incomplete=data["excerpt"])
+                archive_item("retained-handoff", origin, data["content"], incomplete=data["excerpt"] and not targeted, selected=selected)
             if "lookup" not in record:
                 record["lookup"] = dict(status="not-requested" if query is None else record["status"],
                                         omitted_matches=None, source_incomplete=True)
@@ -437,4 +483,5 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                         excluded_order_only=len(context.manifest(seat, job)["order_only_dependencies"])),
                     match_limit_reached=found >= MAX_MATCHES,
                     native_isolation="unverified", continuation="inspection-only",
+                    **({"targeted_selection": projection} if targeted else {}),
                     **({"archive": archive} if include_archive else {}))

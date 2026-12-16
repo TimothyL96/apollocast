@@ -287,7 +287,9 @@ def inspect(project, run, job, *, query=None, checkpoint=None):
     view = foundation.scoped(project, run, job, query=query, checkpoint=checkpoint, include_archive=True)
     manifest = dict(version=VERSION, run=run, job=job, checkpoint=view["checkpoint"],
                     artifacts=[dict(id=item["id"], text_sha256=digest(item["text"]), truncated=item["truncated"],
-                                    redacted=item["redacted"]) for item in view["archive"]])
+                                    redacted=item["redacted"],
+                                    **({k: item[k] for k in ("selection", "partial_lines")} if "selection" in item else {}))
+                               for item in view["archive"]])
     return dict(id=digest(manifest), manifest=manifest, view=view, coverage="bounded-approved-snapshot",
                 retention="canonical-artifacts-in-existing-store; derived-views-only",
                 authority="operator-inspection-only")
@@ -324,7 +326,7 @@ def normalize_claims(view, claims):
             line = ref["line"]
             lines = item["text"].splitlines() if item else []
             if (type(line) is not int or not 1 <= line <= len(lines) or not lines[line-1].strip() or
-                    "redacted]" in lines[line-1] or (item["truncated"] and line == len(lines))):
+                    line in item.get("partial_lines", []) or "redacted]" in lines[line-1] or (item["truncated"] and line == len(lines))):
                 raise ValueError("Claim evidence is missing, excluded, redacted or truncated")
             if ref in references:
                 raise ValueError("Duplicate claim evidence reference")
@@ -372,7 +374,11 @@ def stored(db, run, job, key):
     if row is None:
         raise ValueError("Unknown derived view in this scope")
     doc = json.loads(row[0])
-    if (digest(doc) != key or doc["version"] != VERSION or doc["manifest"]["run"] != run or doc["manifest"]["job"] != job):
+    if (not isinstance(doc, dict) or set(doc) != {"version", "manifest", "claims"} or
+            type(doc["version"]) is not int or doc["version"] != VERSION or digest(doc) != key or
+            not isinstance(doc["manifest"], dict) or doc["manifest"].get("run") != run or
+            doc["manifest"].get("job") != job or not isinstance(doc["claims"], list) or
+            any(not isinstance(claim, dict) for claim in doc["claims"])):
         raise ValueError("Derived evidence view changed")
     return doc
 
@@ -405,17 +411,34 @@ def load(project, run, job, key):
     # Group equal visible text without merging origins or equating truncated previews.
     groups = {}
     for item in view["manifest"]["artifacts"]:
-        if not item["truncated"] and not item["redacted"]:
+        if not item["truncated"] and not item["redacted"] and "selection" not in item:
             groups.setdefault(item["text_sha256"], []).append(item["id"])
-    return dict(id=key, **doc, relationships=index, evidence=view["view"]["archive"],
+    # Removal and withholding may race reconstruction. Never return a record
+    # already retired while its Git and journal evidence was being rebuilt.
+    with database(project, read_only=True) as db:
+        db.execute("BEGIN")
+        require_visibility(db, run, job, view)
+        if stored(db, run, job, key) != doc:
+            raise ValueError("Derived evidence view changed during lookup")
+    snapshot = view["view"]
+    coverage = dict(source_revision=snapshot["manifest"]["source_revision"],
+                    excluded_order_only=len(snapshot["order_only"]), withheld=snapshot["withheld_artifacts"],
+                    unavailable=[dict(job=entry["job"], status=entry["status"]) for entry in snapshot["handoffs"]
+                                 if entry["status"] != "verified-retained"],
+                    truncated=sum(item["truncated"] for item in snapshot["archive"]),
+                    redacted=sum(item["redacted"] for item in snapshot["archive"]),
+                    targeted=snapshot.get("targeted_selection"), native_utilization="unknown")
+    return dict(id=key, **doc, relationships=index, evidence=snapshot["archive"], coverage=coverage,
                 repeated_text=[ids for ids in groups.values() if len(ids) > 1],
                 authority="operator-selected-not-verified-claim")
 
 
-def search(project, run, job, key, query):
+def search(project, run, job, key, query, *, include_related=False):
     """Search cited lines only, after exact scope and evidence revalidation."""
     from . import retrieval
     retrieval.validate_query(query)
+    if type(include_related) is not bool:
+        raise ValueError("Choose whether to include related cited lines")
     saved = load(project, run, job, key)
     artifacts = {a["id"]: a for a in saved["evidence"]}
     lines = {k: v["text"].splitlines() for k, v in artifacts.items()}
@@ -435,8 +458,32 @@ def search(project, run, job, key, query):
                                     opposes=claim["opposes"], opposed_by=links["opposed_by"],
                                     alternative_to=claim.get("alternative_to"), alternatives=links.get("alternatives", []),
                                     text=excerpt["text"], truncated=excerpt["truncated"]))
+    related = []
+    omitted_links = 0
+    if include_related:
+        # Traverse one explicit hop. A cited alternative may use none of
+        # the original search words, and must retain its own attribution.
+        direct = {item["claim"] for item in matches}
+        adjacent = {other for item in matches for other in
+                    [*item["opposes"], *item["opposed_by"], item["alternative_to"], *item["alternatives"]]}
+        for claim in saved["claims"]:
+            if claim["id"] not in adjacent or claim["id"] in direct:
+                continue
+            for ref in claim["evidence"]:
+                if len(related) >= retrieval.MAX_MATCHES:
+                    omitted_links += 1
+                    continue
+                line = lines[ref["artifact"]][ref["line"] - 1]
+                excerpt = preview(line, limit=retrieval.MAX_LINE_BYTES)
+                origin = artifacts[ref["artifact"]]["origin"]
+                related.append(dict(claim=claim["id"], kind=claim["kind"], evidence=ref,
+                                    holder=origin.get("holder"), file=origin.get("file", {}).get("path"),
+                                    text=excerpt["text"], truncated=excerpt["truncated"]))
     return dict(run=run, job=job, view_id=key, checkpoint=saved["manifest"]["checkpoint"],
-                matches=matches, omitted_matches=omitted,
+                matches=matches, omitted_matches=omitted, coverage=saved["coverage"],
+                cited_claims=len(saved["claims"]), matching_claims=len({item["claim"] for item in matches}),
+                unresolved=[item["id"] for item in saved["claims"] if item["kind"] == "unresolved"],
+                **(dict(related=related, omitted_related=omitted_links) if include_related else {}),
                 status="selected" if matches else "no-match-in-cited-lines",
                 authority="operator-selected-not-verified-claim")
 

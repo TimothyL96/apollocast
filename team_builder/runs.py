@@ -18,7 +18,7 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
+ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
            "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
@@ -772,20 +772,24 @@ def perform(project, action, args, *, expected_identity=None):
         "candidate-history": (("id",), ()),
         "candidate-checkpoint": (("id", "action"), ("parent", "approval")),
         "candidate-fork-preview": (("id", "checkpoint"), ()),
-        "candidate-merge": (("id", "checkpoints"), ("recheck", "rollback_from")),
+        "candidate-merge": (("id", "checkpoints"), ("recheck", "rollback_from", "recovery_decision")),
         "policy-preview": (("id",), ()), "policy-apply": (("id", "digest"), ()),
         "observer-retry": (("id", "observer"), ("approval",)),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint", "candidate_checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
         "memory-load": (("id", "job", "view_id"), ()),
-        "memory-search": (("id", "job", "view_id", "query"), ()),
+        "memory-search": (("id", "job", "view_id", "query"), ("include_related",)),
         "memory-redact": (("id", "job", "approval", "artifact"), ()),
         "memory-remove": (("id", "job", "view_id"), ()),
         "memory-list": (("id", "job"), ("after", "limit")),
         "preservation-status": (("id", "job"), ()),
         "preservation-verify": (("id", "job", "checkpoint"), ()),
         "progress-receipt": (("id",), ("checkpoint",)),
+        "trace-retain": (("id", "through"), ("after", "limit")),
+        "trace-pages": (("id",), ()),
+        "trace-load": (("id", "page"), ()),
+        "trace-remove": (("id", "page"), ()),
         "trace-otlp": (("id",), ("after", "through", "limit")),
         "trace": (("id",), ("after", "through", "limit", "timezone", "utc_offset_minutes")),
         "review": (("id",), ()), "verdict": (("id", "handoff", "verdict", "by", "note"), ("jobs", "dispositions")),
@@ -888,7 +892,8 @@ def perform(project, action, args, *, expected_identity=None):
             if (rollback != args["id"] if rollback is not None else
                     not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args["id"]):
                 raise ValueError("The selected run must be the recovery origin or first checkpoint")
-            return lifecycle.merge_preview(project, pool, recheck=args.get("recheck", False), rollback_from=rollback)
+            return lifecycle.merge_preview(project, pool, recheck=args.get("recheck", False), rollback_from=rollback,
+                                           recovery_decision=args.get("recovery_decision"))
         if "approval" in args:
             return lifecycle.save(project, args["id"], args["action"], parent=args.get("parent"), approval=args["approval"])
         return lifecycle.preview(project, args["id"], args["action"], parent=args.get("parent"))
@@ -928,7 +933,8 @@ def perform(project, action, args, *, expected_identity=None):
         if action == "memory-save":
             return memory.save(project, args["id"], args["job"], approval=args["approval"], claims=args["claims"], query=args.get("query"))
         if action == "memory-search":
-            return memory.search(project, args["id"], args["job"], args["view_id"], args["query"])
+            return memory.search(project, args["id"], args["job"], args["view_id"], args["query"],
+                                 include_related=args.get("include_related", False))
         if action == "memory-redact":
             return memory.redact(project, args["id"], args["job"], approval=args["approval"], artifact=args["artifact"])
         if action == "memory-load":
@@ -953,6 +959,14 @@ def perform(project, action, args, *, expected_identity=None):
         return memory.verify_preservation(project, args["id"], args["job"], args["checkpoint"])
     if action == "progress-receipt":
         return review.progress_receipt(project, args["id"], expected=args.get("checkpoint"))
+    if action in ("trace-retain", "trace-pages", "trace-load", "trace-remove"):
+        from run_engine import trace_archive
+        if action == "trace-retain":
+            return trace_archive.retain(project, args["id"], args["through"], after=args.get("after", 0),
+                                        limit=args.get("limit", 50))
+        if action == "trace-load" and args["page"] is None:
+            raise ValueError("Choose one retained trace page")
+        return trace_archive.access(project, args["id"], args.get("page"), remove=action == "trace-remove")
     if action == "trace-otlp":
         from run_engine import trace
         return trace.otlp(project, args["id"], after=args.get("after", 0), through=args.get("through"),

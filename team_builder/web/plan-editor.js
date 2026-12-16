@@ -146,7 +146,8 @@ window.ApolloPlanning = (() => {
       return true;
     };
     const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-    const merge = value => object(value) && Object.keys(value).every(k=>["approval","checkpoints","recheck","rollback_from"].includes(k)) && digest(value.approval) &&
+    const merge = value => object(value) && Object.keys(value).every(k=>["approval","checkpoints","recheck","rollback_from","recovery_decision"].includes(k)) && digest(value.approval) &&
+      (value.recovery_decision === undefined || (digest(value.recovery_decision) && digest(value.rollback_from))) &&
       (value.recheck === undefined || typeof value.recheck === "boolean") && Array.isArray(value.checkpoints) &&
       (value.rollback_from !== undefined ? digest(value.rollback_from) && value.recheck === true && value.checkpoints.length >= 1 && value.checkpoints.length <= 7 : value.recheck ? value.checkpoints.length === 1 : value.checkpoints.length >= 2 && value.checkpoints.length <= 8) &&
       value.checkpoints.every(item => object(item) && Object.keys(item).length === 2 && digest(item.run) && digest(item.checkpoint)) &&
@@ -574,7 +575,7 @@ window.ApolloPlanning = (() => {
       if (job.merge) {
         kind.disabled = true;
         parent.append(element("p", "Pinned deterministic merge. No native edit is launched. To change the parents or destinations, import a new merge specification after a fresh preview.", "hint"),
-          facts([["Merge preview", job.merge.approval], ["Recovery origin",job.merge.rollback_from], ["Parent checkpoints", job.merge.checkpoints.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"]]));
+          facts([["Merge preview", job.merge.approval], ["Recovery origin",job.merge.rollback_from], ["Saved decision",job.merge.recovery_decision], ["Parent checkpoints", job.merge.checkpoints.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"]]));
       }
       if (ownerContext?.mode === "source-blind-acceptance")
         parent.append(element("p", "Choose Harness response and enable Source-blind acceptance reviewer for this seat.", "hint"));
@@ -1579,7 +1580,7 @@ window.ApolloPlanning = (() => {
           facts([
             ["Job type", job.merge ? (job.merge.kind === "unverified-exact-recheck-preview" ? "Exact candidate recheck" : "Deterministic checked merge") : kinds[job.kind]], ["Job instruction", job.instruction],
             ["Merge preview", job.merge?.id], ["Merge target tree", job.merge?.target],
-            ["Recovery origin",job.merge?.recovery?.current],["Recovery comparison",job.merge?.recovery?.comparison],
+            ["Recovery origin",job.merge?.recovery?.current],["Saved decision",job.merge?.recovery?.decision],["Recovery comparison",job.merge?.recovery?.comparison],
             ["Merge parents", job.merge?.parents?.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"],
             ["Owner role", owner?.custom_role?.label || owner?.role],
             ["Job restriction",owner?.custom_role?.binding], ["Required input",owner?.custom_role?.required_input],

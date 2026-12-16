@@ -58,6 +58,10 @@ def configure(parser, command):
     actions.add_argument("--preservation-status", metavar="JOB", help="show settled metadata checkpoints and remaining budget")
     actions.add_argument("--verify-preservation", nargs=2, metavar=("JOB", "CHECKPOINT"), help="revalidate one scoped historical checkpoint")
     actions.add_argument("--memory", metavar="JOB", help="inspect or maintain scoped derived evidence views")
+    actions.add_argument("--trace-retain", action="store_true", help="save one offline metadata page at --through")
+    actions.add_argument("--trace-pages", action="store_true", help="list retained trace pages")
+    actions.add_argument("--trace-load", metavar="PAGE", help="recheck and export one retained page")
+    actions.add_argument("--trace-remove", metavar="PAGE", help="delete one retained page without changing run evidence")
     actions.add_argument("--trace-otlp", action="store_true", help="print one metadata-only OTLP JSON page offline")
     actions.add_argument("--trace", action="store_true", help="inspect a bounded local run trace")
     actions.add_argument("--pause", action="store_true", help="pause new work and allow dispatched attempts to settle")
@@ -161,13 +165,14 @@ def execute(args, project):
             result = lifecycle.fork_preview(project, args.id, args.candidate_fork)
         elif args.candidate_merge is not None:
             document = read_document(args.candidate_merge, limit=256 * 1024)
-            planner.known_fields(document, ("checkpoints",), ("recheck", "rollback_from"), "candidate merge or recheck request")
+            planner.known_fields(document, ("checkpoints",), ("recheck", "rollback_from", "recovery_decision"), "candidate merge or recheck request")
             pool = document["checkpoints"]
             rollback = document.get("rollback_from")
             if (rollback != args.id if rollback is not None else
                     not isinstance(pool, list) or not pool or not isinstance(pool[0], dict) or pool[0].get("run") != args.id):
                 raise ValueError("The selected run must be the recovery origin or first checkpoint")
-            result = lifecycle.merge_preview(project, pool, recheck=document.get("recheck", False), rollback_from=rollback)
+            result = lifecycle.merge_preview(project, pool, recheck=document.get("recheck", False), rollback_from=rollback,
+                                           recovery_decision=document.get("recovery_decision"))
         else:
             document = read_document(args.candidate_checkpoint, limit=256 * 1024)
             planner.known_fields(document, ("action",), ("parent",), "candidate checkpoint request")
@@ -294,6 +299,20 @@ def execute(args, project):
         else:
             result = foundation.read(project, args.id) if args.foundation else foundation.scoped(
                 project, args.id, args.context_map, query=args.query, checkpoint=args.checkpoint)
+        print(json.dumps(result, indent=2))
+        return 0
+    elif args.trace_retain or args.trace_pages or args.trace_load is not None or args.trace_remove is not None:
+        from . import trace_archive
+        if any(value is not None for value in (args.sha256, args.revision, args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Retained trace pages only use cursor bounds")
+        if args.trace_retain:
+            result = trace_archive.retain(project, args.id, args.through, after=args.after,
+                                          limit=args.limit if args.limit is not None else 50)
+        else:
+            if args.after or args.through is not None or args.limit is not None:
+                raise ValueError("Only --trace-retain takes page bounds")
+            result = trace_archive.access(project, args.id, args.trace_load if args.trace_load is not None else args.trace_remove,
+                                          remove=args.trace_remove is not None)
         print(json.dumps(result, indent=2))
         return 0
     elif args.trace or args.trace_otlp:

@@ -58,7 +58,7 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `candidate-history` | Run `id` | Immutable candidate availability revisions and current evidence validity. Original artifacts remain retained. |
 | `candidate-checkpoint` | Run `id`, `action` (`capture`, `prune`, `restore`); optional `parent`, `approval` | Exact preview or digest-confirmed successor; no source mutation or human verdict. |
 | `candidate-fork-preview` | Run `id`, `checkpoint` | Inspect the exact human-approved Git bundle export. Actual binary export is CLI-only. |
-| `candidate-merge` | Run `id`, `checkpoints`; optional `recheck`, `rollback_from` | Compatible disjoint merge (2–8 pairs), exact recheck (1 pair), or retained candidate recovery (`recheck:true`, `rollback_from` equals failed run `id`, 1–7 active alternatives). Bounded reconstructed tree, full recovery proof if selected; explicitly unverified until a new approved plan runs fresh protected checks and human review. |
+| `candidate-merge` | Run `id`, `checkpoints`; optional `recheck`, `rollback_from`, `recovery_decision` (saved decision on the exact ordered recovery pool) | Compatible disjoint merge (2–8 pairs), exact recheck (1 pair), or retained candidate recovery (`recheck:true`, `rollback_from` equals failed run `id`, 1–7 active alternatives). Bounded reconstructed tree, full recovery proof if selected; explicitly unverified until a new approved plan runs fresh protected checks and human review. |
 | `observer-retry` | Run `id`, `observer`; optional `approval` | Preview current scoped advisory retry or confirm exact digest through existing detached admission; no observer-granted authority. |
 | `policy-preview` | Run `id` | Inspect the frozen optional retry rule against settled current run and capacity. |
 | `policy-apply` | Run `id`, preview `digest` | Explicit exact-preview advance through ordinary retry admission; unavailable in propose-only mode. |
@@ -118,6 +118,7 @@ Request `trace` with the run ID for its first page. To read the rest of that sam
 - `preservation-verify` takes `id`, `job` and `checkpoint`. It rechecks current access, artifact digests, retained journal prefix, history and claim count. A successful `references-verified` result grants no execution rights.
 - `collective` exposes nine bounded planned relationship lists under `execution.views`. Read the separate observed exchanges for dispatch evidence.
 - `progress-receipt` takes `id` and optional `checkpoint`. It rejects a changed or superseded checkpoint.
+- `trace-retain` takes `id`, `through` and optional `after`, `limit`. List local metadata copies with `trace-pages` and `id`. Use `trace-load` or `trace-remove` with `id` and `page` to verify or remove one copy. Removal leaves the journal intact.
 - `trace-otlp` takes `id` and optional `after`, `through`, `limit`. It returns [offline event spans](cognitive-foundation.md#inspect-elapsed-time-and-export-events).
 - `memory-search` takes `id`, `job`, `view_id`, `query`. For `memory-redact`, supply `id`, `job`, current view digest as `approval` and `artifact`. This invalidates derived views. Original evidence remains in the journal.
 - `context-map` accepts a reviewed edit job and `candidate_checkpoint` in place of `checkpoint` to inspect the candidate.

@@ -222,11 +222,51 @@ class RecoveryTests(TestCase):
     git = test_collective_completion.CandidateLifecycleTests.git
     candidate = test_collective_completion.CandidateLifecycleTests.candidate
 
-    def test_retained_recovery_rechecks_exact_tree_and_refuses_stale_pool(self):
+    def _recovery_pair(self):
         (self.project/'merge-check.py').write_text("from pathlib import Path\nassert Path('table.txt').read_text().startswith('page=25')\n",encoding='utf-8')
         self.git('add','merge-check.py');self.git('commit','-qm','Pin recovery check');self.base=self.git('rev-parse','HEAD').strip().decode()
         good,_=self.candidate('table.txt','page=25\nexport=33\n')
         bad,_=self.candidate('table.txt','page=99\nexport=33\n',expected_state='failed')
+        return good,bad
+
+    def test_retained_decision_binds_order_eligibility_and_active_checkpoints(self):
+        from run_engine import selection
+        good,bad=self._recovery_pair()
+        other,_=self.candidate('table.txt','page=25\nexport=44\n')
+        pool=[bad,good,other]
+        refs=[]
+        for run in pool[1:]:
+            key=life.preview(self.project,run,'capture')['id']
+            life.save(self.project,run,'capture',approval=key)
+            refs.append(dict(run=run,checkpoint=key))
+
+        def save(policy):
+            key=selection.preview(self.project,pool,policy)['id']
+            selection.save(self.project,pool,policy,approval=key)
+            return key
+
+        request=dict(checkpoints=refs,recheck=True,rollback_from=bad)
+        with self.assertRaises(ValueError):
+            runs.perform(self.project,'candidate-merge',dict(id=bad,**request))
+        request['recovery_decision']=save(dict(method='evidence-only'))
+        with self.assertRaisesRegex(ValueError,'abstained'):
+            runs.perform(self.project,'candidate-merge',dict(id=bad,**request))
+        request['recovery_decision']=save(dict(method='preference',ballots=[
+            dict(source='a'*64,voter='judge',ranking=[other],veto=[])]))
+        with self.assertRaises(ValueError):
+            runs.perform(self.project,'candidate-merge',dict(request,id=bad,checkpoints=refs[::-1]))
+        preview=runs.perform(self.project,'candidate-merge',dict(id=bad,**request))
+        self.assertEqual(preview['recovery']['selected'],refs[1])
+        frozen=life.freeze(self.project,dict(request,approval=preview['id']))
+        self.assertEqual(life.reconstruct(self.project,frozen)[0],preview)
+        parent=refs[1]['checkpoint']
+        prune=life.preview(self.project,other,'prune',parent=parent)
+        life.save(self.project,other,'prune',parent=parent,approval=prune['id'])
+        with self.assertRaises(ValueError):
+            life.reconstruct(self.project,frozen)
+
+    def test_retained_recovery_rechecks_exact_tree_and_refuses_stale_pool(self):
+        good,bad=self._recovery_pair()
         checkpoint=life.preview(self.project,good,'capture');life.save(self.project,good,'capture',approval=checkpoint['id'])
         refs=[dict(run=good,checkpoint=checkpoint['id'])]
         preview=runs.perform(self.project,'candidate-merge',dict(id=bad,checkpoints=refs,recheck=True,rollback_from=bad))

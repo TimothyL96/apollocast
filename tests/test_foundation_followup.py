@@ -85,7 +85,16 @@ class FollowupContracts(TestCase):
     def test_field_coverage_admission_intervals_and_static_calls(self):
         models = [dict(state="passed", usage=dict(tokens=dict(input_tokens=9, cached_input_tokens=0))),
                   dict(state="failed", usage=dict(tokens=dict(output_tokens=2)))]
-        fields = foundation.resource_observation(models, True)["fields"]
+        models[0]["usage"]["reported_cost_usd"] = 0
+        models[0]["tool_calls"] = dict(coverage="complete", calls=[dict(kind="acp-permission"), dict(kind="tool")])
+        usage = foundation.resource_observation(models, True, [dict(dispatch_cursor=1, references={})])
+        self.assertEqual(usage["charge"]["reported_usd"], 0)
+        self.assertEqual(usage["charge"]["coverage"], "partial")
+        self.assertIsNone(usage["charge"]["estimated_usd"])
+        self.assertIsNone(foundation.resource_observation(models[1:], True)["charge"]["reported_usd"])
+        self.assertEqual(usage["tools"], dict(local_dispatches=1, local_receipts=0,
+                                              native_calls_observed=1, native_attempts_unknown=1))
+        fields = usage["fields"]
         self.assertEqual(fields["cached_input_tokens"], dict(reported=0, attempts_reported=1,
                          attempts_missing=1, coverage="partial"))
         self.assertIsNone(fields["cache_creation_input_tokens"]["reported"])

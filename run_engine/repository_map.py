@@ -1,15 +1,17 @@
 """Small static map over already approved committed files; never widen source scope."""
 from collections import OrderedDict, defaultdict
+import ast
 import hashlib
 import json
 from threading import Lock
 from pathlib import PurePosixPath
 from tool_catalog.checks import digest
 
-VERSION = 4
+VERSION = 5
 MAX_CACHED_FILES = 64
 MAX_ENTRY_BYTES = 64 * 1024
 _cache = OrderedDict()
+_generation = 0
 _lock = Lock()
 MAX_EDGES = 256
 BUILD_NAMES = {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "package.json",
@@ -17,7 +19,9 @@ BUILD_NAMES = {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "p
 
 
 def invalidate(run, job):
+    global _generation
     with _lock:
+        _generation += 1
         for key in list(_cache):
             if key[:2] == (run, job):
                 del _cache[key]
@@ -32,20 +36,72 @@ def analyze(scope, entry, text, parser):
     key = (scope["run"], scope["job"], digest(scope), VERSION, entry["path"], entry["blob"],
            hashlib.sha256(text.encode("utf-8")).hexdigest())
     with _lock:
+        generation = _generation
         saved = _cache.get(key)
         if saved is not None:
             _cache.move_to_end(key)
     if saved is not None:
         return json.loads(saved)
     result = parser(entry["path"], text)
+    if result.get("coverage") == "static-only" and entry["path"].endswith(".py"):
+        mark_ambiguous_bindings(text, result)
     raw = json.dumps(result, separators=(",", ":"))
     if len(raw) <= MAX_ENTRY_BYTES:
         with _lock:
+            if generation != _generation:
+                return result
             _cache[key] = raw
             _cache.move_to_end(key)
             if len(_cache) > MAX_CACHED_FILES:
                 _cache.popitem(last=False)
     return result
+
+
+def mark_ambiguous_bindings(text, result):
+    """Suppress hints if an apparent module binding has competing syntax.
+
+    Conservatively count nested parameters and assignments too. Never return
+    unrelated names from the source or infer a runtime resolution.
+    """
+    tree = ast.parse(text)
+    top = set(tree.body)
+    ambiguous = set()
+    wildcard = False
+    candidates = defaultdict(list)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "*":
+                    wildcard = True
+                name = alias.asname or alias.name.split(".")[0]
+                if node in top:
+                    candidates[name].append(node.lineno)
+                else:
+                    ambiguous.add(name)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node in top:
+                candidates[node.name].append(node.lineno)
+            else:
+                ambiguous.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            ambiguous.add(node.id)
+        elif isinstance(node, ast.arg):
+            ambiguous.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            ambiguous.add(node.name)
+        elif type(node).__name__ in ("MatchAs", "MatchStar", "MatchMapping"):
+            ambiguous.add(getattr(node, "name", None) or getattr(node, "rest", None))
+    for item in result["items"]:
+        if item["kind"] == "import":
+            names = [binding["local"] for binding in item.get("bindings", [])]
+            if "module_binding" in item:
+                names.append(item["module_binding"].split(".")[0])
+        elif item["kind"] in ("function", "class"):
+            names = [item["name"]]
+        else:
+            continue
+        if wildcard or any(name in ambiguous or candidates[name] != [item["line"]] for name in names):
+            item["ambiguous_binding"] = True
 
 
 def module(path):
@@ -61,7 +117,11 @@ def call_hints(files, edges, calls):
     definitions, bindings = defaultdict(list), defaultdict(list)
     for entry in files:
         path = entry["path"]
+        if entry["symbols"]["coverage"] != "static-only":
+            continue
         for item in entry["symbols"]["items"]:
+            if item.get("ambiguous_binding"):
+                continue
             if item["kind"] in ("function", "class") and item.get("qualified_name") == item["name"]:
                 definitions[path, item["name"]].append(item["line"])
             if item["kind"] != "import":
@@ -143,7 +203,11 @@ def build(files, revision, *, scope=None, query=None):
                 edges=edges, omitted_edges=omitted, coverage="bounded-static-approved-scope",
                 runtime_resolution="unknown")
     if query is not None:
-        result["lookup"] = lookup(files, edges, calls, query)
+        selected = lookup(files, edges, calls, query)
+        selected["incomplete"] = bool(omitted or omitted_calls or incomplete_calls or any(selected["omitted"].values()))
+        selected["status"] = ("selected" if selected["files"] else "unknown-incomplete-index"
+                              if selected["incomplete"] else "no-match-in-index")
+        result["lookup"] = selected
     return result
 
 
@@ -161,7 +225,13 @@ def lookup(files, edges, calls, query):
             if name and term in name.casefold():
                 hits.append(dict(source=path, **item))
                 related.add(path)
-    matching_calls = [call for call in calls if term in (call["callee"] or "").casefold()]
+    definitions = {(hit["source"], hit["line"]) for hit in hits if hit["kind"] in ("class", "function")}
+    matching_calls = []
+    for call in calls:
+        inferred = call.get("inferred_definition", {})
+        if (term in (call["callee"] or "").casefold() or
+                (inferred.get("path"), inferred.get("line")) in definitions):
+            matching_calls.append(call)
     related.update(item["source"] for item in matching_calls)
     related.update(call["inferred_definition"]["path"] for call in matching_calls if "inferred_definition" in call)
     links = [e for e in edges if e["source"] in related or e["target"] in related]
@@ -200,6 +270,16 @@ def reviewed_candidate(project, run, job_id, checkpoint, *, query=None):
             for entry in entries:
                 text = source.contents(root, entry).decode("utf-8")
                 selection = foundation.lexical(text, query, remaining)
+                # Repeating the lookup on an active checkpoint gives the same
+                # citation across queries. Partial excerpts cannot support a claim.
+                for match in selection["matches"]:
+                    if match["truncated"] or "redacted]" in match["text"]:
+                        continue
+                    citation = dict(version=1, run=run, job=job_id, checkpoint=checkpoint,
+                                    source_revision=plan["commit"], candidate=candidate["target"],
+                                    path=entry["path"], blob=entry["blob"],
+                                    redacted_view_line=match["redacted_view_line"], text_sha256=digest(match["text"]))
+                    match["citation"] = dict(id=digest(citation), **citation)
                 remaining -= len(selection["matches"])
                 files.append(dict(**entry, symbols=analyze(scope, entry, text, foundation.symbols), **selection))
             preparation.require_head(project, plan)

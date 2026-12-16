@@ -215,6 +215,77 @@ def tool_overlap(plan, attempts, complete):
             for key, items in sorted(groups.items())]
 
 
+def tool_waits(plan, attempts, windows, complete):
+    """Measure mandatory seat exclusion while the same tool is dispatched."""
+    pins = {job["id"]: (job["seat"], job["tool_sha256"])
+            for job in plan["jobs"] if job.get("tool_sha256")}
+    unknown = dict(coverage="unknown", wait_ms=None, affected=None, internal_queue="unknown")
+    if not pins or not complete:
+        return unknown
+    intervals = defaultdict(list)
+    for key, item in attempts.items():
+        if item["job"] not in pins:
+            continue
+        start, end = trace.at(item["dispatched_at"]), trace.at(item["ended_at"])
+        claimed = trace.at(item["claimed_at"])
+        if not start or not end or not claimed or not claimed <= start <= end:
+            return unknown
+        intervals[pins[item["job"]]].append((start, end, key))
+    if not intervals:
+        return unknown
+    # Each seat is exclusive. Intersect dispatch intervals only with waits
+    # on that same seat and version, never with all overlapping tool jobs.
+    for entries in intervals.values():
+        entries.sort()
+        if any(a[1] > b[0] for a, b in zip(entries, entries[1:])):
+            return unknown
+    blocked = Counter()
+    for window in windows:
+        job = window["job"]
+        if job not in pins:
+            continue
+        left, right = trace.at(window["start"]), trace.at(window["end"])
+        for start, end, owner in intervals[pins[job]]:
+            if start >= right:
+                break
+            duration = min(end, right) - max(start, left)
+            if duration > timedelta(0) and owner != window["attempt"]:
+                blocked[window["attempt"]] += duration // timedelta(microseconds=1)
+    return dict(coverage="complete", wait_ms=sum(blocked.values()) / 1000, affected=len(blocked),
+                basis="exclusive-seat-same-tool-dispatch", internal_queue="unknown")
+
+
+def failure_links(plan, events, complete):
+    """Only connect recorded hard-prerequisite blocks to earlier failures."""
+    if not complete:
+        return dict(coverage="partial", links=[], unresolved=None)
+    specs = {job["id"]: job for job in plan["jobs"]}
+    last, links, unresolved = {}, [], 0
+    for event in events:
+        kind, key = event["kind"], event["job"]
+        if key not in specs:
+            continue
+        if kind in ("job-pending", "job-carried", "attempt-started", "attempt-deferred"):
+            last.pop(key, None)
+        if kind == "job-blocked" and event["details"].get("reason") == "A prerequisite did not pass":
+            job = specs[key]
+            hard = set(job["needs"]) - set(job.get("quorum", {}).get("members", []))
+            causes = [last[dep] for dep in sorted(hard) if dep in last]
+            if not causes or "adaptive_gate" in job or "observer_trigger" in job:
+                unresolved += 1
+            elif len(links) < 256:
+                links.append(dict(job=key, event=event["id"], prerequisites=causes[:32]))
+                unresolved += max(0, len(causes) - 32)
+            else:
+                unresolved += 1
+        if kind.startswith(("job-", "attempt-")) and kind.split("-", 1)[1] in trace.JOB_TERMINAL:
+            if kind.endswith("-passed"):
+                last.pop(key, None)
+            else:
+                last[key] = dict(job=key, event=event["id"], attempt=event.get("attempt"), kind=kind)
+    return dict(coverage="partial" if unresolved else "complete", links=links, unresolved=unresolved)
+
+
 def project(plan, events, attempts, states, complete):
     graph = dependency_graph(plan, attempts)
     completed, controls, waits, peaks, windows = {}, {}, [], {}, []
@@ -259,9 +330,20 @@ def project(plan, events, attempts, states, complete):
     def series(items):
         known = [value for value in items if value is not None]
         return distribution(known, len(items) - len(known))
+    waits_by_slot = wait_overlap(plan, attempts, windows, complete, unknown_waits)
+    kinds = {job["id"]: job.get("kind") for job in plan["jobs"]}
+    by_route = {}
+    for route, local in (("local_tool", True), ("harness", False)):
+        selected = [item for item in attempts.values() if kinds[item["job"]] is not None
+                    and (kinds[item["job"]] == "tool") == local]
+        intervals = [trace.elapsed(item["dispatched_at"], item["ended_at"]) for item in selected]
+        by_route[route] = dict(attempts=len(selected), latency=series(intervals),
+                               observed_ms=sum(value for value in intervals if value is not None)
+                               if any(value is not None for value in intervals) else None)
     return dict(coverage="retained-complete" if complete else "partial-retained",
                 occupancy=occupancy(attempts, plan["run_slots"], complete),
-                wait_overlap=wait_overlap(plan, attempts, windows, complete, unknown_waits),
+                wait_overlap=waits_by_slot, dispatch_by_route=by_route,
+                failure_links=failure_links(plan, events, complete),
                 observed_path=observed_path(graph, attempts, windows,
                     [event["at"] for event in events if event["kind"] == "run-started"], complete),
                 tool_overlap=tool_overlap(plan, attempts, complete),
@@ -270,7 +352,8 @@ def project(plan, events, attempts, states, complete):
                     basis="latest-run-admission-and-observed-prerequisite-pass; includes-local-wait-not-provider-queue"),
                 preparation=series(preparation), execution=series(execution),
                 observed_active_peaks={scope: peaks.get(scope) for scope in ("run", "project", "workspace")},
-                blocked_dependencies=blocked, provider_queue="unknown", tool_contention="unknown")
+                blocked_dependencies=blocked, provider_queue="unknown",
+                tool_contention=tool_waits(plan, attempts, windows, waits_by_slot["coverage"] == "complete"))
 
 
 def admission_time(events, complete, state):
