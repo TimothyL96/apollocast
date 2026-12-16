@@ -81,7 +81,7 @@ A **profile** is a reusable starting team. Choose **Start from profile** when yo
 | --- | --- |
 | **Delivery** | Coordinator, two workers, and a reviewer. |
 | **Checks only** | An empty cast. Assign deterministic jobs to `local-check`. |
-| **Custom** | A coordinator. Use **Add seat** to build the rest of the team. |
+| **Custom** | A coordinator. Use **Add member** to build the rest of the team. |
 
 ## A small vocabulary
 
@@ -104,9 +104,9 @@ The labels below describe the same objects in Setup, Live Office and the CLI; yo
 
 ## Configure seats in Crew Portrait
 
-A **role** describes the kind of work. A **seat** is one instance of a role and has a stable ID used in plans. Select a character in **Crew Portrait** or use **Find a seat** to open its inspector. Add seats with **Add seat**, or drag a role or seat onto a manager. Set **Reports to** to change the reporting tree and **Job inputs** to set which seats provide prerequisites. **Capacity & seat counts** changes the run's parallel slot limit and lets you reassign direct reports when you remove a seat.
+A **role** describes the kind of work. A **seat** is one instance of a role and has a stable ID used in plans. Select a character in **Crew Portrait** or use **Find a member** to open its inspector. Add members with **Add member**, or drag a role or seat onto a manager. Set **Reports to** to change the reporting tree and **Seat-wide prerequisites** to set which seats provide prerequisites. **Capacity & team size** changes the run's parallel slot limit and lets you reassign direct reports when you remove a seat.
 
-On a narrow screen, **Hierarchy** stacks reporting lines vertically. **Job handoffs** shows work that must finish before a seat can start.
+On a narrow screen, **Hierarchy** stacks reporting lines vertically. **Task handoffs** shows work that must finish before a seat can start.
 
 Open **Seat options → Naming** to display the **Role ID**, enter a **Custom name**, or choose **Generated name**. A generated name stays with the seat in the saved assignment. Starting another assignment from the profile runs the generator for each seat in that mode. [Example crew voices](personas.md)
 
@@ -114,7 +114,7 @@ Runtime settings inherit one field at a time. **Team runtime defaults** apply fi
 
 ## Design a custom architecture
 
-Open **Architecture** in the existing Team & work view to explicitly enable typed graphs. Keep a legacy hierarchy, or use independent seats, multiple reporting roots, nested groups and separately directed channels. Edit a custom role and optional observer subscriptions, use drag-to-prefill or the endpoint form, then save the validated draft. Select exact job disclosure and correlation in Plan jobs and review the frozen routes in Office before approval. The [collective execution guide](collective-execution.md) explains the available controls and limits. Static exchanges and the bounded deferred managed-report request/reply path are implemented; arbitrary live native communication and intervention are not.
+Open **Architecture** in the existing Team & work view to explicitly enable typed graphs. Keep a legacy hierarchy, or use independent seats, multiple reporting roots, nested groups and separately directed channels. Edit a custom role and optional observer subscriptions, use drag-to-prefill or the endpoint form, then save the validated draft. Select exact job disclosure and correlation in Plan tasks and review the frozen routes in Office before approval. The [collective execution guide](collective-execution.md) explains the available controls and limits. Static exchanges and the bounded deferred managed-report request/reply path are implemented; arbitrary live native communication and intervention are not.
 
 For larger Custom teams, use **Find diagram endpoint**, the endpoint page controls and the diagram layer picker. Reporting, seat prerequisites, nested group membership and channels are separate layers. The diagram shows at most 18 endpoints at a time and counts relationships outside that projection; all channel editing and endpoint selectors remain available in the complete forms. Filtering or auto-arranging is display-only, not a permission or graph edit.
 
@@ -182,16 +182,20 @@ python -I orchestrate.py profile --project PROJECT export "Export team" > export
 python -I orchestrate.py profile --project OTHER_PROJECT import --name "Export team" --file export-team.json
 ```
 
-## Plan jobs in Crew Portrait
+<a name="plan-jobs-in-crew-portrait"></a>
 
-1. Save the assignment and choose **Plan jobs**. A **plan draft** describes who does each job, its instruction, inputs, and prerequisites. Choose **Tool check**, **Harness response**, or **Scoped edit**. A harness response takes committed read paths. An edit also needs the exact files it may replace or create. [Job kinds and JSON fields](run-engine.md#job-specification)
+## Plan tasks in Crew Portrait
+
+Use [the illustrated workflow](workflow.md) to follow a saved task from the team view through review. A guided assignment remembers the most recent saved task, selected member and board for the matching project and revision. Reopening it never starts work. The starting profile shows the first five members and their declared runtimes. Confirm the actual model, tool grants and selected guidance in the exact plan.
+
+1. Save the assignment and choose **Plan tasks**. A **plan draft** describes who does each job, its instruction, inputs, and prerequisites. Choose **Tool check**, **Harness response**, or **Scoped edit**. A harness response takes committed read paths. An edit also needs the exact files it may replace or create. [Job kinds and JSON fields](run-engine.md#job-specification)
 2. For a tool job, choose a pinned version and enter its inputs or select committed JSON. [CSV inputs and commit inference](tools.md#check-a-committed-csv)
 3. To plan a review checkpoint, choose the author jobs, then **Bind criterion** to link the saved criteria to the evidence jobs. For example, attach a check of the downloaded rows to the export criterion. [Review checkpoint options](run-review.md)
-4. Select **Save plan draft**, then **Preview plan**. The preview resolves the Git commit, owners, effective runtime, dependencies, pins, and scope. Use **Review blocking jobs** to find held work and any available grant. If the saved assignment changes, review and resave the plan draft before previewing again.
+4. Select **Save plan draft**, then **Preview plan**. The preview resolves the Git commit, owners, effective runtime, dependencies, pins, and scope. Use **Review blocked tasks** to find held work and any available grant. If the saved assignment changes, review and resave the plan draft before previewing again.
 5. Choose **Open Live Office**. Check readiness there and choose **Approve this plan** to freeze the preview's exact digest as an **approved plan**. **Start** dispatches work separately. [Watch and steer the run](live-office.md)
 
 Use **Import JSON specification** to start a draft from a file. The [CLI](run-engine.md#preview-approve-and-start) can also preview and approve a specification directly.
 
 For advanced Custom work, the eight editable graph starters, directed external delegation, selected observer jobs, candidate preference inspector and optional bounded retry controls are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). These remain opt-in, with the same exact plan and reviewed-delivery safeguards; browser and native qualification remain open.
 
-In Plan jobs, the graph workflow starter generates the eight editable workflow specifications from compatible saved graph profiles; the normal draft, preview, approval and Start steps still apply. Office also exposes the managed request inbox, report-backed candidate ballot input, and separate fresh action previews. [Collective execution](collective-execution.md#executable-workflow-starters) describes exact scope and limitations.
+In Plan tasks, the graph workflow starter generates the eight editable workflow specifications from compatible saved graph profiles; the normal draft, preview, approval and Start steps still apply. Office also exposes the managed request inbox, report-backed candidate ballot input, and separate fresh action previews. [Collective execution](collective-execution.md#executable-workflow-starters) describes exact scope and limitations.

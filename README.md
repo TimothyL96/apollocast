@@ -1,89 +1,35 @@
-<div align="center">
+# Apollo Cast
 
-# 🚀 Apollo Cast
+Plan software work in a local Git project, assign tasks to coding agents, and review the evidence before exporting a patch. Start with a CSV check that needs no AI account.
 
-<p><sup><i>Evolved from <a href="https://github.com/TimothyL96/cursor-orchestration">cursor-orchestration</a>.</i> 🌱</sup></p>
+[Quick start](#quick-start) · [Screen-by-screen guide](docs/workflow.md) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Roadmap](TODO.md)
 
-<p>
-  <strong>Your AI. Your architecture.</strong>
-  <br>
-  An intelligence-first AI harness for software engineering, from a single agent to entire networks.
-</p>
+![Live Office with four team members, one active attempt and Vega waiting for a prerequisite](docs/assets/workflow/apollo-cast-office-durable.png)
 
-<p><sub><i>Inspired by Apollo, the Greek god of light and leader of the nine Muses: illuminating new paths to intelligence.</i> ☀️</sub></p>
-
-[Explore Apollo](#why-apollo) · [Get started](#quick-start) · [Documentation](#explore-further) · [Roadmap](TODO.md)
-
-</div>
-
-<p align="center">
-  <img src="docs/assets/design/readme-intelligence-patterns.svg" width="950" alt="Five intelligence patterns: hierarchy, peer network, hybrid coordination, competing teams with separate selection, and a scoped observer outside the reporting hierarchy">
-  <br>
-  <i>Shape your crew, instructions, context and connections.</i>
-</p>
-
-<br>
+*Live Office during a synthetic export investigation. Select a team member to inspect their task, inputs and evidence.*
 
 ## Why Apollo?
 
-**Intelligence is more than the model.** Context gets lost, work gets repeated, and more agents can mean more overhead, not better answers.
-
-We're building Apollo as a **fully customizable and adaptive system** to get more out of the AI you already have.
-
-| Capability | What it unlocks |
-| --- | --- |
-| 🧠 **Context Engine** | Recover context and reuse knowledge and evidence across sessions. |
-| 🕸️ **Intelligence Graph** | Shape teams, branches, observers and knowledge flow. |
-| ⚡ **Adaptive Engine** | Opt into live adaptation: activate specialists, redirect work and reallocate compute. |
-| 🛰️ **Apollo HQ** | Follow agents, decisions, evidence and costs in a live visual workspace. |
-| 🔬 **Research Lab** | Run experiments, measure outcomes and discover better strategies. |
-| 🎛️ **Make it yours** | Mix models, harnesses, tools, roles and instructions in reusable profiles. |
-
-<br>
+A report can describe what an agent thinks happened. A check can test a specific claim against committed files. Apollo keeps those results separate, records the exact work you approved and lets a reviewer decide whether a change is ready to export.
 
 ## Meet Apollo
 
-**Imagine a stubborn bug.** (Target workflow)
+| [Choose a team](docs/workflow.md#2-team-and-work) | [Review the plan](docs/workflow.md#3-review-and-start) |
+| --- | --- |
+| ![Crew Portrait and the selected member’s assignment](docs/assets/workflow/apollo-cast-team-builder.png) | ![Plan preview listing tasks, access and readiness](docs/assets/workflow/apollo-cast-plan-preview.png) |
+| Assign a task, choose a runtime and decide which inputs each member receives. | Check file scope, dependencies and permissions before starting work. |
 
-One team reproduces it; another challenges the diagnosis. An observer spots missing evidence. With adaptation enabled, Apollo brings in a specialist. An independent reviewer checks the fix.
+Try a [local check](examples/README.md#run-your-first-check), [investigate with a small team](examples/README.md#investigate-with-a-small-team) or [review a patch](examples/README.md#deliver-a-small-reviewed-patch). Native jobs require a supported installation and an authorized account. See the [harness matrix](docs/harness-qualification.md) for tested limits.
 
-Start with a ready-made or saved profile, or design your own. Keep the team fixed or opt into the supported bounded adaptive policies. Work from your terminal or follow recorded progress in Apollo HQ.
+## Beyond orchestration
 
-<p align="center">
-  <img src="docs/assets/design/readme-live-office.webp" width="850" alt="Apollo HQ concept art: a creative AI engineering studio with individual workstations, collaborative tables, and an observer on the mezzanine">
-  <br>
-  <i>Apollo HQ · Live Office concept</i>
-</p>
-
-<br>
-
-## 🔬 Beyond orchestration
-
-**What happens when intelligence learns to organize itself?**
-
-Compare single agents, fresh sessions and entire teams under controlled conditions. Measure quality, reliability, cost and time to discover better strategies.
-
-<p align="center">
-  <img src="docs/assets/research/23_quality_cost_pareto_frontier.svg" width="420" alt="Illustrative quality and compute tradeoffs among alternative configurations">
-  <br>
-  <i>Illustrative tradeoffs, not measured Apollo results.</i>
-</p>
-
-**🧬 Inspired by nature. Engineered with science.**
-
-Neuroscience, biology and evolution inspire how Apollo explores, remembers and adapts.
-
-Computer science, classical AI, information theory, decision theory and mathematical optimization turn those ideas into testable mechanisms.
-
-Collective intelligence, swarm behavior and organizational principles guide how independent minds specialize, collaborate and converge.
-
-<br>
+The [Research Lab](docs/README.md) supports controlled comparisons. Broader strategy optimization remains on the [roadmap](TODO.md). The [research index](docs/research-index.md) separates design proposals and illustrative results from shipped behavior. Explore the diagrams of [coordination patterns](docs/assets/design/readme-intelligence-patterns.svg) and [illustrative quality and cost tradeoffs](docs/assets/research/23_quality_cost_pareto_frontier.svg).
 
 <a name="quick-start"></a>
 
 ## 🚀 Quick start
 
-**Try the current checkout.** Requires Git and Python 3.8+; no AI account is needed for the first local check. Use `python3` on macOS/Linux or `py -3` on Windows (or `python` if it resolves to a supported Python).
+Install Git and Python 3.8 or later. On macOS or Linux use the commands below. On Windows replace `python3` with `py -3` or a supported `python`. Skip the clone step if you already have the checkout.
 
 ```sh
 git clone https://github.com/TimothyL96/apollocast.git apollo-cast

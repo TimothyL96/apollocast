@@ -142,6 +142,14 @@ def save_profile(db, name, team, *, version=None):
 
 def profile_summary(name, team, built_in):
     nodes = team["nodes"]
+
+    def runtime(node):
+        effective = {**team.get("defaults", {}), **team.get("role_defaults", {}).get(node["role"], {}),
+                     **node.get("settings", {})}
+        return dict(id=node["id"], harness=effective.get("harness"), model=effective.get("model"),
+                    tool_count=len(node.get("tools", [])),
+                    guidance_count=len(set(team.get("guidance", []) + node.get("guidance", []))))
+
     return {
         "name": name,
         "built_in": built_in,
@@ -150,6 +158,7 @@ def profile_summary(name, team, built_in):
         **({"starter_behaviors": sorted({behavior for node in nodes for behavior in
            node.get("custom_role", {}).get("behaviors", ["report", "edit"]) if behavior in ("report", "edit")})}
            if "architecture" in team else {}),
+        "runtime_summary": [runtime(node) for node in nodes[:5]],
         "cast": [{k: node[k] for k in ("id", "role", "name_mode", "name")} for node in nodes[:5]],
     }
 

@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Guided work and evidence review
+
+Base `a8e3f8b`. The [guided workflow](../workflow.md) uses sanitized browser fixtures. Builder and Office passed with Chromium Headless Shell including saved navigation, edited registration preview invalidation, exact check registration, task paging, review and evidence links. The layout checks cover selected controls and page overflow at the captured widths. Builder initially failed on the old Find job selector and later on the old readiness wording. The updated assertions passed on rerun, including navigation from review back to the task editor and goal. Profile summaries respect team, role and member settings in order. Both previews now share native skill details.
+
+Across both batches, 19 distinct focused compile-first Python suites passed 248 tests with 11 POSIX-only skips. The four Node suites passed 36 tests. These results exclude the full hosted matrix, human accessibility review, other platforms and live native qualification. The backlog retains 17 strategy items and five optional research entries.
+
 ## 2026-12-17 | Native registry and single-skill reports
 
 Base `e3bd849`. The registry fixture checks malformed input, missing consent, stale selection, partial provider metadata and redaction. Planner and adapter fixtures exercise disabled mode, exact approval, changed source, directory injection, extra commands and unexpected access. Focused integration, guidance, Claude adapter and native catalog suites passed 60 tests with five skips. No vendor account or native activation was exercised. [Native limitations](../harness-qualification.md#native-registry-and-single-skill-reports).

@@ -38,7 +38,7 @@
   }
 
   const contextLabels = {
-    assignment_intent: "Assignment intent", job_instruction: "Job instruction",
+    assignment_intent: "Assignment intent", job_instruction: "Task instruction",
     seat_identity: "Seat identity", commit: "Plan commit", acceptance_observations: "Approved check observations",
     edit_contract: "Edit protocol and approved destinations", observer_metadata: "Selected lifecycle metadata",
     role_instructions: "Reusable role instructions", shared_guidance: "Selected shared guidance text", assignment_note: "Assignment notes",
@@ -52,7 +52,7 @@
     return [
       ["Seat context mode", context.mode === "source-blind-acceptance" ? "Source-blind acceptance" : "Standard jobs"],
       ["Selected optional groups", names(context.selected) || "None"],
-      ["Effective job inputs", names(context.effective)],
+      ["Effective task inputs", names(context.effective)],
       ["Order-only dependencies", context.order_only_dependencies.join(", ")],
     ];
   }
@@ -225,7 +225,7 @@
   }
 
   function render(container, result, {prepare, refresh, changed} = {}) {
-    const heading = element("h3", "Job readiness");
+    const heading = element("h3", "Task readiness");
     const section = element("section", null, "plan-readiness");
     const cards = [];
     function updatePlan() {
@@ -246,5 +246,28 @@
     container.replaceChildren(section);
   }
 
-  window.ApolloReadiness = {render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
+  function nativeSkill(skill) {
+    const section = element("section");
+    section.append(element("h4","Native skill · " + skill.source),
+      element("p","Claude " + skill.version + " · /" + skill.name + " receives this report prompt only. No tools or hooks."),
+      element("p","Revision " + skill.revision + " · SHA-256 " + skill.sha256,"readiness-paths"),
+      element("pre",skill.content || "Open full preview to inspect the skill.","readiness-paths"));
+    return section;
+  }
+
+  function accessSummary(plan) {
+    const jobs = plan.jobs;
+    const native = jobs.filter(j => j.kind !== "tool" && !j.merge);
+    const writes = new Set(jobs.flatMap(j => [...(j.write_paths || []), ...(j.new_paths || [])]));
+    const files = new Set(jobs.flatMap(j => (j.files || [j.input_file,j.observed_file]).filter(Boolean).map(f => f.path)).filter(Boolean));
+    const section = element("div",null,"plan-access");
+    const count = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
+    const counts = [count(native.length, "native task"), count(files.size, "listed input file"),
+      count(writes.size, "proposed file change"),
+      count(jobs.filter(j => j.guidance || j.native_skill).length, "task") + " with shared resources"];
+    for (const label of counts) section.append(element("span",label));
+    return section;
+  }
+
+  window.ApolloReadiness = {nativeSkill, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
 })();

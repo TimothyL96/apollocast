@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {startBrowser} from "./browser-startup.mjs";
-import {fixtureEnvironment, fixtureCliArgs, waitForFixtureUrl} from "./browser-fixture.mjs";
+import {fixtureEnvironment, fixtureCliArgs, waitForFixtureUrl, layoutIssues} from "./browser-fixture.mjs";
 
 const browser = process.env.BROWSER_BIN;
 if (!browser) throw Error("Set BROWSER_BIN to a local Chromium browser");
@@ -288,6 +288,10 @@ sys.exit(work(Path(project), run, revision))
   }
   async function capture(name) {
     if (!captured) return;
+    if (/^(guided-goal|guided-review|project-check-preview|plan-preview|team-builder|apollo-cast-office-|office-review)/.test(name)) {
+      const issues = await js("(" + layoutIssues.toString() + ")()");
+      assert.deepEqual(issues, [], "Check layout at " + name + ": " + issues.join(", "));
+    }
     const {data} = await send("Page.captureScreenshot", {format: "png", captureBeyondViewport: false});
     await fs.writeFile(path.join(captured, name + ".png"), Buffer.from(data, "base64"));
   }
@@ -402,10 +406,10 @@ sys.exit(work(Path(project), run, revision))
   const approvalFacts = await js(`Object.fromEntries([...document.querySelectorAll("#plan-result .candidate-item > strong")].flatMap(
     heading => [...heading.nextElementSibling.querySelectorAll("dt")].map(term =>
       [term.textContent, term.nextElementSibling.textContent])))`);
-  assert.equal(approvalFacts["Job instruction"], "Evaluate the member manifest.");
+  assert.equal(approvalFacts["Task instruction"], "Evaluate the member manifest.");
   assert.equal(approvalFacts["Effective seat instructions"], scopeReviewer.instructions_default + "\n\n" + extraReview);
   assert.equal(approvalFacts["Selected optional groups"], "None");
-  assert.doesNotMatch(approvalFacts["Effective job inputs"], /Committed job files/);
+  assert.doesNotMatch(approvalFacts["Effective task inputs"], /Committed job files/);
   await click("#plan-dialog .dialog-close");
   const draft = await api("create", {title: "Validate the member export", criteria: "All 33 expected IDs are present", profile: "Delivery"});
   const names = ["Mira", "Atlas", "Rook", "Vega"];
@@ -586,6 +590,7 @@ sys.exit(work(Path(project), run, revision))
   await capture("office-review-ready");
   await click('#inspector [data-focus-key="review"]');
   await wait(text("#dialog-body") + "?.includes('Committed candidate files')");
+  await capture("office-review-evidence");
   await focus(".handoff-status button");
   await key("Enter", 13);
   assert.equal(await js("document.activeElement.textContent"), "Record a human decision");
@@ -1195,6 +1200,7 @@ sys.exit(work(Path(project), run, revision))
   await key("Escape", 27);
   await click('#inspector [data-focus-key="review"]');
   await wait(text("#dialog-body") + "?.includes('stale assignment revision')");
+  assert.match(await js(text(".review-overview")), /passed with receipts.*reported only/);
   assert.match(await js(text(".handoff-status")), /Review blocked.*stale assignment revision/);
   assert.equal(await js(find("#dialog-body button.primary") + " === null"), true);
   await js("Array.from(document.querySelectorAll('#dialog-body button')).find(button => " +
@@ -1313,6 +1319,7 @@ sys.exit(work(Path(project), run, revision))
   assert.match(await js(text("#office-filter-summary")), /listed sessions/);
   assert.equal(await js(`Boolean(document.querySelector('#office-cards [data-run="${castRun.id}"]'))`),true);
   await js(`(() => {const picker=document.querySelector('#office-filter');picker.value='all';picker.dispatchEvent(new Event('change'));})()`);
+  assert.match(await js(text("#office-cards")), /tasks passed/);
   for (const size of [100, 500]) {
     const large = await api("create", {title: `${size}-seat verification roster`, profile: "Delivery"});
     const worker = large.team.nodes.find(seat => seat.role === "worker");

@@ -182,7 +182,8 @@ function create(canvas, markers, onSelect) {
     if (floor) context.drawImage(floor, 0, 0);
     else drawFloor(context);
     const objects = [];
-    for (const station of stations) {
+    // Use the stable layout for this page, without drawing empty workstations.
+    for (const station of positions.values()) {
       const [x, y] = station.desk;
       objects.push({depth: x + y + 72, paint: () => desk(context, x, y, station === stations[2] ? wood : lightWood)});
       if (station.chair) {

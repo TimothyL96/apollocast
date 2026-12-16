@@ -48,7 +48,7 @@ LIMIT = 32 * 1024 * 1024
 ACTIONS = {"projects", "list", "get", "create", "update", "preview", "save-profile", "export", "import",
            "profile-library", "profile-pin", "profile-version", "profile-put", "profile-restore",
            "profile-versions", "profile-default", "profile-retire", "profile-compose"}
-CATALOG_ACTIONS = {"list", "show", "test", "propose", "prepare", "candidate", "approve"}
+CATALOG_ACTIONS = {"project-base", "prepare-project", "list", "show", "test", "propose", "prepare", "candidate", "approve"}
 PLAN_DRAFT_ACTIONS = {"plan-draft", "plan-draft-save", "plan-draft-workflow", "plan-draft-profile-workflow"}
 
 

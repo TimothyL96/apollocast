@@ -53,6 +53,14 @@ test("frozen plans use actual effective needs; old seats cannot invent new edges
   assert.deepEqual(plain(row.edges.map(({id,content})=>({id,content}))),[{id:"a1",content:"Order only"},{id:"unknown",content:"Unresolved prerequisite"}]);
   assert.deepEqual(plain(dependencies([{id:"x",seat:"local-check",kind:"tool",needs:[]}],[],true)[0].edges),[]);
 });
+test("team member task context shows incoming and outgoing dependencies without inventing handoffs", () => {
+  const {taskConnections}=sandbox.window.ApolloJourney;
+  const own=taskConnections(jobs,seats,"a");
+  assert.deepEqual(plain(own.map(row => [row.job.id,row.recipients.map(r => [r.job.id,r.content])])),
+    [["a1",[["b1","Selected output"]]],["a2",[["b1","Order only"]]]]);
+  assert.deepEqual(plain(taskConnections(jobs,seats,"b")[0].missingSeats),["missing"]);
+  assert.deepEqual(plain(taskConnections(jobs,seats,"unknown")),[]);
+});
 
 test("typed profiles and starter owners respect configured role behavior", () => {
   const graphProfiles=[{name:"Observer",seats:1,built_in:true,starter_behaviors:[]},

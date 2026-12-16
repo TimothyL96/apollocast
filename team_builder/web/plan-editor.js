@@ -244,7 +244,7 @@ window.ApolloPlanning = (() => {
           (job.kind === "edit" && (!optionalList(job.write_paths) || !optionalList(job.new_paths))))) {
       throw Error("Import a specification with named jobs, supported job types and list fields.");
     }
-    if (new Set(raw.jobs.map(job => job.id)).size !== raw.jobs.length) throw Error("Use unique job IDs.");
+    if (new Set(raw.jobs.map(job => job.id)).size !== raw.jobs.length) throw Error("Use unique task IDs.");
     if (raw.review !== undefined && (!object(raw.review) || !stringList(raw.review.authors) ||
         !optionalList(raw.review.candidates) || !Array.isArray(raw.review.criteria) ||
         raw.review.criteria.some(item => !object(item) || typeof item.id !== "string" ||
@@ -273,8 +273,8 @@ window.ApolloPlanning = (() => {
         dirty ? "Unsaved plan draft" : revision ? "Plan draft · revision " + revision :
         spec ? "No saved plan draft" : "";
       $("execution-guidance").textContent = teamDirty || stale || !spec ? "" :
-        !spec.jobs.length ? "Add a job or import a specification to begin." :
-        dirty ? "Save your plan to preview its jobs and permissions." :
+        !spec.jobs.length ? "Add a task or import a specification to begin." :
+        dirty ? "Save your plan to review task inputs and permissions." :
         "Preview the saved plan against committed files and check job readiness.";
       $("execution-team-save").hidden = !teamDirty;
       $("execution-fields").inert = !editable();
@@ -474,7 +474,7 @@ window.ApolloPlanning = (() => {
 
     function rename(job, next) {
       if (!idPattern.test(next) || spec.jobs.some(item => item !== job && item.id === next)) {
-        message("Enter a unique job ID using letters, numbers, periods, underscores or hyphens.");
+        message("Enter a unique task ID using letters, numbers, periods, underscores or hyphens.");
         return false;
       }
       const original = job.id;
@@ -554,7 +554,7 @@ window.ApolloPlanning = (() => {
       parent.append(heading);
       const identifiers = element("div", null, "execution-pair");
       parent.append(identifiers);
-      const jobId = textField(identifiers, "Job ID", job.id, () => {});
+      const jobId = textField(identifiers, "Task ID", job.id, () => {});
       jobId.maxLength = 80;
       jobId.onchange = () => {
         if (jobId.value === job.id) return;
@@ -578,7 +578,7 @@ window.ApolloPlanning = (() => {
         $("execution-job").querySelector("[data-job-owner]").focus();
       }).dataset.jobOwner = "";
       const types = seats.length || job.kind !== "tool" ? Object.entries(kinds) : [["tool", kinds.tool]];
-      const kind = selectField(parent, "Job type", types, job.kind, value => {
+      const kind = selectField(parent, "Task type", types, job.kind, value => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
@@ -599,7 +599,7 @@ window.ApolloPlanning = (() => {
       }
       if (ownerContext?.mode === "source-blind-acceptance")
         parent.append(element("p", "Choose Harness response and enable Source-blind acceptance reviewer for this seat.", "hint"));
-      textField(parent, "Job instruction", job.instruction, value => { job.instruction = value; changed(); }, true)
+      textField(parent, "Task instruction", job.instruction, value => { job.instruction = value; changed(); }, true)
         .maxLength = 4000;
       if (job.kind === "tool") editTool(parent, job);
       else {
@@ -922,7 +922,7 @@ window.ApolloPlanning = (() => {
           });
       }
       editSatisfaction(parent, job);
-      parent.append(button("Remove job", () => {
+      parent.append(button("Remove task", () => {
         if (!window.confirm("Remove " + job.id + " from the plan draft and its job references?")) return;
         spec.jobs = spec.jobs.filter(item => item !== job);
         replaceId(job.id);
@@ -1526,7 +1526,13 @@ window.ApolloPlanning = (() => {
       if (editJobs.length && !candidate) {
         parent.append(element("p", "Open a scoped edit’s attempt in Live Office to inspect its patch. " +
           "Add a project check on the combined candidate to use edit jobs as review authors.", "hint"));
-        parent.append(element("p", "If the needed project check is not listed, prepare its reviewed definition with the existing CLI tool prepare-project --definition command. Return here and select the exact registered version; no command is run from this preview.", "hint"));
+        parent.append(button("Register a project check", async () => {
+          await $("tools").onclick();
+          if ($("catalog-dialog").open) {
+            $("project-check").open = true;
+            $("check-ref").focus();
+          }
+        }));
       }
       if (spec.jobs.length && !authorJobs.length) {
         parent.append(element("p", "Assign an author job to a non-reviewer seat to bind a criterion.", "hint"));
@@ -1613,7 +1619,7 @@ window.ApolloPlanning = (() => {
       renderRoster();
       starter.hidden = !assignment.team.architecture;
       if (current) editJob($("execution-job"), current);
-      else $("execution-job").append(element("p", "Add a job to set its owner, instructions and inputs.", "hint"));
+      else $("execution-job").append(element("p", "Add a task to set its owner, instructions and inputs.", "hint"));
       editReview();
       controls();
     }
@@ -1635,7 +1641,11 @@ window.ApolloPlanning = (() => {
           });
         }
         message("");
-        if (!panel.hidden) $("execution-preview-heading").focus();
+        controls();
+        if (!panel.hidden) {
+          $("execution-preview-heading").focus();
+          if ($("team-page").dataset.journey === "3") $("guided-steps").scrollIntoView({block:"start"});
+        }
       });
     }
     function handoff(result) {
@@ -1650,7 +1660,7 @@ window.ApolloPlanning = (() => {
       if (guided) url.searchParams.set("journey", "review");
       if (result.draft_revision != null) url.searchParams.set("draft_revision", result.draft_revision);
       office.href = url;
-      const review = button("Review blocking jobs", () => {
+      const review = button("Review blocked tasks", () => {
         const job = [...$("execution-readiness").querySelectorAll(".readiness-job")]
           .find(article => result.readiness[article.dataset.job]?.approval_blocked);
         const heading = job?.querySelector("h4");
@@ -1661,14 +1671,14 @@ window.ApolloPlanning = (() => {
       });
       const edit = button("Edit first blocking task", () => {
         const id = Object.keys(result.readiness).find(id => result.readiness[id].approval_blocked);
-        if (id) openForWork(id);
+        if (id) { clearPreview(); controls(); openForWork(id); }
       });
       const update = () => {
         const reports = Object.values(result.readiness);
         const blocked = reports.filter(report => report.approval_blocked).length;
         const held = reports.filter(report => !report.ready).length;
-        status.textContent = blocked ? blocked + (blocked === 1 ? " job blocks" : " jobs block") + " approval. Review the job readiness details." :
-          (held ? held + (held === 1 ? " job is" : " jobs are") + " held at preview. " : "All jobs are ready at preview. ") +
+        status.textContent = blocked ? blocked + (blocked === 1 ? " task blocks" : " tasks block") + " approval. Review the task readiness details." :
+          (held ? held + (held === 1 ? " task is" : " tasks are") + " held at preview. " : "All tasks are ready at preview. ") +
           "Live Office checks this assignment again before run approval.";
         office.hidden = Boolean(blocked);
         review.hidden = !blocked;
@@ -1685,9 +1695,13 @@ window.ApolloPlanning = (() => {
       title.id = "execution-preview-heading";
       title.tabIndex = -1;
       const {summary, update} = handoff(result);
-      const counts = Object.entries(kinds).map(([kind, label]) => `${plan.jobs.filter(job => job.kind === kind).length} ${label.toLowerCase()}`).join(" · ");
-      const overview = element("p", `${plan.jobs.length} planned tasks · ${counts}. ${plan.review ? "Independent acceptance review configured." : "No separate acceptance review configured."} Preview only; approval and Start are separate. Cost is not estimated here.`, "hint");
-      parent.append(title, overview, summary, facts([
+      const counts = Object.entries(kinds).flatMap(([kind, label]) => {
+        const count = plan.jobs.filter(job => job.kind === kind).length;
+        return count ? [`${count} ${label.toLowerCase()}${count === 1 ? "" : "s"}`] : [];
+      }).join(" · ");
+      const overview = element("p", `${plan.jobs.length} planned task${plan.jobs.length === 1 ? "" : "s"} · ${counts}. ${plan.review ? "Independent acceptance review configured." : "No separate acceptance review configured."} Approve the exact plan before starting. Cost is not estimated here.`, "hint");
+      const identity = element("details",null,"plan-identity");
+      identity.append(element("summary","Plan identity and execution limits"), facts([
         ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
         ["Plan digest", result.id], ["Git commit", plan.commit],
         ["Slots", Object.entries(plan.limits).map(([scope, value]) => scope + " " + value).join(" · ")],
@@ -1719,6 +1733,7 @@ window.ApolloPlanning = (() => {
         ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent · " + g.jobs.join(", ")).join("\n") : null],
         ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals reserved · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
       ]));
+      parent.append(title, overview, ApolloReadiness.accessSummary(plan), summary, identity);
       for (const job of plan.jobs) {
         const owner = plan.assignment.seats.find(seat => seat.id === job.seat);
         const guidance = key => !job.acceptance && (!job.context || job.context.effective.includes(key));
@@ -1726,7 +1741,7 @@ window.ApolloPlanning = (() => {
         card.open = job.id === active;
         card.append(element("summary", job.id + " · " + (owner?.name || job.seat)),
           facts([
-            ["Job type", job.merge ? (job.merge.kind === "unverified-exact-recheck-preview" ? "Exact candidate recheck" : "Deterministic checked merge") : kinds[job.kind]], ["Job instruction", job.instruction],
+            ["Task type", job.merge ? (job.merge.kind === "unverified-exact-recheck-preview" ? "Exact candidate recheck" : "Deterministic checked merge") : kinds[job.kind]], ["Task instruction", job.instruction],
             ["Merge preview", job.merge?.id], ["Merge target tree", job.merge?.target],
             ["Recovery origin",job.merge?.recovery?.current],["Saved decision",job.merge?.recovery?.decision],["Recovery comparison",job.merge?.recovery?.comparison],
             ["Merge parents", job.merge?.parents?.map(item => item.run + " / " + item.checkpoint).join("\n"), "readiness-paths"],
@@ -1768,13 +1783,7 @@ window.ApolloPlanning = (() => {
               Object.entries(owner?.settings || {}).map(([key, value]) => key + " · " +
                 (value ? value + " (" + owner.settings_source[key] + ")" : "Default")).join("\n")],
           ]));
-        if (job.native_skill) {
-          const skill = job.native_skill;
-          card.append(element("h4","Native skill · " + skill.source),
-            element("p","Claude " + skill.version + " · /" + skill.name + " receives this report prompt only. No tools or hooks."),
-            element("p","Revision " + skill.revision + " · SHA-256 " + skill.sha256,"hint"),
-            element("pre",skill.content || "Open full preview to inspect the skill.","readiness-paths"));
-        }
+        if (job.native_skill) card.append(ApolloReadiness.nativeSkill(job.native_skill));
         if (job.guidance) {
           const shared = element("details", null, "execution-preview-job");
           shared.append(element("summary", "Shared guidance · exact approved user-turn text"),
@@ -1824,7 +1833,7 @@ window.ApolloPlanning = (() => {
         $("execution-job").querySelector("h3")?.focus();
       }
     }
-    return {sync, reset, openForWork, preview, snapshot: () => ({jobs:spec?.jobs || [], loaded:Boolean(spec), dirty,
+    return {sync, reset, openForWork, preview, leavePreview: () => { clearPreview(); controls(); }, snapshot: () => ({jobs:spec?.jobs || [], active, loaded:Boolean(spec), dirty,
       revision, basedOn, preview:!$("execution-result").hidden, busy:Boolean(busy)}),
       isDirty: () => dirty, isBusy: () => Boolean(busy)};
   }

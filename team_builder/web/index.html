@@ -49,18 +49,22 @@
     <nav id="guided-steps" class="journey-steps" aria-label="Work journey" hidden></nav>
     <section id="guided-goal" class="journey-card" aria-labelledby="guided-goal-title" hidden>
       <h2 id="guided-goal-title" tabindex="-1">What do you want to accomplish?</h2>
-      <p>Start with a goal and a configuration. Nothing runs until you approve the exact plan and start a work session.</p>
+      <p>Describe the result you need. You’ll review the plan before you approve and start work.</p>
       <form id="guided-form">
         <div class="journey-grid">
           <label class="field">Configuration<select id="guided-mode"><option value="recommended">Recommended</option><option value="quick">Quick task</option><option value="custom">Custom</option></select></label>
           <label class="field">Expected outcome<select id="guided-outcome"><option value="report">Report / investigation</option><option value="check">Local CSV check (no paid account)</option><option value="patch">Reviewed patch</option></select></label>
         </div>
+        <div class="goal-brief">
         <label class="field">Goal<input id="guided-title" required maxlength="180"></label>
-        <label class="field">Success criteria<textarea id="guided-criteria" required rows="3" maxlength="8000"></textarea></label>
+        <label class="field">Success criteria<textarea id="guided-criteria" required rows="3" maxlength="8000" aria-describedby="guided-criteria-help"></textarea></label>
+        <p id="guided-criteria-help" class="hint">Describe how you will know the work is complete. You can edit the goal and criteria after saving.</p>
         <label class="field">Starting profile<select id="guided-profile" required></select></label>
         <p id="guided-reason" class="hint"></p>
         <div id="guided-profile-summary" class="journey-profile" aria-live="polite"></div>
+        </div>
         <div id="guided-check" hidden>
+          <h3>CSV inputs</h3>
           <p>Check identities in a committed CSV in the selected project. No model or native account is used.</p>
           <button id="guided-example" type="button">Fill Apollo sample inputs</button>
           <div class="journey-grid"><label class="field">Committed CSV path<input id="guided-path"></label><label class="field">Identity column<input id="guided-column"></label></div>
@@ -75,7 +79,7 @@
         <span id="status" role="status"></span>
         <button id="reload">Reload draft</button>
         <button id="save" class="primary" hidden>Save draft</button>
-        <button id="execution-open" class="primary" aria-controls="execution-editor" aria-expanded="false">Plan jobs</button>
+        <button id="execution-open" class="primary" aria-controls="execution-editor" aria-expanded="false">Plan tasks</button>
       </div></div>
     <div class="assignment-bar" hidden>
       <label id="assignment-picker" class="picker">Assignment <select id="tickets" aria-label="Open assignment"></select></label>
@@ -91,13 +95,13 @@
       <div class="team-bar">
         <div class="team-summary"><h2 id="team-heading">Team</h2><p id="team-facts"></p></div>
         <div class="team-actions">
-          <details id="add-seat" class="team-menu"><summary>Add seat</summary>
+          <details id="add-seat" class="team-menu"><summary>Add member</summary>
             <div class="palette" id="palette" role="group" aria-label="Add roles"></div>
           </details>
-          <details id="find-seat" class="team-menu"><summary>Find a seat</summary>
+          <details id="find-seat" class="team-menu"><summary>Find a member</summary>
             <div class="find-controls">
-              <label class="field">Seat<select id="seat-picker"></select></label>
-              <button id="edit-picked-seat" type="button">Edit seat</button>
+              <label class="field">Team member<select id="seat-picker"></select></label>
+              <button id="edit-picked-seat" type="button">Edit member</button>
             </div>
           </details>
           <div class="view-selector" role="group" aria-label="Team view">
@@ -125,7 +129,7 @@
       <aside class="seat-inspector" id="seat-inspector" aria-labelledby="seat-heading" hidden>
         <div class="sectionhead"><div id="seat-identity" class="seat-identity"><span id="seat-portrait"></span>
           <div><h2 id="seat-heading" tabindex="-1"></h2><p id="seat-label"></p></div></div>
-          <button id="close-seat" type="button" aria-label="Close seat details">×</button></div>
+          <button id="close-seat" type="button" aria-label="Close member details">×</button></div>
         <div id="inspector"></div>
       </aside></div>
       <div class="team-settings">
@@ -133,7 +137,7 @@
           <label>Title<input id="title" maxlength="180" required></label>
           <label>Acceptance criteria<textarea id="criteria" rows="3" maxlength="8000"></textarea></label>
         </details>
-        <details class="team-options"><summary>Capacity &amp; seat counts</summary>
+        <details class="team-options"><summary>Capacity &amp; team size</summary>
           <div class="counts" id="counts"></div>
         </details>
         <details class="team-options"><summary>Team runtime defaults</summary><div id="defaults"></div></details>
@@ -141,7 +145,7 @@
       </div>
       <section id="execution-editor" aria-labelledby="execution-heading" hidden>
         <div class="execution-header">
-          <div><h2 id="execution-heading" tabindex="-1">Plan jobs</h2><p id="execution-state" role="status"></p></div>
+          <div><h2 id="execution-heading" tabindex="-1">Plan tasks</h2><p id="execution-state" role="status"></p></div>
           <div class="execution-actions">
             <button id="execution-back" type="button">Back to crew</button>
             <button id="execution-reload" type="button">Reload plan</button>
@@ -157,12 +161,12 @@
         <div id="execution-fields">
           <div class="execution-layout">
             <div class="execution-roster">
-              <div class="execution-subhead"><h3>Jobs</h3><button id="execution-add" type="button">Add job</button></div>
-              <label id="execution-job-search" class="field" hidden>Find job<input id="execution-job-filter" type="search" autocomplete="off"></label>
+              <div class="execution-subhead"><h3>Tasks</h3><button id="execution-add" type="button">Add task</button></div>
+              <label id="execution-job-search" class="field" hidden>Find task<input id="execution-job-filter" type="search" autocomplete="off"></label>
               <ul id="execution-jobs"></ul>
-              <p id="execution-job-empty" role="status" hidden>No matching jobs.</p>
+              <p id="execution-job-empty" role="status" hidden>No matching tasks.</p>
             </div>
-            <section id="execution-job" aria-label="Selected job"></section>
+            <section id="execution-job" aria-label="Selected task"></section>
           </div>
           <section id="execution-review" aria-labelledby="execution-review-heading"></section>
           <details id="execution-workflow" class="execution-import" hidden>
@@ -188,6 +192,7 @@
             <label class="field">Execution specification <input id="execution-import" type="file" accept=".json,application/json"></label>
           </details>
         </div>
+        <button id="guided-edit-tasks" type="button" hidden>Back to team &amp; work</button>
         <section id="execution-result" aria-labelledby="execution-preview-heading" hidden></section>
         <div id="execution-readiness" hidden></div>
       </section>
@@ -519,6 +524,26 @@ python -I orchestrate.py ui --project "PATH"</code></pre>
       <label class="field">Registered version<select id="catalog-choice"></select></label>
       <button id="catalog-test">Verify fixtures</button>
       <details><summary>Contract and fixtures</summary><pre id="catalog-contract"></pre></details>
+      <details id="project-check">
+        <summary>Register a project Python check</summary>
+        <p>Review the committed script first. It will run under your local account when an approved task starts. Selected paths limit the candidate files supplied to the check. They do not sandbox Python.</p>
+        <label class="field">Name and version<input id="check-ref" placeholder="verify-export@1.0.0" maxlength="64"></label>
+        <label class="field">What this checks<input id="check-description" maxlength="200"></label>
+        <label class="field">Committed Python script<input id="check-script" placeholder="checks/verify_export.py"></label>
+        <label class="field">Candidate paths, one per line<textarea id="check-paths" rows="3" placeholder="export.csv"></textarea></label>
+        <button id="check-base">Use latest commit</button>
+        <label class="field">Reviewed commit<input id="check-commit" maxlength="64" spellcheck="false"></label>
+        <fieldset class="check-limits"><legend>Execution limits</legend>
+          <label>Seconds<input type="number" id="check-seconds" min="1" max="120" value="30"></label>
+          <label>Output bytes<input type="number" id="check-output" min="1" max="16384" value="4096"></label>
+          <label>Workspace bytes<input type="number" id="check-bytes" min="1" max="8388608" value="1048576"></label>
+          <label>Workspace entries<input type="number" id="check-entries" min="3" max="256" value="64"></label>
+        </fieldset>
+        <button id="check-prepare">Preview project check</button>
+        <p id="check-status" role="status"></p>
+        <details id="check-details" hidden><summary>Exact script, limits and digest</summary><pre id="check-preview"></pre></details>
+        <button id="check-register" hidden>Register this exact version</button>
+      </details>
       <hr><h3>Prepare a reusable check</h3>
       <label class="field">Instruction<input id="tool-instruction" placeholder="List removed CLI options" maxlength="1024"></label>
       <button id="tool-propose">Preview</button><button id="tool-prepare" hidden>Prepare candidate</button>

@@ -434,7 +434,9 @@ class RunApiTests(unittest.TestCase):
         self.assertFalse((self.project / RUNS / "execution.sqlite3").exists())
         run = self.approve()
         self.assertEqual(run["state"], "approved")
-        self.assertEqual(self.post("list", {"assignment": self.ticket["id"]})["runs"][0]["id"], run["id"])
+        listed = self.post("list", {"assignment": self.ticket["id"]})["runs"][0]
+        self.assertEqual(listed["id"], run["id"])
+        self.assertGreater(listed["task_counts"]["pending"], 0)
         self.post("status", {"id": "f" * 64}, 404)
 
     def test_saved_plan_draft_is_scoped_and_preserves_approved_plans(self):

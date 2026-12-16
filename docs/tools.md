@@ -84,7 +84,7 @@ Live Office distinguishes reported permitted activity from a receipt linked at t
 
 ## See MCP usage in Live Office
 
-In **Live Office**, select the run and the job's seat. Under **Assigned work**, find the job and choose **Inspect attempts**, then **Open receipt** on the attempt you want to inspect, if available. For a job carried forward by an amendment, use **Original receipt** on the job. [Find a seat in Live Office](live-office.md#follow-active-work)
+In **Live Office**, select the run and the job's seat. Under **Assigned work**, find the job and choose **Inspect attempts**, then **Open receipt** on the attempt you want to inspect, if available. For a job carried forward by an amendment, use **Original receipt** on the job. [Find a member in Live Office](live-office.md#follow-active-work)
 
 If a review checkpoint binds the job to a criterion, return to **Whole office** and choose the handoff action shown, such as **Open review handoff** when the run is ready for review. Under **Verified observations**, find the criterion and choose **Receipt for** followed by the job ID, when present. [Review a run](run-review.md)
 
@@ -140,7 +140,7 @@ This example uses a standalone operator run. For assigned work, use the actual s
 {"path":"examples/check-only/members.csv","column":"id","expected":["m01","m02","m03"]}
 ```
 
-In **Plan jobs**, select a **Tool check**, choose the CSV pin, and set **Tool inputs → Use a committed JSON file**. In a JSON specification, set `"tool": "csv-rows@1.0.0"` and `"input_file": "checks/member-criteria.json"` on the job in place of an inline `input`.
+In **Plan tasks**, select a **Tool check**, choose the CSV pin, and set **Tool inputs → Use a committed JSON file**. In a JSON specification, set `"tool": "csv-rows@1.0.0"` and `"input_file": "checks/member-criteria.json"` on the job in place of an inline `input`.
 
 During preview, Apollo Cast reads the criteria file from the plan's Git commit and fills in `commit` when the file omits it. The resolved arguments, criteria file and CSV identity are bound to the plan. An explicit `commit` has to match that same Git commit. Inline inputs, standalone checks and native MCP calls take an explicit full commit ID.
 
@@ -159,6 +159,10 @@ python -I orchestrate.py tool run removed-cli-options@1.0.0 --input options.json
 For example, `{"before":["--format","--quiet"],"after":["--quiet"]}` produces a failed receipt listing `--format`. The instruction first searches registered checks. The shipped “list removed …” recipe compares two supplied lists in memory. Other instructions need a matching check or a separately reviewed recipe. To test your own expectations, pass `--fixtures FILE` to preparation using the fixture array shown in the preview. A version is immutable once approved.
 
 ## Run a project-owned Python check
+
+In **Team builder → Tool catalog → Register a project Python check**, enter a versioned name such as `verify-export@1.0.0`, a description, the committed script path and one candidate path per line. Choose **Use latest commit** or paste the full reviewed commit. Inspect the four resource limits. Choose **Preview project check**, inspect the script identity and exact definition, then **Register this exact version**. Editing any field clears the pending registration. Registration checks the definition without running the script.
+
+Select the registered version in the task editor for the combined candidate. The selected paths control which files Apollo supplies. Python runs under your account. Review imports and any executable candidate code before trusting the check. The CLI below uses the same registry and digest.
 
 Executing a project-owned Python check requires its approved platform runtime: Windows Job Objects or the trusted macOS/Linux process-group lifecycle. New definitions default to the local runtime; existing approved definitions do not silently migrate. Register a new reviewed version for another runtime. Commit a reviewed Python script in the target project. The script receives the directory containing its selected candidate files as its first argument, runs with that directory as its working directory, and returns exit status 0 on success. Use the standard library and the selected committed files as dependencies. The [CSV export check](../examples/0005-csv-export/checks/export_csv.py) imports the candidate table module, opens its CSV result and verifies both the filtered export and adjacent filtering behavior.
 

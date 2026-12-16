@@ -114,6 +114,14 @@ def run_list(project, args):
                                  commit=plan["commit"], review="review" in plan, cursor=row["first_cursor"]))
                 if len(runs) > limit:
                     break
+        # Only aggregate the visible, project-authorized page. Missing rows
+        # remain unknown rather than implying that all tasks passed.
+        page = {item["id"]: item for item in runs[:limit]}
+        if page and journal.exists_table(db, "jobs"):
+            marks = ",".join("?" for _ in page)
+            for run_id, state, count in db.execute(
+                    "SELECT run,state,count(*) FROM jobs WHERE run IN (" + marks + ") GROUP BY run,state", tuple(page)):
+                page[run_id].setdefault("task_counts", {})[state] = count
     return dict(runs=runs[:limit], next_before=runs[limit - 1]["cursor"] if len(runs) > limit else None)
 
 

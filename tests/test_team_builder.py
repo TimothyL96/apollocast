@@ -25,6 +25,15 @@ from team_builder.store import perform
 
 
 class BuilderTests(unittest.TestCase):
+    def test_profile_summary_applies_role_then_member_settings(self):
+        from team_builder.store import profile_summary
+        team = dict(nodes=[dict(id="worker-1", role="worker", name_mode="custom", name="Ada",
+                                settings={"model": "chosen"})], slots=2,
+                    defaults={"harness": "codex", "model": "default"},
+                    role_defaults={"worker": {"harness": "claude", "model": "role"}})
+        member = profile_summary("Example", team, False)["runtime_summary"][0]
+        self.assertEqual((member["harness"], member["model"]), ("claude", "chosen"))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

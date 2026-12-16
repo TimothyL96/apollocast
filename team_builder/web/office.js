@@ -787,7 +787,15 @@ function renderOfficeCards() {
   const filter = $("office-filter").value;
   const shown = entries.filter(entry => ApolloJourney.sessionFilter(entry,filter));
   setText($("office-filter-summary"), `${shown.length} of ${entries.length} listed sessions. ${filter === "attention" ? "Includes completed review workflows and recorded exceptions; review decision may already be recorded." : "States are last listed, not live cross-run monitoring."}`);
-  const key = JSON.stringify([state.id,filter,shown.map(entry => [entry.id,entry.title,entry.state,entry.review])]);
+  for (const entry of shown) {
+    if (entry.current && state.run?.jobs) {
+      entry.task_counts = {};
+      for (const job of Object.values(state.run.jobs)) {
+        entry.task_counts[job.state] = (entry.task_counts[job.state] || 0) + 1;
+      }
+    }
+  }
+  const key = JSON.stringify([state.id,filter,shown.map(entry => [entry.id,entry.title,entry.state,entry.review,entry.task_counts])]);
   replaceView($("office-cards"), key, () => {
     const group = document.createDocumentFragment();
     if (!shown.length) group.append(element("p", "No listed sessions match this filter."));
@@ -796,6 +804,14 @@ function renderOfficeCards() {
       card.dataset.run = entry.id;
       card.setAttribute("aria-pressed", String(entry.id === state.id));
       card.append(element("small", describe(entry.state) + (entry.review ? " · Review workflow" : "") + " · " + entry.id.slice(0,8)));
+      const counts = entry.task_counts;
+      if (counts) {
+        const total = Object.values(counts).reduce((a,b) => a+b,0);
+        const attention = ["failed","blocked","interrupted","lease-unconfirmed"].reduce((n,s) => n+(counts[s]||0),0);
+        card.append(element("span", (counts.passed || 0) + " of " + total + " tasks passed · " +
+          (counts.running || 0) + " running", "session-progress"));
+        if (attention) card.append(element("strong",attention + (attention === 1 ? " task needs attention" : " tasks need attention"),"session-attention"));
+      }
       group.append(card);
     }
     return group;
@@ -955,7 +971,8 @@ function renderStudio(run, events, returnedJobs) {
       returned: jobs.some(job => returnedJobs.has(job.spec.id))}];
   })));
   const scope = state.roomGroup ? `${roomGroups(run).find(g=>g.id===state.roomGroup)?.label || "Group"} · ${all.length} team members including nested groups. Display filter only, not an access boundary. ` : "";
-  setText($("room-hint"), scope + (!all.length ? "No members in this room." : all.length > desksPerView ? (automatic ? "Following activity across " + all.length + " seats." :
+  const occupied = displayed.filter(person => seatsJobs(person, run).some(job => job.state === "running")).length;
+  setText($("room-hint"), scope + (all.length ? displayed.length + " visible · " + occupied + " working here. " : "") + (!all.length ? "No members in this room." : all.length > desksPerView ? (automatic ? "Following activity across " + all.length + " seats." :
     "Seats " + (offset + 1) + "–" + (offset + displayed.length) + " of " + all.length + " in the studio.") : ""));
   $("room-previous").disabled = offset === 0;
   $("room-next").disabled = offset !== null && offset + desksPerView >= all.length;
@@ -2470,6 +2487,12 @@ function openAttempts(run, id, trigger) {
       ["Billed cost", attempt.harness && "Unknown"], ["Reason", attempt.reason],
       ["Start event", attempt.started_event], ["Dispatch event", attempt.dispatched_event], ["Finish event", attempt.ended_event],
     ]));
+    if (attempt.context_proof) {
+      const context = element("details");
+      context.append(element("summary","Observed context manifest"),
+        element("pre",JSON.stringify(attempt.context_proof,null,2),"readiness-paths"));
+      section.append(context);
+    }
     if (attempt.progress?.length) {
       section.append(element("h3", "Harness progress"), facts(attempt.progress.map(progress => {
         const advice = progress.advice && !attempt.reason?.includes(progress.advice) ? progress.advice : null;
@@ -2707,7 +2730,7 @@ function openAmendment(id, handoff, trigger) {
 function amendmentInputs(changes) {
   const inputPreview = element("details");
   inputPreview.append(element("summary", "Changed approved inputs"));
-  const labels = {instruction: "Job instruction", paths: "Read paths", write_paths: "Replace paths",
+  const labels = {instruction: "Task instruction", paths: "Read paths", write_paths: "Replace paths",
     new_paths: "New file paths", needs: "Prerequisite jobs", inputs: "Tool inputs", input_file: "Input file",
     observed_file: "Observed file", tool_sha256: "Tool contract digest", mcp: "Approved native tool call",
     acceptance: "Selected acceptance fields", check: "Project check definition"};
@@ -2807,6 +2830,32 @@ function reviewReport(report, id, readOnly = false) {
   const body = element("div");
   const {handoff, handoff_id: digest, verdict} = report;
   const evidenceSeat = seatById(handoff.reviewer);
+  const summary = element("section",null,"review-overview");
+  const passed = handoff.criteria.filter(c => c.state === "passed").length;
+  const reported = handoff.criteria.filter(c => c.state === "reported").length;
+  const missing = handoff.criteria.length - passed - reported;
+  summary.append(element("h3",handoff.delivery ? "Proposed changes" : "Review results"),
+    element("p",handoff.delivery ? handoff.delivery.paths.join(", ") :
+      "No combined patch in this handoff. Inspect the recorded outputs below."),
+    element("p",passed + " passed with receipts · " + reported + " reported only · " + missing + " failed or unverified"));
+  if (state.run?.id === id && !state.replay) {
+    const attempts = Object.values(state.run.jobs).flatMap(job => job.attempts || []);
+    const native = attempts.filter(attempt => attempt.harness);
+    const costs = native.map(a => a.usage?.reported_cost_usd).filter(Number.isFinite);
+    const records = attempts.filter(a => a.context_proof);
+    const coverage = element("details");
+    coverage.append(element("summary","Execution evidence and cost coverage"),
+      facts([["Attempts in this session",attempts.length],["Context records",records.length + " of " + attempts.length + " attempts"],
+        ["CLI cost estimate",costs.length ? "$" + costs.reduce((sum,v) => sum+v,0).toFixed(6) +
+          " USD across " + costs.length + " of " + native.length + " harness attempts" : "Unreported"],
+        ["Billed cost","Unknown"],["Evidence revision",handoff.evidence_revision]]));
+    for (const [job, data] of Object.entries(state.run.jobs)) {
+      if (!data.attempts?.length) continue;
+      coverage.append(button("Execution evidence · " + job, trigger => openAttempts(state.run,job,trigger)));
+    }
+    summary.append(coverage);
+  }
+  body.append(summary);
   const reviewStatus = element("section", null, "handoff-status");
   const editable = !readOnly && !report.superseded_by;
   const decision = editable && !verdict && reviewStates.has(handoff.state) ? verdictForm(id, report) : null;
@@ -3109,7 +3158,7 @@ function planPreview(result) {
   const heading = element("h3", "Frozen plan preview");
   heading.tabIndex = -1;
   const plan = result.plan;
-  node.append(heading, element("p", "Review the goal, tasks, approved access and expected result. Local checks do not call a model; native account usage and charges depend on the selected route and are not estimated here."), facts([
+  node.append(heading, ApolloReadiness.accessSummary(plan), element("p", "Review the goal, tasks, approved access and expected result. Local checks do not call a model; native account usage and charges depend on the selected route and are not estimated here."), facts([
     ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
     ["Criteria", plan.assignment.criteria], ["Commit", plan.commit], ["Workspace", plan.workspace],
     ["Maximum concurrent attempts", maxConcurrent(plan)], ["Slot limits", formatLimits(plan)],
@@ -3133,7 +3182,7 @@ function planPreview(result) {
       ["Job restriction",who?.custom_role?.binding], ["Required input",who?.custom_role?.required_input],
       ["Required check tool",who?.custom_role?.check_tool], ["Role task limit",who?.custom_role?.max_jobs],
       ["Role attempt limit",who?.custom_role?.max_attempts_per_job],
-      ["Job instruction", job.instruction],
+      ["Task instruction", job.instruction],
       ["Effective seat instructions", ApolloReadiness.seatInstructions(job, who)],
       ["Fixed acceptance instructions", job.acceptance_instructions],
       ...ApolloReadiness.contextFacts(job.context),
@@ -3154,6 +3203,7 @@ function planPreview(result) {
       ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],
       ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));
+    if (job.native_skill) item.append(ApolloReadiness.nativeSkill(job.native_skill));
     if (job.guidance) {
       const guidance = element("details"); guidance.append(element("summary", "Exact shared guidance · approved text delivery"), element("p", job.guidance.precedence));
       for (const selection of job.guidance.selection) {
@@ -3210,7 +3260,7 @@ function planPreview(result) {
   approvalAvailability();
   if (largePlan) {
     const readinessDetails = element("details", null, "preview-details");
-    readinessDetails.append(element("summary", "Job readiness"), readiness);
+    readinessDetails.append(element("summary", "Task readiness"), readiness);
     node.append(readinessDetails);
   } else node.append(readiness);
   node.append(element("p", "Approval saves this exact plan. Start is a separate control."), approve);

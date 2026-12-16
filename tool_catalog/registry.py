@@ -88,6 +88,9 @@ def candidate(db, key):
 
 
 def manage(project, action, args):
+    if action == "project-base":
+        from run_engine import source
+        return dict(commit=source.head(project), runtime=project_checks.default_runtime())
     writes = action in ("prepare", "prepare-project", "approve")
     with database(project, read_only=not writes) as db:
         if writes:

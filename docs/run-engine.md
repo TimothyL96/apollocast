@@ -1,6 +1,6 @@
 # Plan and run an assignment
 
-An approved plan freezes a saved assignment revision, a Git commit, and the exact work, input scope, and review obligations for each job. Use a [prepared Git project](user-guide.md#set-up-a-project) and a saved assignment with observable criteria. To plan in the browser, use [Plan jobs in Crew Portrait](user-guide.md#plan-jobs-in-crew-portrait).
+An approved plan freezes a saved assignment revision, a Git commit, and the exact work, input scope, and review obligations for each job. Use a [prepared Git project](user-guide.md#set-up-a-project) and a saved assignment with observable criteria. To plan in the browser, use [Plan tasks in Crew Portrait](user-guide.md#plan-jobs-in-crew-portrait).
 
 ## Preview, approve, and start
 

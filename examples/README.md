@@ -36,11 +36,15 @@ Expect `completed` and a passed `check-members` job. Copy `result.receipt.id` fr
 
 ## Investigate with a small team
 
+For the export example, assign one agent to trace how rows enter the filter and a second to inspect the expected IDs in the fixture. Give each the relevant committed paths. Ask the reviewer to cite the first missing ID and the filter condition responsible, or say which evidence is missing. In **Work dependencies**, make the review task wait for both reports and explicitly select the two outputs. [Compare the team and task views](../docs/workflow.md#2-team-and-work).
+
 Use a committed, non-sensitive fixture and a genuinely qualified report route (see [native qualification](../docs/harness-qualification.md)). Create a **Recommended** or **Custom** report goal, such as "Explain why the release export omits published entries." Use the Delivery profile, choose a qualified runtime on each participating seat, and explicitly add two report jobs with distinct source paths and instructions. A reviewer can depend on both jobs and receive only their selected outputs. A reporting parent is not itself a task dependency or proof of independent isolation. Save, preview the exact inputs, approve, then Start.
 
 Expect two report attempts and the dependent reviewer only after its required jobs settle successfully. Inspect the individual findings, recorded handoffs and any refusal or unavailable runtime state in Live Office. For a deterministic demonstration of selected handoff and withheld content, run the `test_distinct_seat_targeted_handoff_restart_and_derived_memory` case in [test_foundation_followup.py](../tests/test_foundation_followup.py). Run `python -I -B tests/verify.py --pattern test_foundation_followup.py` from the checkout. The fixture uses a synthetic harness, not a live inference or proof of complete native isolation. Directed static request/reply, approved request slots and deferred managed requests are implemented within their graph, scope and admission contracts; arbitrary live peer messages and general dynamic job admission remain open. See [typed collective execution](../docs/collective-execution.md#g08-continuation).
 
 ## Deliver a small reviewed patch
+
+In **Tool catalog**, [register the reviewed project check](../docs/tools.md#run-a-project-owned-python-check) at the chosen commit. In **Plan tasks**, give the author one scoped edit and bind the registered check to the combined candidate. Choose a separate reviewer. Compare the changed paths with the approved scope, open the receipt and inspect the candidate diff before accepting. If the check fails, request changes and review the successor using its own evidence.
 
 Start with the [release-notes trial](0006-release-notes/README.md#verify-the-recorded-export). Recreate its committed fixture, verify the existing reviewed patch against that exact base with `patch-check`, then independently apply it and execute the included check. This is a no-paid reproduction of a historical export, not a new native review. The baseline example test automates the same steps, including refusal after the base changes.
 

@@ -59,3 +59,27 @@ export function waitForFixtureUrl(child, timeout = 15000) {
     if (child.exitCode !== null || child.signalCode !== null) onExit(child.exitCode, child.signalCode);
   });
 }
+
+// Run in the disposable browser at each journey checkpoint. Intentional scrolling
+// inside the canvas and evidence panes is independent of page-level overflow.
+export function layoutIssues() {
+  const issues = [];
+  if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) issues.push("page overflow");
+  const panels = document.querySelectorAll("dialog[open] #project-check, #guided-goal, .journey-steps, .room-controls, .review-overview, .capacity, .execution-header");
+  for (const panel of panels) {
+    if (!panel.getClientRects().length) continue;
+    const label = panel.id || panel.className;
+    if (panel.scrollWidth > panel.clientWidth + 2) issues.push(label + " overflow");
+    const controls = Array.from(panel.querySelectorAll("button,select,textarea,input:not([type=hidden])"))
+      .filter(node => node.getClientRects().length && getComputedStyle(node).visibility === "visible");
+    for (const [i, node] of controls.entries()) {
+      const a = node.getBoundingClientRect();
+      for (const other of controls.slice(0,i)) {
+        const b = other.getBoundingClientRect();
+        if (Math.min(a.right,b.right) - Math.max(a.left,b.left) > 1 &&
+            Math.min(a.bottom,b.bottom) - Math.max(a.top,b.top) > 1) issues.push(label + " overlap " + node.id + " " + other.id);
+      }
+    }
+  }
+  return issues;
+}

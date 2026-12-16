@@ -43,6 +43,18 @@ Research Lab uses the project registry and the same approved run and review reco
 
 The current runtime and delegation mechanisms keep admission separate from model reasoning. Final metadata rechecks and dispatch-bound process evidence reduce ordinary drift and ambiguous recovery, but are not an atomic executable or OS sandbox guarantee. External credentials authorize scoped requests, not arbitrary native capability; rotation is not cancellation of an already approved run. Scoped memory and candidate recovery use retained evidence and fresh approved plans rather than claiming to restore hidden native state. [Platform foundation](platform-support.md#g01-reconciliation) · [Delegation](local-delegation.md) · [Cognitive foundation](cognitive-foundation.md).
 
+## Why the boundaries matter
+
+| Decision | Benefit and cost | Where it is enforced |
+| --- | --- | --- |
+| Store navigation hints by project and saved revision | A user can resume a task without saving its content in browser storage. A stale selection is discarded when the underlying work changes. | [Builder](../team_builder/web/builder.js) and [plan drafts](../team_builder/plan_drafts.py) |
+| Keep reporting lines separate from dependencies and disclosure | A reviewer can wait for a task without receiving its private inputs. The planner has to validate each relationship separately. | [Planner](../run_engine/planner.py) and [context](../run_engine/context.py) |
+| Scope a native skill to one attempt | A narrow manifest, private directory and exact version limit what can load. Skills requiring extra files or tools are unsupported. | [Skill adapter](../run_engine/native_skill.py) and [dispatch](../run_engine/scheduler.py) |
+| Register a Python check separately from execution | A reviewed version remains reproducible. Local Python still has the operating system authority of its user, so a reviewer must trust the script and any code it imports. | [Registry](../tool_catalog/registry.py) and [project checks](../tool_catalog/project_checks.py) |
+| Derive Office counts from saved tasks | Switching rooms or paging a large roster cannot change scheduling. Other sessions need an explicit refresh. | [Run projections](../team_builder/runs.py) and [Office](../team_builder/web/office.js) |
+
+The [design rationale](design-research.md) and [collective execution model](collective-inference.md) describe alternatives. The [feature map](feature-map.md) records the current boundary.
+
 ## Read the implementation
 
 | Source | Responsibility |

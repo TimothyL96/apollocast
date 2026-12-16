@@ -30,6 +30,8 @@
 #team-page:has(#guided-goal:not([hidden])) > #editor { display:none; }
 #selected-work { padding:12px; }
 #selected-work button { display:block; text-align:left; width:100%; overflow-wrap:anywhere; margin:6px 0; }
+#selected-work .selected-task { border-top:1px solid var(--edge); padding:4px 0; }
+#selected-work .selected-task p { font-size:12px; }
 #configuration-library { min-height:0; overflow:auto; max-height:55vh; margin:4px 18px; }
 #configuration-library:not([open]) { padding:9px 14px; }
 #office-switcher { margin:12px 0; }
@@ -44,3 +46,58 @@
 .journey-profile:empty { display:none; }
 .journey-profile p { margin:6px 0; }
 .journey-profile ul { margin:6px 0; padding-inline-start:20px; }
+
+.check-limits {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));gap:.7rem;margin-block:1rem;border:1px solid var(--edge)}
+.check-limits input {width:100%;min-width:0}
+#project-check {padding:.8rem;border:1px solid var(--edge);border-radius:10px}
+#project-check summary {cursor:pointer;font-weight:700}
+#check-preview {white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto}
+#check-register {scroll-margin-block:16px;background:var(--ink,#45271e);color:white}
+#guided-profile-summary li p {margin:.1rem 0 .55rem}
+
+/* Keep the brief and its source selection together without stretching text fields. */
+#guided-goal, #team-page:has(#guided-goal:not([hidden])) #guided-steps {max-width:1080px;margin-inline:auto}
+#guided-goal {padding:clamp(18px,2.4vw,34px)}
+#guided-goal h2 {font-size:clamp(23px,2.2vw,32px);line-height:1.15;letter-spacing:-.03em}
+#guided-form {display:grid;gap:16px;margin-top:22px}
+#guided-form :is(.field,.journey-actions) {margin:0}
+#guided-form > *,#guided-form .field {min-width:0}
+#guided-form .field :is(input,select,textarea) {width:100%;max-width:100%;min-height:42px}
+.goal-brief, #guided-check:not([hidden]) {display:grid;align-content:start;gap:14px}
+#guided-check {background:#f8eedf;border:1px solid var(--edge);padding:18px;border-radius:12px}
+#guided-check :is(h3,p),#guided-profile-summary p,#guided-form .hint {margin:0}
+#guided-check .journey-grid {grid-template-columns:minmax(0,2fr) minmax(100px,1fr)}
+#guided-check button {justify-self:start}
+#guided-message:empty {display:none}
+#guided-form .journey-actions {padding-top:16px;border-top:1px solid var(--edge)}
+#guided-form .journey-actions button {min-height:42px}
+#guided-form:has(#guided-check[hidden]) {max-width:800px}
+@media(min-width:960px){
+  #guided-goal:has(#guided-check[hidden]) {max-width:864px}
+  #guided-form:has(#guided-check:not([hidden])) {grid-template-columns:1.08fr 1fr;column-gap:28px}
+  #guided-form > :is(.journey-grid,.journey-actions,#guided-message) {grid-column:1/-1}
+}
+@media(max-width:600px){
+  .journey-steps:not([hidden]) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  .journey-steps > * {min-height:38px;display:flex;align-items:center;justify-content:center;text-align:center}
+  #guided-check {padding:14px}
+  #guided-check .journey-grid {grid-template-columns:1fr}
+  #guided-form .journey-actions button {width:100%}
+  .check-limits {grid-template-columns:minmax(0,1fr);min-width:0}
+}
+.plan-access {display:flex;flex-wrap:wrap;gap:8px 20px;padding:12px 0;font-weight:600}
+.plan-access span {overflow-wrap:anywhere}
+.plan-identity {margin-block:8px 16px;overflow-wrap:anywhere}
+.plan-identity summary {cursor:pointer;font-weight:650}
+
+/* Guided navigation changes the visible workspace, never the saved draft. */
+#team-page[data-journey="1"] :is(.assignment-bar,#execution-open),
+#team-page[data-journey="1"] #editor > :not(.team-settings),
+#team-page[data-journey="1"] .team-settings > :not(#brief),
+#team-page[data-journey="3"] > :is(.assignment-bar,.heading),
+#team-page[data-journey="3"] #editor > :not(#execution-editor),
+#team-page[data-journey="3"] #execution-editor > :is(.execution-header,.execution-guidance,#execution-fields) {display:none}
+#team-page[data-journey="1"] .team-settings {display:block;max-width:820px;margin-inline:auto}
+#team-page[data-journey="3"] #execution-editor {max-width:1080px;margin-inline:auto}
+#guided-edit-tasks {margin-bottom:12px}
+#guided-steps {scroll-margin-top:16px}

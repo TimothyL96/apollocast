@@ -71,6 +71,15 @@ window.ApolloJourney = (() => {
     }
     return jobs.some(job => visit(job.id));
   }
+  // Describe both directions of the saved draft without implying a transfer occurred.
+  function taskConnections(jobs, seats, seatId) {
+    const rows = dependencies(jobs, seats);
+    return rows.filter(row => row.job.seat === seatId).map(row => ({
+      ...row,
+      recipients: rows.flatMap(target => target.edges.filter(edge => edge.id === row.job.id)
+        .map(edge => ({job:target.job, owner:target.owner, content:edge.content})))
+    }));
+  }
   // Only navigation metadata is persisted. A saved marker never restores a plan,
   // preview, approval, credential or run. A stale ID must match the live list.
   function resumeId(tickets, tabId, rememberedId) {
@@ -107,5 +116,5 @@ window.ApolloJourney = (() => {
       container.append(item);
     }
   }
-  return {choices,recommend,starter,dependencies,hasCycle,drawSteps,resumeId,groupMembers,sessionFilter};
+  return {choices,recommend,starter,dependencies,taskConnections,hasCycle,drawSteps,resumeId,groupMembers,sessionFilter};
 })();
