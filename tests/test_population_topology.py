@@ -1,0 +1,92 @@
+"""Executed independent populations with bounded, private interventions."""
+import json
+from types import SimpleNamespace
+from unittest import TestCase, mock
+
+from run_engine import adapters, collective, foundation, planner, process, review, scheduler, trace
+from team_builder import configurations
+from team_builder.store import database, perform
+from tests import test_adaptive_workflows
+
+
+class PopulationTopologyTests(TestCase):
+    for name in ('setUp', 'prepare', 'git', 'new_project', 'assignment', 'approve',
+                 'child', 'run_cli', 'plan', 'setup_policy'):
+        locals()[name] = getattr(test_adaptive_workflows.AdaptiveWorkflowTests, name)
+    del name
+
+    def test_composed_populations_isolate_observers_and_bound_dissent(self):
+        ticket, spec = self.setup_policy()
+        late = next(seat for seat in ticket['team']['nodes'] if seat['id'] == 'late')
+        late['context']['inputs'].append('dependency_outputs')
+        ticket['team']['architecture']['edges'].append(dict(id='direct-evidence', kind='share',
+            source='fast', target='late', pass_on='full-authorized'))
+        ticket = perform(self.project, 'update', ticket)
+        spec['jobs'][1].update(needs=['fast'], disclose=['fast'])
+        with database(self.project) as db:
+            base = configurations.pin(db, ticket['team'])
+            workflow = configurations.put(db, 'workflow', dict(participation='adaptive', max_attempts_per_job=1, spec=spec))
+            version = configurations.put(db, 'profile', dict(team=base['definition']['team'], workflow=workflow['id']))['id']
+            preview = configurations.compose(db, [version, version], slots=3, include_workflows=True)
+            composed = configurations.compose(db, [version, version], slots=3, include_workflows=True, approval=preview['id'])
+            team, _ = configurations.restore(db, composed['profile'])
+        ticket['team'] = team
+        ticket = perform(self.project, 'update', ticket)
+        plan = configurations.workflow_preview(self.project, ticket['id'], ticket['revision'], composed['profile'])['plan']
+        populations = preview['components']
+        jobs = {job['id']: job for job in plan['jobs']}
+        seats = {job['seat']: job['id'] for job in plan['jobs']}
+        variants = {}
+        for index, component in enumerate(populations):
+            for original, key in component['jobs'].items():
+                variants[key] = (index, original)
+        prompts = {}
+        def adapter(seat, *, prompt, cwd, output_path, **kwargs):
+            return SimpleNamespace(kind='codex', version='fixture', requested={}, confirmed={},
+                                   permission_profile='fixture', capture_stdout=False,
+                                   supplied=json.loads(prompt.split('\n\n')[-1]), seat=seat['id'])
+        def execute(invocation, *, output, stdout, started, **kwargs):
+            self.assertTrue(started())
+            key = seats[invocation.seat]
+            index, original = variants[key]
+            prompts[key] = invocation.supplied
+            if original in ('watch-a', 'watch-b'):
+                target = collective.advice_target(plan, jobs[key])
+                choice = 'oppose' if index == 1 and original == 'watch-b' else 'support'
+                value = json.dumps(dict(version=1, kind='adaptive-advice', action=target['action'],
+                                        proposal=target['proposal'], recommendation=choice))
+            else:
+                value = f'PRIVATE-POPULATION-{index}-{original}'
+            output.write_text(value, encoding='utf-8')
+            return 'passed', None
+        ready = {key: {'ready': True} for key in jobs}
+        run = self.approve(plan)
+        with mock.patch.object(planner, 'readiness', return_value=ready), \
+             mock.patch('run_engine.preparation.readiness', return_value=ready), \
+             mock.patch.object(adapters, 'prepare_adapter', side_effect=adapter), \
+             mock.patch.object(process, 'execute', side_effect=execute):
+            result = scheduler.execute(self.project, run)
+        self.assertEqual(result['state'], 'completed', result)
+        first, second = [component['jobs'] for component in populations]
+        self.assertEqual(result['jobs'][first['action']]['state'], 'passed')
+        self.assertEqual(result['jobs'][first['second']]['state'], 'passed')
+        self.assertEqual(result['jobs'][second['action']]['state'], 'skipped')
+        self.assertEqual(result['jobs'][second['second']]['state'], 'skipped')
+        self.assertEqual(result['jobs'][second['action']]['attempts'], [])
+        for index, component in enumerate(populations):
+            dependency, = prompts[component['jobs']['late']]['dependencies']
+            self.assertEqual(dependency['job'], component['jobs']['fast'])
+            self.assertEqual(dependency['content'], f'PRIVATE-POPULATION-{index}-fast')
+        for key, prompt in prompts.items():
+            index, _ = variants[key]
+            self.assertNotIn(f'PRIVATE-POPULATION-{1-index}-', json.dumps(prompt))
+        handoff = review.inspect(self.project, run)['handoff']
+        self.assertFalse(handoff['issues'], handoff['issues'])
+        self.assertTrue(handoff['jobs'][first['action']]['adaptive_gate']['selected'])
+        denied = handoff['jobs'][second['action']]['adaptive_gate']
+        self.assertFalse(denied['selected'])
+        self.assertEqual(denied['council']['reason'], 'opposing-advice')
+        self.assertEqual(foundation.read(self.project, run)['reservation']['claimed'], 12)
+        events = trace.read(self.project, run, limit=100)['events']
+        self.assertTrue(any(e['job'] == first['action'] and e['kind'] == 'attempt-started' for e in events))
+        self.assertFalse(any(e['job'] == second['action'] and e['kind'] == 'attempt-started' for e in events))

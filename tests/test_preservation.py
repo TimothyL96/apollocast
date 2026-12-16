@@ -117,6 +117,39 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(memory.proactive_checkpoint(self.project, run, "two", attempt)["state"], "budget-exhausted")
 
     @unittest.skipUnless(os.name == "posix" and process.available(), "trusted POSIX fixture")
+    def test_successor_reuses_only_remaining_checkpoint_budget(self):
+        from run_engine import foundation
+        ticket, env = self.fixture()
+        jobs = [self.job("report", "worker-2", "PRIMARY-JOB"), self.job("check", "worker-3", "PRIMARY-JOB")]
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=6),
+                    preservation=dict(jobs=["report"], max_captures=2, fallback="settlement"),
+                    review=dict(authors=["report"], criteria=[dict(
+                        id="scope-check", requested="Check files", evidence=["check"])]))
+        with env, mock.patch.object(adapters, "PROBE_TIMEOUT", 20):
+            run = self.approve(planner.make_plan(self.project, ticket["id"], spec))
+            self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+            for index in (1, 2):
+                previous = run
+                previous_attempt = memory.preservation_status(self.project, run, "report")["checkpoints"][0]["attempt"]
+                handoff = review.inspect(self.project, run)["handoff_id"]
+                jobs[0]["instruction"] += " Confirm again."
+                preview = amendment.perform(self.project, run, handoff=handoff, spec=spec)
+                run = amendment.perform(self.project, run, handoff=handoff, spec=spec,
+                                        approval=preview["digest"])["successor"]
+                with self.assertRaises(ValueError):
+                    memory.proactive_checkpoint(self.project, previous, "report", previous_attempt)
+                self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+                status = memory.preservation_status(self.project, run, "report")
+                self.assertEqual((status["inherited"], status["used"], status["remaining"]), (index, 2, 0))
+                self.assertEqual(len(status["checkpoints"]), 2-index)
+                view = foundation.read(self.project, run)
+                self.assertEqual(view["accounting"]["claims"], view["reservation"]["claimed"])
+                self.assertEqual(len(view["accounting"]["runs"]), index+1)
+                if index == 1:
+                    proof = memory.verify_preservation(self.project, run, "report", status["checkpoints"][0]["id"])
+                    self.assertEqual(proof["claims_now"], view["accounting"]["claims"])
+
+    @unittest.skipUnless(os.name == "posix" and process.available(), "trusted POSIX fixture")
     def test_real_amendment_refuses_adding_or_removing_preservation(self):
         ticket, env = self.fixture()
         jobs = [self.job("report", "worker-2", "PRIMARY-JOB"), self.job("check", "worker-3", "PRIMARY-JOB")]
@@ -148,7 +181,9 @@ class PreservationTests(unittest.TestCase):
         memory.redact(self.project, run, "primary", approval=view["id"], artifact=artifact)
         with self.assertRaisesRegex(ValueError, "outside current scope"):
             memory.verify_preservation(self.project, run, "primary", checkpoint)
-        self.assertEqual(memory.preservation_status(self.project, run, "primary")["used"], 1)
+        status = memory.preservation_status(self.project, run, "primary")
+        self.assertEqual((status["used"], status["retired"], status["checkpoints"]), (1, 1, []))
+        self.assertFalse(status["settled_without_checkpoint"])
 
     @unittest.skipUnless(os.name == "posix" and process.available(), "trusted POSIX fixture")
     def test_checkpoint_retries_a_moving_journal_prefix_without_extra_dispatch(self):

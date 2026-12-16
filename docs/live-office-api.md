@@ -92,6 +92,8 @@ Both actions return metadata. Provider settings requests make no model or MCP ca
 
 ## Status, replay, and controls
 
+Use `managed-cancel` with `{"id":"ROOT_RUN"}` to preview managed descendants. Inspect `targets` and `retained`. Repeat with the same root and `approval` set to the preview's `id`. A stale or empty selection cannot apply. All cancellation requests commit together. A repeated approval returns the recorded controls. Each control reports the state at acceptance. A running descendant can remain `cancelling` until confirmed exit. This operation leaves the root, approval charges and future grants unchanged.
+
 The snapshot uses journal data as of `captured_at`. `capacity` gives active and configured slots for workspace, project, and run. A pending job's `queue` gives the observed dependency, seat, satisfaction check, capacity scope, or run condition holding dispatch. A job without a known blocker can show `dispatch`. That state gives no scheduling or start-time guarantee. The event list preserves recorded `id`, `cursor`, `kind`, `at`, job, attempt, and allowed details. Dependency handoffs refer to the exact incoming attempt and receipt or report digest.
 
 Start replay with `after: 0`, copy the returned `cursor` into the next request, and repeat while `has_more` is true. An empty page returns the requested cursor so polling can resume there. The status endpoint returns up to 100 events by default and accepts a `limit` from 1 to 500. The `jobs` and `capacity` fields describe the current snapshot even when a page contains older events. `started_at`, `ended_at`, and `elapsed_ms` come from recorded timestamps. An active clock uses `captured_at`. Run elapsed time includes the time between executions.

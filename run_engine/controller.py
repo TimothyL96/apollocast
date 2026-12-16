@@ -7,7 +7,7 @@ from . import journal
 
 
 def validate(policy, jobs):
-    if not isinstance(policy, dict) or set(policy) - {"stop_on_repeat", "rearm_below"} != {"jobs", "max_activations"}:
+    if not isinstance(policy, dict) or set(policy) - {"stop_on_repeat", "rearm_below", "cooldown_stages", "stop_on_increase"} != {"jobs", "max_activations"}:
         raise ValueError("A controller series requires ordered jobs and an activation limit")
     keys, limit = policy["jobs"], policy["max_activations"]
     if (not isinstance(keys, list) or not 2 <= len(keys) <= 8 or
@@ -20,17 +20,31 @@ def validate(policy, jobs):
             raise ValueError("Every series stage must be a conditional observer or adaptive report")
     if type(policy.get("stop_on_repeat", False)) is not bool:
         raise ValueError("Choose whether to stop on identical report bytes")
-    if "rearm_below" in policy:
-        reset = policy["rearm_below"]
+    cooldown = policy.get("cooldown_stages", 0)
+    if type(cooldown) is not int or not 0 <= cooldown < len(keys):
+        raise ValueError("Cooldown must leave room for the first stage")
+    if type(policy.get("stop_on_increase", False)) is not bool:
+        raise ValueError("Choose whether to stop on rising resource usage")
+    if "rearm_below" in policy or policy.get("stop_on_increase"):
+        reset = policy.get("rearm_below")
         thresholds = [jobs[key].get("adaptive_gate", jobs[key].get("observer_trigger")) for key in keys]
-        gates = [rule.get("resource_gate", {}) for rule in thresholds]
-        if (type(reset) is not int or not 1 <= reset < gates[0].get("minimum", 0) or
-                any(gate != gates[0] for gate in gates)):
-            raise ValueError("Reset requires identical resource gates and a value below their minimum")
-        sizes = {len(jobs[key]["observe_jobs"]) if "observer_trigger" in jobs[key]
-                 else 1 + len(rule.get("watch", [])) for key, rule in zip(keys, thresholds)}
+        if any(not isinstance(rule, dict) or not isinstance(rule.get("resource_gate"), dict)
+               or type(rule["resource_gate"].get("minimum")) is not int for rule in thresholds):
+            raise ValueError("Resource controls require a numeric minimum at each stage")
+        gates = [rule["resource_gate"] for rule in thresholds]
+        if any(gate != gates[0] for gate in gates):
+            raise ValueError("Use the same resource condition at every stage")
+        if "rearm_below" in policy and (type(reset) is not int or not 1 <= reset < gates[0]["minimum"]):
+            raise ValueError("Reset must be below the resource minimum")
+        sizes = set()
+        for key, rule in zip(keys, thresholds):
+            observer = "observer_trigger" in jobs[key]
+            subjects = jobs[key].get("observe_jobs") if observer else rule.get("watch", [])
+            if not isinstance(subjects, list):
+                raise ValueError("Each stage requires a list of watched tasks")
+            sizes.add(len(subjects) + (0 if observer else 1))
         if "window" not in gates[0] and len(sizes) > 1:
-            raise ValueError("Reset requires comparable resource window sizes")
+            raise ValueError("Resource conditions require comparable window sizes")
     return keys
 
 
@@ -64,6 +78,15 @@ def apply(policy, prior, proof):
         reports = [item["report"] for item in prior if "report" in item]
         if len(set(reports)) != len(reports):
             reason = "repeated-report"
+    if reason == "eligible" and policy.get("stop_on_increase"):
+        values = [item["value"] for item in prior]
+        resource = proof["resource"]
+        values.append(resource["value"] if resource["coverage"] == "complete" else None)
+        if any(a is not None and b is not None and b > a for a, b in zip(values, values[1:])):
+            reason = "resource-increase"
+    cooldown = policy.get("cooldown_stages", 0)
+    if reason == "eligible" and cooldown and any(item["attempt"] for item in prior[-cooldown:]):
+        reason = "cooldown"
     if "rearm_below" in policy and reason == "eligible":
         armed = True
         for item in prior:
@@ -131,7 +154,7 @@ def evaluate(db, run, plan, job, proof, before, project):
                 raise ValueError("Cannot verify prior stage report")
             review.candidate_report_bytes(project, run, attempt, candidate)
             record["report"] = candidate["sha256"]
-        if "rearm_below" in policy:
+        if "rearm_below" in policy or policy.get("stop_on_increase"):
             resource = expected["resource"]
             record["value"] = resource["value"] if resource["coverage"] == "complete" else None
         prior.append(record)

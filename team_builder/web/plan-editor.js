@@ -158,6 +158,8 @@ window.ApolloPlanning = (() => {
         (raw.series !== undefined && (!object(raw.series) || !stringList(raw.series.jobs) ||
           !Number.isInteger(raw.series.max_activations) ||
           (raw.series.stop_on_repeat !== undefined && typeof raw.series.stop_on_repeat !== "boolean") ||
+          (raw.series.cooldown_stages !== undefined && !Number.isInteger(raw.series.cooldown_stages)) ||
+          (raw.series.stop_on_increase !== undefined && typeof raw.series.stop_on_increase !== "boolean") ||
           (raw.series.rearm_below !== undefined && !Number.isInteger(raw.series.rearm_below)))) ||
         (raw.preservation !== undefined && (!object(raw.preservation) || !stringList(raw.preservation.jobs) ||
           !Number.isInteger(raw.preservation.max_captures) || raw.preservation.fallback !== "settlement")) ||
@@ -1099,11 +1101,24 @@ window.ApolloPlanning = (() => {
       const label = element("label");
       label.append(repeat," Stop after two identical reports");
       area.append(label);
+      const cooldown = textField(area,"Stages to skip after each start",spec.series?.cooldown_stages, () => updateOptions());
+      cooldown.type = "number"; cooldown.min = 0; cooldown.max = 7;
+      const increase = element("input");
+      increase.type = "checkbox";
+      increase.checked = Boolean(spec.series?.stop_on_increase);
+      const stop = element("label");
+      stop.append(increase," Stop the series if measured usage rises between consecutive stages");
+      area.append(stop);
+      increase.onchange = updateOptions;
       const reset = textField(area,"Reset below (optional)",spec.series?.rearm_below, () => updateOptions());
       reset.type = "number"; reset.min = 1;
       area.append(element("p","Use the same resource condition on each stage. After a start, another stage must measure below this value before the next activation.", "hint"));
       function updateOptions() {
         if (!spec.series) return;
+        if (increase.checked) spec.series.stop_on_increase = true;
+        else delete spec.series.stop_on_increase;
+        if (cooldown.value) spec.series.cooldown_stages = Number(cooldown.value);
+        else delete spec.series.cooldown_stages;
         if (repeat.checked) spec.series.stop_on_repeat = true;
         else delete spec.series.stop_on_repeat;
         if (reset.value) spec.series.rearm_below = Number(reset.value);
@@ -1546,6 +1561,8 @@ window.ApolloPlanning = (() => {
         ["Conditional stages", plan.series ? plan.series.jobs.join(" → ") : null],
         ["Shared stage limit", plan.series?.max_activations],
         ["Stop on identical reports", plan.series?.stop_on_repeat ? "Yes" : null],
+        ["Cooldown (stages)", plan.series?.cooldown_stages],
+        ["Stop on rising usage", plan.series?.stop_on_increase ? "Yes" : null],
         ["Reset below", plan.series?.rearm_below],
         ["Checkpoint budget", plan.preservation ? plan.preservation.max_captures + " across " + plan.preservation.jobs.join(", ") : null],
         ["Request rounds", plan.exchange?.stages?.map(stage => stage.requester + " to " + stage.continuation).join("\n")],

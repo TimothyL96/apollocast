@@ -92,6 +92,26 @@ class WaitOverlapAcceptance(unittest.TestCase):
         self.assertEqual(result["both_ms"], 2000)
         self.assertEqual(result["neither_ms"], 6000)
 
+    def test_last_prerequisite_and_overlapping_pinned_tool(self):
+        plan, attempts, windows = self.inputs()
+        t = self.timestamp
+        for job in plan["jobs"]:
+            job["tool_sha256"] = "1" * 64
+        for item in attempts.values():
+            item.update(dispatched_at=item["claimed_at"], state="passed")
+        for window in windows:
+            window["start"] = t(5 if window["job"] == "c" else 0)
+        graph = dict(a=[], b=[], c=["a", "b"])
+        path = bottlenecks.observed_path(graph, attempts, windows, [t(0)], True)
+        self.assertEqual(path["jobs"], ["b", "c"])
+        self.assertEqual(path["elapsed_ms"], 7000)
+        self.assertEqual(sum(step["active_ms"] + step["wait_ms"] for step in path["steps"]), 7000)
+        self.assertEqual(bottlenecks.tool_overlap(plan, attempts, True)[0]["overlap_ms"], 2000)
+        for admissions in ([], [t(0), t(1)]):
+            self.assertIsNone(bottlenecks.observed_path(graph, attempts, windows, admissions, True)["elapsed_ms"])
+        attempts["a1"]["ended_at"] = None
+        self.assertIsNone(bottlenecks.observed_path(graph, attempts, windows, [t(0)], True)["elapsed_ms"])
+
     def test_missing_replayed_or_invalid_claim_proof_fails_closed(self):
         plan, attempts, waits = self.inputs()
         variants = [(plan, attempts, waits[:-1], True, 0),

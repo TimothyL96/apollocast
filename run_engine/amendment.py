@@ -259,6 +259,22 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
     return dict(digest=digest(result), **result), successor_plan
 
 
+def contract_lineage(db, run, plan):
+    """Return oldest-first approval IDs, after reconciling every cumulative claim."""
+    if "work_contract" not in plan or "amendment" not in plan:
+        return [run]
+    contracts.verify_ancestry(db, run, plan)
+    chain = [run]
+    while "amendment" in plan:
+        parent = plan["amendment"]["parent"]
+        if parent in chain or len(chain) > MAX_AMENDMENTS:
+            raise ValueError("Invalid approval lineage")
+        row = db.execute("SELECT plan FROM execution WHERE project=? AND id=?", (plan["project"], parent)).fetchone()
+        plan = json.loads(row[0])
+        chain.append(parent)
+    return chain[::-1]
+
+
 def stored_preview(db, parent, successor):
     row = db.execute("SELECT preview FROM amendments WHERE parent=? AND successor=?",
                      (parent, successor)).fetchone()

@@ -804,6 +804,8 @@ sys.exit(work(Path(project), run, revision))
   await click("#dialog-body details summary");
   assert.equal(await detailText("New attempts before"), "2099-01-01T00:00:00Z");
   assert.equal(await detailText("Claim replay"), "pass");
+  assert.equal(await detailText("Plans"), "1");
+  assert.equal(await detailText("Outstanding attempts"), "0");
   assert.equal(await detailText("Seat"), "worker-2");
   assert.match(await detailText("Reported session reference"), /^[0-9a-f]{64}$/);
   assert.match(await detailText("Attempt"), /^a-/);
@@ -948,7 +950,7 @@ sys.exit(work(Path(project), run, revision))
   await click("#dialog-body li details summary");
   await click('[data-focus-key="checkpoint-status"]');
   await wait(find('[data-focus-key="verify-checkpoint"]'));
-  assert.equal(await detailText("Run checkpoints used"), "1");
+  assert.equal(await detailText("Checkpoints used across plans"), "1");
   await click('[data-focus-key="verify-checkpoint"]');
   await wait("document.querySelector('#dialog-body').textContent.includes('References verified')");
   await key("Escape",27);

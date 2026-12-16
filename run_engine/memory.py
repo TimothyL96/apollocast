@@ -41,8 +41,21 @@ def preservation_policy(plan, raw):
 
 def require_amendment(prior, proposed):
     """Avoid resetting capture allowances across an approved run successor."""
-    if "preservation" in prior or "preservation" in proposed:
-        raise ValueError("Preservation across amendments is unsupported; use a separately approved run")
+    if "preservation" not in prior and "preservation" not in proposed:
+        return
+    if (prior.get("preservation") != proposed.get("preservation") or
+            any(plan.get("work_contract", {}).get("participation") != "exact" for plan in (prior, proposed))):
+        raise ValueError("Preservation across amendments requires an unchanged policy and an exact cumulative contract")
+
+
+def _retired(run, job, attempt, key):
+    return dict(retired=True, run=run, job=job, attempt=attempt, checkpoint=key)
+
+
+def _captures(db, chain):
+    # Count even withheld records. Only the current run can return references.
+    return sum(db.execute(f"SELECT count(*) FROM {PRESERVATION} WHERE run=?", (key,)).fetchone()[0]
+               for key in chain)
 
 
 def _preservation_plan(project, run, job):
@@ -61,7 +74,9 @@ def _preservation_plan(project, run, job):
             raise ValueError("Run has no valid approved preservation policy")
         if job not in policy["jobs"]:
             raise ValueError("Job is outside the approved preservation policy")
-    return workspace, plan, policy
+        from . import amendment
+        chain = amendment.contract_lineage(db, run, plan)
+    return workspace, plan, policy, chain
 
 
 def proactive_checkpoint(project, run, job, attempt):
@@ -73,7 +88,7 @@ def proactive_checkpoint(project, run, job, attempt):
     from . import continuation, journal, trace
     if not trace.bounded_id(attempt):
         raise ValueError("Invalid preservation attempt")
-    workspace, plan, policy = _preservation_plan(project, run, job)
+    workspace, plan, policy, chain = _preservation_plan(project, run, job)
     spec = next(item for item in plan["jobs"] if item["id"] == job)
     for _ in range(3):
         view = inspect(project, run, job)
@@ -82,7 +97,7 @@ def proactive_checkpoint(project, run, job, attempt):
             journal.get_run(db, project, workspace, run)
             history = continuation.history(project, db, run, spec)
             current = [item for item in history if item["attempt"] == attempt]
-            if len(current) != 1 or current[0]["state"] not in ("passed", "failed", "blocked"):
+            if len(current) != 1 or history[-1] != current[0] or current[0]["state"] not in ("passed", "failed", "blocked"):
                 raise ValueError("Preservation needs one verified settled attempt")
             pin = continuation.journal_pin(db, run, plan)
         if pin["through"] == view["view"]["manifest"]["through"]:
@@ -94,22 +109,32 @@ def proactive_checkpoint(project, run, job, attempt):
                journal=pin, history=history, source_revision=plan["commit"],
                claims=view["view"]["manifest"]["claimed"],
                authority="scoped-metadata-not-verified-memory")
+    if len(chain) > 1:
+        doc["claims"] += sum(plan["amendment"]["prior_claims"].values())
+        doc["lineage_sha256"] = digest(chain)
     key = digest(doc)
     encoded = json.dumps(doc, sort_keys=True)
     if len(encoded.encode("utf-8")) > MAX_RECORD_BYTES:
         raise ValueError("Preservation checkpoint exceeds its size limit")
-    with database(project) as db:
+    # Lock in scheduler order. An amendment must not begin spending the
+    # remaining budget while a late callback still charges its predecessor.
+    with journal.connection(workspace, write=True) as locked, database(project) as db:
         db.execute("BEGIN IMMEDIATE")
+        if (journal.superseded_by(locked, run) or continuation.journal_pin(locked, run, plan) != pin or
+                digest(json.loads(journal.get_run(locked, project, workspace, run)["plan"])) != run):
+            raise ValueError("Run changed before preservation settlement")
         require_visibility(db, run, job, view)
         db.execute(f"CREATE TABLE IF NOT EXISTS {PRESERVATION} (run TEXT NOT NULL, job TEXT NOT NULL, "
                    "attempt TEXT NOT NULL, id TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY(run,attempt))")
         existing = db.execute(f"SELECT id,document FROM {PRESERVATION} WHERE run=? AND attempt=?", (run, attempt)).fetchone()
         if existing:
             prior = json.loads(existing[1])
+            if prior == _retired(run, job, attempt, existing[0]):
+                return dict(state="retired", id=existing[0])
             if digest(prior) != existing[0] or prior["job"] != job:
                 raise ValueError("Preservation checkpoint changed")
             return dict(id=existing[0], state="already-preserved", checkpoint=prior)
-        count = db.execute(f"SELECT count(*) FROM {PRESERVATION} WHERE run=?", (run,)).fetchone()[0]
+        count = _captures(db, chain)
         if count >= policy["max_captures"]:
             return dict(state="budget-exhausted", used=count, limit=policy["max_captures"])
         db.execute(f"INSERT INTO {PRESERVATION} VALUES (?,?,?,?,?)", (run, job, attempt, key, encoded))
@@ -119,28 +144,35 @@ def proactive_checkpoint(project, run, job, attempt):
 def preservation_status(project, run, job):
     """Inspect this job's bounded checkpoint metadata, never captured content."""
     from . import journal
-    workspace, _, policy = _preservation_plan(project, run, job)
+    workspace, _, policy, chain = _preservation_plan(project, run, job)
     inspect(project, run, job)
     with journal.connection(workspace) as journal_db:
         settled = [row[0] for row in journal_db.execute(
             "SELECT id FROM attempts WHERE run=? AND job=? AND state IN ('passed','failed','blocked') ORDER BY rowid", (run, job))]
     with database(project, read_only=True) as db:
+        db.execute("BEGIN")
+        inherited = 0
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PRESERVATION,)).fetchone():
-            used = db.execute(f"SELECT count(*) FROM {PRESERVATION} WHERE run=?", (run,)).fetchone()[0]
-            rows = db.execute(f"SELECT id,document FROM {PRESERVATION} WHERE run=? AND job=? ORDER BY rowid", (run, job)).fetchall()
+            inherited = _captures(db, chain[:-1])
+            used = _captures(db, chain)
+            rows = db.execute(f"SELECT id,document,attempt FROM {PRESERVATION} WHERE run=? AND job=? ORDER BY rowid", (run, job)).fetchall()
         else:
             used, rows = 0, []
-    records = []
-    for key, raw in rows:
+    records, retired = [], set()
+    for key, raw, attempt in rows:
         doc = json.loads(raw)
-        if digest(doc) != key or doc["run"] != run or doc["job"] != job:
+        if doc == _retired(run, job, attempt, key):
+            retired.add(attempt)
+            continue
+        if digest(doc) != key or doc["attempt"] != attempt or doc["run"] != run or doc["job"] != job:
             raise ValueError("Preservation checkpoint changed")
         records.append(dict(id=key, attempt=doc["attempt"], through=doc["journal"]["through"],
                             state=doc["history"][-1]["state"], source_revision=doc["source_revision"],
                             claims=doc["claims"], pressure=doc["pressure"]))
     captured = {item["attempt"] for item in records}
-    return dict(policy=policy, used=used, remaining=max(0, policy["max_captures"] - used), checkpoints=records,
-                settled_without_checkpoint=[attempt for attempt in settled if attempt not in captured],
+    return dict(policy=policy, used=used, approvals=len(chain), inherited=inherited, remaining=max(0, policy["max_captures"] - used), checkpoints=records,
+                retired=len(retired),
+                settled_without_checkpoint=[attempt for attempt in settled if attempt not in captured | retired],
                 access="metadata-only; historical checkpoints need current scope and evidence revalidation",
                 missing_reason="unknown; budget exhaustion, scope drift or a capture failure may prevent a checkpoint")
 
@@ -149,7 +181,7 @@ def verify_preservation(project, run, job, key):
     """Revalidate a saved historical reference against current authorization."""
     from . import continuation, contracts, journal
     validate(HASH, key, "preservation checkpoint ID")
-    workspace, plan, policy = _preservation_plan(project, run, job)
+    workspace, plan, policy, chain = _preservation_plan(project, run, job)
     with database(project, read_only=True) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PRESERVATION,)).fetchone():
             raise ValueError("Unknown preservation checkpoint")
@@ -157,6 +189,8 @@ def verify_preservation(project, run, job, key):
     if not row:
         raise ValueError("Unknown preservation checkpoint in this scope")
     doc = json.loads(row[0])
+    if doc.get("retired"):
+        raise ValueError("Preservation checkpoint is outside current scope")
     if (digest(doc) != key or doc.get("run") != run or doc.get("job") != job or
             doc.get("policy_sha256") != digest(policy) or doc.get("source_revision") != plan["commit"]):
         raise ValueError("Preservation checkpoint changed")
@@ -174,6 +208,10 @@ def verify_preservation(project, run, job, key):
         if history[:len(doc["history"])] != doc["history"]:
             raise ValueError("Preserved attempt history changed")
         claims = sum(contracts.counts(db, run).values())
+        if len(chain) > 1:
+            if doc.get("lineage_sha256") != digest(chain):
+                raise ValueError("Preservation approval lineage changed")
+            claims += sum(plan["amendment"]["prior_claims"].values())
         if claims < doc["claims"]:
             raise ValueError("Preserved cumulative claims regressed")
     # Confirm the current scope again after the journal snapshot, including any
@@ -218,6 +256,13 @@ def redact(project, run, job, *, approval, artifact):
         removed = 0
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone():
             removed = db.execute(f"DELETE FROM {TABLE} WHERE run=? AND job=?", (run, job)).rowcount
+        # Remove derived references without refunding a spent capture or
+        # exposing the retired record through a repeated settlement callback.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PRESERVATION,)).fetchone():
+            rows = db.execute(f"SELECT attempt,id FROM {PRESERVATION} WHERE run=? AND job=?", (run, job)).fetchall()
+            for attempt, key in rows:
+                db.execute(f"UPDATE {PRESERVATION} SET document=? WHERE run=? AND job=? AND attempt=?",
+                           (json.dumps(_retired(run, job, attempt, key)), run, job, attempt))
     repository_map.invalidate(run, job)
     return dict(run=run, job=job, artifact=artifact, removed_views=removed,
                 scope="operator-memory-and-context-map", canonical_evidence="retained")

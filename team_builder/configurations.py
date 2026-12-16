@@ -73,7 +73,7 @@ def portable_spec(spec, workflow):
     portable. This is deliberately a report-only template, not a second plan.
     """
     from run_engine.limits import MAX_JOBS, MAX_PLAN_SPEC_BYTES
-    fields(spec, ("jobs", "work_contract"), ("review", "retry_policy"))
+    fields(spec, ("jobs", "work_contract"), ("review", "retry_policy", "series", "exchange", "preservation"))
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError("Portable workflow needs bounded report jobs")
     if len(json.dumps(spec, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PLAN_SPEC_BYTES:
@@ -83,12 +83,19 @@ def portable_spec(spec, workflow):
     for job in spec["jobs"]:
         fields(job, ("id", "seat", "kind", "instruction", "paths"),
                ("needs", "disclose", "routes", "observe_jobs", "observer_trigger", "adaptive_gate", "quorum", "request_gate",
-                "request_payload", "retrieval_query", "restart_context", "timeout_seconds"))
+                "request_payload", "max_requests", "retrieval_query", "restart_context", "timeout_seconds"))
         validate(KEY, job["id"], "portable workflow job ID")
         validate(KEY, job["seat"], "portable workflow seat ID")
         if job["kind"] != "harness" or job["paths"] != [] or job["id"] in keys:
             raise ValueError("Portable workflows require unique read-only report jobs without file grants")
         keys.add(job["id"])
+    from run_engine import controller, exchange, memory
+    if "series" in spec:
+        controller.validate(spec["series"], {job["id"]: job for job in spec["jobs"]})
+    if "exchange" in spec:
+        exchange.expand(spec)
+    if "preservation" in spec:
+        memory.preservation_policy(spec, spec["preservation"])
     contract = spec["work_contract"]
     if (not isinstance(contract, dict) or contract.get("participation", "exact") != workflow["participation"] or
             contract.get("max_attempts_per_job", 3) != workflow["max_attempts_per_job"] or
@@ -346,6 +353,8 @@ def compose_report_workflows(components, source_slots, slots):
             raise ValueError("Workflow composition requires an explicit one-claim report workflow in every population")
         spec = copy.deepcopy(workflow["spec"])
         portable_spec(spec, workflow)
+        if {"series", "exchange", "preservation"}.intersection(spec):
+            raise ValueError("Independent composition cannot merge plan-wide series, exchange or preservation policies")
         if "retry_policy" in spec or any("restart_context" in job for job in spec["jobs"]):
             raise ValueError("Retry controllers and restart context are not portable across composed workflows")
         if "review" not in spec:

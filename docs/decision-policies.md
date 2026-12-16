@@ -16,6 +16,8 @@ A recommendation can guide the next review. Only the ordinary human approval and
 
 ## Count sources and keep dissent visible
 
+Set `safeguards.minimum_first_choices` to a value from 1 to 32 to require a minimum number of distinct contributing source groups ranking the proposed winner first among eligible, available candidates. Overlapping declared origins count once. The audit lists `first_choice_sources`. For example, if three ballots support the winner and two share an origin, a floor of three holds the decision even when the ranking score is high. Grouping cannot establish judge independence.
+
 Enter up to 32 voter IDs, one per ballot. For declared preferences, give each ballot its cited source SHA-256 and rank run IDs best first. Leave the ranking empty to abstain. If several reports use the same upstream claim or observation, list its digest under **Shared upstream digests** on each relevant ballot. Each ballot accepts up to eight distinct upstream digests.
 
 Shared citations connect ballots transitively. For example, if A and B cite the same experiment and C cites B, all three contribute at most one preference. The audit uses the smallest digest as a stable group label. Disagreement within a group stops selection. Distinct declared digests alone cannot establish independent evidence. For reviewed report ballots Apollo instead groups identical effective rankings and vetoes across eligible trees.

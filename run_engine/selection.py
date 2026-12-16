@@ -50,9 +50,12 @@ def source_families(ballots):
 
 def safeguards(value):
     defaults = dict(minimum_lead=1, require_stability=False, require_consensus=False)
-    if not isinstance(value, dict) or value.keys() - defaults.keys():
+    if not isinstance(value, dict) or value.keys() - defaults.keys() - {"minimum_first_choices"}:
         raise ValueError("Unknown decision safeguard")
     options = dict(defaults, **value)
+    floor = options.get("minimum_first_choices", 1)
+    if type(floor) is not int or not 1 <= floor <= MAX_BALLOTS:
+        raise ValueError("First-choice support must fit the ballot limit")
     if (type(options["minimum_lead"]) is not int or not 1 <= options["minimum_lead"] <= 256 or
             any(type(options[key]) is not bool for key in ("require_stability", "require_consensus"))):
         raise ValueError("Use a lead of 1 to 256 points and boolean decision safeguards")
@@ -100,7 +103,7 @@ def tally(comparison, requested):
         diagnostics["source_reuse"] = "overlapping-declared-origins-independence-unknown"
     request.update(ballots=raw, safeguards=options)
     provisional = outcome["selected_tree"]
-    groups, dissent = {}, []
+    groups, dissent, supporters = {}, [], set()
     trees = {item["run"]: item["candidate"]["target"] for item in comparison["candidates"] if item["candidate"]}
     eligible = set(comparison["eligible_runs"])
     available = set(outcome["scores"])
@@ -110,6 +113,8 @@ def tally(comparison, requested):
         groups.setdefault(family, []).append(voter)
         ballot.update(source=original["source"], family=family)
         first = next((trees[run] for run in ballot["ranking"] if run in eligible and trees[run] in available), None)
+        if provisional is not None and first == provisional and ballot["counted_source"]:
+            supporters.add(family)
         if first is None or first != provisional:
             dissent.append(dict(voter=voter, tree=first, kind="abstained" if first is None else "alternative"))
         for tree in sorted({trees[run] for run in ballot["veto"] if run in trees}):
@@ -120,6 +125,10 @@ def tally(comparison, requested):
                             source_groups=[dict(source=key, voters=groups[key]) for key in sorted(groups)],
                             protected_eligible_trees=len({trees[key] for key in eligible}),
                             selected_success="unknown", order_checks=[])
+    if "minimum_first_choices" in options:
+        outcome["audit"]["first_choice_sources"] = len(supporters)
+        if provisional is not None and len(supporters) < options["minimum_first_choices"]:
+            hold(outcome, "abstain-too-few-first-choices")
     if provisional is None:
         hold(outcome, outcome["reason"])
     else:

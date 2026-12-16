@@ -217,12 +217,7 @@ def freeze(plan, requested):
         groups = {item["id"]: item for item in architecture["groups"]}
         if not set(limits) <= groups.keys():
             raise ValueError("Unknown resource group")
-        memberships = {key: set(item["members"]) for key, item in groups.items()}
-        for item in groups.values():
-            parent = item["parent"]
-            while parent is not None:
-                memberships[parent].update(item["members"])
-                parent = groups[parent]["parent"]
+        memberships = graph.group_seats(groups)
         frozen = {}
         for key, raw in sorted(limits.items()):
             if not isinstance(raw, dict) or not raw or set(raw) - {"max_activations", "max_parallel"}:
@@ -447,6 +442,27 @@ def group_parallel_wait(plan, states, job):
     return None
 
 
+def conflicting_sessions(db, run):
+    """Identify later uses of a reported run-scoped session and ambiguous openings.
+
+    Missing references cannot establish independence. Keep provider identifiers
+    out of this check and never join sessions across independently approved runs.
+    """
+    from . import diagnostics, journal
+    opened, references, conflicts = set(), set(), set()
+    for event in journal.matching_events(db, run, kind="attempt-progress"):
+        progress = diagnostics.safe_progress(event["details"])
+        if not progress or progress["stage"] != "session-opened":
+            continue
+        key, reference = event["attempt"], progress.get("session_ref")
+        if key in opened or reference in references or ("session_ref" in event["details"] and not reference):
+            conflicts.add(key)
+        opened.add(key)
+        if reference:
+            references.add(reference)
+    return conflicts
+
+
 def verify_group_limits(db, run, plan):
     """Replay every bounded claim, not only plans with nested group limits.
 
@@ -486,15 +502,38 @@ def verify_group_limits(db, run, plan):
                 raise ValueError("Resource group uncertain exit has no matching active claim")
             uncertain.add(attempt)
         elif kind in terminal:
-            if attempt not in active or active[attempt] != key:
+            if (attempt not in active or active[attempt] != key or
+                    attempt in uncertain and kind not in ("attempt-interrupted", "attempt-cancelled")):
                 raise ValueError("Resource group terminal event has no matching claim")
             del active[attempt]
             settled[attempt] = kind[len("attempt-"):]
+    if "architecture" in plan["assignment"]["team"] and any(
+            settled.get(key) == "passed" for key in conflicting_sessions(db, run)):
+        raise ValueError("Reused or ambiguous native session cannot provide an independent result")
     actual = {row["id"]: row for row in db.execute("SELECT id,job,state FROM attempts WHERE run=?", (run,))}
     if set(actual) != set(started) or any(started[key] != row["job"] or
             row["state"] != (settled[key] if key in settled else
                              "lease-unconfirmed" if key in uncertain else "running") for key, row in actual.items()):
         raise ValueError("Resource group claims or occupancy do not match the journal")
+    occupied = {row["id"]: row["state"] for row in db.execute(
+        "SELECT id,state FROM jobs WHERE run=? AND state IN ('running','lease-unconfirmed')", (run,))}
+    if occupied != {job: actual[attempt]["state"] for attempt, job in active.items()}:
+        raise ValueError("Resource group job occupancy does not match the active claims")
+
+
+def require_completion(db, run, plan):
+    """Only settled passing attempts or validated carried passes can satisfy required work."""
+    from . import journal
+    verify_group_limits(db, run, plan)
+    required = set(plan["work_contract"]["required_jobs"])
+    passed = {row["id"] for row in db.execute("SELECT id FROM jobs WHERE run=? AND state='passed'", (run,))}
+    if not required <= passed:
+        raise ValueError("Required participation was not completed")
+    for job in plan["jobs"]:
+        if job["id"] in required:
+            attempt, _, _ = journal.job_attempt(db, run, plan, job)
+            if attempt is None or attempt["state"] != "passed":
+                raise ValueError("Missing required passing attempt")
 
 
 def managed_children(db, run, plan):
@@ -509,7 +548,7 @@ def managed_children(db, run, plan):
     limit = plan.get("work_contract", {}).get("managed_child_limit")
     if limit is None:
         return None
-    require(plan)
+    verify_group_limits(db, run, plan)
     children, by_parent = [], {}
     for row in db.execute("SELECT id,plan FROM execution WHERE project=?", (plan["project"],)):
         child = json.loads(row["plan"])
@@ -624,9 +663,13 @@ def child_capacity(db, plan, run):
     if plan.get("delegation", {}).get("origin") is None:
         return None
     root, parent, _ = managed_root(db, run, plan)
-    if "managed_child_max_parallel" not in parent.get("work_contract", {}):
-        return None
     usage = managed_children(db, root, parent)
+    if usage is None:
+        if plan["delegation"].get("fanout_template_sha256") is not None or root != plan["delegation"]["origin"]["run"]:
+            raise ValueError("Recursive managed children and fan-out require an explicit root allowance")
+        return None
     if not any(item["run"] == run for item in usage["children"]):
         raise ValueError("Managed descendant has no approved reservation")
+    if "max_parallel" not in usage:
+        return None
     return dict(root=root, max_parallel=usage["max_parallel"], active=usage["active"]+1)

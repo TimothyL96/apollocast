@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Reconcile bounded execution and reviewed cancellation
+
+Batch 1A–1F. The admission and recovery fixtures exercise stale approvals, missing attempt proof, protected retries, uncertain exits and atomic descendant cancellation. The preservation suite follows three approved revisions. The foundation follow-up combines scoped synthetic handoff, structured restart and separate local verification. Composed populations test private evidence and council dissent. Controller and decision tests cover cooldown, resource increases and correlated first choices.
+
+Focused Windows and POSIX fixtures and the Builder and Office Chromium walkthroughs ran locally. These use synthetic harnesses. No new live provider, credential, native session or cross-harness qualification. See [TODO](../../TODO.md#post-g11-closure-sequence) for remaining acceptance.
+
 ## 2026-12-15 | Order conditional stages and check candidate preferences
 
 Adjusted Windows module weights using the Python 3.8 and 3.12 timings from [the preceding CI run](https://github.com/TimothyL96/apollocast/actions/runs/49453108576). Local discovery assigned all 583 unique tests across four partitions. The 1E–1F fixtures exercise two to eight conditional stages, observer and action ordering, activation limits, pressure reset, repeated reports, pre-dispatch tampering and replay. Decision tests cover order changes, disagreement, shared sources and refusal to join incomplete checks across runs. Local Chromium exercised saved stage ordering and Office comparison controls. Headless checks use synthetic voters and real journal records. Native judgment, external intervention, semantic progress, rollback and full Custom parity remain open.

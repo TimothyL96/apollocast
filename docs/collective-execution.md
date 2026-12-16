@@ -315,6 +315,8 @@ Preview checks the request limits across every continuation that shares a reques
 
 ## Deferred managed requests and reviewed replies
 
+To stop a reviewed set of descendants, open **Inspect attempts and usage** on a root with a child allowance. Select **Preview descendant cancellation**, inspect the listed runs, then confirm. A changed selection requires a fresh preview. Apollo keeps the root and existing grants unchanged. Recheck active attempts after cancellation. See the [control contract](live-office-api.md#status-replay-and-controls).
+
 A managed ordinary report may emit one strict bounded JSON object selecting an already saved child job. An operator issues a grant bound to the exact source run/job and either a directed `delegate` or a directed peer `request` with correlated reply. Collect only the current human-approved source report; each source job can be collected once, even across replacement grants. The report is not an authorization. The caller's bearer cannot initiate a managed proposal. The existing child plan preview, digest confirmation, explicit start and independent review still apply. See [managed request commands](local-delegation.md#reviewed-managed-requests).
 
 To continue in a fresh activation, prepare an ordinary report job owned by the original requester (also the result recipient), with `paths: []`, no prerequisites, tools or guidance, and the following additional field:
@@ -362,6 +364,8 @@ For example, add this field to a specification with three conditional jobs. Rese
 
 With a reset value, each stage needs the same resource condition and comparable windows. For example, use a minimum of 5 reported input tokens. Measurements of 10, 2 and 10 allow starts at stages one and three if their other conditions pass. A second reading of 3 or an unknown reading keeps the third stage on hold. These small values illustrate the rule. Choose thresholds that fit the work.
 
+Set `cooldown_stages` to 1 to skip the next stage after each start. This counts stages, so it works without a wall clock. With `stop_on_increase` enabled, a higher resource reading than the immediately preceding reading stops the remaining series. It requires comparable gates. Missing usage breaks the comparison. This measures resource pressure only. It cannot grade a candidate or restore an earlier one.
+
 The reset and repeat rules are optional. A failed stage stops further starts. A skipped stage uses no claim. With repeat detection, Apollo compares retained report bytes across successful stages. A repeated digest stops subsequent starts. Different wording can hide repetition, so this test cannot establish useful progress. Every decision is replayed against the earlier journal records. A changed report or inconsistent decision blocks the dependent stage.
 
 Open **Inspect job and evidence graph** in Office to see stage order, prior starts, decisions and event IDs. Missing or altered records can leave a decision unavailable. The controller cannot invent jobs, change permission grants, edit a candidate or roll back a workspace. [Decision safeguards](decision-policies.md) apply separately to candidate recommendations.
@@ -396,6 +400,10 @@ All watched subjects and advisors are exact dependencies and settle before a dec
 `support`, `oppose` and `abstain` are distinct. Missing, invalid or opposing advice holds the action even if the support threshold is met; abstention contributes no support. The primary subject must match the trigger and any configured veto holds the action. The action receives authorized origin/watched metadata and aggregate support only. Operator-side review and trace pin the actual advisor attempt, report, proposal and dispatched prompt. Advice is not statistically independent merely because seats differ, not a candidate ballot, and never replaces protected checks or human review. A later optional stage can depend on a settled earlier stage; the immutable DAG, cumulative reserve, subject restrictions and exact one-claim cap bound the entire sequence. No runtime grant, new task text, arbitrary repetition, native steering or rollback is implied. See [adaptive workflow fixtures](../tests/test_adaptive_workflows.py).
 
 ## Reusable Custom compositions and executable workflows
+
+A saved report workflow may include `series`, `exchange` and `preservation`. Reopen it against the selected assignment and preview the plan again. Combining workflows with these plan-wide rules is blocked because separate budgets and ordering could change. You can still compose the seats and define a new policy before approval.
+
+In a bounded graph, a repeated reported session reference within a run or an ambiguous opening disqualifies the affected result. This check happens after observation. It cannot isolate a provider before dispatch or compare unrelated runs. A missing identifier leaves independence unknown.
 
 Use the [configuration guide](cognitive-foundation.md#compose-and-pin-reusable-configuration) to preview and save a composition of two to eight existing profile versions. Repeated copies are independent groups with remapped members, channels and observer references. No inter-group channel or inherited tool grant is invented. A portable read-only report workflow can pin the actual approved-specification inputs for existing quorum, retry and conditional observer/action policies, then preview the exact specification against a matching assignment and its current revision. Save/reopen and Start remain distinct. This supports reusable experimental configurations without conferring execution authority.
 

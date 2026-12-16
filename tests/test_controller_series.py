@@ -239,6 +239,39 @@ class ControllerSeriesTests(TestCase):
         self.assertTrue(all(status["jobs"][key]["state"] == "passed" for key in ("stage1", "stage2", "stage3")))
         self.assertEqual(self.gate_events(run)["stage3"]["details"]["adaptive_gate"]["series"]["reason"], "eligible")
 
+    def test_cooldown_counts_skipped_stages_without_charging_them(self):
+        ticket, spec = self.spec(limit=3)
+        for invalid in (-1, True, 3):
+            spec["series"]["cooldown_stages"] = invalid
+            with self.assertRaises(ValueError):
+                self.plan(ticket, spec)
+        spec["series"]["cooldown_stages"] = 1
+        run, status, _ = self.execute(self.plan(ticket, spec), late_wait=False, readers=("fast", "stage1", "stage3"))
+        self.assertEqual(status["jobs"]["stage3"]["state"], "passed")
+        self.assertFalse(status["jobs"]["stage2"]["attempts"])
+        events = self.gate_events(run)
+        self.assertEqual(events["stage2"]["details"]["adaptive_gate"]["series"]["reason"], "cooldown")
+        self.assertEqual(events["stage3"]["details"]["adaptive_gate"]["series"]["used"], 1)
+
+    def test_pinned_workflow_keeps_stage_and_capture_limits(self):
+        from team_builder import configurations
+        from team_builder.store import database
+        ticket, spec = self.spec(limit=2)
+        spec["series"]["cooldown_stages"] = 1
+        spec["preservation"] = dict(jobs=["fast"], max_captures=1, fallback="settlement")
+        with database(self.project) as db:
+            version = configurations.pin(db, ticket["team"], workflow_definition=dict(
+                participation="adaptive", max_attempts_per_job=1, spec=spec))["id"]
+            team, saved = configurations.restore(db, version)
+            self.assertEqual(saved["spec"], spec)
+            with self.assertRaisesRegex(ValueError, "plan-wide"):
+                configurations.compose(db, [version, version], slots=4, include_workflows=True)
+        ticket["team"] = team
+        ticket = perform(self.project, "update", ticket)
+        plan = configurations.workflow_preview(self.project, ticket["id"], ticket["revision"], version)["plan"]
+        self.assertEqual(plan["series"], spec["series"])
+        self.assertEqual(plan["preservation"]["max_captures"], 1)
+
     def rearm_spec(self):
         ticket, spec = self.spec(limit=2)
         spec["series"]["rearm_below"] = 3
@@ -271,6 +304,19 @@ class ControllerSeriesTests(TestCase):
         proof = self.gate_events(run)["stage3"]["details"]["adaptive_gate"]["series"]
         self.assertEqual(proof["reason"], "eligible")
         self.assertEqual(proof["used"], 1)
+
+    def test_increasing_usage_stops_even_after_a_later_drop(self):
+        ticket, spec = self.rearm_spec()
+        del spec["series"]["rearm_below"]
+        spec["series"]["stop_on_increase"] = True
+        telemetry = {key: [dict(type="turn.completed", usage=dict(input_tokens=value))]
+                     for key, value in (("fast", 10), ("source2", 11), ("source3", 8))}
+        run, status, _ = self.execute(self.plan(ticket, spec), late_wait=False, telemetry=telemetry,
+                                      readers=("fast", "stage1"))
+        for key in ("stage2", "stage3"):
+            self.assertFalse(status["jobs"][key]["attempts"])
+            self.assertEqual(self.gate_events(run)[key]["details"]["adaptive_gate"]["series"]["reason"],
+                             "resource-increase")
 
     def test_unknown_resource_never_rearms(self):
         ticket, spec = self.rearm_spec()

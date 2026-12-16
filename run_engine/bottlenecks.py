@@ -165,6 +165,56 @@ def wait_overlap(plan, attempts, windows, complete, unknown_waits):
                             "coverage": "complete", "total_ms": milliseconds(sum(totals.values()))})
 
 
+def observed_path(graph, attempts, windows, admissions, complete):
+    """Follow the last prerequisite to settle, including measured local waits."""
+    unknown = dict(coverage="unknown", jobs=[], elapsed_ms=None, steps=[])
+    by_job = {item["job"]: item for item in attempts.values()}
+    ready = {window["job"]: window for window in windows}
+    if (not complete or len(admissions) != 1 or not graph or set(by_job) != set(graph)
+            or len(attempts) != len(graph) or set(ready) != set(graph) or len(windows) != len(graph)):
+        return unknown
+    for key, item in by_job.items():
+        if (item.get("state") != "passed" or trace.elapsed(item["claimed_at"], item["ended_at"]) is None
+                or ready[key]["end"] != item["claimed_at"] or ready[key]["attempt"] not in attempts
+                or attempts[ready[key]["attempt"]] is not item):
+            return unknown
+    def end(key):
+        return trace.at(by_job[key]["ended_at"])
+    steps, seen = [], set()
+    candidates = list(graph)
+    latest = max(candidates, key=end)
+    while candidates:
+        key = max(candidates, key=end)
+        if key in seen:
+            return unknown
+        seen.add(key)
+        item = by_job[key]
+        wait = ready[key]
+        prior = graph[key]
+        expected = by_job[max(prior, key=end)]["ended_at"] if prior else admissions[0]
+        delay = trace.elapsed(expected, item["claimed_at"])
+        if delay is None or trace.at(wait["start"]) != trace.at(expected):
+            return unknown
+        steps.append(dict(job=key, attempt=wait["attempt"], wait_ms=delay,
+                          active_ms=trace.elapsed(item["claimed_at"], item["ended_at"]),
+                          tied_with=sorted(k for k in candidates if k != key and end(k) == end(key))))
+        candidates = prior
+    steps.reverse()
+    return dict(coverage="single-admission", jobs=[step["job"] for step in steps], steps=steps,
+                elapsed_ms=trace.elapsed(admissions[0], by_job[latest]["ended_at"]))
+
+
+def tool_overlap(plan, attempts, complete):
+    """Simultaneous dispatch intervals do not establish an internal tool queue."""
+    tools = {j["id"]: j["tool_sha256"] for j in plan["jobs"] if j.get("tool_sha256")}
+    groups = defaultdict(dict)
+    for key, item in attempts.items():
+        if item["job"] in tools:
+            groups[tools[item["job"]]][key] = dict(item, claimed_at=item["dispatched_at"])
+    return [dict(tool_sha256=key, **occupancy(items, plan["run_slots"], complete))
+            for key, items in sorted(groups.items())]
+
+
 def project(plan, events, attempts, states, complete):
     graph = dependency_graph(plan, attempts)
     completed, controls, waits, peaks, windows = {}, {}, [], {}, []
@@ -212,6 +262,9 @@ def project(plan, events, attempts, states, complete):
     return dict(coverage="retained-complete" if complete else "partial-retained",
                 occupancy=occupancy(attempts, plan["run_slots"], complete),
                 wait_overlap=wait_overlap(plan, attempts, windows, complete, unknown_waits),
+                observed_path=observed_path(graph, attempts, windows,
+                    [event["at"] for event in events if event["kind"] == "run-started"], complete),
+                tool_overlap=tool_overlap(plan, attempts, complete),
                 dependency_work_path=work_path(plan, attempts, complete),
                 ready_to_claim=dict(**distribution(waits, unknown_waits),
                     basis="latest-run-admission-and-observed-prerequisite-pass; includes-local-wait-not-provider-queue"),

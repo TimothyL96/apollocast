@@ -49,6 +49,18 @@ class FollowupContracts(TestCase):
         plan["work_contract"] = old
         contracts.require(plan)
 
+    def test_scoped_import_alias_call_hints_are_not_runtime_resolution(self):
+        files = [dict(path=path, blob="a"*40, symbols=foundation.symbols(path, text)) for path, text in [
+            ("pkg/main.py", "from .util import demo as go\nimport pkg.util as u\ngo()\nu.demo()\nother.demo()"),
+            ("pkg/util.py", "def demo(): pass")]]
+        mapped = repository_map.build(files, "b"*40, query="go")
+        self.assertEqual(mapped["lookup"]["files"], ["pkg/main.py", "pkg/util.py"])
+        self.assertEqual([c["inferred_definition"]["line"] for c in mapped["calls"]
+                          if "inferred_definition" in c], [1, 1])
+        self.assertNotIn("inferred_definition", mapped["calls"][-1])
+        self.assertEqual(mapped["runtime_resolution"], "unknown")
+        self.assertNotIn("inferred_definition", json.dumps(repository_map.build(files[:1], "b"*40)))
+
     def test_static_map_and_redacted_lexical_budget(self):
         files = [dict(path=path, blob="a"*40, bytes=1, symbols=foundation.symbols(path, text)) for path,text in
                  [("pkg/main.py", "from .util import demo\nimport outside\n"), ("pkg/util.py", "def demo(): pass"),
@@ -222,6 +234,44 @@ else:
         return dict(id=key, seat=seat, kind="harness", instruction=instruction, paths=["source.txt"], timeout_seconds=30, **fields)
 
     @skipUnless(os.name == "posix" and process.available(), "trusted POSIX lifecycle fixture")
+    def test_read_only_restart_requires_separate_local_verification(self):
+        from run_engine import review
+        ticket, env = self.fixture()
+        check = self.scope_job(job="verify", seat="reviewer-4", needs=["reader"])
+        ticket["team"]["nodes"][3]["tools"] = [check["tool"]]
+        ticket = perform(self.project, "update", ticket)
+        jobs = [self.job("public", "worker-3", "PUBLIC-JOB"),
+                self.job("reader", "coordinator-1", "Read the selected fact", needs=["public"],
+                         disclose=["public"], retrieval_query="NEEDLE", restart_context="structured"), check]
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=4, max_attempts_per_job=2,
+                                                verification_reserve={"verify": 1}),
+                    review=dict(authors=["public", "reader"], criteria=[dict(
+                        id="scope", requested="Check committed paths", evidence=["verify"])]))
+        with env, patch.object(adapters, "PROBE_TIMEOUT", 20):
+            denied = copy.deepcopy(spec)
+            denied["jobs"][1]["paths"] = ["../outside.txt"]
+            with self.assertRaises(ValueError):
+                planner.make_plan(self.project, ticket["id"], denied)
+            run = self.approve(planner.make_plan(self.project, ticket["id"], spec))
+            initial = scheduler.execute(self.project, run)
+            self.assertEqual(initial["state"], "failed")
+            before = review.progress_receipt(self.project, run)
+            self.assertNotEqual(before["state"], "checks-passed")
+            self.assertIsNone(before["checks"][0]["evidence"][0]["attempt"])
+            restart = recovery.control(self.project, run, "retry", revision=initial["revision"],
+                                       job="reader", dispatch=False)
+            self.assertEqual(restart["control"]["outcome"], "accepted")
+            result = scheduler.execute(self.project, run)
+            self.assertEqual(result["state"], "completed", result)
+            final = foundation.read(self.project, run)
+            self.assertEqual(final["accounting"]["settled"], 4)
+            self.assertEqual(final["participation"]["missing"], [])
+            self.assertEqual(final["exposure"]["count"], 2)
+            self.assertEqual(review.progress_receipt(self.project, run)["state"], "checks-passed")
+            with self.assertRaises(ValueError):
+                review.progress_receipt(self.project, run, expected=before["id"])
+
+    @skipUnless(os.name == "posix" and process.available(), "trusted POSIX lifecycle fixture")
     def test_distinct_seat_targeted_handoff_restart_and_derived_memory(self):
         ticket, env = self.fixture()
         jobs = [self.job("private","worker-2","PRIVATE-JOB"), self.job("public","worker-3","PUBLIC-JOB"),
@@ -291,6 +341,9 @@ else:
             self.assertEqual(restarted["control"]["structured_restart"]["manifest"]["previous"][0]["state"],"failed")
             final = foundation.read(self.project,run)
             self.assertEqual(final["claimed"],4)
+            self.assertGreater(final["exposure"]["count"], 0)
+            self.assertNotIn("PRIVATE-PLANTED-FACT", json.dumps(final["exposure"]))
+            self.assertEqual(final["accounting"]["claims"], 4)
             binding = record["manifest"]["identity"]
             self.assertEqual(binding["role"], "coordinator")
             self.assertEqual(binding["team_sha256"], digest(plan["assignment"]["team"]))

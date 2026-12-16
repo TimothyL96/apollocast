@@ -164,12 +164,34 @@ def owned_run(db, workspace, admission):
     return row["state"]
 
 
+def revision_problem(project, plan):
+    """A long queue or native preparation can outlive the approved revision."""
+    from . import preparation
+    try:
+        with database(project, read_only=True) as db:
+            preparation.require_current(db, plan)
+        preparation.require_head(project, plan)
+    except (OSError, ValueError, sqlite3.Error):
+        return "The approved assignment or project revision could not be confirmed"
+    return None
+
+
 def claim(workspace, run, plan, job, admission, *, project=None):
     with journal.transaction(workspace) as db:
         if owned_run(db, workspace, admission) != "running":
             return None
         if db.execute("SELECT state FROM jobs WHERE run=? AND id=?", (run, job["id"])).fetchone()[0] != "pending":
             return None
+        if admission.run != run or digest(plan) != run or job not in plan["jobs"]:
+            raise ValueError("Claim differs from the approved run or job")
+        if "work_contract" in plan:
+            # A different worker may settle or lose its lease after readiness.
+            # Check ownership and dependencies again inside the claim transaction.
+            states = {r["id"]: r["state"] for r in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
+            if ("lease-unconfirmed" in states.values() or
+                    any(other["seat"] == job["seat"] and states[other["id"]] in ACTIVE for other in plan["jobs"]) or
+                    quorum.state(job, states, db=db, run=run)[0] != "ready"):
+                return None
         # Deadline may cross between the periodic sweep and this claim. Check
         # the owner of an optional slot under the same write reservation as
         # the claim; never dispatch a new optional slot after its wait expires.
@@ -242,10 +264,6 @@ def claim(workspace, run, plan, job, admission, *, project=None):
                 return None
             try:
                 gate = quorum.request_decision(project, db, run, plan, job)
-                if "work_id" in gate and (reader_state != "pending" or not quorum.generation_open(db, run, reader)):
-                    journal.set_job(db, run, job["id"], "blocked", "Generated work no longer has an open wait")
-                    registration.save_checkpoint(db, admission)
-                    return None
             except ValueError:
                 journal.set_job(db, run, job["id"], "blocked", "Approved request report could not be verified")
                 return None
@@ -274,17 +292,30 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             except (ValueError, KeyError, TypeError):
                 journal.set_job(db, run, job["id"], "blocked", "Selected optional quorum could not be verified")
                 return None
+        if "work_contract" in plan:
+            problem = revision_problem(project or workspace / plan["project"], plan)
+            if problem:
+                journal.set_job(db, run, job["id"], "blocked", problem)
+                registration.save_checkpoint(db, admission)
+                return None
         window = contracts.claim_window(db, run, plan)
         if window and not window["open"]:
             journal.set_job(db, run, job["id"], "blocked", "Claim deadline reached at " + window["before"])
             registration.save_checkpoint(db, admission)
             return None
+        recorded_at = contracts.claim_timestamp(window) if window else None
+        if gate and "work_id" in gate:
+            recorded_at = recorded_at or journal.timestamp()
+            if reader_state != "pending" or not quorum.generation_open(db, run, reader, now=recorded_at):
+                journal.set_job(db, run, job["id"], "blocked", "Generated work no longer has an open wait")
+                registration.save_checkpoint(db, admission)
+                return None
         key = journal.unique_id("a")
         db.execute("INSERT INTO attempts(id,run,job,state) VALUES (?,?,?,'running')", (key, run, job["id"]))
         db.execute("UPDATE jobs SET state='running' WHERE run=? AND id=?", (run, job["id"]))
         journal.event(db, run, "attempt-started", job=job["id"], attempt=key, seat=job["seat"],
                       active={"workspace": counts[0] + 1, "project": counts[1] + 1, "run": counts[2] + 1},
-                      **({"claim_window": window, "recorded_at": contracts.claim_timestamp(window)} if window else {}),
+                      recorded_at=recorded_at, **({"claim_window": window} if window else {}),
                       **({"quorum": selection} if selection is not None else {}),
                       **({"request_gate": gate} if gate is not None else {}),
                       **({conditional_field: observation_gate} if observation_gate is not None else {}),
@@ -296,19 +327,28 @@ def claim(workspace, run, plan, job, admission, *, project=None):
 def finish(workspace, run, job, attempt, state, result, reason, admission):
     with journal.transaction(workspace) as db:
         owned_run(db, workspace, admission)
-        slot = quorum.cancellation_request(db, run, job, attempt)
+        if admission.run != run:
+            raise ValueError("Attempt belongs to a different scheduler admission")
+        slot = quorum.cancellation_request(db, run, job, attempt, reconcile=True)
+        if state == "passed" and not slot:
+            plan = json.loads(db.execute("SELECT plan FROM execution WHERE id=?", (run,)).fetchone()[0])
+            if ("work_contract" in plan and "architecture" in plan["assignment"]["team"] and
+                    attempt in contracts.conflicting_sessions(db, run)):
+                state, reason = "failed", "The reported native session was reused or ambiguous"
+                result = {key: value for key, value in result.items() if key not in ("candidate", "typed_reply")}
         if slot and state != "lease-unconfirmed":
             # Resolve the result/cancel race under the same write transaction.
             # A verified exit still consumes its activation. A late report is
             # not an accepted candidate or eligible quorum result.
             state, reason = "cancelled", "Operator cancelled this active optional slot"
             result = {key: value for key, value in result.items() if key not in ("candidate", "typed_reply")}
-        change = db.execute("UPDATE attempts SET state=?,result=? WHERE id=? AND state='running'",
-                            (state, journal.encoded(result), attempt)).rowcount
+        change = db.execute("UPDATE attempts SET state=?,result=? WHERE id=? AND run=? AND job=? AND state='running'",
+                            (state, journal.encoded(result), attempt, run, job)).rowcount
         if not change:
             raise ValueError("Attempt already ended or no longer belongs to the scheduler")
-        db.execute("UPDATE jobs SET state=?,reason=? WHERE run=? AND id=? AND state='running'",
-                   ("pending" if state == "deferred" else state, reason, run, job))
+        if not db.execute("UPDATE jobs SET state=?,reason=? WHERE run=? AND id=? AND state='running'",
+                          ("pending" if state == "deferred" else state, reason, run, job)).rowcount:
+            raise ValueError("Attempt no longer owns its running job")
         journal.event(db, run, "attempt-" + state, job=job, attempt=attempt, reason=reason,
                       receipt=result.get("receipt", {}).get("id"),
                       candidate=result.get("candidate", {}).get("sha256"),
@@ -334,8 +374,9 @@ def begin_work(workspace, attempt, job, admission):
         # built-in verifiers may spawn Git, as do committed inputs.
         process_free = (job["kind"] == "tool" and not job.get("candidate") and job["tool"] not in BUILTINS and
                         job["tool"].startswith("removed-") and job["input_file"] is None)
-        db.execute("UPDATE attempts SET evidence=? WHERE id=? AND state='running'",
-                   ("process-free" if process_free else "preparing", attempt))
+        if not db.execute("UPDATE attempts SET evidence=? WHERE id=? AND run=? AND job=? AND state='running'",
+                          ("process-free" if process_free else "preparing", attempt, admission.run, job["id"])).rowcount:
+            raise ValueError("Work no longer belongs to the active scheduler claim")
         registration.save_checkpoint(db, admission)
         return state
 
@@ -742,11 +783,12 @@ def dispatch_started(workspace, run, job, attempt, admission, details, *, eviden
     if not process.valid_attempt_evidence(attempt, evidence):
         raise ValueError("Invalid managed lifecycle evidence")
     with journal.transaction(workspace) as db:
-        if (owned_run(db, workspace, admission) != "running" or
-                quorum.cancellation_request(db, run, job["id"], attempt) is not None):
+        if (admission.run != run or owned_run(db, workspace, admission) != "running" or
+                quorum.cancellation_request(db, run, job["id"], attempt, reconcile=True) is not None):
             return False
-        if db.execute("UPDATE attempts SET evidence=? WHERE id=? AND state='running' AND evidence='preparing'",
-                      (evidence, attempt)).rowcount != 1:
+        if db.execute("UPDATE attempts SET evidence=? WHERE id=? AND run=? AND job=? "
+                      "AND state='running' AND evidence='preparing'",
+                      (evidence, attempt, run, job["id"])).rowcount != 1:
             raise ValueError("Attempt is no longer preparing for dispatch")
         journal.event(db, run, "attempt-dispatched", job=job["id"], attempt=attempt, seat=job["seat"],
                       lifecycle=process.evidence_pin(attempt, evidence), **details)
@@ -827,6 +869,10 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             if (job.get("native_profile") != integration.native_profile(invocation.kind) or
                     (invocation.kind == "claude" and claude.managed_policy_problem())):
                 profile_drift = True
+                return False
+        if "work_contract" in plan:
+            launch_problem = revision_problem(project, plan)
+            if launch_problem:
                 return False
         launch_problem = adapters.dispatch_problem(invocation, project=project if scratch else None)
         if launch_problem:
@@ -1118,6 +1164,8 @@ def snapshot(workspace, run):
 def close_run(workspace, run, state, admission, *, reason=None, candidate=None):
     with journal.transaction(workspace) as db:
         current = owned_run(db, workspace, admission)
+        if admission.run != run:
+            raise ValueError("Cannot close a different scheduler admission")
         active = db.execute("SELECT 1 FROM attempts WHERE run=? AND state IN (?,?)", (run, *ACTIVE)).fetchone()
         if active:
             state, reason = "interrupted", "Process-tree reconciliation required"
@@ -1133,6 +1181,13 @@ def close_run(workspace, run, state, admission, *, reason=None, candidate=None):
             pending_state = "skipped"
         else:
             pending_state = "blocked"
+        if state in ("completed", "satisfied"):
+            plan = json.loads(db.execute("SELECT plan FROM execution WHERE id=?", (run,)).fetchone()[0])
+            if "work_contract" in plan:
+                try:
+                    contracts.require_completion(db, run, plan)
+                except (KeyError, TypeError, ValueError):
+                    state, pending_state, reason = "blocked", "blocked", "Required participation could not be verified"
         pending = db.execute("SELECT id FROM jobs WHERE run=? AND state='pending'", (run,)).fetchall()
         if pending_state:
             for item in pending:

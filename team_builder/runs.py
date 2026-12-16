@@ -19,7 +19,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -764,6 +764,7 @@ def perform(project, action, args, *, expected_identity=None):
         "delegation-evidence-release": (("query",), ("approval",)),
         "managed-inbox": (("id",), ()),
         "managed-collect": (("id", "grant"), ("approval",)),
+        "managed-cancel": (("id",), ("approval",)),
         "managed-child": (("id", "grant"), ("approval",)),
         "fresh-action": (("id", "options"), ()),
         "candidate-decision": (("id", "alternatives", "policy"), ("parent", "approval")),
@@ -841,6 +842,8 @@ def perform(project, action, args, *, expected_identity=None):
             return evidence_exchange.list_requests(project, args["proposal"])
         return evidence_exchange.preview(project, args["query"], approval=args.get("approval"))
     validate(HASH, args["id"], "run ID")
+    if action == "managed-cancel":
+        return recovery.managed_cancel(project, args["id"], approval=args.get("approval"))
     if action in ("managed-inbox", "managed-collect", "managed-child"):
         from run_engine import managed_requests
         if action == "managed-inbox":

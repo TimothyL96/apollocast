@@ -636,6 +636,8 @@ def request_decision(project, db, run, plan, job, *, verified=None):
             raise ValueError("Request report ownership changed")
         addressed_format = addressed(plan, source_spec)
         bases = {}
+        if stage and stage["round"] == 1:
+            exchange.dispatch_record(db, run, source_spec, attempt)
         if stage and stage["round"] > 1:
             prior = proof(db, run, source_spec, attempt)
             if verified is None:
@@ -746,12 +748,15 @@ def withdrawal_proof(project, db, run, plan, job, event):
     return record
 
 
-def cancellation_request(db, run, key, attempt):
+def cancellation_request(db, run, key, attempt, *, reconcile=False):
     """Read a durable exact-attempt cancellation receipt; no raw message text."""
     if not journal.exists_table(db, "controls"):
+        if reconcile and any(e["job"] == key and e["details"].get("action") == "cancel-slot"
+                             for e in journal.matching_events(db, run, kind="control-accepted")):
+            raise ValueError("Missing optional slot cancellation receipt")
         return None
     matches = []
-    for row in db.execute("SELECT response FROM controls WHERE run=? AND action='cancel-slot' AND job=?", (run, key)):
+    for row in db.execute("SELECT response,expected FROM controls WHERE run=? AND action='cancel-slot' AND job=?", (run, key)):
         response = json.loads(row[0])
         if response.get("outcome") != "accepted":
             continue
@@ -759,16 +764,22 @@ def cancellation_request(db, run, key, attempt):
         if not isinstance(pin, dict) or not isinstance(response.get("event"), str):
             raise ValueError("Invalid optional cancellation receipt")
         if pin.get("attempt") != attempt:
-            continue
+            raise ValueError("Optional cancellation attempt changed")
         stored = db.execute("SELECT document FROM events WHERE run=? AND id=?", (run, response["event"])).fetchone()
         event = json.loads(stored[0]) if stored else {}
-        if (event.get("kind") != "control-accepted" or event.get("job") != key or
+        if (event.get("id") != response["event"] or event.get("run") != run or
+                event.get("details", {}).get("expected") != row[1] or
+                event.get("kind") != "control-accepted" or event.get("job") != key or
                 event.get("details", {}).get("action") != "cancel-slot" or
                 event["details"].get("slot_cancellation") != pin):
             raise ValueError("Optional cancellation receipt does not match the journal")
         matches.append(dict(event=response["event"], **pin))
-    if len(matches) > 1:
-        raise ValueError("Duplicate optional slot cancellation")
+    if not reconcile and not matches:
+        return None
+    accepted = [event["id"] for event in journal.matching_events(db, run, kind="control-accepted")
+                if event["job"] == key and event["details"].get("action") == "cancel-slot"]
+    if len(matches) > 1 or accepted != [record["event"] for record in matches]:
+        raise ValueError("Missing or duplicate optional slot cancellation")
     return matches[0] if matches else None
 
 
@@ -834,7 +845,8 @@ def cancelled_attempt_proof(project, db, run, plan, job, terminal):
     row = db.execute("SELECT state,result FROM attempts WHERE run=? AND job=? AND id=?",
                      (run, job["id"], terminal["attempt"])).fetchone()
     if (pin["attempt"] != terminal["attempt"] or row is None or row["state"] != "cancelled" or
-            "candidate" in json.loads(row["result"] or "{}") or terminal["details"].get("candidate")):
+            any(field in json.loads(row["result"] or "{}") or terminal["details"].get(field) is not None
+                for field in ("candidate", "typed_reply"))):
         raise ValueError("Optional cancellation terminal attempt changed")
     return pin
 

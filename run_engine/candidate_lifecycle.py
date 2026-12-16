@@ -74,7 +74,9 @@ def records(db, run):
         doc = json.loads(raw)
         prior = result[-1] if result else None
         expected = "capture" if not prior else "prune" if prior["state"] == "active" else "restore"
-        if (digest(doc) != key or doc.get("version") != VERSION or doc.get("sequence") != seq or
+        if (not isinstance(doc, dict) or set(doc) != {"version", "run", "sequence", "action", "parent", "state", "snapshot"} or
+                type(doc["version"]) is not int or type(doc["sequence"]) is not int or
+                digest(doc) != key or doc["version"] != VERSION or doc["sequence"] != seq or
                 seq != len(result) + 1 or doc.get("run") != run or doc.get("action") != expected or
                 doc.get("parent") != (prior["id"] if prior else None) or
                 doc.get("state") != ("pruned" if expected == "prune" else "active") or
@@ -132,8 +134,12 @@ def save(project, run, action, *, parent=None, approval):
     if result["id"] != approval:
         raise Conflict("Candidate checkpoint preview changed")
     doc = {key: value for key, value in result.items() if key != "id"}
-    with database(project) as db:
+    workspace = journal.location(project)
+    with journal.connection(workspace, write=True) as evidence, database(project) as db:
         db.execute("BEGIN IMMEDIATE")
+        row = journal.get_run(evidence, project, workspace, run)
+        if action != "prune" and snapshot(project, evidence, db, run, row) != doc["snapshot"]:
+            raise Conflict("Candidate evidence changed before saving the checkpoint")
         db.execute(f"CREATE TABLE IF NOT EXISTS {TABLE} (id TEXT PRIMARY KEY, run TEXT NOT NULL, "
                    "sequence INTEGER NOT NULL, document TEXT NOT NULL, UNIQUE(run,sequence))")
         previous = records(db, run)

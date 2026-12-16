@@ -39,6 +39,21 @@ class DecisionGuards(TestCase):
         self.assertEqual(changed["reason"], "conflicting-reused-source")
         self.assertEqual(changed["scores"][self.first], 0)
 
+    def test_first_choices_require_distinct_support_even_with_rank_points(self):
+        ballots = [self.vote("4", self.a, self.b, origins=["7"]),
+                   self.vote("5", self.a, self.b, origins=["7"]), self.vote("6", self.a)]
+        request = dict(method="ranked", ballots=ballots, safeguards=dict(minimum_first_choices=3))
+        result = selection.tally(self.comparison, request)
+        self.assertEqual(result["audit"]["first_choice_sources"], 2)
+        self.assertEqual(result["reason"], "abstain-too-few-first-choices")
+        self.assertIsNone(result["selected_tree"])
+        self.assertEqual(selection.tally(self.comparison, result["request"]), result)
+        for invalid in (True, 0, 1000):
+            with self.assertRaises(ValueError):
+                selection.tally(self.comparison, dict(request, safeguards=dict(minimum_first_choices=invalid)))
+        ballots[1]["origins"] = []
+        self.assertEqual(selection.tally(self.comparison, request)["selected_tree"], self.first)
+
     def test_weak_lead_minority_and_stability_are_separate_holds(self):
         votes = [self.vote("4", self.a), self.vote("5", self.rejected, self.a), self.vote("6", self.b)]
         policy = dict(method="majority", ballots=votes, safeguards=dict(

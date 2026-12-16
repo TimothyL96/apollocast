@@ -6,8 +6,8 @@ from collections import Counter
 from contextlib import ExitStack
 
 from team_builder.store import database
-from tool_catalog.checks import HASH, KEY, validate
-from . import claude, journal, process, registration, scheduler
+from tool_catalog.checks import HASH, KEY, digest, validate
+from . import claude, contracts, journal, process, quorum, registration, scheduler
 
 
 ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover", "withdraw", "cancel-slot")
@@ -63,6 +63,15 @@ def reconcile(db, project, run, row, admission):
 
     attempts = db.execute("SELECT id,job,evidence FROM attempts WHERE run=? AND state IN (?,?) ORDER BY rowid",
                           (run, *scheduler.ACTIVE)).fetchall()
+    plan = json.loads(row["plan"])
+    try:
+        contracts.verify_group_limits(db, run, plan)
+        contracts.require_child_allowance(db, plan, run)
+        contracts.managed_children(db, run, plan)
+        cancellations = {item["id"]: quorum.cancellation_request(db, run, item["job"], item["id"], reconcile=True)
+                         for item in attempts}
+    except (ValueError, KeyError, TypeError):
+        return "unknown", "Approved claim and occupancy history could not be reconciled", {}
     try:
         dispatches = {attempt["id"]: [] for attempt in attempts}
         for event in journal.matching_events(db, run, kind="attempt-dispatched"):
@@ -78,7 +87,6 @@ def reconcile(db, project, run, row, admission):
         return "unknown", reason, {"attempts": unknown}
 
     cancelled = state == "cancelling"
-    plan = json.loads(row["plan"])
     claude_seats = {seat["id"] for seat in plan["assignment"]["team"]["nodes"]
                     if seat["effective"].get("harness") == "claude"}
     claude_jobs = {job["id"] for job in plan["jobs"] if job["seat"] in claude_seats and job["kind"] == "harness"}
@@ -89,8 +97,7 @@ def reconcile(db, project, run, row, admission):
             except (OSError, ValueError):
                 journal.event(db, run, "attempt-scratch-retained", job=attempt["job"], attempt=attempt["id"],
                               reason="The Claude Code scratch directory could not be removed")
-        from . import quorum
-        slot = quorum.cancellation_request(db, run, attempt["job"], attempt["id"])
+        slot = cancellations[attempt["id"]]
         outcome = "cancelled" if cancelled or slot else "interrupted"
         reason = "Scheduler exited before publishing a verified result"
         db.execute("UPDATE attempts SET state=?,result=? WHERE id=?",
@@ -160,8 +167,7 @@ def retry_plan(db, run, plan, job, *, project=None):
         if journal.chargeable_attempts(db, run, key) >= journal.MAX_ATTEMPTS:
             return "rejected", "Attempt limit reached", {"affected_job": key, "limit": journal.MAX_ATTEMPTS}
     if "work_contract" in plan:
-        from . import contracts
-
+        contracts.verify_group_limits(db, run, plan)
         window = contracts.claim_window(db, run, plan)
         if window and not window["open"]:
             return "rejected", "Claim deadline reached at " + window["before"], {}
@@ -193,7 +199,6 @@ def apply(db, project, run, row, admission, action, job, *, project_db):
     if action == "cancel-slot":
         if state != "running" or admission is None or admission.owner is None or row["owner"] != admission.owner:
             return "rejected", "Cancel an optional slot only under an owned running admission", {}
-        from . import quorum
         try:
             pin = quorum.cancel_active(project, db, run, json.loads(row["plan"]), job)
         except (ValueError, OSError, KeyError, TypeError) as error:
@@ -208,7 +213,6 @@ def apply(db, project, run, row, admission, action, job, *, project_db):
                 (state == "running" and (admission is None or admission.owner is None or row["owner"] != admission.owner)) or
                 (state != "running" and not inactive(db, run, row, admission))):
             return "rejected", "Wait for launch or reconcile ownership before withdrawing", {}
-        from . import quorum
         try:
             proof = quorum.withdraw_pending(project, db, run, json.loads(row["plan"]), job)
         except (ValueError, OSError, KeyError) as error:
@@ -254,6 +258,91 @@ def only_attempt_progress_since(db, run, expected):
                 "job-passed", "job-failed", "job-blocked", "dependency-handoff", "control-stale", "control-rejected"}
     later = db.execute("SELECT document FROM events WHERE run=? AND cursor>?", (run, anchor[0]))
     return all(json.loads(row[0])["kind"] in progress for row in later)
+
+
+def _managed_selection(db, project, workspace, root):
+    row = journal.get_run(db, project, workspace, root)
+    plan = json.loads(row["plan"])
+    if not plan.get("work_contract", {}).get("managed_child_limit") or journal.superseded_by(db, root):
+        raise ValueError("Choose a current root with an approved managed child allowance")
+    usage = contracts.managed_children(db, root, plan)
+    targets, retained = [], []
+    for item in usage["children"]:
+        run = item["run"]
+        child = journal.get_run(db, project, workspace, run)
+        record = dict(run=run, parent=item["parent"], depth=item["depth"],
+                      state=child["state"], revision=journal.revision(db, run))
+        if not REVISION.fullmatch(record["revision"] or "") or journal.superseded_by(db, run):
+            raise ValueError("Managed descendant revision cannot be verified")
+        group = targets if child["state"] in ("approved", "paused", "running", "pausing") else retained
+        group.append(record)
+    selection = dict(root=root, revision=journal.revision(db, root), targets=targets, retained=retained)
+    return dict(id=digest(selection), **selection)
+
+
+def _managed_receipt(db, root, approval, document):
+    """Reconstruct the original exact receipts, even if workers have since exited."""
+    selection = json.loads(document)
+    if (not isinstance(selection, dict) or selection.get("root") != root or digest(selection) != approval or not selection.get("targets")):
+        raise ValueError("Managed cancellation selection changed")
+    controls = []
+    for item in selection["targets"]:
+        run = item["run"]
+        stored = db.execute("SELECT response FROM controls WHERE run=? AND action='cancel' AND expected=? AND job=''",
+                            (run, item["revision"])).fetchone()
+        receipt = json.loads(stored[0]) if stored else {}
+        if not isinstance(receipt, dict) or not REVISION.fullmatch(receipt.get("event") or ""):
+            raise ValueError("Managed cancellation receipt changed")
+        event = db.execute("SELECT document FROM events WHERE run=? AND id=?", (run, receipt["event"])).fetchone()
+        record = json.loads(event[0]) if event else {}
+        pin = dict(root=root, approval=approval)
+        if (not isinstance(record, dict) or
+                receipt != dict(action="cancel", outcome="accepted", reason=None, event=record.get("id"), managed_cancel=pin)
+                or record.get("kind") != "control-accepted" or record.get("run") != run or
+                record.get("details") != dict(action="cancel", expected=item["revision"], reason=None, managed_cancel=pin)):
+            raise ValueError("Managed cancellation receipt changed")
+        state = "cancelling" if item["state"] in ("running", "pausing") else "cancelled"
+        controls.append(dict(run=run, event=receipt["event"], state=state))
+    return dict(id=approval, **selection, applied=True, controls=controls)
+
+
+def managed_cancel(project, root, *, approval=None):
+    """Cancel exactly the reviewed descendant set. No root state change or budget refund."""
+    validate(HASH, root, "managed root")
+    workspace = journal.location(project)
+    if approval is None:
+        with journal.connection(workspace) as db:
+            db.execute("BEGIN")
+            return dict(_managed_selection(db, project, workspace, root), applied=False, controls=[])
+    validate(HASH, approval, "managed cancellation preview")
+    with journal.transaction(workspace) as db:
+        _, _, admissions = registration.inspect(db, workspace, root)
+        registration.require_tracked(admissions)
+        journal.get_run(db, project, workspace, root)
+        journal.initialize_recovery(db)
+        previous = db.execute("SELECT response FROM controls WHERE run=? AND action='managed-cancel' "
+                              "AND expected=? AND job=''", (root, approval)).fetchone()
+        if previous:
+            return _managed_receipt(db, root, approval, previous[0])
+        selection = _managed_selection(db, project, workspace, root)
+        if selection.pop("id") != approval or not selection["targets"]:
+            raise ValueError("Managed cancellation preview changed or has no eligible descendants")
+        active = {item.run: item for item in admissions}
+        for item in selection["targets"]:
+            run, expected = item["run"], item["revision"]
+            row = journal.get_run(db, project, workspace, run)
+            outcome, reason, _ = apply(db, project, run, row, active.get(run), "cancel", None, project_db=None)
+            if outcome != "accepted":
+                raise ValueError("Managed cancellation could not verify every descendant admission")
+            details = dict(action="cancel", reason=reason, managed_cancel=dict(root=root, approval=approval))
+            event = journal.event(db, run, "control-accepted", expected=expected, **details)
+            response = dict(event=event, outcome=outcome, **details)
+            db.execute("INSERT INTO controls VALUES (?, 'cancel', ?, '', ?)", (run, expected, journal.encoded(response)))
+        # Keep the root's reviewed evidence and revision unchanged. Each child
+        # records an ordinary cancellation event linked to the frozen selection.
+        document = journal.encoded(selection)
+        db.execute("INSERT INTO controls VALUES (?, 'managed-cancel', ?, '', ?)", (root, approval, document))
+        return _managed_receipt(db, root, approval, document)
 
 
 def record_control(project, workspace, run, action, expected, job, *, allow_attempt_progress=False, policy_proposal=None,

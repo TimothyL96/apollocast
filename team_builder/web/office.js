@@ -122,7 +122,7 @@ function facts(fields) {
 }
 
 async function api(action, values = {}, signal) {
-  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "delegation-queue", "delegation-proposal", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
+  const timeout = AbortSignal.timeout(["plan", "approve", "prepare-job", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry"].includes(action) ? 120000 : 12000);
   const {ok, data} = await ApolloProjects.request("runs-" + action, values, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     background: action === "status" || action === "trace",
@@ -1416,6 +1416,18 @@ async function openResourceEnvelope(id, trigger) {
       ["Evidence coverage", view.coverage], ["Claim replay", view.claim_replay],
       ["Scheduler active (ms)", view.admission_time?.total_ms], ["Timing coverage", view.admission_time?.coverage]
     ]));
+    if (view.participants) body.append(facts([
+      ["Required seats", view.participants.required.length], ["Required seats with a pass", view.participants.completed.length],
+      ["Required tasks still open", view.participation.missing.length]
+    ]));
+    const account = view.accounting;
+    if (account) body.append(element("h4", "Usage across approved revisions"), facts([
+      ["Plans", account.runs.length], ["Settled attempts", account.settled ?? "Unknown"],
+      ["Outstanding attempts", account.held ?? "Unknown"], ["Reported cost (USD)", account.reported_usd ?? "Unknown"],
+      ["Attempts without cost data", account.unknown_cost_attempts ?? "Unknown"], ["Record coverage", account.coverage]
+    ]), element("p", "Reported costs can be incomplete. Apollo limits attempts and cannot enforce a billing limit."));
+    if (view.exposure) body.append(facts([["Recorded handoffs at dispatch", view.exposure.count],
+      ["Handoff coverage", view.exposure.coverage]]));
     body.append(taskHistory(view));
     const occupancy = view.bottlenecks.occupancy;
     body.append(element("h4", "Time with active attempts"), facts([
@@ -1426,10 +1438,40 @@ async function openResourceEnvelope(id, trigger) {
       ["Members", group.jobs.join(", ")], ["Claims", group.claimed], ["Maximum claims", group.max_activations],
       ["Maximum concurrent", group.max_parallel], ["Protected claims", group.protected], ["Discretionary", group.discretionary]
     ]));
+    const path = view.bottlenecks.observed_path;
+    if (path?.steps.length) body.append(element("h4","Last prerequisite to finish at each step"),
+      facts([["Task order", path.jobs.join(" → ")], ["Admission to last completion (ms)",path.elapsed_ms],
+        ["Steps with tied finish times",path.steps.filter(step=>step.tied_with.length).length]]));
+    for (const tool of view.bottlenecks.tool_overlap || []) body.append(facts([
+      ["Tool version",tool.tool_sha256], ["Overlapping dispatches (ms)",tool.overlap_ms ?? "Unknown"]
+    ]));
     const children = view.managed_children;
     if (children) {
       body.append(element("h4", "Managed descendants"), facts([["Reserved approvals", children.reserved + " / " + children.limit],
         ["Remaining approvals", children.remaining], ["Actual child claims", children.claimed], ["Active descendants", children.active], ["Maximum concurrent descendants", children.max_parallel]]));
+      if (children.limit > 0 && children.children.length) {
+        const panel = element("div");
+        async function cancelChildren(approval) {
+          if (!inspectIsCurrent(id, selection, ticket)) return;
+          panel.replaceChildren(element("p", approval ? "Requesting cancellation…" : "Checking descendants…"));
+          try {
+            const result = await api("managed-cancel", approval ? {id,approval} : {id});
+            if (!inspectIsCurrent(id, selection, ticket)) return;
+            panel.replaceChildren(element("p", result.applied ?
+              "Cancellation requested. Reopen this view to check outstanding attempts." :
+              "This leaves the root run and future approvals unchanged. Running attempts keep their slots until exit is confirmed."));
+            for (const child of result.applied ? result.controls : result.targets)
+              panel.append(facts([["Run", child.run], ["State", child.state]]));
+            if (!result.applied && result.targets.length)
+              panel.append(button("Request cancellation for " + result.targets.length + " listed runs",
+                () => cancelChildren(result.id), "confirm-child-cancel"));
+            else if (!result.applied) panel.append(element("p","No descendants can be cancelled."));
+          } catch (error) {
+            panel.replaceChildren(element("p",error.message));
+          }
+        }
+        body.append(button("Preview descendant cancellation", () => cancelChildren(), "preview-child-cancel"), panel);
+      }
       for (const child of children.children) body.append(facts([["Run", child.run], ["Parent", child.parent], ["Depth", child.depth], ["Claims", child.claimed]]));
     }
     if (view.subtree_resources) {
@@ -1673,6 +1715,8 @@ function openCandidateComparison(run, trigger) {
   }
   method.dataset.decisionMethod = "";
   mode.dataset.ballotMode = "";
+  const support = field(advanced,"Minimum sources ranking the winner first (optional)");
+  support.type = "number"; support.min = 1; support.max = 32;
   const lead = field(advanced,"Minimum winning margin (optional)");
   lead.dataset.margin = "";
   lead.type = "number"; lead.min = 1; lead.max = 256;
@@ -1726,7 +1770,7 @@ function openCandidateComparison(run, trigger) {
     if (outcome.audit) {
       const audit = outcome.audit;
       result.append(element("h4","Decision safeguards"),facts([
-        ["Eligible trees",audit.protected_eligible_trees], ["Leading tree before safeguards",audit.provisional_tree],
+        ["First-choice sources",audit.first_choice_sources], ["Eligible trees",audit.protected_eligible_trees], ["Leading tree before safeguards",audit.provisional_tree],
         ["Held-out result",audit.selected_success], ["Winning margin",audit.margin], ["Reasons to abstain",audit.holds.join(", ")],
         ["Voters grouped by source",audit.source_groups.map(group=>group.voters.join(", ")+" · "+group.source).join("\n")],
         ["Dissent",audit.dissent.map(item=>[item.voter,item.kind,item.tree].filter(Boolean).join(" · ")).join("\n")],
@@ -1779,8 +1823,9 @@ function openCandidateComparison(run, trigger) {
       else if(method.value!=="evidence-only"){
         if (sensitivity.checked) policy.diagnostics = true;
         Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value)});
-        if (lead.value || stable.checked || consensus.checked) {
+        if (support.value || lead.value || stable.checked || consensus.checked) {
           policy.safeguards = {minimum_lead:Number(lead.value || 1), require_stability:stable.checked, require_consensus:consensus.checked};
+          if (support.value) policy.safeguards.minimum_first_choices = Number(support.value);
         }
         if (mode.value === "reports") {
           const refs = input => input.value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{
@@ -1959,6 +2004,11 @@ function contextLookup(run, job, current) {
       const count = view.matches_returned;
       output.replaceChildren(element("p", count + (count === 1 ? " match" : " matches") +
         (view.retrieval_coverage.status === "partial" ? " in a partial search" : " in approved inputs")));
+      for (const call of view.repository?.lookup?.calls || []) {
+        const hint = call.inferred_definition;
+        if (hint) output.append(element("p",call.source + ":" + call.line + " · " + call.callee +
+          " may refer to " + hint.path + ":" + hint.line + " (static import match)"));
+      }
       for (const entry of [...view.source, ...view.handoffs]) {
         const name = entry.path || entry.job + " from " + entry.holder;
         if (entry.status && entry.status !== "verified-retained") {
@@ -2009,7 +2059,7 @@ function taskInputs(node, run, current) {
       try {
         const status = await api("preservation-status", {id:run, job:node.job});
         if (!current()) return;
-        output.replaceChildren(facts([["Run checkpoints used",status.used], ["Remaining",status.remaining],
+        output.replaceChildren(facts([["Checkpoints used across plans",status.used], ["From earlier plans",status.inherited], ["Retired for this task",status.retired], ["Remaining",status.remaining],
           ["Missing checkpoint",status.settled_without_checkpoint.length ? status.missing_reason : null]]));
         for (const entry of status.checkpoints) {
           const result = element("p");
@@ -2060,7 +2110,8 @@ async function openExecutionGraph(run,trigger){
     }
     const series = state.run?.plan.series;
     if (series) body.append(facts([["Stage order",series.jobs.join(" → ")],["Maximum starts",series.max_activations],
-      ["Stop on identical reports",series.stop_on_repeat ? "Yes" : null], ["Reset below",series.rearm_below]]));
+      ["Stop on identical reports",series.stop_on_repeat ? "Yes" : null], ["Reset below",series.rearm_below],
+      ["Cooldown (stages)",series.cooldown_stages], ["Stop on rising usage",series.stop_on_increase ? "Yes" : null]]));
     const jobs = element("ul", null, "task-inputs");
     for (const node of view.nodes) jobs.append(taskInputs(node, run, current));
     body.append(element("h4","Jobs"),jobs,element("h4",`Ordering and disclosure (${view.planned.edges.length} of ${view.planned.total})`));

@@ -203,6 +203,12 @@ else:
                 managed_requests.collect(self.project, again["grant"]["id"], approval=other["id"])
 
     def test_shared_managed_descendant_allowance_and_depth(self):
+        self.exercise_descendants()
+
+    def test_atomic_descendant_cancel_replay_and_recovery(self):
+        self.exercise_descendants(cancel=True)
+
+    def exercise_descendants(self, *, cancel=False):
         from types import SimpleNamespace
         from threading import Event
         from concurrent.futures import ThreadPoolExecutor
@@ -300,6 +306,56 @@ else:
             extra_prop=proposal(root,'request-extra','origin','extra','extra-report')
             extra=delegation.preview(self.project,extra_prop)['id']
             extra_plan=delegation.preview(self.project,extra_prop,approval=extra)['plan']
+            if cancel:
+                from run_engine import recovery
+                workspace = journal.location(self.project)
+                release.set()
+                complete(first)
+                stale = recovery.managed_cancel(self.project, root)
+                second_prop = proposal(first, 'first-report', 'first', 'second', 'second-report')
+                second = delegation.preview(self.project, second_prop)['id']
+                delegation.preview(self.project, second_prop, approval=second)
+                with self.assertRaisesRegex(ValueError, 'preview changed'):
+                    recovery.managed_cancel(self.project, root, approval=stale['id'])
+                self.assertEqual(journal.status(self.project, extra)['state'], 'approved')
+                plan, admission = scheduler.start_run(self.project, workspace, second)
+                attempt = scheduler.claim(workspace, second, plan, plan['jobs'][0], admission, project=self.project)
+                self.assertIsNotNone(attempt)
+                preview = runs.perform(self.project, "managed-cancel", dict(id=root))
+                self.assertEqual({i['run']: i['depth'] for i in preview['targets']}, {extra: 1, second: 2})
+                self.assertEqual([i['run'] for i in preview['retained']], [first])
+                # The second refusal must roll back even the first control.
+                original_apply = recovery.apply
+                def reject_last(db, project, run, *args, **kwargs):
+                    if run == preview['targets'][-1]['run']:
+                        return 'unknown', 'fixture', {}
+                    return original_apply(db, project, run, *args, **kwargs)
+                with mock.patch.object(recovery, 'apply', side_effect=reject_last):
+                    with self.assertRaisesRegex(ValueError, 'every descendant'):
+                        recovery.managed_cancel(self.project, root, approval=preview['id'])
+                self.assertEqual(recovery.managed_cancel(self.project, root), preview)
+                result = runs.perform(self.project, "managed-cancel", dict(id=root, approval=preview["id"]))
+                self.assertEqual({c['run']: c['state'] for c in result['controls']},
+                                 {extra: 'cancelled', second: 'cancelling'})
+                self.assertEqual(journal.status(self.project, extra)['state'], 'cancelled')
+                scheduler.finish(workspace, second, 'second-report', attempt, 'lease-unconfirmed', {}, None, admission)
+                scheduler.close_run(workspace, second, 'interrupted', admission)
+                usage = foundation.read(self.project, root)['managed_children']
+                self.assertEqual((usage['active'], usage['claimed'], usage['reserved']), (1, 2, 3))
+                with mock.patch.object(process, 'owner_state', return_value='stopped'):
+                    settled = recovery.control(self.project, second, 'recover',
+                                               revision=journal.status(self.project, second)['revision'], dispatch=False)
+                self.assertEqual(settled['state'], 'cancelled')
+                self.assertEqual(recovery.managed_cancel(self.project, root, approval=preview['id']), result)
+                self.assertEqual(recovery.managed_cancel(self.project, root)['targets'], [])
+                self.assertEqual(review.inspect(self.project, root)['handoff_id'], original_handoff)
+                usage = foundation.read(self.project, root)['managed_children']
+                self.assertEqual((usage['active'], usage['claimed'], usage['remaining']), (0, 2, 0))
+                with journal.connection(workspace, write=True) as db:
+                    db.execute("DELETE FROM controls WHERE run=? AND action='cancel'", (extra,))
+                with self.assertRaisesRegex(ValueError, "receipt changed"):
+                    recovery.managed_cancel(self.project, root, approval=preview["id"])
+                return
             original_claim=scheduler.claim
             def observed_claim(workspace, run, plan, job, admission, **kwargs):
                 result=original_claim(workspace, run, plan, job, admission, **kwargs)

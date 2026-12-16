@@ -316,6 +316,25 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(waiting["reader"]["reason"], "Waiting for prerequisites")
         self.assertEqual(waiting["source"]["reason"], "Waiting for dispatch")
 
+    def test_duplicate_usage_withdraws_ambiguous_charge_and_late_progress_cannot_restore_it(self):
+        with journal.connection(self.workspace, write=True) as db:
+            attempt, _ = self.start(db, self.source)
+            self.dispatch(db, self.source, attempt)
+            def report(value):
+                return self.record(db, "attempt-progress", job="source", attempt=attempt, stage="turn-completed",
+                                   usage={"tokens": {"input_tokens": value}, "reported_cost_usd": value})[1]
+            first = report(0)
+            report(0)
+            report(4)
+            self.finish(db, self.source, attempt, "failed")
+            late = report(8)
+        known = trace.read(self.project, self.run, through=first)["usage"]
+        self.assertEqual(known["cost"]["reported_usd"], 0)
+        self.assertEqual(known["tokens"]["reported"]["input_tokens"], 0)
+        unknown = trace.read(self.project, self.run, through=late)["usage"]
+        self.assertIsNone(unknown["cost"]["reported_usd"])
+        self.assertEqual(unknown["tokens"]["attempts_unknown"], 1)
+
     def test_split_attempt_keeps_retained_reported_totals_partial(self):
         with journal.connection(self.workspace, write=True) as db:
             old, _ = self.start(db, self.source)

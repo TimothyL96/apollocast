@@ -5,6 +5,12 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-17 | Reconcile bounded execution and reviewed cancellation
+
+Charge attempts and settlement captures across exact amendments. Keep spent markers after derived evidence is withdrawn. Check required attempts before completion and retain active slots until confirmed exit. A reviewed descendant cancellation uses the existing run controls in one transaction. Preserve ordinary single-run cancellation and the original root handoff.
+
+Make cooldown and resource increase stops explicit in ordered policies. Keep first-choice source support separate from rank points. Require a new plan when independent workflows have incompatible global rules.
+
 ## 2026-12-15 | Order conditional stages and check candidate preferences
 
 Reserve every stage up front. Order stages by settlement and recheck the earlier decisions before dispatch. Reset only on a known measurement strictly below the approved level. Keep report comparison local to the controller. For candidate advice, group overlapping citations and use reversed presentations as a consistency check without granting another vote.

@@ -26,6 +26,14 @@ def read(project, run):
     with journal.connection(workspace) as db:
         db.execute("BEGIN")
         result = _read_run(project, workspace, db, run)
+        if result["contract"] is not None:
+            from . import amendment
+            plan = json.loads(journal.get_run(db, project, workspace, run)["plan"])
+            chain = [run]
+            if result["claim_replay"] == "pass":
+                chain = amendment.contract_lineage(db, run, plan)
+            earlier = [_read_run(project, workspace, db, key) for key in chain[:-1]]
+            result["accounting"] = accounting([*earlier, result])
         if "managed_child_limit" in (result["contract"] or {}):
             plan = json.loads(journal.get_run(db, project, workspace, run)["plan"])
             children = contracts.managed_children(db, run, plan)
@@ -33,6 +41,34 @@ def read(project, run):
             result["subtree_resources"] = subtree_resources(result, children, [
                 _read_run(project, workspace, db, child["run"]) for child in children["children"]])
         return result
+
+
+def reported_cost(views):
+    import math
+    amounts = [view["usage"]["cost"]["reported_usd"] for view in views
+               if view["usage"]["cost"]["reported_usd"] is not None]
+    return math.fsum(amounts) if amounts else None
+
+
+def accounting(views):
+    """Aggregate claims and currency observations only across verified runs."""
+    current = views[-1]
+    reserve = current["reservation"]
+    runs = []
+    for view in views:
+        cost = view["usage"]["cost"]
+        runs.append(dict(run=view["run"], claimed=view["claimed"], outstanding=view["outstanding"],
+                         coverage=view["coverage"], cost=cost, fields=view["resource_observation"]["fields"]))
+    charged = sum(item["claimed"] for item in runs)
+    outstanding = sum(item["outstanding"] for item in runs)
+    complete = charged == reserve["claimed"] and all(item["coverage"] == "complete" for item in runs)
+    return dict(runs=runs, coverage="complete" if complete else "partial", claims=charged if complete else None,
+                held=outstanding, settled=charged-outstanding if complete else None,
+                protected=reserve["protected_unstarted"] + reserve.get("protected_verification", 0)
+                + reserve.get("protected_managed_children", 0), discretionary=reserve["discretionary"],
+                reported_usd=reported_cost(views),
+                unknown_cost_attempts=sum(item["cost"]["attempts_unknown"] for item in runs) if complete else None,
+                provider_spend_enforcement="unsupported", billable_cost="unknown")
 
 
 def _read_run(project, workspace, db, run):
@@ -53,11 +89,20 @@ def _read_run(project, workspace, db, run):
     records, complete = trace.trace_window(db, run, through)
     projection = trace.Projection(db, run, plan, complete, project)
     last, observed_events = {}, []
+    transfers, exposure_count = [], 0
     for record in records:
         decoded = trace.decode(record, run, projection.specs)
         event = projection.observe(decoded)
         if event:
             observed_events.append(decoded)
+            for item in event.get("handoffs", ()):
+                if item["phase"] != "dispatched":
+                    continue
+                exposure_count += 1
+                if len(transfers) < 256:
+                    transfers.append(dict(event=event["id"], origin=item["origin"], recipient=item["recipient"],
+                                          kind=item["kind"], sha256=item["sha256"], bytes=item["bytes"],
+                                          truncated=item["truncated"]))
         if event and event.get("attempt"):
             last[event["attempt"]] = event["id"]
     states = dict(db.execute("SELECT id,state FROM jobs WHERE run=?", (run,)))
@@ -87,6 +132,8 @@ def _read_run(project, workspace, db, run):
                   source_revision=plan["commit"], state=row["state"], contract=plan.get("work_contract"),
                   identities=list(identities.values()),
                   agent_lineage=configurations.agent_lineage(plan["assignment"]["team"]) if "work_contract" in plan else {},
+                  participants=dict(required=sorted({identities[key]["seat"] for key in required}),
+                                    completed=sorted({identities[key]["seat"] for key in passed})),
                   participation=dict(required=required, passed=passed, missing=sorted(set(required)-set(passed)),
                                      coverage=plan.get("work_contract", {}).get("participation", "legacy"),
                                      optional=plan.get("work_contract", {}).get("optional_jobs", []),
@@ -95,6 +142,9 @@ def _read_run(project, workspace, db, run):
                   outstanding=db.execute("SELECT count(*) FROM attempts WHERE run=? AND state IN (?,?)",
                                          (run, *scheduler.ACTIVE)).fetchone()[0],
                   attempts=attempts, usage=projection.usage(models, tools),
+                  exposure=dict(transfers=transfers, count=exposure_count, phase="dispatch",
+                                coverage="complete" if full and projection.handoff_coverage and
+                                exposure_count == len(transfers) else "partial"),
                   coverage="complete" if full else "partial",
                   configuration_lineage=plan.get("configuration_lineage"),
                   resource_observation=resource_observation(models, full),
@@ -159,6 +209,9 @@ def subtree_resources(root, children, descendants):
                 reserved_child_approvals=children["reserved"], protected_unclaimed_child_claims=unclaimed_children,
                 discretionary=root["reservation"]["discretionary"],
                 coverage="complete" if all(r["coverage"] == "complete" for r in records) else "partial",
+                reported_usd=reported_cost(runs),
+                unknown_cost_attempts=sum(item["usage"]["cost"]["attempts_unknown"] for item in runs)
+                if all(item["coverage"] == "complete" for item in runs) else None,
                 usage_basis="per-run-reported-not-cross-provider-normalized", runs=records)
 
 
@@ -194,11 +247,15 @@ def symbols(path, text):
                         break
         elif isinstance(node, ast.Import):
             for name in node.names:
-                items.append(dict(kind="import", name=display(name.name), line=node.lineno))
+                items.append(dict(kind="import", name=display(name.name), line=node.lineno,
+                                  module_binding=display(name.asname or name.name)))
         elif isinstance(node, ast.ImportFrom):
             prefix = "." * node.level
             if node.module is not None:
-                items.append(dict(kind="import", name=display(prefix + node.module), line=node.lineno))
+                items.append(dict(kind="import", name=display(prefix + node.module), line=node.lineno,
+                                  bindings=[dict(local=display(alias.asname or alias.name), name=display(alias.name))
+                                            for alias in node.names[:16] if alias.name != "*"],
+                                  omitted_bindings=max(0, len(node.names) - 16)))
             else:
                 for alias in node.names:
                     items.append(dict(kind="import", name=display(prefix + alias.name), line=node.lineno))

@@ -565,7 +565,16 @@ class Projection:
                 facts["session_ref"] = progress.get("session_ref")
             progress["advice"] = diagnostics.REASONS.get(progress.pop("reason", None))
             visible.update(origin=seat, recipient=actor("scheduler"), progress=progress)
-            facts["usage"] = progress.get("usage", facts["usage"])
+            if "usage" in progress:
+                # The adapter emits at most one usage record per attempt.
+                # Keep the raw journal for audit, never choose a later total
+                # or count a repeated observation as another request.
+                if facts["usage"] is not None or facts.get("usage_conflict"):
+                    facts["usage_conflict"] = True
+                    facts["usage"] = None
+                    self.clean = False
+                    return False
+                facts["usage"] = progress["usage"]
             facts["generation_observed"] |= progress["stage"] == "turn-completed" and not progress.get("provisional", False)
             if "tool_calls" in progress:
                 if facts["tool_calls"] is not None:

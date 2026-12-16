@@ -6,7 +6,7 @@ from threading import Lock
 from pathlib import PurePosixPath
 from tool_catalog.checks import digest
 
-VERSION = 3
+VERSION = 4
 MAX_CACHED_FILES = 64
 MAX_ENTRY_BYTES = 64 * 1024
 _cache = OrderedDict()
@@ -52,6 +52,36 @@ def module(path):
     p = PurePosixPath(path)
     parts = p.with_suffix("").parts
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+def call_hints(files, edges, calls):
+    """Match explicit Python imports to top-level definitions in the approved scope."""
+    targets = {(edge["source"], edge["line"], edge["import_name"]): edge["target"]
+               for edge in edges if edge["target"]}
+    definitions, bindings = defaultdict(list), defaultdict(list)
+    for entry in files:
+        path = entry["path"]
+        for item in entry["symbols"]["items"]:
+            if item["kind"] in ("function", "class") and item.get("qualified_name") == item["name"]:
+                definitions[path, item["name"]].append(item["line"])
+            if item["kind"] != "import":
+                continue
+            target = targets.get((path, item["line"], item["name"]))
+            if "module_binding" in item:
+                bindings[path, item["module_binding"]].append((target, None))
+            for name in item.get("bindings", ()):
+                bindings[path, name["local"]].append((target, name["name"]))
+    for call in calls:
+        local, _, attr = (call["callee"] or "").rpartition(".")
+        matches = bindings.get((call["source"], local or attr), [])
+        if len(matches) != 1:
+            continue
+        target, symbol = matches[0]
+        if not target or bool(local) == bool(symbol):
+            continue
+        lines = definitions.get((target, symbol or attr), [])
+        if len(lines) == 1:
+            call["inferred_definition"] = dict(path=target, line=lines[0], basis="static-import-name")
 
 
 def build(files, revision, *, scope=None, query=None):
@@ -106,6 +136,7 @@ def build(files, revision, *, scope=None, query=None):
             else:
                 omitted_calls += 1
         omitted_calls += parsed.get("omitted_calls") or 0
+    call_hints(files, edges, calls)
     result = dict(version=VERSION, source_revision=revision, scope_sha256=digest(inventory), files=inventory,
                 analyzer_key=digest(dict(version=VERSION, revision=revision, scope=scope, inventory=inventory)),
                 calls=calls, omitted_calls=omitted_calls, incomplete_call_files=incomplete_calls,
@@ -132,6 +163,7 @@ def lookup(files, edges, calls, query):
                 related.add(path)
     matching_calls = [call for call in calls if term in (call["callee"] or "").casefold()]
     related.update(item["source"] for item in matching_calls)
+    related.update(call["inferred_definition"]["path"] for call in matching_calls if "inferred_definition" in call)
     links = [e for e in edges if e["source"] in related or e["target"] in related]
     limit = 32
     return dict(files=sorted(related), symbols=hits[:limit], calls=matching_calls[:limit],

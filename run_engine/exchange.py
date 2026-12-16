@@ -124,10 +124,23 @@ def require(plan):
     cap = index.get(rule["requester"], {}).get("max_requests")
     if "rules" in rule and any(r["member"] not in first["members"] for r in rule["rules"]):
         raise ValueError("Exchange question rule targets an unapproved member")
+    members = first["members"]
+    if not members or any(not isinstance(key, str) or key not in index for key in members):
+        raise ValueError("Missing exchange members")
+    initial = index.get(first["continuation"], {})
     for stage in schedule:
         source = index.get(stage["requester"], {})
         target = index.get(stage["continuation"], {})
         q = target.get("quorum", {})
+        # Later rounds may choose different recipients, but cannot rebind a
+        # template slot to another seat or weaken its continuation policy.
+        remap = dict(zip(members, stage["members"]))
+        expected = dict(initial.get("quorum", {}), members=stage["members"])
+        if "required_available" in expected:
+            expected["required_available"] = [remap[key] for key in expected["required_available"]]
+        if (any(index.get(key, {}).get("seat") != index[base]["seat"] for base, key in remap.items()) or
+                target.get("seat") != initial.get("seat") or digest(q) != digest(expected)):
+            raise ValueError("Exchange recipient membership or continuation policy changed")
         if (cap is None or source.get("max_requests") != cap or
                 q.get("members") != stage["members"] or "timeout_seconds" not in q or
                 q.get("reply_format") != "status-v1" or set(target["needs"]) != {source["id"], *stage["members"]} or
@@ -209,13 +222,20 @@ def select(raw, plan, stage, *, bases=None):
     return selected
 
 
-def prior_exposure(db, run, plan, source, attempt, selection):
-    """Require a matching dispatch for each selected reply before it can justify work."""
+def dispatch_record(db, run, job, attempt):
+    """Resolve one dispatch inside the actual owner's successful activation."""
     events = list(journal.matching_events(db, run, attempt=attempt))
     dispatched, = [event for event in events if event["kind"] == "attempt-dispatched"]
-    if (dispatched["job"] != source["id"] or dispatched["details"]["seat"] != source["seat"] or
-            events[0]["kind"] != "attempt-started" or events[-1]["kind"] != "attempt-passed"):
-        raise ValueError("Missing exchange requester dispatch")
+    if (any(event["run"] != run or event["job"] != job["id"] for event in events) or
+            events[0]["kind"] != "attempt-started" or events[-1]["kind"] != "attempt-passed" or
+            events[0]["details"]["seat"] != job["seat"] or dispatched["details"]["seat"] != job["seat"]):
+        raise ValueError("Exchange dispatch ownership changed")
+    return dispatched
+
+
+def prior_exposure(db, run, plan, source, attempt, selection):
+    """Require a matching dispatch for each selected reply before it can justify work."""
+    dispatched = dispatch_record(db, run, source, attempt)
     owners = {job["id"]: job["seat"] for job in plan["jobs"]}
     expected, bases = [], {}
     for entry in selection["selected"]:
@@ -236,11 +256,8 @@ def require_question_dispatch(db, run, plan, job, attempt, gate):
     expected = dict(kind="addressed-request", sha256=gate["message_sha256"], bytes=gate["message_bytes"],
                     truncated=False, references=dict(candidate=gate["report"]),
                     origin=dict(run=run, job=source["id"], attempt=gate["attempt"], seat=source["seat"]))
-    events = list(journal.matching_events(db, run, attempt=attempt))
-    dispatched, = [event for event in events if event["kind"] == "attempt-dispatched"]
-    if (events[0]["kind"] != "attempt-started" or events[-1]["kind"] != "attempt-passed" or
-            dispatched["job"] != job["id"] or dispatched["details"]["seat"] != job["seat"] or
-            digest(dispatched["details"]["communications"]) != digest([expected])):
+    dispatched = dispatch_record(db, run, job, attempt)
+    if digest(dispatched["details"]["communications"]) != digest([expected]):
         raise ValueError("Generated task dispatch does not match the addressed work")
 
 

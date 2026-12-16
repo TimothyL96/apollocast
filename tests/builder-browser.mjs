@@ -1768,7 +1768,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     ...["audit1","audit2"].map(id => report(id,exchange.target,{needs:["continuation"],disclose:[],
       adaptive_gate:{kind:"investigate",source:"continuation",events:["attempt-passed"]}})),
     report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1,timeout_seconds:15,reply_format:"status-v1",selection:"reported-available"}})],
-    series:{jobs:["audit2","audit1"],max_activations:1,stop_on_repeat:true},
+    series:{jobs:["audit2","audit1"],max_activations:1,stop_on_repeat:true,cooldown_stages:1},
     exchange:{requester:"requester",continuation:"continuation",rounds:2,kinds:["clarify"],wait:"all-requested"},
     preservation:{jobs:["requester"],max_captures:1,fallback:"settlement"},
     work_contract:{participation:"minimum",max_native_parallel:1,max_native_activations:7,claim_before:"2099-01-01T00:00:00Z",required_jobs:["requester","continuation"],max_activations:7,max_attempts_per_job:1}}));
