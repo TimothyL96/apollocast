@@ -12,6 +12,7 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `setup` | `selections` optional array | Local executable discovery, marker status and process lifecycle availability. An explicit selection also returns its file preview and `digest`. Harnesses remain `unverified` at this stage. |
 | `setup-apply` | `selections`, `digest` | Applies the exact previewed `prepare` selection to the bound project. Choices are `workspace`, `codex`, `claude`, and `copilot`. It creates only prepared paths and markers. |
 | `integrations` | Empty object | Local native route discovery and schema-v1 `capability_manifest` per route; no process launch. |
+| `integration-inventory` | `stamp` (Claude `inventory_stamp`), `approved: true` | Read installed registry v2 and selected provider declarations. No CLI launch or activation. |
 | `integration-preflight` | `harness`, `stamp` (inventory `preflight_stamp`), `approved: true` | Run local adapter checks without inference. Refresh if route identity changes. |
 | `integration-version` | `harness`, `stamp`, `approved: true` | Exact executable revision-bound version diagnostic; no readiness claim. |
 | `integration-capabilities` | `harness`, `stamp`, `approved: true` | Trusted ACP initialize-only diagnostic, sanitized fixed advertisements and timestamp; no model prompt or grant. |

@@ -13,7 +13,7 @@ def check_route(seat, job):
     policy = seat["effective_context"] if "effective_context" in seat else seat_context(seat)
     if policy["mode"] == ACCEPTANCE_CONTEXT and (job["kind"] != "harness" or "acceptance" not in job):
         raise ValueError(f"Seat {seat['id']} requires a source-blind acceptance job")
-    if "mcp" in job and "native_tool" not in policy["inputs"]:
+    if ("mcp" in job or "native_skill" in job) and "native_tool" not in policy["inputs"]:
         raise ValueError(f"Seat {seat['id']} excludes native tool calls from job context")
     return policy
 
@@ -42,6 +42,8 @@ def manifest(seat, job):
         raise ValueError("Disclosure must select only approved content dependencies")
     if seat.get("effective_instructions"):
         effective.append("role_instructions")
+    if "native_skill" in job:
+        effective.append("native_skill")
     if job.get("guidance"):
         effective.append("shared_guidance")
     if "observe_jobs" in job:

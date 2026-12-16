@@ -15,6 +15,7 @@ from pathlib import Path
 from orchestrate import RUNS, exists_as
 from team_builder.store import database, matches_ticket
 from team_builder import shared_guidance
+from . import native_skill
 from tool_catalog.checks import BUILTINS, CSV_ROWS, HASH, SCOPE, digest, validate
 from tool_catalog import project_checks
 from tool_catalog.registry import evaluate, initialize, lookup, publish
@@ -61,6 +62,7 @@ def current_inputs(project, plan, db, *, workspace_db=None):
     seats = {seat["id"]: seat for seat in plan["assignment"]["team"]["nodes"]}
     for job in plan["jobs"]:
         shared_guidance.require_current(db, plan, job, seats.get(job["seat"], {}))
+        native_skill.require_current(db, job, seats.get(job["seat"], {}))
 
 
 def dispatch_ready(db, run, state, expected):
@@ -842,10 +844,11 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
     from . import acp_stdio, adapters, claude, diagnostics, integration, native_mcp
 
     source_blind = "acceptance" in job
-    if "guidance" in job:
+    if "guidance" in job or "native_skill" in job:
         try:
             with database(project, read_only=True) as db:
                 shared_guidance.require_current(db, plan, job, seat)
+                native_skill.require_current(db, job, seat)
         except ValueError as error:
             return "blocked", {}, str(error)
     if integration.needs_native_profile(seat["effective"].get("harness"), job):
@@ -899,10 +902,11 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             except (ValueError, OSError):
                 reply_drift = True
                 return False
-        if "guidance" in job:
+        if "guidance" in job or "native_skill" in job:
             try:
                 with database(project, read_only=True) as db:
                     shared_guidance.require_current(db, plan, job, seat)
+                    native_skill.require_current(db, job, seat)
             except ValueError:
                 guidance_drift = True
                 return False
@@ -930,6 +934,10 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
     with native_mcp.staged(project, plan, run, job, attempt, seat, root) as options:
         if scratch:
             options["project"] = project
+        if "native_skill" in job:
+            if not scratch:
+                return "blocked", {}, "Native skills require isolated Claude scratch space."
+            options["skill"] = job["native_skill"]
         if source_blind:
             options["source_blind"] = True
         elif outer_cwd:
@@ -965,6 +973,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             details["fresh_action"] = digest(job["fresh_action"])
         if restart is not None:
             details["structured_restart"] = restart["checkpoint"]
+        if "native_skill" in job:
+            details["skill_sha256"] = job["native_skill"]["sha256"]
         if "guidance" in job:
             details["guidance_delivery"] = digest(shared_guidance.projection(job["guidance"]))
         mcp_observations = native_mcp.Observations(project, plan, run, job, attempt) if "mcp" in job else None

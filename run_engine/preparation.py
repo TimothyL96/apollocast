@@ -4,6 +4,7 @@ import json
 
 from team_builder.plan_drafts import stored_draft
 from team_builder import shared_guidance
+from . import native_skill
 from team_builder.store import Conflict, database, matches_ticket
 from tool_catalog import project_checks
 from tool_catalog.checks import CSV_ROWS, HASH, KEY, SCOPE, digest, validate
@@ -34,6 +35,8 @@ def scope(job):
             result["merge"] = job["merge"]
         if "context" in job:
             result["context"] = job["context"]
+        if "native_skill" in job:
+            result["native_skill"] = {k: v for k, v in job["native_skill"].items() if k != "content"}
         if "guidance" in job:
             result["guidance"] = shared_guidance.projection(job["guidance"])
         if "mcp" in job:
@@ -145,6 +148,7 @@ def require_approval(db, plan, plan_id):
     for job in plan["jobs"]:
         context.require_manifest(seats.get(job["seat"], {}), job)
         shared_guidance.require_current(db, plan, job, seats.get(job["seat"], {}))
+        native_skill.require_current(db, job, seats.get(job["seat"], {}))
         problem = unresolved(job)
         if problem:
             raise ValueError(problem)
@@ -240,6 +244,7 @@ def pinned_mcp(db, plan, job, seat):
 def harness_readiness(project, db, plan, job, seat, route_reports):
     try:
         shared_guidance.require_current(db, plan, job, seat)
+        native_skill.require_current(db, job, seat)
     except ValueError as error:
         return dict(blocked(str(error)), approval_blocked=True, tools=[], requirements=[],
                     route=dict(name="Shared guidance", status="blocked"))

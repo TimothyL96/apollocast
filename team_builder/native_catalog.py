@@ -259,6 +259,20 @@ def json_projection(stream, source):
                 obj(policy, ('defaultMode', 'allow', 'deny', 'ask'))
             elif key == 'env':
                 def endpoint(_name):
+                    routes = {'CLAUDE_CODE_USE_BEDROCK': 'bedrock', 'CLAUDE_CODE_USE_VERTEX': 'vertex',
+                              'CLAUDE_CODE_USE_FOUNDRY': 'foundry'}
+                    if _name in routes:
+                        if scanner.peek() == 34:
+                            flag = scanner.string(limit=5)
+                            if flag in ('0', '1', 'true', 'false'):
+                                result.add('provider', routes[_name], enabled=flag in ('1', 'true'),
+                                           declaration='configured-route')
+                            else:
+                                result.partial = True
+                        else:
+                            scanner.skip()
+                            result.partial = True
+                        return
                     # Never copy a URL, credential, header, environment value or key command.
                     if scanner.peek() != 34:
                         scanner.skip()
@@ -269,7 +283,8 @@ def json_projection(stream, source):
                         result.partial = True
                         return
                     result.add('provider', 'custom-endpoint', declaration='configured-endpoint-present')
-                obj(endpoint, ('ANTHROPIC_BASE_URL',))
+                obj(endpoint, ('ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',
+                               'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'))
             else:
                 scanner.skip()
                 result.add('setting', key, declaration='present')

@@ -195,6 +195,8 @@ window.ApolloPlanning = (() => {
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
           typeof job.instruction !== "string" ||
+          (job.native_skill !== undefined && (typeof job.native_skill !== "string" || job.kind !== "harness" ||
+            job.acceptance || job.mcp || job.managed_reply || job.fresh_action || job.request_payload)) ||
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
           (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) || !optionalList(job.observe_jobs) ||
           (job.observer_trigger !== undefined && (!job.observe_jobs || !object(job.observer_trigger) ||
@@ -580,7 +582,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"]) delete job[key];
+          "mcp", "candidate", "acceptance", "native_skill", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -609,6 +611,24 @@ window.ApolloPlanning = (() => {
           const inherited = [...new Set([...(assignment.team.guidance || []), ...(owner?.guidance || [])])];
           if (inherited.length) parent.append(element("p", "Team/seat shared guidance applies; exact sources are frozen in the plan preview.", "hint"));
           const resources = sharedResources();
+          const skills = resources.filter(item => item.kind === "skill" && item.state === "registered");
+          if (job.kind === "harness" && ((skills.length && owner?.effective?.harness === "claude") || job.native_skill)) {
+            const field = element("label","Native skill for a Claude report (experimental)");
+            const select = element("select");
+            select.add(new Option("No native skill",""));
+            for (const skill of skills) select.add(new Option(skill.name + " · " + skill.ref,skill.ref));
+            if (job.native_skill && !skills.some(s => s.ref === job.native_skill)) {
+              select.add(new Option("Unavailable · " + job.native_skill,job.native_skill));
+            }
+            select.value = job.native_skill || "";
+            select.onchange = () => {
+              if (select.value) job.native_skill = select.value;
+              else delete job.native_skill;
+              changed();
+            };
+            field.append(select);
+            parent.append(field,element("p","One self-contained SKILL.md. No hooks, tools, supporting files or automatic fallback.","hint"));
+          }
           if (resources.length || job.guidance?.length) {
             const choices = element("fieldset", null, "execution-choices");
             choices.append(element("legend", "Additional task guidance"));
@@ -922,6 +942,7 @@ window.ApolloPlanning = (() => {
           job.needs = [];
           delete job.paths;
           delete job.mcp;
+          delete job.native_skill;
           delete job.guidance;
           delete job.disclose;
           delete job.routes;
@@ -1747,6 +1768,13 @@ window.ApolloPlanning = (() => {
               Object.entries(owner?.settings || {}).map(([key, value]) => key + " · " +
                 (value ? value + " (" + owner.settings_source[key] + ")" : "Default")).join("\n")],
           ]));
+        if (job.native_skill) {
+          const skill = job.native_skill;
+          card.append(element("h4","Native skill · " + skill.source),
+            element("p","Claude " + skill.version + " · /" + skill.name + " receives this report prompt only. No tools or hooks."),
+            element("p","Revision " + skill.revision + " · SHA-256 " + skill.sha256,"hint"),
+            element("pre",skill.content || "Open full preview to inspect the skill.","readiness-paths"));
+        }
         if (job.guidance) {
           const shared = element("details", null, "execution-preview-job");
           shared.append(element("summary", "Shared guidance · exact approved user-turn text"),

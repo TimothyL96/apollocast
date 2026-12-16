@@ -252,7 +252,7 @@ def _object(pairs):
     return event
 
 
-def read_report(data, requested_model):
+def read_report(data, requested_model, *, skill=None):
     """Accept one complete tool-free turn, retaining only the report and typed evidence."""
     try:
         events = [json.loads(line, object_pairs_hook=_object) for line in data.decode("utf-8").split("\n") if line.strip()]
@@ -269,7 +269,9 @@ def read_report(data, requested_model):
         raise _malformed()
     if (init.get("claude_code_version") != VERSION or init.get("apiKeySource") != CREDENTIAL or
             init.get("permissionMode") != "dontAsk" or
-            any(init.get(key) != [] for key in ("tools", "mcp_servers", "plugins", "skills", "slash_commands")) or
+            any(init.get(key) != [] for key in ("tools", "mcp_servers", "plugins")) or
+            init.get("slash_commands") != ([skill["name"]] if skill else []) or
+            init.get("skills") not in ([], [skill["name"]] if skill else []) or
             any(init.get(key) for key in ("plugin_errors", "agents"))):
         raise _unexpected_access()
     model = init.get("model")

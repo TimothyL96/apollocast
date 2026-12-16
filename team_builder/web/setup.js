@@ -276,6 +276,33 @@
       card.append(facts);
       const actions = element("div", undefined, "integration-actions");
       actions.append(nativeGuide(row));
+      if (row.inventory_stamp) {
+        const list = element("div");
+        list.setAttribute("role","status");
+        const inspect = button("List installed plugins", async () => {
+          if (!window.confirm("Read Claude’s installed plugin registry and provider declarations in " +
+              row.inventory_source + "? No executable starts. Other project paths are omitted.\n\n" +
+              row.installation.executable)) return;
+          inspect.disabled = true;
+          list.replaceChildren(element("p","Reading installed plugins…"));
+          try {
+            const data = await api("runs-integration-inventory",{stamp:row.inventory_stamp,approved:true});
+            if (data.stamp !== row.inventory_stamp) throw Error();
+            list.replaceChildren(element("p", "Claude registry v" + data.schema + " · " + data.registry +
+              " · Partial inventory. Access and activation are unverified."));
+            for (const plugin of data.plugins) list.append(element("p",plugin.name + " " + plugin.version +
+              " · " + plugin.scope + " · Activation unknown"));
+            if (!data.plugins.length) list.append(element("p","No installed plugins reported."));
+            list.append(element("p","Provider and model declarations · " + data.source + " · " + data.settings));
+            for (const item of data.providers) list.append(element("p",item.name +
+              (item.enabled === false ? " · Disabled" : " · Declared")));
+            if (!data.providers.length) list.append(element("p","No provider or model identified."));
+          } catch {
+            list.replaceChildren(element("p","Inventory unavailable. Refresh or inspect selected project resources."));
+          } finally { inspect.disabled = false; }
+        });
+        actions.append(inspect,list);
+      }
       if (row.preflight_stamp) {
         actions.append(button(row.preflight ? "Recheck runtime" : "Check runtime", () => checkIntegrationVersion(row,true)));
       }

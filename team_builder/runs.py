@@ -1,6 +1,7 @@
 """Authenticated Team Builder read model and controls for the local run engine."""
 
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -18,7 +19,7 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"action-proposal", "integrations", "integration-preflight", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
+ACTIONS = {"action-proposal", "integrations", "integration-preflight", "integration-inventory", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
            "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-registration", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "report-retirement", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            "observer-cancel-slot", *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
@@ -192,7 +193,12 @@ def prepare_job(project, args):
 
 
 def settings(raw):
-    return {key: display(raw.get(key)) for key in SETTING_FIELDS} if isinstance(raw, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    result = {key: display(raw.get(key)) for key in SETTING_FIELDS}
+    if isinstance(raw.get("skill"), str) and re.fullmatch("apollo-[0-9a-f]{16}", raw["skill"]):
+        result["skill"] = raw["skill"]
+    return result
 
 
 def review_checkpoint(plan):
@@ -252,6 +258,8 @@ def plan_view(plan, *, full_text=False):
                 item[field] = job[field]
         if "managed_reply" in job:
             item["managed_reply"] = {key: value for key, value in job["managed_reply"].items() if full_text or key != "selection"}
+        if "native_skill" in job:
+            item["native_skill"] = {k: v for k, v in job["native_skill"].items() if full_text or k != "content"}
         if "guidance" in job:
             item["guidance"] = shared_guidance.projection(job["guidance"])
             if full_text:
@@ -753,6 +761,7 @@ def perform(project, action, args, *, expected_identity=None):
     if action in mcp_inventory.REQUESTS:
         return mcp_inventory.perform(project, action, args, expected_identity=expected_identity)
     shapes = {
+        "integration-inventory": (("stamp", "approved"), ()),
         "integration-preflight": (("harness", "stamp", "approved"), ()),
         "integrations": ((), ()), "integration-version": (("harness", "stamp", "approved"), ()),
         "integration-capabilities": (("harness", "stamp", "approved"), ()),
@@ -816,6 +825,9 @@ def perform(project, action, args, *, expected_identity=None):
     planner.known_fields(args, required, optional, "run request")
     if action == "integrations":
         return integration.overview()
+    if action == "integration-inventory":
+        from run_engine import native_inventory
+        return native_inventory.inspect(project, args["stamp"], args["approved"])
     if action == "integration-preflight":
         return integration.preflight(project, args["harness"], args["stamp"], args["approved"],
                                      expected_identity=expected_identity)

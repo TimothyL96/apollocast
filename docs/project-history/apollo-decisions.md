@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-17 | Native registry and single-skill reports
+
+Prefer direct reading of the Claude v2 registry over launching a plugin manager against user settings. This avoids marketplace and startup behavior. Bind an explicit single-file skill to the Claude report route, regenerate a restricted manifest, and reject additional activation. Keep the route disabled by default until host qualification.
+
 ## 2026-12-17 | Native capabilities and scoped delegation
 
 Keep local discovery passive. A user-approved runtime check calls the same adapter preflight as dispatch. A session that contradicts an approved model or reasoning selection cannot publish a report. Credentials stay with the native account or the existing restricted credential route.

@@ -131,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Issue JSON exceeds 512 KiB")
             if run_action and run_action.startswith("shared-guidance") and length > 192 * 1024:
                 raise ValueError("Shared guidance requests are limited to 192 KiB")
-            if run_action and (run_action.startswith(("mcp-", "native-catalog", "delegation-")) or run_action in ("integrations", "integration-preflight", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential")) and length > 4096:
+            if run_action and (run_action.startswith(("mcp-", "native-catalog", "delegation-")) or run_action in ("integrations", "integration-inventory", "integration-preflight", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential")) and length > 4096:
                 raise ValueError("Integration and MCP inventory requests are limited to 4 KiB")
             args = json.loads(self.rfile.read(length).decode("utf-8"))
             projects = self.server.projects

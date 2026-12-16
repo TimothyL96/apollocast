@@ -283,6 +283,13 @@ def overview():
         row['readiness'] = readiness_metadata(row)
         row['preflight_stamp'] = preflight_stamp(row)
         row['next_step'] = next_step(row)
+        if row['harness'] == 'claude' and stamp:
+            from . import native_inventory
+            try:
+                row['inventory_stamp'] = native_inventory.binding(stamp)
+                row['inventory_source'] = native_inventory.location()[1]
+            except ValueError:
+                row['inventory_stamp'] = None
     return result
 
 

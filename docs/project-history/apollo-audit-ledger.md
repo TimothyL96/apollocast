@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Native registry and single-skill reports
+
+Base `e3bd849`. The registry fixture checks malformed input, missing consent, stale selection, partial provider metadata and redaction. Planner and adapter fixtures exercise disabled mode, exact approval, changed source, directory injection, extra commands and unexpected access. Focused integration, guidance, Claude adapter and native catalog suites passed 60 tests with five skips. No vendor account or native activation was exercised. [Native limitations](../harness-qualification.md#native-registry-and-single-skill-reports).
+
 ## 2026-12-17 | Native capabilities and scoped delegation
 
 Base `53cd1a7`. [Batch 2](../../TODO.md#post-g11-closure-sequence) covers platform and ACP controls, local runtime checks, shared guidance, scoped catalogs and participant-bound delegation. Seventeen supported implementation items are closed. P03.1 and P03.3 still need native adapter work. Thirty implementation items remain overall, plus five optional research entries.

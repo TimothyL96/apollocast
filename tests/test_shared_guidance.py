@@ -312,6 +312,42 @@ class SharedGuidanceTests(unittest.TestCase):
                 self.call('-inspect', **dict(self.args, files=[path]))
         self.assertEqual(self.call()['resources'], [])
 
+    def test_native_skill_binds_one_file_and_rechecks_source_and_authority(self):
+        from run_engine import claude, integration, native_skill
+        self.git('init', '-q', '--template=')
+        self.git('commit', '--allow-empty', '-qm', 'Fixture')
+        path = self.source / 'SKILL.md'
+        path.write_text('---\nname: review\ndescription: Check results\n---\nCompare outputs.')
+        ref = self.register(dict(self.args, kind='skill', files=['SKILL.md']))['ref']
+        ticket = store.perform(self.project, 'create', dict(title='Report', profile='Delivery'))
+        node = ticket['team']['nodes'][0]
+        node['settings'] = dict(harness='claude', provider='anthropic')
+        ticket = store.perform(self.project, 'update', ticket)
+        node = ticket['team']['nodes'][0]
+        spec = dict(jobs=[dict(id='report', seat=node['id'], kind='harness',
+                               instruction='Report', paths=[], native_skill=ref)])
+        exe = self.root / 'claude'
+        exe.write_bytes(b'fixture')
+        exe.chmod(0o700)
+        with mock.patch.object(integration, 'discover', return_value=dict(executable=str(exe))):
+            with mock.patch.dict(os.environ, APOLLO_CLAUDE_SKILL_VERSION=''):
+                with self.assertRaisesRegex(ValueError, 'disabled'):
+                    planner.make_plan(self.project, ticket['id'], spec)
+            active = mock.patch.dict(os.environ, APOLLO_CLAUDE_SKILL_VERSION=claude.VERSION)
+            active.start()
+            self.addCleanup(active.stop)
+            plan = planner.make_plan(self.project, ticket['id'], spec)
+            job = plan['jobs'][0]
+            self.assertIn('Compare outputs.', json.dumps(runs.plan_view(plan, full_text=True)))
+            self.assertNotIn('Compare outputs.', json.dumps(runs.plan_view(plan)))
+            with store.database(self.project, read_only=True) as db:
+                native_skill.require_current(db, job, node)
+                with self.assertRaises(ValueError):
+                    native_skill.require_current(db, job, dict(effective=dict(harness='codex')))
+                path.write_text('changed')
+                with self.assertRaises(ValueError):
+                    native_skill.require_current(db, job, node)
+
     def test_freeze_profile_prompt_approval_and_drift(self):
         self.git('init', '-q', '--template=')
         (self.project / 'source.txt').write_text('fixture', encoding='utf-8')

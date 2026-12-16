@@ -174,7 +174,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
             elif "acceptance" in raw and raw["kind"] == "harness":
                 known_fields(raw, common + ("acceptance",), optional + ("timeout_seconds",), "source-blind acceptance job")
             else:
-                optional += ("guidance", "disclose")
+                optional += ("guidance", "disclose", "native_skill")
                 if typed:
                     optional += ("routes",)
                     if raw["kind"] == "harness":
@@ -264,6 +264,17 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     tool_job(project, db, rev, entries, request, grant, seats, allow_unready, verified_commits)
                     job["mcp"] = grant
                     job["permissions"].append("run one native MCP CSV check with the exact approved input")
+            if "native_skill" in raw:
+                from . import native_skill
+                if (raw["kind"] != "harness" or harness != "claude" or
+                        any(key in raw for key in ("mcp", "acceptance", "managed_reply", "fresh_action", "request_payload"))):
+                    raise ValueError("Native skills require an ordinary Claude report without other grants")
+                skill = native_skill.freeze(db, raw["native_skill"])
+                guidance_bytes += len(skill["content"].encode())
+                if guidance_bytes > 2 * 1024 * 1024:
+                    raise ValueError("Combined frozen guidance exceeds 2 MiB across the plan")
+                job["native_skill"] = skill
+                job["permissions"].append("invoke /" + skill["name"] + " with the approved report prompt only, no tools or hooks")
             if "retrieval_query" in raw:
                 from . import retrieval
                 if raw["kind"] != "harness" or "mcp" in raw or "acceptance" in raw:

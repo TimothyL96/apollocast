@@ -284,6 +284,34 @@ class ClaudeAdapterTests(unittest.TestCase):
         default = adapters.prepare_adapter(self.seat, prompt=prompt, cwd=self.cwd, output_path=self.output)
         self.assertNotIn("--model", default.argv)
 
+    def test_native_skill_directory_and_report_allowlist(self):
+        from run_engine import integration
+        self.probe()
+        active = mock.patch.dict(os.environ, APOLLO_CLAUDE_SKILL_VERSION=claude.VERSION)
+        active.start()
+        self.addCleanup(active.stop)
+        skill = dict(name='apollo-123', content='approved', version=claude.VERSION,
+                     executable_revision=integration.executable_stamp(self.executable))
+        invocation = adapters.prepare_adapter(self.seat, prompt='Check report', cwd=self.cwd,
+                                              output_path=self.output, project=self.area, skill=skill)
+        self.assertIn('--bare', invocation.argv)
+        self.assertIn('--restricted', invocation.argv)
+        self.assertNotIn('--disable-slash-commands', invocation.argv)
+        self.assertEqual(invocation.stdin, '/apollo-123 Check report')
+        self.assertIsNone(adapters.dispatch_problem(invocation, project=self.area))
+        init, answer, final = [json.loads(line) for line in FIXTURE.read_bytes().splitlines()]
+        init['slash_commands'] = [skill['name']]
+        data = stream([init, answer, final])
+        self.assertEqual(adapters.read_report(invocation, data)[2]['skill'], skill['name'])
+        for field in ('tools', 'plugins', 'skills', 'slash_commands', 'agents'):
+            with self.assertRaises(ValueError):
+                adapters.read_report(invocation, stream([dict(init, **{field: ['other']}), answer, final]))
+        root = Path(invocation.argv[invocation.argv.index('--add-dir') + 1])
+        (root / 'extra').touch()
+        self.assertIsNotNone(adapters.dispatch_problem(invocation, project=self.area))
+        with self.assertRaises(ValueError):
+            adapters.read_report(invocation, data)
+
     def test_report_decodes_only_a_successful_matching_model_and_typed_usage(self):
         data, usage, model = claude.read_report(FIXTURE.read_bytes(), MODEL)
         self.assertEqual(data, b"Keep --format as a supported export flag.")

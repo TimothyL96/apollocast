@@ -76,6 +76,7 @@ class AdapterInvocation:
     permission_profile: str
     protocol: str = "restricted-cli"
     executable_revision: str = ""
+    skill: object = field(default=None, repr=False)
     credential_source: object = field(default=None, repr=False)
     credential_revision: object = field(default=None, repr=False)
 
@@ -324,6 +325,10 @@ def dispatch_problem(invocation, *, project=None):
                 return codex_instruction_problem() or (None if _vendor_env() == invocation.env else
                         "The native launch environment changed before dispatch.")
             if invocation.kind == "claude":
+                if invocation.skill is not None:
+                    from . import native_skill
+                    if not native_skill.enabled() or not native_skill.intact(invocation.cwd, invocation.skill):
+                        return "The approved native skill directory changed before dispatch."
                 problem = claude.managed_policy_problem()
                 if problem:
                     return problem
@@ -430,7 +435,7 @@ def probe_seat(seat, *, cwd=None, native_mcp=False, job_kind=None, route_reports
 
 
 def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=None, source_blind=False,
-                    isolated_context=False):
+                    isolated_context=False, skill=None):
     """Build a fixed vendor command for an empty attempt directory and explicit stdin."""
     options = {"include_credential_revision": True}
     if mcp_root is not None:
@@ -456,6 +461,10 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
     if output_path == cwd or cwd in output_path.parents or output_path.exists():
         raise AdapterUnavailable("A report seat requires a new output file outside its attempt directory.")
 
+    if skill is not None and (report["harness"] != "claude" or mcp_root or source_blind or not project or
+                              skill["executable_revision"] != report["executable_revision"] or
+                              skill["version"] != report["version"]):
+        raise AdapterUnavailable("The native skill requires the exact approved Claude report route.")
     if integration.native_acp(report["harness"]):
         # Neutral directory, explicit opt-in, native permissions and approved
         # prompt. These controls do not constitute a native OS sandbox.
@@ -474,11 +483,25 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
         except ValueError as error:
             raise AdapterUnavailable(str(error)) from None
         requested = report["requested"]
-        return AdapterInvocation("claude", claude.command(report["executable"], requested["model"]),
+        argv = claude.command(report["executable"], requested["model"])
+        if skill is not None:
+            from . import native_skill
+            if not native_skill.enabled():
+                raise AdapterUnavailable("Native skill activation is disabled.")
+            if re.search(r"!\s*`", prompt):
+                raise AdapterUnavailable("The report contains a dynamic skill command marker.")
+            try:
+                directory = native_skill.stage(cwd, skill)
+            except ValueError as error:
+                raise AdapterUnavailable(str(error)) from None
+            argv.remove("--disable-slash-commands")
+            argv.extend(["--add-dir", str(directory)])
+            prompt = "/" + skill["name"] + " " + prompt
+        return AdapterInvocation("claude", argv,
                                  cwd, claude.environment(cwd, credential=credential), True, prompt,
                                  requested, report["confirmed"], report["version"], claude.PROFILE,
                                  executable_revision=report["executable_revision"],
-                                 credential_source=report.get("credential_source"),
+                                 skill=skill, credential_source=report.get("credential_source"),
                                  credential_revision=report.get("credential_revision"))
     if mcp_root is not None:
         mcp_root = Path(mcp_root)
@@ -531,7 +554,12 @@ def read_report(invocation, stream):
         raise AdapterUnavailable("This harness has no stdout report parser.")
     try:
         model_request = invocation.requested["model"]
-        report, usage, model = claude.read_report(stream, model_request)
+        skill = getattr(invocation, "skill", None)
+        if skill:
+            from . import native_skill
+            if not native_skill.intact(invocation.cwd, skill):
+                raise ValueError("Native skill directory changed during execution.")
+        report, usage, model = claude.read_report(stream, model_request, skill=skill)
         credential = invocation.env[claude.CREDENTIAL]
         if credential.encode("utf-8") in report or credential in model:
             raise ValueError("Claude Code returned credential material in the report.")
@@ -539,4 +567,4 @@ def read_report(invocation, stream):
         raise AdapterUnavailable(str(error)) from None
     # A pinned model was already approved as a displayable identifier. An
     # unpinned vendor identifier has no equivalent approved value to compare.
-    return report, usage, {**invocation.confirmed, "provider": claude.PROVIDER, "model": model_request}
+    return report, usage, {**invocation.confirmed, **({"skill": skill["name"]} if skill else {}), "provider": claude.PROVIDER, "model": model_request}

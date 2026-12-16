@@ -44,6 +44,25 @@ For Claude Code, see the [Claude Code report route](#claude-code-report-route) f
 
 Use [Integrations and runtime request checks](platform-support.md#g02-reconciliation) before preparing a job. Request syntax, observed CLI version, credential metadata and actual job readiness are separate. Current consented model declarations provide suggestions only; no automatic provider choice, model availability claim or native settings change. The shared request validator is used again by adapter preflight; the exact approved plan, permission profile and final launch checks remain mandatory. Freehand remains an unqualified optional candidate.
 
+## Native registry and single-skill reports
+
+Under **Integrations → Claude Code → List installed plugins**, approve inspection of the selected user configuration. Apollo streams the v2 `plugins/installed_plugins.json` registry and selected fields in `settings.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`. No vendor process starts. A registry entry identifies a version and installation scope. It does not establish the current project's effective version, activation, provider entitlement or access. Project paths and credentials are omitted. Unsupported formats require manual inspection.
+
+The restricted Claude report adapter supports one opt-in [additional-directory skill](https://code.claude.com/docs/en/skills). Leave `APOLLO_CLAUDE_SKILL_VERSION` unset until the operator has qualified [bare and restricted mode](https://code.claude.com/docs/en/cli-reference) for this installation. This is a separate prerequisite from POSIX report opt-in. Use synthetic data and a disposable installation for qualification. The opt-in value must equal the pinned CLI version `2.1.328`. The native extension route has fixture evidence only.
+
+1. Register or author a skill with just `SKILL.md`. Use the following strict header and plain body. Commands, additional metadata, dependencies and supporting files are excluded.
+2. Select **Native skill for a Claude report** in an ordinary Claude task. For a JSON job set `native_skill` to its registered reference. Keep the native tool context enabled. No MCP, edit, source-blind review or delegated activation is allowed.
+3. Inspect the generated command name, exact instructions, digest and input scope. The adapter supplies only the reviewed job prompt as arguments. It uses a fresh directory under the attempt's private scratch area, no tools, no hooks, no external MCP and one turn. Changing the source or installation invalidates approval.
+4. Inspect the completed attempt. The confirmed skill identifier records that the invocation requested the command and the native initialization listed it. It does not establish model attention. An unrecognized selection, extra command, tool, agent or plugin prevents report publication. There is no text fallback.
+
+```markdown
+---
+name: review
+description: Check the summary
+---
+List one missing detail in the report.
+```
+
 ## Shared guidance and native extension qualification
 
 The implemented managed fallback supplies exact approved local user-turn text. It is intentionally not a qualified system-prompt append, native skill activation or extension grant. The existing restricted native MCP CSV grant remains separate; unexpected ACP tool activity or permission requests still prevent report acceptance. ACP refusal evidence is partial and is not an independent tool receipt. Native setup previews are read-only. A separate approval permits one [Claude project instruction link](tools.md#shared-guidance-and-native-setup) on POSIX. A disposable Linux fixture exercises creation and manual removal. Native loading and reload behavior remain unverified.

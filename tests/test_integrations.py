@@ -23,6 +23,35 @@ def host(available=False, probe=True):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_native_inventory_is_pinned_consent_bound_and_redacted(self):
+        from run_engine import native_inventory
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            exe = root / 'claude'
+            exe.write_bytes(b'fixture')
+            exe.chmod(0o700)
+            (root / 'settings.json').write_text(json.dumps(dict(env=dict(
+                CLAUDE_CODE_USE_VERTEX='1', ANTHROPIC_API_KEY='private'))))
+            (root / 'plugins').mkdir()
+            registry = root / 'plugins/installed_plugins.json'
+            row = dict(scope='user', version='1.0', installPath='private')
+            registry.write_text(json.dumps(dict(version=2, plugins={'example@local': [row]})))
+            with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(root)), \
+                    mock.patch.object(integration, 'discover', return_value=installation(str(exe))), \
+                    mock.patch.object(process, 'probe', side_effect=AssertionError('vendor launch')):
+                stamp = native_inventory.binding(integration.executable_stamp(str(exe)))
+                for pin, consent in [(stamp, False), ('outdated', True)]:
+                    with self.assertRaises(ValueError):
+                        native_inventory.inspect(root, pin, consent)
+                result = runs.perform(root, 'integration-inventory', dict(stamp=stamp, approved=True))
+                self.assertEqual(result['plugins'], [dict(name='example@local', scope='user', version='1.0')])
+                self.assertEqual(result['providers'][0]['name'], 'vertex')
+                self.assertNotIn('private', json.dumps(result))
+                for invalid in ({'version': 3, 'plugins': {}}, {'version': 2, 'plugins': {'sk-secret':[row]}}, {}):
+                    registry.write_text(json.dumps(invalid))
+                    with self.assertRaises(ValueError):
+                        native_inventory.inspect(root, stamp, True)
+
     def test_operator_preflight_binds_installation_and_projects_only_safe_results(self):
         with tempfile.TemporaryDirectory() as location:
             project = Path(location).resolve()
