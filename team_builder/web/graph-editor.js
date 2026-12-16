@@ -78,6 +78,36 @@
     host.append(box);return ()=>inputs.filter(el=>el.checked).map(el=>el.value);
   }
   function panel(title) {const el=element("section",undefined,"graph-panel");el.append(element("h4",title));return el;}
+  function roleRules(host, role = {}) {
+    const details = element("details");
+    details.append(element("summary", "Required input and limits"),
+      element("p", "These rules can reject a plan. File access and tools still need separate approval.", "hint"));
+    const required = select(details, "Required input for each task", [
+      ["","No extra requirement"], ["source","Committed source"], ["dependency_outputs","Disclosed task results"],
+      ["targeted_retrieval","Targeted retrieval"], ["observer_metadata","Observer metadata"],
+      ["acceptance_observations","Blind acceptance evidence"]
+    ], role.required_input || "");
+    required.dataset.roleInput = "";
+    const tool = text(details, "Required tool version for check-only roles", role.check_tool || "", 64);
+    tool.placeholder = "scope-check@1.0.0";
+    const jobs = text(details, "Maximum tasks per seat", role.max_jobs ?? "");
+    const attempts = text(details, "Maximum attempts per task", role.max_attempts_per_job ?? "");
+    jobs.dataset.roleJobs = "";
+    attempts.dataset.roleAttempts = "";
+    for (const input of [jobs, attempts]) {
+      input.type = "number";
+      input.min = 1;
+      input.max = input === jobs ? 500 : 3;
+    }
+    details.open = Boolean(required.value || tool.value || jobs.value || attempts.value);
+    host.append(details);
+    return () => ({
+      ...(required.value ? {required_input:required.value} : {}),
+      ...(tool.value.trim() ? {check_tool:tool.value.trim()} : {}),
+      ...(jobs.value ? {max_jobs:Number(jobs.value)} : {}),
+      ...(attempts.value ? {max_attempts_per_job:Number(attempts.value)} : {})
+    });
+  }
   function render(host, team, options) {
     const {apply, name, selected, choose, report, undo, redo, canUndo, canRedo} = options;
     const state=options.state;
@@ -135,10 +165,12 @@
         ["implement","Implement changes"],["verify","Run deterministic checks"],
         ["observe","Observe metadata"],["consolidate","Combine two or more reports"],
         ["adjudicate","Assess without source access"],["delegate","Request bounded replies"],
-        ["preserve-context","Retain handoff context"]
+        ["preserve-context","Retain handoff context"], ["seek-information","Ask questions and read typed replies"],
+        ["answer-request","Answer an addressed question"]
       ],node.custom_role?.binding||"");
       binding.dataset.roleBinding="";
-      role.append(button("Set custom role",()=>edit((_,t)=>{t.nodes.find(n=>n.id===selected).custom_role={label:title.value,behaviors:pick(),...(binding.value?{binding:binding.value}:{})};})),button("Use base role",()=>edit((_,t)=>{delete t.nodes.find(n=>n.id===selected).custom_role;})),button("Duplicate seat configuration",()=>edit((d,t)=>{
+      const rules = roleRules(role, node.custom_role);
+      role.append(button("Set custom role",()=>edit((_,t)=>{t.nodes.find(n=>n.id===selected).custom_role={label:title.value,behaviors:pick(),...rules(),...(binding.value?{binding:binding.value}:{})};})),button("Use base role",()=>edit((_,t)=>{delete t.nodes.find(n=>n.id===selected).custom_role;})),button("Duplicate seat configuration",()=>edit((d,t)=>{
         const used=new Set([...t.nodes,...d.groups].map(item=>item.id));let id;do{id=node.role+"-"+t.next_id++;}while(used.has(id));
         const duplicate={...copy(node),id,name_mode:"id",name:"",parent:null,needs:[],note:"",scope:"",tools:[]};t.nodes.push(duplicate);
       })));host.append(role);}
@@ -172,6 +204,6 @@
     if(observer.value){const old=(a.observers||[]).find(o=>o.seat===observer.value);const mode=select(obs,"Mode",[["passive","Passive"],["advisory","Advisory"]],old?.mode||"passive");const cadence=select(obs,"Cadence",[["live","Live metadata"],["final","Final only"]],old?.cadence||"live");const chooseEvents=checks(obs,"Lifecycle events",events.map(e=>[e,e]),old?.events||events);const limit=element("input");limit.type="number";limit.min=1;limit.max=100;limit.value=old?.limit||50;field(obs,"Maximum events per inspection",limit);obs.append(button("Set subscription",()=>edit(d=>{d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);d.observers.push({seat:observer.value,mode:mode.value,cadence:cadence.value,events:chooseEvents(),limit:Number(limit.value)});})),button("Remove explicit subscription",()=>edit(d=>{d.observers=(d.observers||[]).filter(o=>o.seat!==observer.value);})));}
     host.append(obs);
   }
-  const api={initial,connection,references,positions,diagramPage,relationships,history,render};
+  const api={roleRules,initial,connection,references,positions,diagramPage,relationships,history,render};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.ApolloGraph=api;
 })(typeof globalThis!=="undefined"?globalThis:this);

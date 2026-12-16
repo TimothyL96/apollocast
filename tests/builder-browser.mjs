@@ -1732,6 +1732,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     await click('#palette button[aria-label="Add Worker"]');
   }
   await wait("document.querySelectorAll('.graph-endpoints button').length===2");
+  await click(".graph-endpoints button");
+  await wait("!!document.querySelector('[data-role-jobs]')");
+  await js("document.querySelector('[data-role-jobs]').value='2';document.querySelector('[data-role-attempts]').value='1'");
+  await graphButton("Set custom role");
+  await wait("draft.team.nodes.some(n=>n.custom_role?.max_jobs===2) && !document.querySelector('#editor').inert");
   await js(`(() => {
     const controls=Array.from(document.querySelectorAll('.graph-panel label.field'));
     const control=label=>controls.find(e=>e.firstChild.textContent===label).querySelector('select');
@@ -1750,6 +1755,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await click("#reload");
   await wait("!document.querySelector('#editor').inert && document.querySelectorAll('.graph-connections li').length===2");
   assert.equal(await js("draft.team.nodes.every(n=>n.parent===null)"),true);
+  assert.equal(await js("draft.team.nodes.find(n=>n.custom_role?.max_jobs===2).custom_role.max_attempts_per_job"),1);
   assert.deepEqual(await js("draft.team.architecture.edges.map(e=>e.kind)"),["request","reply"]);
   await capture("typed-architecture");
   await js(`document.querySelector('[data-graph-query]').value=draft.team.nodes[0].id`);

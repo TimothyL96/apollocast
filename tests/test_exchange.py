@@ -60,6 +60,32 @@ class ExchangeTests(TestCase):
             run, result, _ = self.execute(plan, outputs=outputs, late_wait=False)
         return run, result, prompts
 
+    def test_specialists_pin_input_and_count_generated_slots_before_approval(self):
+        from team_builder.store import perform
+        ticket, spec = self.configuration()
+        seats = {seat["id"]: seat for seat in ticket["team"]["nodes"]}
+        seats["reader"]["custom_role"] = dict(label="Find missing information", behaviors=["report"],
+                                                 binding="seek-information", max_jobs=3, max_attempts_per_job=1)
+        role = dict(label="Check the question", behaviors=["report"], binding="answer-request",
+                    required_input="dependency_outputs", max_jobs=1)
+        seats["fast"]["custom_role"] = role
+        ticket = perform(self.project, "update", ticket)
+        with self.assertRaisesRegex(ValueError, "role task limit"):
+            self.plan(ticket, spec)
+        responder = next(seat for seat in ticket["team"]["nodes"] if seat["id"] == "fast")
+        responder["custom_role"].update(max_jobs=2, required_input="source")
+        ticket = perform(self.project, "update", ticket)
+        with self.assertRaisesRegex(ValueError, "required role input"):
+            self.plan(ticket, spec)
+        responder = next(seat for seat in ticket["team"]["nodes"] if seat["id"] == "fast")
+        responder["custom_role"]["required_input"] = "dependency_outputs"
+        ticket = perform(self.project, "update", ticket)
+        plan = self.plan(ticket, spec)
+        run, result, prompts = self.exercise(plan)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertNotIn("PRIVATE rationale", json.dumps(prompts[1]))
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+
     def test_same_run_followup_rechecks_evidence_and_pins_owner(self):
         ticket, spec = self.configuration()
         original = copy.deepcopy(spec)

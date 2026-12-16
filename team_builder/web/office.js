@@ -2890,6 +2890,9 @@ function planPreview(result) {
     item.append(element("strong", job.id), facts([
       ["Owner", who ? who.name + " · " + who.id : job.seat],
       ["Custom role",who?.custom_role?.label],
+      ["Job restriction",who?.custom_role?.binding], ["Required input",who?.custom_role?.required_input],
+      ["Required check tool",who?.custom_role?.check_tool], ["Role task limit",who?.custom_role?.max_jobs],
+      ["Role attempt limit",who?.custom_role?.max_attempts_per_job],
       ["Job instruction", job.instruction],
       ["Effective seat instructions", ApolloReadiness.seatInstructions(job, who)],
       ["Fixed acceptance instructions", job.acceptance_instructions],

@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Verify reusable role limits
+
+P09.1 contract evidence includes pinned role restoration, rejected tool and attempt mismatches, approved local execution, two rounds of addressed specialist work and a rendered Builder save and reload. The broader P10.1b library and native independence checks remain open.
+
 ## 2026-12-17 | Reconcile bounded execution and reviewed cancellation
 
 Batch 1A–1F. The admission and recovery fixtures exercise stale approvals, missing attempt proof, protected retries, uncertain exits and atomic descendant cancellation. The preservation suite follows three approved revisions. The foundation follow-up combines scoped synthetic handoff, structured restart and separate local verification. Composed populations test private evidence and council dissent. Controller and decision tests cover cooldown, resource increases and correlated first choices.

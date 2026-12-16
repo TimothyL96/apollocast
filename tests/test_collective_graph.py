@@ -71,6 +71,24 @@ class GraphContracts(TestCase):
             with self.assertRaisesRegex(ValueError, "Group limit"):
                 model.validate_team(raw)
 
+    def test_check_role_restricts_tool_and_plan_bounds_without_granting_it(self):
+        role = graph.role(dict(label="Check paths", behaviors=["check"], binding="verify",
+                               check_tool="scope-check@1.0.0", max_jobs=1, max_attempts_per_job=2))
+        seat = dict(id="checker", custom_role=role)
+        job = dict(kind="tool", seat="checker", tool=role["check_tool"])
+        plan = dict(assignment=dict(team=dict(nodes=[seat])), jobs=[job])
+        graph.require_role_limits(plan, 2)
+        self.assertNotIn("tools", seat)
+        for cap in (None, 3):
+            with self.assertRaisesRegex(ValueError, "role attempt"):
+                graph.require_role_limits(plan, cap)
+        with self.assertRaisesRegex(ValueError, "role check tool"):
+            graph.require_role_limits(dict(plan, jobs=[dict(job, tool="different@1.0.0")]), 2)
+        for fields in (dict(max_jobs=True), dict(behaviors=["report"]), dict(check_tool="latest"),
+                       dict(required_input="source"), dict(max_attempts_per_job=0)):
+            with self.assertRaises(ValueError):
+                graph.role(dict(role, **fields))
+
     def test_binding_narrows_the_declared_behavior(self):
         harness = dict(kind="harness")
         for binding, valid, invalid in (
@@ -82,6 +100,9 @@ class GraphContracts(TestCase):
             ("consolidate", dict(harness, disclose=["x", "y"]), dict(harness, disclose=["x"])),
             ("adjudicate", dict(harness, acceptance={"check": ["ok"]}), harness),
             ("delegate", dict(harness, max_requests=1), harness),
+            ("seek-information", dict(harness, max_requests=1), dict(harness, max_requests=1, disclose=["x"])),
+            ("answer-request", dict(harness, request_gate="q", request_payload="addressed", disclose=["q"]),
+             dict(harness, request_gate="q", request_payload="addressed", disclose=["q", "other"])),
             ("preserve-context", dict(harness, disclose=["x"]), dict(harness, disclose=["x"], max_requests=1)),
         ):
             with self.subTest(binding=binding):

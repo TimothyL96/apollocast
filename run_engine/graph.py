@@ -11,7 +11,9 @@ VERSION = 1
 KINDS = ("share", "request", "reply", "delegate", "observe")
 BEHAVIORS = ("report", "edit", "check", "observe")
 BINDINGS = {"investigate": "report", "implement": "edit", "verify": "check", "observe": "observe",
-            "consolidate": "report", "adjudicate": "report", "delegate": "report", "preserve-context": "report"}
+            "consolidate": "report", "adjudicate": "report", "delegate": "report", "preserve-context": "report",
+            "seek-information": "report", "answer-request": "report"}
+ROLE_INPUTS = ("source", "targeted_retrieval", "dependency_outputs", "observer_metadata", "acceptance_observations")
 MAX_EDGES = 2000
 MAX_GROUP_DEPTH = 16
 OBSERVABLE = ("attempt-started", "attempt-dispatched", "attempt-passed", "attempt-failed",
@@ -43,7 +45,7 @@ def sequence(value, maximum):
 
 
 def role(value):
-    fields(value, ("label", "behaviors"), ("binding",))
+    fields(value, ("label", "behaviors"), ("binding", "required_input", "check_tool", "max_jobs", "max_attempts_per_job"))
     selected = sequence(value["behaviors"], len(BEHAVIORS))
     if any(not isinstance(item, str) or item not in BEHAVIORS for item in selected) or len(set(selected)) != len(selected):
         raise ValueError("Unknown or duplicate role behavior")
@@ -55,7 +57,55 @@ def role(value):
         if not isinstance(binding, str) or BINDINGS.get(binding) not in selected:
             raise ValueError("Choose a supported role binding with its required job behavior")
         result["binding"] = binding
+    if "required_input" in value:
+        required = value["required_input"]
+        if required not in ROLE_INPUTS or result["behaviors"] == ["check"]:
+            raise ValueError("Choose a supported role input for a model task")
+        result["required_input"] = required
+    if "check_tool" in value:
+        from tool_catalog.checks import REF, validate as validate_tool
+        validate_tool(REF, value["check_tool"], "requested check tool")
+        if selected != ["check"]:
+            raise ValueError("A pinned check tool requires the check behavior alone")
+        result["check_tool"] = value["check_tool"]
+    for key, maximum in (("max_jobs", MAX_JOBS), ("max_attempts_per_job", 3)):
+        if key in value:
+            if type(value[key]) is not int or not 1 <= value[key] <= maximum:
+                raise ValueError("Invalid custom role task or attempt limit")
+            result[key] = value[key]
     return result
+
+
+def require_role_limits(plan, attempt_cap):
+    """Check all expanded jobs per seat. A reusable role cannot increase a plan limit."""
+    from collections import Counter
+    seats = plan.get("assignment", {}).get("team", {}).get("nodes", [])
+    roles = {seat["id"]: seat["custom_role"] for seat in seats if "custom_role" in seat}
+    if not roles:
+        return
+    counts = Counter()
+    for job in plan["jobs"]:
+        key = job["seat"]
+        custom = roles.get(key)
+        if not custom:
+            continue
+        counts[key] += 1
+        if counts[key] > custom.get("max_jobs", MAX_JOBS):
+            raise ValueError("Expanded plan exceeds the custom role task limit")
+        if "max_attempts_per_job" in custom and (attempt_cap is None or attempt_cap > custom["max_attempts_per_job"]):
+            raise ValueError("Set a cumulative contract within the custom role attempt limit")
+        if "check_tool" in custom and (job["kind"] != "tool" or job.get("tool") != custom["check_tool"]):
+            raise ValueError("Job does not use the requested role check tool")
+        required = custom.get("required_input")
+        if required and required not in job.get("context", {}).get("effective", []):
+            raise ValueError("Job lacks the required role input: " + required)
+        if required == "dependency_outputs" and job.get("quorum"):
+            quorum = job["quorum"]
+            disclosed = set(job.get("disclose", []))
+            members = set(quorum["members"])
+            if (not disclosed - members and not disclosed.intersection(quorum.get("required_available", []))
+                    and len(members - disclosed) >= quorum["minimum"]):
+                raise ValueError("Quorum may omit the required role input")
 
 
 def validate(raw, seats):
@@ -216,6 +266,15 @@ def require_behavior(seat, job):
                  and "max_requests" not in job and "request_payload" not in job)
     elif binding == "adjudicate":
         valid = valid and bool(job.get("acceptance"))
+    elif binding == "seek-information":
+        opening = "max_requests" in job and not disclosures and "quorum" not in job
+        barrier = job.get("quorum", {})
+        continuation = (barrier.get("reply_format") == "status-v1" and bool(disclosures)
+                        and set(disclosures) == set(barrier.get("members", [])))
+        valid = valid and ordinary and "request_gate" not in job and (opening or continuation)
+    elif binding == "answer-request":
+        valid = (valid and ordinary and "max_requests" not in job and job.get("request_payload") == "addressed"
+                 and "request_gate" in job and disclosures == [job["request_gate"]])
     elif binding == "delegate":
         valid = valid and ordinary and "max_requests" in job
     if not valid:

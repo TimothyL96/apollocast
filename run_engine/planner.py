@@ -408,6 +408,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["series"] = series
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
+    elif typed:
+        graph.require_role_limits(plan, None)
     if "retry_policy" in spec:
         from . import policy
         plan["retry_policy"] = policy.freeze(plan, spec["retry_policy"])

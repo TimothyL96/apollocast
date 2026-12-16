@@ -114,6 +114,32 @@ else:
         from run_engine import review
         self.assertEqual(review.inspect(self.project, run)["handoff"]["issues"], [])
 
+    def test_pinned_role_restricts_check_without_transferring_the_grant(self):
+        from team_builder import configurations
+        from team_builder.store import database
+        from tool_catalog.checks import SCOPE
+        ticket = self.graph_assignment()
+        seat = ticket["team"]["nodes"][0]
+        seat["custom_role"] = dict(label="Check approved paths", behaviors=["check"], binding="verify",
+                                   max_jobs=1, max_attempts_per_job=1, check_tool=SCOPE)
+        seat["tools"] = [SCOPE]
+        with database(self.project) as db:
+            version = configurations.pin(db, ticket["team"])["id"]
+            restored, _ = configurations.restore(db, version)
+        self.assertEqual(restored["nodes"][0]["custom_role"], seat["custom_role"])
+        self.assertFalse(restored["nodes"][0].get("tools"))
+        ticket["team"] = restored
+        ticket = perform(self.project, "update", ticket)
+        spec = dict(jobs=[self.scope_job(seat="alpha")], work_contract=dict(max_attempts_per_job=1))
+        with self.assertRaisesRegex(ValueError, "does not grant"):
+            planner.make_plan(self.project, ticket["id"], spec)
+        ticket["team"]["nodes"][0]["tools"] = [SCOPE]
+        ticket = perform(self.project, "update", ticket)
+        with self.assertRaisesRegex(ValueError, "role attempt"):
+            planner.make_plan(self.project, ticket["id"], dict(spec, work_contract=dict(max_attempts_per_job=2)))
+        run = self.approve(planner.make_plan(self.project, ticket["id"], spec))
+        self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
+
     def test_observer_scope_and_final_cadence(self):
         from run_engine import collective
         from team_builder import runs

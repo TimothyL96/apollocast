@@ -332,6 +332,10 @@ function profileComparison(before, after, label = "Compare with draft") {
       addDifference(rows, "Name", display(old), display(next));
       addDifference(rows, "Naming", naming[old.name_mode], naming[next.name_mode]);
       addDifference(rows, "Role", roleLabel(old), roleLabel(next));
+      for (const [key, label] of Object.entries({required_input:"Required input",check_tool:"Required check tool",
+        max_jobs:"Maximum tasks per seat",max_attempts_per_job:"Maximum attempts per task"})) {
+        addDifference(rows, label, old.custom_role?.[key], next.custom_role?.[key]);
+      }
       addDifference(rows, "Job restriction", old.custom_role?.binding, next.custom_role?.binding);
       addDifference(rows, "Custom behaviors", (old.custom_role?.behaviors || []).join(", "), (next.custom_role?.behaviors || []).join(", "));
       label = display(old) + " · " + labels[old.role];
@@ -1758,11 +1762,22 @@ function renderVersions(selected = "") {
         row.append(check,key);capabilities.append(row);return check;
       });form.append(capabilities);
       const binding = field(form,"Job restriction",select([["","Use allowed behaviors"],
-        ...["investigate","implement","verify","observe","consolidate","adjudicate","delegate","preserve-context"]
+        ...["investigate","implement","verify","observe","consolidate","adjudicate","delegate","preserve-context","seek-information","answer-request"]
           .map(key => [key,key])],""));
-      build = () => ({base_role:role.value,instructions:text.value,...(label.value.trim()?{custom_role:{
-        label:label.value,behaviors:picks.filter(p=>p.checked).map(p=>p.value),
-        ...(binding.value ? {binding:binding.value} : {})}}:{})});
+      const rules = ApolloGraph.roleRules(form);
+      build = () => {
+        const limits = rules();
+        if (!label.value.trim() && (binding.value || Object.keys(limits).length))
+          throw Error("Enter a custom role label to save its restrictions.");
+        const definition = {base_role:role.value, instructions:text.value};
+        if (label.value.trim()) {
+          definition.custom_role = {
+            label:label.value, behaviors:picks.filter(p=>p.checked).map(p=>p.value), ...limits
+          };
+          if (binding.value) definition.custom_role.binding = binding.value;
+        }
+        return definition;
+      };
     } else if (kind.value === "agent") {
       const role = refs(form,"Role version","role");
       const settings = {};

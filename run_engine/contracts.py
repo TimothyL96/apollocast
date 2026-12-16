@@ -161,6 +161,7 @@ def freeze(plan, requested):
     total = requested.get("max_activations", len(jobs) * cap + children if type(cap) is int else 0)
     if type(cap) is not int or not 1 <= cap <= 3:
         raise ValueError("Per-job activation limit must be one to three")
+    graph.require_role_limits(plan, cap)
     if (quorum_members or triggered) and cap != 1:
         raise ValueError("Optional quorum and conditional observers require one claim per frozen job")
     initial = len(required) + len(quorum_members) + len(triggered)
@@ -247,6 +248,7 @@ def freeze(plan, requested):
 
 def require(plan):
     if "work_contract" not in plan:
+        graph.require_role_limits(plan, None)
         if "exchange" in plan or "series" in plan or any("quorum" in job or "request_gate" in job or "max_requests" in job or "observer_trigger" in job or "adaptive_gate" in job for job in plan["jobs"]):
             raise ValueError("Optional quorum requires a cumulative work contract")
         return
