@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Separate implementation from manual review
+
+The [implementation backlog](../../TODO.md) counts 58 remaining deliverables. Ten parent summaries and thirteen manual scenarios previously counted among the 81 open criteria are outside that count. The [manual scenarios](../human-verification.md) retain the original IDs. Reclassification makes no claim about passing a check.
+
 ## 2026-12-17 | Compose a saved exchange with independent reports
 
 The Linux exchange suite passed 21 tests. A saved two-round exchange and independent report used ten reserved jobs and six actual report activations. The isolated report received no exchange content. Each copy of a quorum kept its own mandatory respondent. Builder Chromium added a profile twice, checked four seats, discarded a stale preview and pinned the new preview. Native isolation and general dynamic delegation remain open. The earlier [809c154 run](https://github.com/TimothyL96/apollocast/actions/runs/49864029748) finished with all 13 jobs passing, including the original 753-second macOS Python job.

@@ -1,6 +1,6 @@
 # Current feature and verification map
 
-This is a maintainer/user map of the implementation, not another backlog. [TODO](../TODO.md) owns acceptance and batch order; all original G01-G11 batches have implementation checkpoints. The [post-G11 closure sequence](../TODO.md#post-g11-closure-sequence) assigns the 81 open mandatory parent/child entries once and retains five optional research entries. This map is evidence and residual limits, not a competing completion checklist. An implemented entry point does not establish native qualification, browser usability or the intended final feature. Tests named here use disposable fixtures unless the historical qualification guide explicitly records live evidence.
+The [implementation sequence](../TODO.md#post-g11-closure-sequence) tracks product and documentation changes. [Human verification](human-verification.md) covers manual testing and release decisions. This map describes current behavior and limits. Tests use disposable fixtures unless the evidence identifies a live run.
 
 ### Execution checkpoints for 1A–1F
 

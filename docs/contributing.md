@@ -13,7 +13,7 @@ Apollo Cast is a local Python (3.8+) and browser application. Git is required fo
 | `tool_catalog/` | Versioned deterministic checks, grants and receipts. |
 | `issue_intake/` | Reviewed issue-source snapshots. |
 | `examples/`, `tests/` | Reproducible public fixtures, local tests and explicit historical qualification. |
-| `docs/`, `TODO.md` | Current guides, scientific design references, decisions, audit and one acceptance backlog. |
+| `docs/`, `TODO.md` | Current guides, scientific design references, decisions, audit and one implementation backlog. |
 
 ## Safe extension
 

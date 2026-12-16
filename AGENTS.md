@@ -19,5 +19,5 @@
 ## Review and handoff
 
 - For an implementation change, exercise focused positive/negative tests, review each internal gate and run the full feasible regression in the documented compile-first order. Inspect the exact final diff; report skips, timeouts, failures and untested paths. Do not claim a full pass from a partial run.
-- Update the feature map and relevant guides, TODO status and evidence, audit ledger and decision log as appropriate. Check off an acceptance item only when its full criteria and applicable qualification are supported. Preserve original IDs and acceptance text; neither history record is a separate task list.
+- Track implementation deliverables in TODO.md. Keep manual testing, qualification and release decisions in [human verification](docs/human-verification.md). Never add a standalone TODO for testing or checking. Keep automated regression coverage with the feature. Preserve stable IDs, record actual evidence separately and update the relevant guides, feature map and history.
 - Follow the user's requested delivery procedure. Normally commit an authorized batch locally and verify its incremental patch against the exact clean base; verify any requested ZIP independently. If the user requests uncommitted work, leave it uncommitted. No remote push is implied.
