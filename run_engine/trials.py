@@ -203,6 +203,15 @@ def observation(path, item, *, extended=False):
                 admission_time=evidence["admission_time"], resource_observation=evidence["resource_observation"],
                 initial_dispatch=initial_dispatch, run_revision=evidence["revision"])
     if extended:
+        # A failed criterion identifies a violated invariant. Never infer the
+        # originating fault from the last event or a successful task receipt.
+        failed = sorted(key for key, state in criteria.items() if state == "fail")
+        unresolved = sorted(key for key, state in criteria.items() if state == "unknown")
+        result["mechanism_evidence"] = dict(
+            failed=failed, unknown=unresolved, cause="none" if mechanism == "pass" else "unknown",
+            checkpoint=evidence["checkpoint"], through=evidence["through"],
+            settlement=settlement["id"] if complete and settlement and
+            settlement["kind"] == "run-" + evidence["state"] else None)
         attempts = evidence["attempts"]
         complete = evidence["coverage"] == "complete" and terminal and evidence["outstanding"] == 0
         durations = [attempt["elapsed_ms"] for attempt in attempts]

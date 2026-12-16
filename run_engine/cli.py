@@ -57,6 +57,8 @@ def configure(parser, command):
     actions.add_argument("--context-map", metavar="JOB", help="inspect a report job's approved source and handoffs")
     actions.add_argument("--preservation-status", metavar="JOB", help="show settled metadata checkpoints and remaining budget")
     actions.add_argument("--verify-preservation", nargs=2, metavar=("JOB", "CHECKPOINT"), help="revalidate one scoped historical checkpoint")
+    actions.add_argument("--retire-report", metavar="JOB", help="preview retirement of a settled ordinary report")
+    parser.add_argument("--confirm-retirement", metavar="DIGEST", help="delete that exact report and retire run views")
     actions.add_argument("--memory", metavar="JOB", help="inspect or maintain scoped derived evidence views")
     actions.add_argument("--trace-retain", action="store_true", help="save one offline metadata page at --through")
     actions.add_argument("--trace-pages", action="store_true", help="list retained trace pages")
@@ -97,6 +99,8 @@ def configure(parser, command):
 
 def execute(args, project):
     if args.command == "run":
+        if args.confirm_retirement is not None and args.retire_report is None:
+            raise ValueError("--confirm-retirement requires --retire-report JOB")
         if args.reverse_ballot and args.ballot_input is None:
             raise ValueError("--reverse-ballot requires --ballot-input")
         if args.save_checkpoint is not None and args.candidate_checkpoint is None:
@@ -152,6 +156,14 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         if prepared is not None:
             result["preparation"] = prepared
+    elif args.retire_report is not None:
+        from . import report_archive
+        if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit,
+                                                              args.timezone, args.utc_offset_minutes)):
+            raise ValueError("Report retirement takes only a job and optional confirmation")
+        result = report_archive.retire(project, args.id, args.retire_report, approval=args.confirm_retirement)
+        print(json.dumps(result, indent=2))
+        return 0
     elif args.candidate_checkpoint is not None or args.candidate_history or args.candidate_fork is not None or args.candidate_merge is not None:
         from . import candidate_lifecycle as lifecycle
         if args.after or any(value is not None for value in (args.sha256, args.revision, args.through, args.limit, args.timezone, args.utc_offset_minutes)):

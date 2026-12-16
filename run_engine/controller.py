@@ -2,12 +2,12 @@
 
 import json
 
-from tool_catalog.checks import digest
+from tool_catalog.checks import KEY, digest, validate as validate_field
 from . import journal
 
 
 def validate(policy, jobs):
-    if not isinstance(policy, dict) or set(policy) - {"stop_on_repeat", "rearm_below", "cooldown_stages", "stop_on_increase"} != {"jobs", "max_activations"}:
+    if not isinstance(policy, dict) or set(policy) - {"milestones", "stop_on_repeat", "rearm_below", "cooldown_stages", "stop_on_increase"} != {"jobs", "max_activations"}:
         raise ValueError("A controller series requires ordered jobs and an activation limit")
     keys, limit = policy["jobs"], policy["max_activations"]
     if (not isinstance(keys, list) or not 2 <= len(keys) <= 8 or
@@ -18,6 +18,15 @@ def validate(policy, jobs):
         job = jobs[key]
         if ("observer_trigger" in job) == ("adaptive_gate" in job):
             raise ValueError("Every series stage must be a conditional observer or adaptive report")
+    if "milestones" in policy:
+        markers = policy["milestones"]
+        if (not isinstance(markers, list) or not 1 <= len(markers) <= 32 or
+                any("adaptive_gate" not in jobs[key] for key in keys)):
+            raise ValueError("Choose one to 32 milestones for adaptive report stages only")
+        for marker in markers:
+            validate_field(KEY, marker, "progress milestone")
+        if len(set(markers)) != len(markers):
+            raise ValueError("Choose distinct progress milestones")
     if type(policy.get("stop_on_repeat", False)) is not bool:
         raise ValueError("Choose whether to stop on identical report bytes")
     cooldown = policy.get("cooldown_stages", 0)
@@ -67,6 +76,40 @@ def require(plan):
         raise ValueError("Controller series ordering changed")
 
 
+def reported_progress(raw, markers):
+    """Project only approved indices. A report cannot certify a criterion."""
+    from .structured_reports import strict_object
+    try:
+        document = strict_object(raw)
+    except ValueError:
+        return None
+    values = document.get("milestones")
+    if (set(document) - {"milestones", "report"} or not isinstance(document.get("report", ""), str)
+            or not isinstance(values, list) or len(values) > len(markers)
+            or any(not isinstance(value, str) or value not in markers for value in values)
+            or len(set(values)) != len(values)):
+        return None
+    return [i for i, marker in enumerate(markers) if marker in values]
+
+
+def progress_stop(prior, markers):
+    last = set()
+    for item in prior:
+        if item["state"] == "skipped":
+            continue
+        if item.get("progress") is None:
+            return "unknown-progress"
+        current = set(item["progress"])
+        if last - current:
+            return "reported-regression"
+        if current == last:
+            return "no-new-milestone"
+        if len(current) == len(markers):
+            return "all-milestones-reported"
+        last = current
+    return "eligible"
+
+
 def apply(policy, prior, proof):
     used = sum(item["attempt"] is not None for item in prior)
     reason = "eligible"
@@ -78,6 +121,8 @@ def apply(policy, prior, proof):
         reports = [item["report"] for item in prior if "report" in item]
         if len(set(reports)) != len(reports):
             reason = "repeated-report"
+    if reason == "eligible" and policy.get("milestones"):
+        reason = progress_stop(prior, policy["milestones"])
     if reason == "eligible" and policy.get("stop_on_increase"):
         values = [item["value"] for item in prior]
         resource = proof["resource"]
@@ -146,13 +191,15 @@ def evaluate(db, run, plan, job, proof, before, project):
                 digest(actual) != digest(expected)):
             raise ValueError("Prior controller decision changed")
         record = dict(job=key, attempt=attempt, state=state)
-        if policy.get("stop_on_repeat") and state == "passed":
+        if (policy.get("stop_on_repeat") or policy.get("milestones")) and state == "passed":
             from . import review
             result = db.execute("SELECT result FROM attempts WHERE run=? AND id=?", (run, attempt)).fetchone()
             candidate = json.loads(result[0])["candidate"]
             if project is None or end["details"].get("candidate") != candidate["sha256"]:
                 raise ValueError("Cannot verify prior stage report")
-            review.candidate_report_bytes(project, run, attempt, candidate)
+            raw = review.candidate_report_bytes(project, run, attempt, candidate)
+            if "milestones" in policy:
+                record["progress"] = reported_progress(raw, policy["milestones"])
             record["report"] = candidate["sha256"]
         if "rearm_below" in policy or policy.get("stop_on_increase"):
             resource = expected["resource"]

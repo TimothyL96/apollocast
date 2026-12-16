@@ -1774,9 +1774,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
     ...["audit1","audit2"].map(id => report(id,exchange.target,{needs:["continuation"],disclose:[],
       adaptive_gate:{kind:"investigate",source:"continuation",events:["attempt-passed"]}})),
     report("continuation",exchange.source,{needs:["requester","responder"],disclose:["responder"],routes:{responder:{kind:"reply",request:"requester"}},quorum:{members:["responder"],minimum:1,timeout_seconds:15,reply_format:"status-v1",selection:"reported-available"}})],
-    series:{jobs:["audit2","audit1"],max_activations:1,stop_on_repeat:true,cooldown_stages:1},
-    exchange:{requester:"requester",continuation:"continuation",rounds:2,kinds:["clarify"],wait:"all-requested"},
-    preservation:{jobs:["requester"],max_captures:1,fallback:"settlement"},
+    series:{jobs:["audit2","audit1"],max_activations:1,stop_on_repeat:true,cooldown_stages:1,milestones:["scope","check"]},
+    exchange:{requester:"requester",continuation:"continuation",rounds:2,kinds:["clarify"],wait:"all-requested",
+      limits:{responder:{question_bytes:70,reply_text_bytes:120}}, selection:"rule-order",rules:[{when:"initial",member:"responder",kind:"clarify",message:"Find the original"},
+        {when:"unknown",from_member:"responder",member:"responder",kind:"clarify",message:"Check the source"}]},
+    preservation:{jobs:["requester"],max_captures:1,fallback:"settlement",minimum_prompt_bytes:128},
     work_contract:{participation:"minimum",max_native_parallel:1,max_native_activations:7,claim_before:"2099-01-01T00:00:00Z",required_jobs:["requester","continuation"],max_activations:7,max_attempts_per_job:1}}));
   await click("#execution-open");
   await wait("!document.querySelector('#execution-add').disabled");
@@ -1809,6 +1811,13 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js(planField("Maximum requests this round (optional)")), "1");
   assert.equal(await js("document.querySelector('[data-claim-before]').value"), "2099-01-01T00:00:00Z");
   assert.equal(await js(planField("Typed request rounds")), "2");
+  assert.equal(await js("document.querySelector('[data-capture-threshold]').value"), "128");
+  assert.equal(await js(planField("Question selection")), "rule-order");
+  assert.equal(await js(planField("Question bytes for responder")), "70");
+  assert.equal(await js(planField("Reply text bytes for responder")), "120");
+  assert.equal(await js(planField("Prior respondent")), "responder");
+  assert.equal(await js("document.querySelector('[data-milestones]').value"), "scope\ncheck");
+  assert.equal(await js("document.querySelectorAll('[data-exchange] textarea')[1].value"), "Check the source");
   assert.equal(await js(planField("Maximum stages that may start")), "1");
   assert.equal(await js("document.querySelector('[data-series] input[type=checkbox]').checked"), true);
   assert.equal(await js("document.querySelector('[data-series] [aria-live]').textContent"), "audit2 → audit1");

@@ -199,6 +199,19 @@ python -I orchestrate.py run PLAN_DIGEST --project PROJECT --memory REPORT_JOB -
 
 **This deletes every saved derived view for that run and job.** Each saved manifest binds the entire archive. Previously issued view IDs and checkpoints become stale. Use `--remove-memory` instead to delete only one saved view. Redaction leaves the underlying Git objects, journal, review evidence, other jobs and approved dispatch inputs intact. It cannot revoke a grant, recall a previously delivered prompt or erase copies already exported.
 
+### Retire an ordinary report
+
+Preview the loss of a passing report in a settled run before review. Check the attempt ID, digest, size and counts of affected records. Confirm only if losing the report and its review evidence is intentional.
+
+```sh
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --retire-report JOB
+python -I orchestrate.py run PLAN_DIGEST --project PROJECT --retire-report JOB --confirm-retirement PREVIEW_DIGEST
+```
+
+Confirmation permanently blocks reads of the attempt, drops saved memory views across that run and retires its checkpoint documents. Capture costs remain spent. A changed preview requires fresh confirmation. ApolloCast verifies the retained file before removing it. If a lock prevents removal, release the lock and retry the same confirmation. Restoring a copy does not restore access.
+
+The journal keeps the attempt identity. The project store keeps the retirement record. If the file changes during isolation, cleanup stops and preserves the unexpected bytes in the attempt’s retirement directory. Previously delivered inputs and external exports cannot be recalled. Review and replay that need those bytes will fail. The command refuses inherited reports, superseded or reviewed runs, delivery and delegation runs, and reports with managed tools or special acceptance.
+
 ### Follow imported Python calls
 
 For an approved Python file, the repository map can link a direct imported name or module alias to a unique top-level function or class in another approved file. Look for `inferred_definition` on a call or search for its name in Office. The path and line are a static hint. Dynamic dispatch, rebinding and reflection remain unresolved. Version 5 of the analyzer includes inferred callers in definition searches even when a local alias changes the name. It suppresses hints for ambiguous bindings such as a reassigned import, a shadowing parameter or a wildcard import. The lookup reports an incomplete index for unsupported, redacted or partial files and bounded result sets. The cache is keyed by the selected revision, approved scope and blobs. Invalidation also prevents an in-progress parse from restoring a retired cache entry. See the [scoped evidence fixtures](../tests/test_scoped_claims.py).
@@ -209,9 +222,13 @@ An approved execution specification may include `preservation` with `jobs` namin
 
 Inspect the remaining budget and checkpoint IDs with `python -I orchestrate.py run PLAN_DIGEST --project PROJECT --preservation-status JOB`. Revalidate one historical record with `python -I orchestrate.py run PLAN_DIGEST --project PROJECT --verify-preservation JOB CHECKPOINT_DIGEST`. Verification checks current scope, retained artifact identities, the captured journal prefix, settled history and non-regressing claims. It returns metadata rather than the captured source text. A changed or withheld artifact invalidates its historical checkpoint.
 
+Version 2 records also bind goal and contract digests, unfinished requirements, attempt and control events, and exposure references. Optional `minimum_prompt_bytes` skips capture below a verified dispatched prompt size. Unknown size falls back to settlement under the same budget. Omit the threshold for every eligible settlement or omit preservation to disable capture.
+
 Context pressure is **unknown** because this route has no qualified live context-window measurement. A missed capture gets one more chance when the scheduler has no jobs in flight. A failed capture leaves the report outcome intact. The approved settlement fallback does not measure pressure. Preservation cannot change the settled attempt or stop scheduling. Status shows the shared budget, checkpoints for the selected job and settled attempts without a checkpoint. A missing checkpoint has an unknown cause. Budget exhaustion and stale evidence are possible causes. These records do not guarantee recovery or native resume. They contain metadata and references, not canonical evidence bytes. Current scope, retained report bytes and provenance must be checked before reuse. The existing structured-restart checks remain authoritative. An exact cumulative amendment must keep the preservation policy unchanged. Earlier captures count against the successor's budget. Status shows the inherited count and lists only the selected run's checkpoints. Withholding a source removes the derived checkpoint documents for that job and retains a spent marker so a later callback cannot recreate them. A separately approved new run has its own budget.
 
 ### Structured restart
+
+On 17 December 2026, two live restricted Codex CLI 0.166.0 reports compared cold and structured retries. Each disposable plan allowed two activations and two attempts. Both used the same committed synthetic inventory and an injected failure before the first provider launch. Each retry returned the exact missing ID. Only the structured retry recorded a checkpoint. This verifies a fresh process on that route. It establishes neither a quality advantage nor native session portability.
 
 Set `restart_context: "structured"` on an ordinary report job with a cumulative work contract. Retry one explicit root at a time. Descendants restart cold. The retry records settled attempts, evidence references, selected dependency origins, approved goal, source, contract and job digests, and cumulative claims.
 
@@ -221,7 +238,7 @@ New version-3 checkpoints bind this identity, including the saved profile when p
 
 The fresh turn receives bounded retained metadata and the ordinarily authorized context. It receives no failed raw output or hidden reasoning. Trace records a checkpoint digest. Missing lifecycle evidence blocks restart and claims remain charged. Native resume, compact, fork and steer still require route-specific verification.
 
-No general semantic index, active agent lookup service, proactive memory agent or procedural memory, cross-run/team retrieval, verified native fork/restore, canonical archival retention/deletion or broader repository access has been shipped by this checkpoint.
+No general semantic index, active agent lookup service, proactive memory agent or procedural memory, cross-run/team retrieval, verified native fork/restore, general deletion of other canonical artifact types or broader repository access has been shipped by this checkpoint.
 
 ## Run a paired no-paid fixture
 

@@ -90,6 +90,12 @@ class PopulationTopologyTests(TestCase):
         graph = collective.inspect(self.project, run)["execution"]
         nodes = {node["job"]: node for node in graph["nodes"]}
         applied = nodes[first["action"]]["intervention"]
+        recorded = graph["recorded_views"]
+        self.assertIn(applied["dispatch"], [edge["event"] for edge in recorded["dispatch"]["edges"]])
+        self.assertIn(applied["terminal"], [edge["event"] for edge in recorded["settlement"]["edges"]])
+        self.assertTrue(recorded["observation"]["edges"])
+        self.assertEqual(recorded["disclosure"]["total"], 2)
+        self.assertTrue(any(edge["relation"] == "held" for edge in recorded["decision"]["edges"]))
         self.assertEqual(applied["state"], "passed")
         self.assertTrue(applied["dispatch"] and applied["terminal"])
         self.assertEqual(applied["coverage"], "complete")

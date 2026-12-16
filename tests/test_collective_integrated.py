@@ -201,6 +201,13 @@ class AdjudicationTests(TestCase):
             self.assertIsNotNone(handoff['delivery'], (status,handoff))
             self.assertEqual(handoff['delivery']['target'],preview['target'])
             return new,status
+        # Freeze a deliberately wrong majority before acquiring the extra check.
+        votes = [dict(voter=key, ranking=[run], veto=[], source=digest(key))
+                 for key, run in (("first", b), ("second", b), ("minority", a))]
+        preference = dict(method="majority", ballots=votes)
+        parent = selection.preview(self.project, [a, b], preference)
+        self.assertEqual(parent["outcome"]["selected_runs"], [b])
+        selection.save(self.project, [a, b], preference, approval=parent["id"])
         first,passed=recheck(a);second,failed=recheck(b)
         self.assertEqual(passed['state'],'completed',passed);self.assertEqual(failed['state'],'failed',failed)
         request=dict(method='distinguishing-checks',investigations=[first,second]);decision=selection.preview(self.project,[a,b],request)
@@ -208,12 +215,43 @@ class AdjudicationTests(TestCase):
         self.assertEqual(len(decision['outcome']['distinguishing_matrix']),4)
         saved=selection.save(self.project,[a,b],request,approval=decision['id']);self.assertTrue(selection.load(self.project,a,saved['id'])['current'])
         with self.assertRaises(ValueError):selection.preview(self.project,[a,b],dict(request,excluded=[b]))
+        assessment = dict(request, assess_parent=True)
+        for invalid in (None, saved["id"]):
+            with self.assertRaises(ValueError):
+                selection.preview(self.project, [a, b], assessment, parent=invalid)
+        agreed = selection.preview(self.project, [a, b], assessment, parent=parent["id"])
+        audit = agreed["outcome"]["parent_assessment"]
+        self.assertIs(audit["oracle_success"], True)
+        self.assertIs(audit["selected_success"], False)
+        self.assertEqual(audit["checked_tree"], decision["outcome"]["selected_tree"])
+        self.assertEqual(agreed["outcome"]["reason"], "abstain-unconfirmed-preference")
+        self.assertIsNone(agreed["outcome"]["selected_tree"])
+        assessment.update(escalation="use-checks")
+        checked = selection.preview(self.project, [a, b], assessment, parent=parent["id"])
+        self.assertEqual(checked["outcome"]["selected_runs"], [a])
+        selection.save(self.project, [a, b], assessment, parent=parent["id"], approval=checked["id"])
+        self.assertTrue(selection.load(self.project, a, checked["id"])["current"])
+        veto = dict(preference, ballots=[dict(votes[0], veto=[a]), *votes[1:]],
+                    required_voters=["first"], veto_voters=["first"])
+        objection = selection.preview(self.project, [a, b], veto)
+        selection.save(self.project, [a, b], veto, approval=objection["id"])
+        held = selection.preview(self.project, [a, b], assessment, parent=objection["id"])
+        self.assertEqual(held["outcome"]["reason"], "abstain-mandatory-veto")
+        self.assertEqual(held["outcome"]["vetoed_trees"], [audit["checked_tree"]])
+        self.assertIsNone(held["outcome"]["selected_tree"])
         # Damage the supplementary candidate's canonical edit; missing evidence cannot become a pass.
         from run_engine import edits
         attempt=failed['jobs']['replay']['attempts'][0]['id'];path=scheduler.attempt_path(self.project,second,attempt)/edits.PATCH
         path.write_bytes(path.read_bytes()+b'tampered\n')
         self.assertFalse(selection.load(self.project,a,saved['id'])['current'])
         self.assertIsNone(selection.preview(self.project,[a,b],request)['outcome']['selected_tree'])
+        self.assertFalse(selection.load(self.project, a, checked["id"])["current"])
+        incomplete = selection.preview(self.project, [a, b], assessment, parent=parent["id"])
+        audit = incomplete["outcome"]["parent_assessment"]
+        self.assertIsNone(audit["selected_success"])
+        self.assertIsNone(audit["oracle_success"])
+        self.assertEqual(audit["coverage"], "unknown")
+        self.assertIsNone(incomplete["outcome"]["selected_tree"])
 
 
 class OscillationTests(TestCase):

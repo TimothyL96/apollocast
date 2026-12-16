@@ -5,6 +5,12 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-17 | Retire reports and replay bounded team decisions
+
+Preserve the refusal record before removing a canonical ordinary report. Move the file into a private directory and revalidate bytes there. A failed unlink can be retried and a replacement cannot silently satisfy review. Preserve spent checkpoint counts. Pin unfinished work and exposure to the same journal prefix as the historical checkpoint.
+
+Keep configured relationships separate from recorded events. Freeze question order, prior speaker and directional text limits before expansion. Treat verified prompt bytes as an input measurement. Treat milestones as claims. Require explicit escalation policy when protected checks disagree with a saved preference.
+
 ## 2026-12-17 | Preserve the shared disclosure limit
 
 Replay ordinary and targeted handoffs in dispatch order. Withholding must never increase another report’s visible byte allowance. Preserve all claims when deduplicating explicit request IDs and omit conflicting totals. Keep native billing and actual model utilization unknown.

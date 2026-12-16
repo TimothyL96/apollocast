@@ -161,9 +161,54 @@ class AdaptiveWorkflowTests(TestCase):
         self.assertEqual(result['jobs']['watch-b']['state'],'skipped')
         self.assertEqual(result['jobs']['action']['state'],'skipped')
 
+    def test_windowed_observer_and_action_pin_prompt_pressure_and_settlement_order(self):
+        ticket, spec = self.setup_policy()
+        gate = dict(metric="prompt_bytes", minimum=1, window=1)
+        spec["jobs"][2]["observer_trigger"].update(event_window=1, resource_gate=gate)
+        spec["jobs"][4]["adaptive_gate"].update(event_window=1, minimum=1, resource_gate=gate)
+        plan = self.plan(ticket, spec)
+        run, result, prompts = self.execute(plan, late_wait=False, outputs=self.advice(plan),
+                                            readers=("action", "watch-a"))
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(len(prompts), 2)
+        self.assertNotIn("RESULT-", json.dumps(prompts))
+        handoff = review.inspect(self.project, run)["handoff"]
+        self.assertFalse(handoff["issues"])
+        with journal.connection(journal.location(self.project), write=True) as db:
+            latest = [e for e in journal.matching_events(db, run, kind="attempt-passed")
+                      if e["job"] in ("fast", "late")][-1]
+            for key, field in (("watch-a", "observer_trigger"), ("action", "adaptive_gate")):
+                proof = handoff["jobs"][key][field]
+                self.assertEqual(proof["considered"], [latest["job"]])
+                self.assertEqual(proof["matched"], proof["considered"])
+                self.assertEqual(proof["resource"]["observations"][0]["terminal"], latest["id"])
+                self.assertGreater(proof["resource"]["value"], 0)
+            dispatch, = journal.matching_events(db, run, attempt=latest["attempt"], kind="attempt-dispatched")
+            del dispatch["details"]["context_proof"]
+            db.execute("UPDATE events SET document=? WHERE id=?", (journal.encoded(dispatch), dispatch["id"]))
+            held = collective.stage_decision(db, run, plan["jobs"][2], project=self.project, plan=plan)
+            self.assertFalse(held["selected"])
+            self.assertEqual(held["resource"]["reason"], "missing-measurement")
+        self.assertTrue(any("watch-a:" in issue for issue in review.inspect(self.project, run)["handoff"]["issues"]))
+
+    def test_recent_success_cannot_hide_earlier_veto(self):
+        ticket, spec = self.setup_policy()
+        ticket["team"]["slots"] = 1
+        ticket = perform(self.project, "update", ticket)
+        spec["jobs"][4]["adaptive_gate"].update(source="late", watch=["fast"], minimum=1, event_window=1)
+        plan = self.plan(ticket, spec)
+        run, result, _ = self.execute(plan, fail_fast=True, late_wait=False, outputs=self.advice(plan))
+        gate = review.inspect(self.project, run)["handoff"]["jobs"]["action"]["adaptive_gate"]
+        self.assertEqual(gate["matched"], ["late"])
+        self.assertEqual(gate["vetoed"], ["fast"])
+        self.assertEqual(result["jobs"]["action"]["state"], "skipped")
+
     def test_invalid_council_and_conditional_hard_dependencies_refused(self):
         ticket,spec=self.setup_policy()
         changes=[]
+        for value in (0, True, 3):
+            bad=copy.deepcopy(spec);bad['jobs'][2]['observer_trigger']['event_window']=value;changes.append(bad)
+        bad=copy.deepcopy(spec);bad['jobs'][4]['adaptive_gate']['event_window']=1;changes.append(bad)
         bad=copy.deepcopy(spec);bad['jobs'][4]['adaptive_gate']['council']['minimum_support']=3;changes.append(bad)
         bad=copy.deepcopy(spec);bad['jobs'][4]['adaptive_gate']['watch']=['fast'];changes.append(bad)
         bad=copy.deepcopy(spec);bad['jobs'][4]['needs'].remove('watch-b');changes.append(bad)

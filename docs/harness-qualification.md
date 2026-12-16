@@ -11,6 +11,8 @@ Built-in deterministic checks use Git and Python. [Project-owned Python checks](
 
 ## Single Codex report
 
+The [restricted fresh restart comparison](cognitive-foundation.md#structured-restart) and [two-seat handoff](project-history/apollo-audit-ledger.md) used four Codex CLI 0.166.0 reports on synthetic inputs. The local path check and answer comparison were separate.
+
 On 15 December 2026, Codex CLI 0.166.0 on Windows completed one restricted report using the existing account after preflight. A disposable committed CSV listed `f01`, `f03` and `f04`. The requested answer was the missing identifier. One attempt returned exactly `f02` in 4,032 ms from dispatch to settlement. The tracked tree was unchanged. Claim replay passed and the rebuilt handoff had no issues. No human verdict was recorded.
 
 The provider reported 10,683 input tokens and 6 output tokens. Monetary cost is unknown. This run exercised neither editing nor a second harness. It establishes no general isolation, account entitlement or session guarantee. No account settings or native registration changed.

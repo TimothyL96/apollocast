@@ -8,7 +8,7 @@ from .structured_reports import strict_object
 
 
 def policy(raw):
-    if not isinstance(raw, dict) or set(raw) - {"rules", "wait"} != {"requester", "continuation", "rounds", "kinds"}:
+    if not isinstance(raw, dict) or set(raw) - {"rules", "wait", "selection", "limits"} != {"requester", "continuation", "rounds", "kinds"}:
         raise ValueError("Exchange needs a requester, continuation, rounds and task kinds")
     for field in ("requester", "continuation"):
         validate(KEY, raw[field], "exchange job")
@@ -19,19 +19,35 @@ def policy(raw):
             or len(set(kinds)) != len(kinds)):
         raise ValueError("Choose distinct exchange jobs, one to four rounds and approved work kinds")
     result = dict(raw, kinds=list(kinds))
+    if "limits" in raw:
+        limits = raw["limits"]
+        if not isinstance(limits, dict) or not limits or len(limits) > MAX_JOBS:
+            raise ValueError("Choose exchange limits for approved recipients")
+        for member, bounds in limits.items():
+            validate(KEY, member, "exchange recipient")
+            if (not isinstance(bounds, dict) or set(bounds) != {"question_bytes", "reply_text_bytes"} or
+                    any(type(n) is not int or not 1 <= n <= 1024 for n in bounds.values())):
+                raise ValueError("Exchange text limits must be one to 1024 bytes")
+        result["limits"] = {key: dict(bounds) for key, bounds in limits.items()}
     if "wait" in raw and raw["wait"] != "all-requested":
         raise ValueError("Unsupported generated work wait")
+    if "selection" in raw and (raw["selection"] != "rule-order" or "rules" not in raw):
+        raise ValueError("Rule-order selection needs approved question rules")
     if "rules" in raw:
         rules = raw["rules"]
         if not isinstance(rules, list) or not 1 <= len(rules) <= 64:
             raise ValueError("Choose one to 64 exchange rules")
         for item in rules:
-            if (not isinstance(item, dict) or set(item) != {"when", "member", "kind", "message"} or
+            if (not isinstance(item, dict) or set(item) - {"from_member"} != {"when", "member", "kind", "message"} or
                     item["when"] not in ("initial", *quorum.REPLY_STATUSES) or item["kind"] not in kinds or
                     not isinstance(item["message"], str)):
                 raise ValueError("Invalid exchange question rule")
             validate(KEY, item["member"], "exchange question recipient")
-            quorum.message_digest(item["message"])
+            if "from_member" in item:
+                validate(KEY, item["from_member"], "prior exchange respondent")
+                if item["when"] == "initial":
+                    raise ValueError("An initial question cannot cite a prior respondent")
+            check_question(item["message"], result.get("limits", {}).get(item["member"]))
             quorum.message_digest(journal.encoded(dict(kind=item["kind"], message=item["message"])))
         result["rules"] = [dict(item) for item in rules]
     return result
@@ -122,8 +138,11 @@ def require(plan):
     if any(job.get("wait_for_requests", False) is not (job["id"] in waits) for job in index.values()):
         raise ValueError("Generated work wait policy changed")
     cap = index.get(rule["requester"], {}).get("max_requests")
-    if "rules" in rule and any(r["member"] not in first["members"] for r in rule["rules"]):
+    if "rules" in rule and any(r["member"] not in first["members"] or
+                               r.get("from_member", r["member"]) not in first["members"] for r in rule["rules"]):
         raise ValueError("Exchange question rule targets an unapproved member")
+    if any(key not in first["members"] for key in rule.get("limits", {})):
+        raise ValueError("Exchange limits require approved recipients")
     members = first["members"]
     if not members or any(not isinstance(key, str) or key not in index for key in members):
         raise ValueError("Missing exchange members")
@@ -152,7 +171,8 @@ def require(plan):
             # A previous availability-only stage never supplies denied,
             # unknown, stale or unavailable replies as evidence.
             statuses = {"available"} if quorum.available_only(source) else quorum.REPLY_STATUSES
-            eligible = {item["job"] for item in questions(plan, stage, {s: s for s in statuses})}
+            possible = {f"{s}-{key}": (s, key) for s in statuses for key in source.get("quorum", {}).get("members", [])}
+            eligible = {item["job"] for item in questions(plan, stage, possible)}
             if len(eligible) < q["minimum"] or not set(q.get("required_available", [])) <= eligible:
                 raise ValueError("Exchange question rules cannot meet the approved threshold")
         # Reports may contain other recipients' private questions. Never expose
@@ -166,10 +186,31 @@ def stage_for(plan, source):
     return next((s for s in plan.get("exchange", {}).get("stages", []) if s["requester"] == source), None)
 
 
+def stage_limits(plan, stage):
+    rule = plan["exchange"]
+    limits = rule.get("limits", {})
+    return {key: limits[base] for base, key in zip(rule["stages"][0]["members"], stage["members"])
+            if base in limits}
+
+
+def reply_limit(plan, job):
+    for stage in plan.get("exchange", {}).get("stages", []):
+        if job["id"] in stage["members"]:
+            return stage_limits(plan, stage).get(job["id"], {}).get("reply_text_bytes")
+    return None
+
+
+def check_question(message, bounds):
+    size = quorum.message_digest(message)["message_bytes"]
+    if bounds and size > bounds["question_bytes"]:
+        raise ValueError("Question exceeds the approved recipient limit")
+
+
 def questions(plan, stage, bases=None):
     """Render the allowed questions without passing evidence on to a responder."""
     exchange = plan["exchange"]
     targets = dict(zip(exchange["stages"][0]["members"], stage["members"]))
+    previous = dict(zip(targets, exchange["stages"][stage["round"] - 2]["members"])) if stage["round"] > 1 else {}
     options = []
     for rule in exchange["rules"]:
         if (stage["round"] == 1) != (rule["when"] == "initial"):
@@ -177,14 +218,26 @@ def questions(plan, stage, bases=None):
         if bases is None or stage["round"] == 1:
             matching = [None]
         else:
-            matching = [key for key, status in bases.items() if status == rule["when"]]
+            matching = [key for key, (status, respondent) in bases.items() if status == rule["when"]
+                        and ("from_member" not in rule or respondent == previous[rule["from_member"]])]
+            if exchange.get("selection") == "rule-order":
+                # Deterministic even if the dispatch and journal enumerate replies differently.
+                matching = sorted(matching)[:1]
         for basis in matching:
             options.append(dict(job=targets[rule["member"]], kind=rule["kind"], message=rule["message"], basis=basis))
+    if exchange.get("selection") == "rule-order" and bases is not None:
+        index = {job["id"]: job for job in plan["jobs"]}
+        required = set(index[stage["continuation"]]["quorum"].get("required_available", []))
+        chosen = {}
+        for item in sorted(options, key=lambda item: item["job"] not in required):
+            chosen.setdefault(item["job"], item)
+        return list(chosen.values())[:index[stage["requester"]]["max_requests"]]
     return options
 
 
 def evidence(inputs):
-    return {item["candidate"]: strict_object(item["content"].encode("utf-8"))["status"] for item in inputs}
+    return {item["candidate"]: (strict_object(item["content"].encode("utf-8"))["status"], item["job"])
+            for item in inputs}
 
 
 def select(raw, plan, stage, *, bases=None):
@@ -200,6 +253,9 @@ def select(raw, plan, stage, *, bases=None):
         raise ValueError("Generated work needs a bounded version 3 request report")
     selected = {}
     allowed = questions(plan, stage, bases) if "rules" in plan["exchange"] else None
+    if bases is not None and plan["exchange"].get("selection") == "rule-order" and tasks != allowed:
+        raise ValueError("Requests must match the ordered approved questions for the supplied evidence")
+    limits = stage_limits(plan, stage)
     for task in tasks:
         if (not isinstance(task, dict) or set(task) != {"job", "kind", "message", "basis"} or
                 task["job"] not in stage["members"] or task["job"] in selected or
@@ -212,7 +268,7 @@ def select(raw, plan, stage, *, bases=None):
             raise ValueError("A follow-up needs a selected prior reply digest")
         if allowed is not None and dict(task, basis=task["basis"] if bases is not None else None) not in allowed:
             raise ValueError("Question is outside the approved rules for this evidence")
-        quorum.message_digest(task["message"])
+        check_question(task["message"], limits.get(task["job"]))
         # No other recipient, private rationale or prior evidence identifier is released.
         message = journal.encoded(dict(kind=task["kind"], message=task["message"]))
         quorum.message_digest(message)
@@ -244,7 +300,7 @@ def prior_exposure(db, run, plan, source, attempt, selection):
         expected.append(dict(kind="candidate-report", bytes=typed["bytes"], sha256=entry["candidate"],
                              origin=dict(run=run, job=entry["job"], attempt=entry["attempt"], seat=owners[entry["job"]]),
                              truncated=False, references=dict(candidate=entry["candidate"])))
-        bases[entry["candidate"]] = typed["status"]
+        bases[entry["candidate"]] = (typed["status"], entry["job"])
     seen = dispatched["details"]["communications"]
     if not isinstance(seen, list) or sorted(map(digest, seen)) != sorted(map(digest, expected)):
         raise ValueError("Exchange requester did not receive the selected evidence")

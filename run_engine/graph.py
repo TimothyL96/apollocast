@@ -287,7 +287,7 @@ TRIGGER_EVENTS = ("attempt-passed", "attempt-failed", "attempt-cancelled", "atte
 def normalize_resource_gate(value):
     """Optional observed-pressure threshold, not a provider quota or time cap."""
     fields(value, ("metric", "minimum"), ("maximum", "window", "minimum_drop"))
-    if (value["metric"] not in ("dispatch_elapsed_ms", "reported_input_tokens", "reported_output_tokens") or
+    if (value["metric"] not in ("dispatch_elapsed_ms", "reported_input_tokens", "reported_output_tokens", "prompt_bytes") or
             type(value["minimum"]) is not int or not 1 <= value["minimum"] <= 1_000_000_000):
         raise ValueError("Invalid observed resource threshold")
     if "maximum" in value and (type(value["maximum"]) is not int or
@@ -302,19 +302,28 @@ def normalize_resource_gate(value):
 
 
 def require_window(trigger, available):
+    if "event_window" in trigger:
+        size = trigger["event_window"]
+        if type(size) is not int or not trigger.get("minimum", 1) <= size <= available:
+            raise ValueError("Event window must cover the threshold and fit the scoped subject count")
     gate = trigger.get("resource_gate", {})
     if gate.get("window", 0) * (2 if "minimum_drop" in gate else 1) > available:
         raise ValueError("Not enough approved subjects for the measurement window")
 
 
 def normalize_observer_trigger(value):
-    fields(value, ("events", "minimum"), ("resource_gate",))
+    fields(value, ("events", "minimum"), ("resource_gate", "event_window"))
     events = sequence(value["events"], len(TRIGGER_EVENTS))
     if (not events or any(not isinstance(item, str) or item not in TRIGGER_EVENTS for item in events) or
             len(set(events)) != len(events) or type(value["minimum"]) is not int or not 1 <= value["minimum"] <= 32):
         raise ValueError("Invalid observer terminal-event threshold")
-    return dict(events=[event for event in TRIGGER_EVENTS if event in events], minimum=value["minimum"],
-                **({"resource_gate": normalize_resource_gate(value["resource_gate"])} if "resource_gate" in value else {}))
+    result = dict(events=[event for event in TRIGGER_EVENTS if event in events], minimum=value["minimum"])
+    if "resource_gate" in value:
+        result["resource_gate"] = normalize_resource_gate(value["resource_gate"])
+    if "event_window" in value:
+        result["event_window"] = value["event_window"]
+        require_window(result, 32)
+    return result
 
 
 def series_wait(job):
@@ -366,7 +375,7 @@ ADAPTIVE_KINDS = ("replicate", "investigate", "reassign-settled", "escalate-fres
 
 
 def normalize_adaptive_gate(raw):
-    fields(raw, ("kind", "source", "events"), ("watch", "minimum", "veto_events", "council", "resource_gate"))
+    fields(raw, ("kind", "source", "events"), ("watch", "minimum", "veto_events", "council", "resource_gate", "event_window"))
     if raw["kind"] not in ADAPTIVE_KINDS:
         raise ValueError("Unsupported bounded adaptive action")
     from tool_catalog.checks import KEY, validate
@@ -398,6 +407,9 @@ def normalize_adaptive_gate(raw):
         result["veto_events"] = [event for event in allowed if event in veto]
     if "resource_gate" in raw:
         result["resource_gate"] = normalize_resource_gate(raw["resource_gate"])
+    if "event_window" in raw:
+        result["event_window"] = raw["event_window"]
+        require_window(result, len(adaptive_sources(result)))
     if "council" in raw:
         council = raw["council"]
         fields(council, ("advisors", "minimum_support"))

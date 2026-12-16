@@ -534,7 +534,7 @@ def reply_manifest(plan, job, inputs):
     return dict(correlation=correlation, request_sha256=question)
 
 
-def response_document(raw, expected):
+def response_document(raw, expected, *, reply_text_bytes=None):
     """A reported status is not a policy grant, fact, or independent check."""
     from .structured_reports import strict_object
     if len(raw) > MAX_TYPED_REPLY_BYTES:
@@ -548,7 +548,9 @@ def response_document(raw, expected):
         raise ValueError("Invalid correlated typed response")
     # Validate decoded text as well, including escaped unpaired surrogates.
     try:
-        value["text"].encode("utf-8")
+        size = len(value["text"].encode("utf-8"))
+        if reply_text_bytes is not None and size > reply_text_bytes:
+            raise ValueError("Reply exceeds the approved recipient limit")
     except UnicodeError as error:
         raise ValueError("Invalid typed response text") from error
     return dict(expected, status=value["status"], response_sha256=hashlib.sha256(raw).hexdigest(),
@@ -562,15 +564,16 @@ def response_proof(project, db, run, plan, job, attempt, *, verified=None):
         raise ValueError("No approved typed reply format")
     gate = request_proof(project, db, run, plan, job, attempt, verified=verified)
     try:
+        from . import exchange
         if "work_id" in gate:
-            from . import exchange
             exchange.require_question_dispatch(db, run, plan, job, attempt, gate)
         row = db.execute("SELECT result FROM attempts WHERE run=? AND id=? AND job=? AND state='passed'",
                          (run, attempt, job["id"])).fetchone()
         result = json.loads(row["result"])
         raw = candidate_report_bytes(project, run, attempt, result["candidate"])
         proof = response_document(raw, dict(correlation=gate.get("work_id", gate["correlation"]),
-                                            request_sha256=gate["message_sha256"]))
+                                            request_sha256=gate["message_sha256"]),
+                                  reply_text_bytes=exchange.reply_limit(plan, job))
         terminal, = journal.matching_events(db, run, attempt=attempt, kind="attempt-passed")
         if (terminal["job"] != job["id"] or terminal["details"].get("candidate") != proof["response_sha256"] or
                 terminal["details"].get("typed_reply") != proof or result.get("typed_reply") != proof):

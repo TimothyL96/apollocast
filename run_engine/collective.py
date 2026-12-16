@@ -35,7 +35,7 @@ def planned_views(plan, limit=256):
     """Derive bounded operator views from the frozen plan, never native claims."""
     from . import context
 
-    sections = ("assignment", "authority", "context", "repository", "observation",
+    sections = ("assignment", "organization", "membership", "channels", "authority", "context", "repository", "observation",
                 "candidate", "evidence", "communication", "dependency")
     views = {name: dict(edges=[], total=0, coverage="complete") for name in sections}
 
@@ -47,7 +47,23 @@ def planned_views(plan, limit=256):
         else:
             view["edges"].append(dict(source=source, target=target, relation=relation))
 
-    seats = {item["id"]: item for item in plan["assignment"]["team"]["nodes"]}
+    team = plan["assignment"]["team"]
+    seats = {item["id"]: item for item in team["nodes"]}
+    for seat in seats.values():
+        if seat.get("parent"):
+            edge("organization", "seat:" + seat["parent"], "seat:" + seat["id"], "supervises")
+    architecture = team.get("architecture", {})
+    for group in architecture.get("groups", []):
+        key = "group:" + group["id"]
+        if group.get("parent"):
+            edge("membership", "group:" + group["parent"], key, "subgroup")
+        for member in group["members"]:
+            edge("membership", key, "seat:" + member, "member")
+    for channel in architecture.get("edges", []):
+        def endpoint(name):
+            return ("seat:" if name in seats else "group:") + name
+        edge("channels", endpoint(channel["source"]), endpoint(channel["target"]),
+             channel["kind"] + "/" + channel["pass_on"])
     for job in plan["jobs"]:
         key = "job:" + job["id"]
         seat = seats.get(job["seat"], {})
@@ -108,6 +124,17 @@ def execution_graph(project, db, run, plan):
     exchanges, outputs, total, output_total = [], [], 0, 0
     stages, interventions, exposures = {}, {}, {}
     limit = 256
+    recorded = {key: dict(edges=[], total=0, coverage="complete")
+                for key in ("dispatch", "disclosure", "observation", "decision", "settlement")}
+
+    def record_edge(key, source, target, relation, event):
+        layer = recorded[key]
+        layer["total"] += 1
+        if layer["total"] <= limit:
+            layer["edges"].append(dict(source=source, target=target, relation=relation,
+                                       event=event["id"], cursor=event["cursor"]))
+        else:
+            layer["coverage"] = "partial"
     for record in records:
         visible = view.observe(trace.decode(record, run, view.specs))
         if not visible:
@@ -125,16 +152,29 @@ def execution_graph(project, db, run, plan):
                 if "resource" in decision:
                     summary["resource"] = resource_summary(decision["resource"])
                 interventions[visible["job"]] = summary
+                for origin in summary["sources"]:
+                    record_edge("decision", "event:" + origin, "job:" + visible["job"],
+                                "selected" if summary["selected"] else "held", visible)
             if decision and "series" in decision:
                 stages[visible["job"]] = dict(**decision["series"], selected=decision["selected"],
                                               event=visible["id"], matched=decision["matched"])
         if visible["kind"] == "attempt-dispatched":
+            record_edge("dispatch", "job:" + visible["job"], "attempt:" + visible["attempt"],
+                        "dispatched", visible)
             decision = interventions.get(visible["job"])
             if decision and decision["attempt"] == visible["attempt"]:
                 decision["dispatch"] = visible["id"]
             if "observer_metadata" in visible:
                 exposures[visible["job"]] = dict(event=visible["id"], **visible["observer_metadata"])
+                record_edge("observation", "snapshot:" + visible["observer_metadata"]["sha256"],
+                            "attempt:" + visible["attempt"], "metadata", visible)
+        elif visible.get("attempt") and visible["kind"] in OBSERVED_TERMINAL:
+            record_edge("settlement", "attempt:" + visible["attempt"], "job:" + visible["job"],
+                        OBSERVED_TERMINAL[visible["kind"]], visible)
         for item in visible.get("handoffs", []):
+            if item["phase"] == "dispatched":
+                record_edge("disclosure", "attempt:" + item["origin"]["attempt"],
+                            "attempt:" + visible["attempt"], item["kind"], visible)
             total += 1
             if len(exchanges) < limit:
                 exchanges.append(dict(cursor=visible["cursor"], event=visible["id"], **item))
@@ -143,6 +183,11 @@ def execution_graph(project, db, run, plan):
                 output_total += 1
                 if len(outputs) < limit:
                     outputs.append(dict(cursor=visible["cursor"], event=visible["id"], reference=item))
+    if not complete or not view.clean:
+        for layer in recorded.values():
+            layer["coverage"] = "partial"
+    if not view.handoff_coverage:
+        recorded["disclosure"]["coverage"] = "partial"
     for record in interventions.values():
         attempt = view.attempts.get(record["attempt"])
         record["coverage"] = "complete" if complete and view.clean else "partial"
@@ -169,6 +214,7 @@ def execution_graph(project, db, run, plan):
                                   disclosure="approved-content" if source in disclosed else "order-only",
                                   route=job.get("graph_routes", {}).get(source)))
     return dict(through=through, authority="operator-only-no-native-access-claim", nodes=nodes, views=planned_views(plan, limit),
+                recorded_views=recorded,
                 planned=dict(edges=edges, total=edge_total, coverage="complete" if edge_total <= limit else "partial"),
                 observed=dict(exchanges=exchanges, references=outputs, exchange_total=total, reference_total=output_total,
                               coverage="complete" if complete and view.clean and view.handoff_coverage and
@@ -278,6 +324,8 @@ def conditional_spec(job):
         trigger["veto_events"] = raw["veto_events"]
     if "resource_gate" in raw:
         trigger["resource_gate"] = raw["resource_gate"]
+    if "event_window" in raw:
+        trigger["event_window"] = raw["event_window"]
     return trigger, graph.adaptive_waits(raw)
 
 
@@ -365,7 +413,36 @@ def council_decision(project, db, run, plan, job, terminal):
                 reason=reason, authority="preapproved-action-only; advice-not-independent-verification")
 
 
-def resource_decision(db, run, policy, subjects, events):
+def measured_prompt_bytes(project, db, run, plan, subject, dispatch, terminal):
+    """Count a reproducible ordinary report prompt without forwarding it to an observer."""
+    from . import review
+    if project is None or plan is None:
+        return None
+    job = next(item for item in plan["jobs"] if item["id"] == subject["job"])
+    # Reconstructing conditional reports here would recursively replay other
+    # observer decisions. Unsupported or incomplete routes supply no measurement.
+    if (job["kind"] != "harness" or "context" not in job or
+            any(field in job for field in ("observe_jobs", "adaptive_gate", "acceptance", "mcp"))):
+        return None
+    attempt = subject["attempt"]
+    row = db.execute("SELECT result FROM attempts WHERE run=? AND job=? AND id=?",
+                     (run, job["id"], attempt)).fetchone()
+    if not row or not row["result"]:
+        return None
+    try:
+        result = json.loads(row["result"])
+        if not isinstance(result, dict):
+            return None
+        pin, size = review.context_measurement(project, db, plan, run, job, attempt, None)
+        if (dispatch["details"].get("seat") == job["seat"] and dispatch["details"].get("context_proof") == pin and
+                terminal["details"].get("context_proof") == pin["id"] and
+                result.get("context_proof") == pin):
+            return size
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        return None
+
+
+def resource_decision(db, run, policy, subjects, events, *, project=None, plan=None):
     """Replay pressure over exact settled subject attempts, never other seats.
 
     Wall duration is observed dispatch-to-settlement, not provider compute.
@@ -398,6 +475,9 @@ def resource_decision(db, run, policy, subjects, events):
         if any(t is None for t in times) or times != sorted(times) or positions != sorted(set(positions)):
             raise ValueError("Resource observation order or timestamp changed")
         record.update(dispatch=dispatch["id"], lifecycle_sha256=digest([start, dispatch, terminal]))
+        if metric == "prompt_bytes":
+            record["value"] = measured_prompt_bytes(project, db, run, plan, subject, dispatch, terminal)
+            continue
         if metric == "dispatch_elapsed_ms":
             record["value"] = trace.elapsed(dispatch["at"], terminal["at"])
             continue
@@ -518,14 +598,22 @@ def stage_decision(db, run, job, *, before=None, project=None, plan=None):
                 raise ValueError("Observer subject attempt changed")
     gate = job.get("adaptive_gate")
     origins = graph.adaptive_sources(gate) if gate else subjects
-    matched = [key for key in origins if terminal[key]["kind"] in trigger["events"]]
-    selected = len(matched) >= trigger["minimum"] and (not gate or gate["source"] in matched)
+    considered = origins
+    if "event_window" in trigger:
+        graph.require_window(trigger, len(origins))
+        scoped = set(origins)
+        considered = [key for key in terminal if key in scoped][-trigger["event_window"]:]
+    matched = [key for key in considered if terminal[key]["kind"] in trigger["events"]]
+    selected = len(matched) >= trigger["minimum"] and (not gate or terminal[gate["source"]]["kind"] in trigger["events"])
     proof = dict(trigger=trigger, sources=[terminal[key] for key in origins], matched=matched, selected=selected)
+    if "event_window" in trigger:
+        proof["considered"] = considered
     if "veto_events" in trigger:
         vetoed = [key for key in origins if terminal[key]["kind"] in trigger["veto_events"]]
         proof.update(vetoed=vetoed, selected=selected and not vetoed)
     if "resource_gate" in trigger:
-        resource = resource_decision(db, run, trigger["resource_gate"], proof["sources"], resource_events)
+        resource = resource_decision(db, run, trigger["resource_gate"], proof["sources"], resource_events,
+                                     project=project, plan=plan)
         proof.update(resource=resource, selected=proof["selected"] and resource["selected"])
     if gate and "council" in gate:
         council = council_decision(project, db, run, plan, job, terminal)

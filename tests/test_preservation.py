@@ -233,10 +233,32 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(attempts, [result["jobs"]["primary"]["attempts"][0]["id"]] * 2)
         self.assertEqual(memory.preservation_status(self.project, run, "primary")["used"], 1)
 
+    @unittest.skipUnless(os.name == "posix" and process.available(), "trusted POSIX fixture")
+    def test_measured_prompt_threshold_captures_only_eligible_reports(self):
+        ticket, env = self.fixture()
+        jobs = [self.job("primary", "worker-2", "PRIMARY-JOB")]
+        with env, mock.patch.object(adapters, "PROBE_TIMEOUT", 20):
+            for minimum in (1, 1000000000):
+                policy = dict(jobs=["primary"], max_captures=1, fallback="settlement", minimum_prompt_bytes=minimum)
+                plan = planner.make_plan(self.project, ticket["id"], dict(jobs=jobs, preservation=policy))
+                run = self.approve(plan)
+                result = scheduler.execute(self.project, run)
+                self.assertEqual(result["state"], "completed")
+                status = memory.preservation_status(self.project, run, "primary")
+                self.assertEqual(status["used"], int(minimum == 1))
+                if minimum == 1:
+                    record, = status["checkpoints"]
+                    self.assertEqual(record["trigger"], "prompt-bytes")
+                    verified = memory.verify_preservation(self.project, run, "primary", record["id"])
+                    self.assertGreater(verified["context"]["prompt_bytes"], 0)
+                    self.assertEqual(verified["context"]["unfinished_required"], [])
+                    self.assertTrue(verified["context"]["exposure"]["event"])
+                    self.assertNotIn("PRIMARY-JOB", repr(verified))
+
     def test_cross_platform_settlement_capture_without_a_native_process(self):
         ticket = self.assignment(profile="Delivery")
         jobs = [self.job("primary", "worker-2", "PRIMARY-JOB")]
-        policy = dict(jobs=["primary"], max_captures=1, fallback="settlement")
+        policy = dict(jobs=["primary"], max_captures=1, fallback="settlement", minimum_prompt_bytes=100)
         plan = planner.make_plan(self.project, ticket["id"], dict(jobs=jobs, preservation=policy))
         run = self.approve(plan)
         readiness = {"primary": dict(ready=True, reason=None)}

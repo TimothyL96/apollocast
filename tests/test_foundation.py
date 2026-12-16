@@ -519,6 +519,11 @@ else:
         self.assertEqual(result["task_pass"], 2, result)
         self.assertEqual(result["mechanism_pass"], 2, result)
         self.assertEqual(result["attributed_count"], 2)
+        for obs in result["rows"]:
+            trace = obs["mechanism_evidence"]
+            self.assertEqual(trace["settlement"], obs["run_revision"])
+            self.assertEqual(trace["failed"], [])
+            self.assertEqual(trace["cause"], "none")
         self.assertEqual(result["attributed_task_pass"], 2)
         self.assertEqual(result["attributed_mechanism_pass"], 2)
         self.assertTrue(all(receipt["trial"] for receipt in result["launches"]))
@@ -560,3 +565,8 @@ else:
         self.assertEqual(result["task_outcome"], "pass", result)
         self.assertEqual(result["mechanism_outcome"], "fail", result)
         self.assertEqual(result["mechanism_criteria"]["retained-journal-coverage"], "unknown")
+        fault = trials.observation(self.project, item, extended=True)["mechanism_evidence"]
+        self.assertEqual(fault["cause"], "unknown")
+        self.assertIn("journal-claim-bound", fault["failed"])
+        self.assertIn("retained-journal-coverage", fault["unknown"])
+        self.assertEqual(fault["checkpoint"], result["checkpoint"])

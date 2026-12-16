@@ -1352,7 +1352,7 @@ function openDialog(title, content, trigger) {
 function describeResourceGate(gate) {
   if (!gate) return null;
   const unit = {reported_input_tokens: "reported input tokens", reported_output_tokens: "reported output tokens",
-    dispatch_elapsed_ms: "ms from dispatch to settlement"}[gate.metric];
+    prompt_bytes: "verified prompt bytes", dispatch_elapsed_ms: "ms from dispatch to settlement"}[gate.metric];
   const range = gate.maximum === undefined ? "At least " + gate.minimum : gate.minimum + " to " + gate.maximum;
   return range + " " + unit + (gate.window ? " across the last " + gate.window + " settlements" : "") +
     (gate.minimum_drop ? ", down at least " + gate.minimum_drop + " from the preceding window" : "");
@@ -1778,13 +1778,23 @@ function openCandidateComparison(run, trigger) {
   }),element("p","Paste the exact instruction into separately approved isolated report jobs with role-only context and one attempt each. Review the resulting JSON before citing the run and job. No votes are automatically generated."));
   advanced.append(reportFields);const syncMode=()=>{reportFields.hidden=mode.value!=="reports";ballots.hidden=mode.value==="reports";add.hidden=mode.value==="reports";};mode.onchange=syncMode;syncMode();advanced.hidden=true;body.append(advanced);
   const investigations=field(body,"Investigation run IDs (same exact trees, separately pinned checks)","textarea");investigations.rows=3;investigations.parentElement.hidden=true;
-  method.onchange=()=>{advanced.hidden=["evidence-only","distinguishing-checks"].includes(method.value);investigations.parentElement.hidden=method.value!=="distinguishing-checks";};
+  const assessment = field(body,"Compare with saved parent preference","select");
+  assessment.append(new Option("Do not compare",""),new Option("Require agreement","require-agreement"),
+    new Option("Use checks if they disagree","use-checks"));
+  assessment.parentElement.hidden = true;
+  method.onchange = () => {
+    advanced.hidden = ["evidence-only","distinguishing-checks"].includes(method.value);
+    assessment.parentElement.hidden = investigations.parentElement.hidden = method.value !== "distinguishing-checks";
+  };
   const parent=field(body,"Parent decision digest (optional, same ordered candidate pool)");
   const result=element("section");const current=()=>inspectIsCurrent(run,selection,ticket);const split=input=>input.value.trim().split(/\s+/).filter(Boolean);
   function show(data,args){
     const outcome=data.outcome, comparison=data.comparison;
     result.replaceChildren(element("h3",outcome.reason),element("p",data.current===false?"Historical decision; no longer current.":"Advice only; human review is still required."),facts([
       ["Decision digest",data.id],["Saved",data.saved?"Yes":null],["Parent",data.parent],["Distinct eligible trees",comparison.distinct_eligible_trees],
+      ["Parent comparison",outcome.parent_assessment?.coverage],
+      ["Parent choice passed",outcome.parent_assessment ? String(outcome.parent_assessment.selected_success ?? "Unknown") : null],
+      ["Any tree passed",outcome.parent_assessment ? String(outcome.parent_assessment.oracle_success ?? "Unknown") : null],
       ["Recommended tree",outcome.selected_tree||"Abstain"],["Recommended run IDs",outcome.selected_runs.join("\n")],
       ["Distinct contributing sources",outcome.distinct_contributing_sources],["Missing required voters",outcome.missing_voters.join(", ")],
       ["Conflicting sources",outcome.conflicting_sources.join("\n")],["Vetoed trees",outcome.vetoed_trees.join("\n")],
@@ -1843,7 +1853,10 @@ function openCandidateComparison(run, trigger) {
     compare.disabled=true;result.replaceChildren(element("p","Revalidating recorded evidence…"));
     try {
       const policy={method:method.value,excluded:split(excluded)};
-      if(method.value==="distinguishing-checks")policy.investigations=split(investigations);
+      if (method.value === "distinguishing-checks") {
+        policy.investigations = split(investigations);
+        if (assessment.value) Object.assign(policy,{assess_parent:true, escalation:assessment.value});
+      }
       else if(method.value!=="evidence-only"){
         if (sensitivity.checked) policy.diagnostics = true;
         Object.assign(policy,{required_voters:split(required),veto_voters:split(veto),minimum_sources:Number(minimum.value)});
@@ -2108,6 +2121,8 @@ function taskInputs(node, run, current) {
   if (node.series) {
     const stage = node.series;
     const reason = {"awaiting-reset":"Waiting for a lower measurement", "repeated-report":"Previous reports matched",
+      "unknown-progress":"No valid milestone report", "reported-regression":"A previously reported milestone is missing",
+      "no-new-milestone":"No new milestone reported", "all-milestones-reported":"All milestones reported. Verification still required.",
       cooldown:"Skipping the configured number of stages", "resource-increase":"Measured usage increased",
       "prior-failure":"Earlier stage failed", "activation-limit":"Shared limit reached",
       eligible:stage.selected ? "Stage admitted" : "Conditions not met"};
@@ -2136,7 +2151,8 @@ function taskInputs(node, run, current) {
             finally { control.disabled = false; }
           }, "verify-checkpoint");
           output.append(facts([["Attempt",entry.attempt], ["Through event",entry.through], ["State",entry.state],
-            ["Source revision",entry.source_revision], ["Context pressure",entry.pressure]]), verify, result);
+            ["Source revision",entry.source_revision], ["Trigger",entry.trigger],
+            ["Verified prompt bytes",entry.prompt_bytes], ["Context pressure",entry.pressure]]), verify, result);
         }
       } catch (error) { if (current()) output.textContent = error.message; }
       finally { trigger.disabled = false; }
@@ -2160,11 +2176,22 @@ async function openExecutionGraph(run,trigger){
       const select = element("select");
       const list = element("ul");
       const coverage = element("p");
-      for (const key of Object.keys(view.views)) select.add(new Option(key[0].toUpperCase()+key.slice(1),key));
+      const layers = new Map();
+      for (const [prefix, group] of [["Planned",view.views],["Recorded",view.recorded_views || {}]]) {
+        const options = element("optgroup");
+        options.label = prefix;
+        for (const [key, layer] of Object.entries(group)) {
+          const id = prefix + "-" + key;
+          layers.set(id, layer);
+          options.append(new Option(prefix + " · " + key, id));
+        }
+        select.append(options);
+      }
       select.onchange = () => {
-        const layer = view.views[select.value];
+        const layer = layers.get(select.value);
         coverage.textContent = layer.edges.length + " of " + layer.total + " relationships · " + layer.coverage;
-        list.replaceChildren(...layer.edges.map(edge => element("li",edge.source+" → "+edge.target+" ("+edge.relation+")")));
+        list.replaceChildren(...layer.edges.map(edge => element("li",edge.source+" → "+edge.target+" ("+edge.relation+")" +
+          (edge.event ? " · Event " + edge.cursor + " · " + edge.event : ""))));
       };
       select.onchange();
       label.append(select);
@@ -2172,6 +2199,7 @@ async function openExecutionGraph(run,trigger){
     }
     const series = state.run?.plan.series;
     if (series) body.append(facts([["Stage order",series.jobs.join(" → ")],["Maximum starts",series.max_activations],
+      ["Progress milestones",series.milestones?.join(", ")],
       ["Stop on identical reports",series.stop_on_repeat ? "Yes" : null], ["Reset below",series.rearm_below],
       ["Cooldown (stages)",series.cooldown_stages], ["Stop on rising usage",series.stop_on_increase ? "Yes" : null]]));
     const jobs = element("ul", null, "task-inputs");
@@ -2970,6 +2998,7 @@ function planPreview(result) {
       ["Optional result quorum", job.quorum ? `${job.quorum.minimum} of ${job.quorum.members.length}: ${job.quorum.members.join(", ")} · ${job.quorum.selection === "reported-available" ? "first reported-available journal results only (claims, not verified facts)" : "first passing journal results only"}${job.quorum.timeout_seconds ? ` · ${job.quorum.timeout_seconds}s logical deadline` : ""}${job.quorum.max_parallel ? ` · ${job.quorum.max_parallel} concurrent optional reports` : ""}` : null],
       ["Fresh action",job.fresh_action?.request?JSON.stringify(job.fresh_action,null,2):null], ["Reviewed managed reply",job.managed_reply?.proposal],["Reply correlation",job.managed_reply?.correlation],
       ["Released selection",job.managed_reply?.selection?JSON.stringify(job.managed_reply.selection,null,2):null],
+      ["Recent settled subjects",job.observer_trigger?.event_window ?? job.adaptive_gate?.event_window],
       ["Resource condition", describeResourceGate(job.observer_trigger?.resource_gate || job.adaptive_gate?.resource_gate)],
       ["Observed metadata",job.observer_input ? job.observer_input.jobs.join(", ")+" · "+job.observer_input.events.join(", ")+" · limit "+job.observer_input.limit : null],
       ["Approved directed exchanges", job.graph_routes ? (Object.entries(job.graph_routes).map(([id,route])=>id+" · "+route.kind+" · "+route.pass_on+(route.correlation?" · "+route.correlation.slice(0,12):"")).join("\n") || "None; order-only") : null],

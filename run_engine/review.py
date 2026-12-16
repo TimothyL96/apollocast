@@ -166,6 +166,14 @@ def tool_observation(project, db, plan, run, job, attempt, recorded, received, r
 
 
 def candidate_report_bytes(project, run, attempt, recorded):
+    from . import report_archive
+    report_archive.require_retained(project, run, attempt)
+    data = _verified_report_bytes(project, run, attempt, recorded)
+    report_archive.require_retained(project, run, attempt)
+    return data
+
+
+def _verified_report_bytes(project, run, attempt, recorded):
     if not isinstance(recorded, dict) or set(recorded) != {"sha256", "bytes", "path"}:
         raise ValueError("Missing or invalid candidate report reference")
     validate(KEY, attempt, "candidate attempt ID")
@@ -175,10 +183,16 @@ def candidate_report_bytes(project, run, attempt, recorded):
     if (path.relative_to(project).as_posix() != recorded["path"] or type(size) is not int
             or not 0 < size <= process.OUTPUT_LIMIT or process.file_size(path) != size):
         raise ValueError("Candidate report size or location changed")
+    return _read_exact_report(path, size, recorded["sha256"])
+
+
+def _read_exact_report(path, size, expected):
+    if process.file_size(path) != size:
+        raise ValueError("Candidate report size changed")
     with path.open("rb") as stream:
         raw = stream.read(size + 1)
     raw.decode("utf-8")
-    if len(raw) != size or hashlib.sha256(raw).hexdigest() != recorded["sha256"]:
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("Candidate report digest changed")
     return raw
 
@@ -245,6 +259,10 @@ def evidence_events(db, run):
 
 
 def context_observation(project, db, plan, run, job, attempt, combined):
+    return context_measurement(project, db, plan, run, job, attempt, combined)[0]
+
+
+def context_measurement(project, db, plan, run, job, attempt, combined):
     seat = next(seat for seat in plan["assignment"]["team"]["nodes"] if seat["id"] == job["seat"])
     context.require_manifest(seat, job)
     if job.get("quorum", {}).get("reply_format") == "status-v1":
@@ -277,7 +295,8 @@ def context_observation(project, db, plan, run, job, attempt, combined):
         if dispatched["details"].get("managed_question") != digest(plan["delegation"]["question"]):
             raise ValueError("Dispatched managed question changed")
     prompt = scheduler.instruction(project, plan, job, seat, deps, restart=restart, observation=observation, adaptive=adaptive)
-    return context.proof(run, job, attempt, hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+    encoded = prompt.encode("utf-8")
+    return context.proof(run, job, attempt, hashlib.sha256(encoded).hexdigest()), len(encoded)
 
 
 def closed_for_review(db, run, row):

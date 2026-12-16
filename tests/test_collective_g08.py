@@ -187,12 +187,21 @@ class PressureAndCompositionTests(TestCase):
                   review=dict(authors=['fast'],criteria=[dict(id='outcome',requested='Required report',evidence=['fast'])]))
         with database(self.project) as db:
             base=configurations.pin(db,ticket['team'])
+            spec["preservation"] = dict(jobs=["fast"], max_captures=1, fallback="settlement")
             saved=configurations.put(db,'workflow',dict(participation='exact',max_attempts_per_job=1,spec=spec))
             version=configurations.put(db,'profile',dict(team=base['definition']['team'],workflow=saved['id']))['id']
             result=configurations.compose(db,[version,version],slots=2,include_workflows=True)
             self.assertFalse(result['saved'])
             self.assertEqual(result['workflow']['spec']['work_contract']['max_activations'],4)
             self.assertEqual(len(result['workflow']['spec']['review']['criteria']),2)
+            self.assertEqual(result["workflow"]["spec"]["preservation"], dict(
+                jobs=[c["jobs"]["fast"] for c in result["components"]], max_captures=2, fallback="settlement"))
+            reduced = copy.deepcopy(spec)
+            reduced["preservation"]["jobs"].append("late")
+            small = configurations.put(db,"workflow",dict(participation="exact",max_attempts_per_job=1,spec=reduced))
+            profile = configurations.put(db,"profile",dict(team=base["definition"]["team"],workflow=small["id"]))
+            with self.assertRaisesRegex(ValueError, "contested"):
+                configurations.compose(db,[profile["id"],version],slots=2,include_workflows=True)
             for component in result['components']:
                 prefix=component['population']
                 self.assertTrue(all(key.startswith(prefix) for key in component['jobs'].values()))
@@ -202,6 +211,15 @@ class PressureAndCompositionTests(TestCase):
             self.assertEqual(workflow,result['workflow'])
             conditional=configurations.put(db,'workflow',dict(participation='adaptive',max_attempts_per_job=1,spec=source))
             conditional_profile=configurations.put(db,'profile',dict(team=base['definition']['team'],workflow=conditional['id']))['id']
+            ordered = copy.deepcopy(source)
+            ordered["series"] = dict(jobs=["action","second"], max_activations=1)
+            stored = configurations.put(db,"workflow",dict(participation="adaptive",max_attempts_per_job=1,spec=ordered))
+            policy = configurations.put(db,"profile",dict(team=base["definition"]["team"],workflow=stored["id"]))
+            mix = configurations.compose(db,[policy["id"],version],slots=2,include_workflows=True)
+            self.assertEqual(mix["workflow"]["spec"]["series"]["jobs"],
+                             [mix["components"][0]["jobs"][job] for job in ["action","second"]])
+            with self.assertRaisesRegex(ValueError, "Independent series"):
+                configurations.compose(db,[policy["id"],policy["id"]],slots=2,include_workflows=True)
             remapped=configurations.compose(db,[conditional_profile,conditional_profile],slots=2,include_workflows=True)
             for component in remapped['components']:
                 prefix=component['population'];jobs={job['id']:job for job in remapped['workflow']['spec']['jobs']}

@@ -19,7 +19,7 @@ from .store import Conflict, Missing, database
 
 
 ACTIONS = {"integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "report-retirement", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -777,6 +777,7 @@ def perform(project, action, args, *, expected_identity=None):
         "observer-retry": (("id", "observer"), ("approval",)),
         "foundation": (("id",), ()), "context-map": (("id", "job"), ("query", "checkpoint", "candidate_checkpoint")),
         "memory": (("id", "job"), ("query", "checkpoint")),
+        "report-retirement": (("id", "job"), ("approval",)),
         "memory-save": (("id", "job", "approval", "claims"), ("query",)),
         "memory-load": (("id", "job", "view_id"), ()),
         "memory-search": (("id", "job", "view_id", "query"), ("include_related",)),
@@ -924,6 +925,9 @@ def perform(project, action, args, *, expected_identity=None):
                              policy_proposal=args["digest"])
     if action == "status":
         return read_status(project, args["id"], *window(args, max_size=500))
+    if action == "report-retirement":
+        from run_engine import report_archive
+        return report_archive.retire(project, args["id"], args["job"], approval=args.get("approval"))
     if action in ("memory", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list"):
         from run_engine import memory
         if action == "memory":

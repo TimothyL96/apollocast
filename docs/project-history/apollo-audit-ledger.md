@@ -3,6 +3,14 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Retire reports and replay bounded team decisions
+
+A restricted Codex CLI 0.166.0 preflight passed before four live reports in disposable synthetic projects. Cold retry `e6d36baa` and structured retry `6e9f03da` each followed an injected failure before provider launch. Both returned the exact three-byte missing ID. Only the latter had a structured checkpoint (`5253adf4`). A separate two-seat run `3fa800d9` supplied the inventory only to the first seat and delivered its report to the second. Both returned the expected ID. One exposure, three settlements and two verified checkpoints were recorded. The local scope check passed on unchanged committed paths. It did not score the answers. These are observations from disposable runs. No native resume, host isolation, judge independence or session portability was established.
+
+Linux passed 17 foundation, nine follow-up, 12 preservation, 11 scoped evidence, 18 exchange and 19 controller tests. The retirement race fixture swaps bytes before the move and verifies their survival. Builder and Office Chromium journeys passed. The initial full Linux run discovered 630 tests with 21 skips before the last changes. Use CI for the delivery revision. Version 2 trial observations separate failed and unknown criteria from the task result and link to the retained checkpoint. Fault attribution stays unknown without supporting evidence.
+
+See [TODO](../../TODO.md) for remaining parent acceptance and collective work. Current controller composition, conditional observations, decision assessment and milestone reports are bounded features. They do not authorize live supervision or autonomous delivery.
+
 ## 2026-12-17 | Preserve the shared disclosure limit
 
 A two-report regression first reproduced disclosure beyond the shared 32 KiB budget. The corrected projection passed all eight scoped tests on Windows and Linux, including cross-assignment and MCP denial. Linux passed trace (21), foundation (26), delivery (15), quorum (26), delegation (9), exchange (12), typed replies (3), population (1) and memory (7). The Office Chromium journey passed. P09.2, P09.3 with P09.3b–c, and P09.5a–b cover these local routes. P09.4a still requires canonical retention and deletion. Native isolation and provider-specific qualification stay open.

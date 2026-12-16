@@ -389,8 +389,8 @@ def scoped(project, run, job_id, *, query=None, checkpoint=None, include_archive
                         revision=journal.revision(db, run), input_sha256=digest(job), state=row["state"],
                         claimed=sum(contracts.counts(db, run).values()))
         withheld = memory.redactions(project_db, run, job_id)
-        visibility = digest(sorted(withheld))
-        if withheld:
+        visibility = memory.visibility(project_db, run, job_id)
+        if visibility != digest([]):
             manifest["visibility_sha256"] = visibility
         scope = dict(project=plan["project"], run=run, job=job_id, source_revision=plan["commit"],
                      input_sha256=digest(job), visibility_sha256=visibility)

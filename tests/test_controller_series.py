@@ -230,6 +230,33 @@ class ControllerSeriesTests(TestCase):
         self.assertFalse(status["jobs"]["stage3"]["attempts"])
         self.assertFalse(any("conditional" in issue for issue in review.inspect(self.project, run)["handoff"]["issues"]))
 
+    def test_milestones_stop_on_missing_repeated_regressing_or_complete_claims(self):
+        from run_engine import controller
+        markers = ["scope", "check", "review"]
+        def prior(*claims):
+            return [dict(state="passed", progress=controller.reported_progress(
+                json.dumps(dict(milestones=value, report="private")).encode(), markers)) for value in claims]
+        for claims, reason in (([["scope"], ["scope", "check"]], "eligible"),
+                               ([["scope"], ["scope"]], "no-new-milestone"),
+                               ([["scope"], ["check"]], "reported-regression"),
+                               ([["wrong"]], "unknown-progress"),
+                               ([["scope", "scope"]], "unknown-progress"),
+                               ([markers], "all-milestones-reported")):
+            self.assertEqual(controller.progress_stop(prior(*claims), markers), reason)
+        self.assertIsNone(controller.reported_progress(b'{"milestones":[],"milestones":[]}', markers))
+        ticket, spec = self.spec(limit=3)
+        spec["series"]["milestones"] = markers
+        outputs = {key: json.dumps(dict(milestones=[marker], report="private " + key))
+                   for key, marker in (("stage1", "scope"), ("stage2", "check"))}
+        run, status, prompts = self.execute(self.plan(ticket, spec), late_wait=False, outputs=outputs,
+                                             readers=("fast", "stage1", "stage2", "stage3"))
+        self.assertEqual(status["jobs"]["stage3"]["state"], "skipped")
+        proof = self.gate_events(run)["stage3"]["details"]["adaptive_gate"]["series"]
+        self.assertEqual(proof["reason"], "reported-regression")
+        self.assertNotIn("private", json.dumps(proof))
+        self.assertEqual([item["approved_milestones"] for item in prompts if "approved_milestones" in item], [markers, markers])
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+
     def test_distinct_reports_do_not_trigger_repeat_stop(self):
         ticket, spec = self.spec(limit=3)
         spec["series"]["stop_on_repeat"] = True

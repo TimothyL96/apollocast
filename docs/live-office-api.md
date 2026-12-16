@@ -120,6 +120,7 @@ Request `trace` with the run ID for its first page. To read the rest of that sam
 - `progress-receipt` takes `id` and optional `checkpoint`. It rejects a changed or superseded checkpoint.
 - `trace-retain` takes `id`, `through` and optional `after`, `limit`. List local metadata copies with `trace-pages` and `id`. Use `trace-load` or `trace-remove` with `id` and `page` to verify or remove one copy. Removal leaves the journal intact.
 - `trace-otlp` takes `id` and optional `after`, `through`, `limit`. It returns [offline event spans](cognitive-foundation.md#inspect-elapsed-time-and-export-events).
+- `report-retirement` previews permanent report removal with `id` and `job`. Repeat with the returned digest as `approval` to invalidate run views and checkpoints and remove the report. See [scope and retries](cognitive-foundation.md#retire-an-ordinary-report).
 - `memory-search` takes `id`, `job`, `view_id`, `query`. For `memory-redact`, supply `id`, `job`, current view digest as `approval` and `artifact`. This invalidates derived views. Original evidence remains in the journal.
 - `context-map` accepts a reviewed edit job and `candidate_checkpoint` in place of `checkpoint` to inspect the candidate.
 

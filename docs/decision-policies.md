@@ -45,6 +45,27 @@ Use each exact instruction in a separate approved report run. Follow the isolate
 
 Reversing the order of already recorded ballots tests the tally implementation. Reversing the candidates shown to a voter tests repeatability under a changed presentation. Candidate IDs remain visible. Changes can also arise from natural variation, and agreement cannot establish correctness, independence or freedom from bias.
 
+## Measure a saved choice against additional checks
+
+Save a plurality, majority or ranked preference over the full candidate pool. Run the same additional protected checks separately on each originally eligible tree. Use the saved preference digest as the parent of a new [decision preview](collective-execution.md#compare-and-preserve-explicit-candidate-decisions), keeping the original run order. For example, replace the placeholders in this decision file.
+
+```json
+{
+  "alternatives": ["RUN_B"],
+  "parent": "SAVED_PREFERENCE_DIGEST",
+  "policy": {
+    "method": "distinguishing-checks",
+    "investigations": ["RECHECK_A", "RECHECK_B"],
+    "assess_parent": true,
+    "escalation": "require-agreement"
+  }
+}
+```
+
+Inspect `outcome.parent_assessment`. With complete undisputed evidence, `oracle_success` indicates whether any tree passed the expanded checks. `selected_success` records whether the previously preferred tree passed. A prior abstention leaves selected success unknown. Missing or contradictory evidence leaves both measures unknown. These results concern the selected checks alone. Apollo cannot establish that the checks were hidden from voters or that they measure all requirements.
+
+The default `require-agreement` holds when the prior preference differs from the unique passing tree or the earlier vote abstained. Choose `use-checks` to let a unique passing tree guide a new review despite that disagreement. Neither policy overrides an authorized veto or a missing required voter. Both revalidate the saved preference, require the same full candidate pool without exclusions and retain the original decision. Only human review can authorize delivery.
+
 ## Verify new evidence and reopen decisions
 
 For a distinguishing investigation, retain every original criterion and add at least one new pinned check. Run the same expanded evaluation separately on each eligible tree. Apollo requires fresh observations on the exact tree for every check. A winning tree needs a single eligible investigation run covering all checks. Combining partial passes from unsuccessful runs cannot satisfy the requirement. A new failure on an original protected check contradicts the earlier pass and holds the comparison.

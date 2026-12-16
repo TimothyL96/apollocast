@@ -346,6 +346,7 @@ def compose_report_workflows(components, source_slots, slots):
     from run_engine.limits import MAX_JOBS
     jobs, authors, criteria, required, groups = [], [], [], [], {}
     modes, depths = [], []
+    series, captures = None, []
     total = 0
     for component, old_slots in zip(components, source_slots):
         workflow = component["source_workflow"]
@@ -353,8 +354,8 @@ def compose_report_workflows(components, source_slots, slots):
             raise ValueError("Workflow composition requires an explicit one-claim report workflow in every population")
         spec = copy.deepcopy(workflow["spec"])
         portable_spec(spec, workflow)
-        if {"series", "exchange", "preservation"}.intersection(spec):
-            raise ValueError("Independent composition cannot merge plan-wide series, exchange or preservation policies")
+        if "exchange" in spec:
+            raise ValueError("Expand exchange templates separately before composing independent populations")
         if "retry_policy" in spec or any("restart_context" in job for job in spec["jobs"]):
             raise ValueError("Retry controllers and restart context are not portable across composed workflows")
         if "review" not in spec:
@@ -410,6 +411,13 @@ def compose_report_workflows(components, source_slots, slots):
                 if "council" in gate:
                     gate["council"]["advisors"] = refs(gate["council"]["advisors"])
                 job["adaptive_gate"] = gate
+        if "series" in spec:
+            if series is not None:
+                raise ValueError("Independent series cannot share one plan-wide ordered controller")
+            series = dict(spec["series"], jobs=refs(spec["series"]["jobs"]))
+        if "preservation" in spec:
+            capture = spec["preservation"]
+            captures.append(dict(capture, jobs=refs(capture["jobs"])))
         authors.extend(refs(review["authors"]))
         criterion_ids = {}
         for i, criterion in enumerate(review["criteria"], 1):
@@ -463,8 +471,23 @@ def compose_report_workflows(components, source_slots, slots):
         contract["required_jobs"] = required
     if depths[0] is not None:
         contract["max_depth"] = depths[0]
-    return dict(participation=mode, max_attempts_per_job=1,
-                spec=dict(jobs=jobs, work_contract=contract, review=dict(authors=authors, criteria=criteria)))
+    result = dict(jobs=jobs, work_contract=contract, review=dict(authors=authors, criteria=criteria))
+    if series:
+        result["series"] = series
+    if captures:
+        # Each selected report can settle at most once in these workflows.
+        # A smaller allowance in any component cannot safely be pooled.
+        if len(captures) > 1 and any("minimum_prompt_bytes" in c for c in captures):
+            raise ValueError("Keep prompt-triggered capture policies in separate workflows")
+        if len(captures) > 1 and any(c["max_captures"] < len(c["jobs"]) for c in captures):
+            raise ValueError("Cannot pool contested capture allowances across populations")
+        from run_engine import memory
+        combined = captures[0] if len(captures) == 1 else dict(
+            jobs=[job for c in captures for job in c["jobs"]], fallback="settlement",
+            max_captures=sum(len(c["jobs"]) for c in captures))
+        memory.preservation_policy(result, combined)
+        result["preservation"] = combined
+    return dict(participation=mode, max_attempts_per_job=1, spec=result)
 
 
 def compose_preview(db, versions, *, slots, include_workflows=False):

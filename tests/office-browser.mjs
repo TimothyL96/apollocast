@@ -835,7 +835,13 @@ sys.exit(work(Path(project), run, revision))
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
   await click("#dialog-body li details summary");
-  assert.equal(await js("document.querySelectorAll('#dialog-body label select option').length >= 9"), true);
+  assert.equal(await js("document.querySelectorAll('#dialog-body label select option').length >= 17"), true);
+  await js(`(() => {
+    const layer = document.querySelector('#dialog-body label select');
+    layer.value = "Recorded-dispatch";
+    layer.dispatchEvent(new Event("change"));
+  })()`);
+  assert.match(await js(text("#dialog-body")), /dispatched\) · Event [0-9]+/);
   await value("#dialog-body input[type=search]", "data-untrusted");
   await click("#dialog-body form button");
   await wait(text("#dialog-body") + ".includes('Display as text.')");

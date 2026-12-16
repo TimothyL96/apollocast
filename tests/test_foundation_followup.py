@@ -252,7 +252,8 @@ else:
         jobs = [self.job("public", "worker-3", "PUBLIC-JOB"),
                 self.job("reader", "coordinator-1", "Read the selected fact", needs=["public"],
                          disclose=["public"], retrieval_query="NEEDLE", restart_context="structured"), check]
-        spec = dict(jobs=jobs, work_contract=dict(max_activations=4, max_attempts_per_job=2,
+        spec = dict(jobs=jobs, preservation=dict(jobs=["public", "reader"], max_captures=3, fallback="settlement"),
+                    work_contract=dict(max_activations=4, max_attempts_per_job=2,
                                                 verification_reserve={"verify": 1}),
                     review=dict(authors=["public", "reader"], criteria=[dict(
                         id="scope", requested="Check committed paths", evidence=["verify"])]))
@@ -276,6 +277,21 @@ else:
             self.assertEqual(final["accounting"]["settled"], 4)
             self.assertEqual(final["participation"]["missing"], [])
             self.assertEqual(final["exposure"]["count"], 2)
+            status = memory.preservation_status(self.project, run, "reader")
+            self.assertEqual(status["used"], 3, status)
+            self.assertEqual(status["remaining"], 0)
+            self.assertEqual(len(status["checkpoints"]), 2)
+            for record in status["checkpoints"]:
+                saved = memory.verify_preservation(self.project, run, "reader", record["id"])
+                self.assertEqual(saved["claims_now"], 4)
+                self.assertEqual(len(saved["context"]["failures"]), 1)
+                self.assertEqual(restart["control"]["event"] in saved["context"]["decisions"],
+                                 record["state"] == "passed")
+                if saved["claimed_at_capture"] < 4:
+                    self.assertIn("verify", saved["context"]["unfinished_required"])
+                self.assertEqual("reader" in saved["context"]["unfinished_required"], record["state"] == "failed")
+                self.assertIsNotNone(saved["context"]["exposure"])
+                self.assertNotIn("NEEDLE", repr(saved))
             self.assertEqual(review.progress_receipt(self.project, run)["state"], "checks-passed")
             with self.assertRaises(ValueError):
                 review.progress_receipt(self.project, run, expected=before["id"])

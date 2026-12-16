@@ -85,16 +85,25 @@ window.ApolloPlanning = (() => {
     return list;
   }
   function resourceDescription(gate) {
-    const unit = {reported_input_tokens: "input tokens", reported_output_tokens: "output tokens", dispatch_elapsed_ms: "ms"}[gate.metric];
+    const unit = {reported_input_tokens: "input tokens", reported_output_tokens: "output tokens", dispatch_elapsed_ms: "ms", prompt_bytes: "prompt bytes"}[gate.metric];
     return (gate.maximum === undefined ? "At least " + gate.minimum : gate.minimum + " to " + gate.maximum) + " " + unit +
       (gate.window ? " across the last " + gate.window + " settlements" : "") +
       (gate.minimum_drop ? ", down at least " + gate.minimum_drop + " from the preceding window" : "");
   }
   function resourceGateFields(parent, owner, changed) {
+    const recent = textField(parent, "Recent settled subjects to match (optional)", owner.event_window, value => {
+      if (value) owner.event_window = Number(value);
+      else delete owner.event_window;
+      changed();
+    });
+    recent.type = "number";
+    recent.min = 1;
+    recent.max = 32;
     const thresholds = owner.resource_gate;
     selectField(parent, "Measure", [
       ["off", "No resource condition"],
       ["dispatch_elapsed_ms", "Time from dispatch to settlement (ms)"],
+      ["prompt_bytes", "Verified prompt size (UTF-8 bytes)"],
       ["reported_input_tokens", "Reported input tokens"],
       ["reported_output_tokens", "Reported output tokens"]
     ], thresholds?.metric || "off", value => {
@@ -129,10 +138,10 @@ window.ApolloPlanning = (() => {
       (gate.window === undefined || numberBetween(gate.window, 32)) &&
       (gate.minimum_drop === undefined || (gate.window !== undefined && numberBetween(gate.minimum_drop, 1000000000))) &&
       (gate.maximum === undefined || (numberBetween(gate.maximum, 1000000000) && gate.maximum >= gate.minimum)) &&
-      ["dispatch_elapsed_ms","reported_input_tokens","reported_output_tokens"].includes(gate.metric) && numberBetween(gate.minimum,1000000000);
+      ["prompt_bytes","dispatch_elapsed_ms","reported_input_tokens","reported_output_tokens"].includes(gate.metric) && numberBetween(gate.minimum,1000000000);
     const adaptiveGate = gate => {
       const events = [...terminalEvents, "attempt-blocked"];
-      if (!object(gate) || Object.keys(gate).some(key => !["kind","source","events","watch","minimum","veto_events","council","resource_gate"].includes(key)) ||
+      if (!object(gate) || Object.keys(gate).some(key => !["kind","source","events","watch","minimum","veto_events","council","resource_gate","event_window"].includes(key)) ||
           !["replicate","investigate","reassign-settled","escalate-fresh"].includes(gate.kind) ||
           typeof gate.source !== "string" || !idPattern.test(gate.source) ||
           !eventList(gate.events, gate.kind === "reassign-settled" ? ["attempt-failed","attempt-blocked","job-blocked","attempt-interrupted"] : events)) return false;
@@ -158,6 +167,7 @@ window.ApolloPlanning = (() => {
     if (!object(raw) || !Array.isArray(raw.jobs) ||
         (raw.series !== undefined && (!object(raw.series) || !stringList(raw.series.jobs) ||
           !Number.isInteger(raw.series.max_activations) ||
+          (raw.series.milestones !== undefined && !ids(raw.series.milestones,32)) ||
           (raw.series.stop_on_repeat !== undefined && typeof raw.series.stop_on_repeat !== "boolean") ||
           (raw.series.cooldown_stages !== undefined && !Number.isInteger(raw.series.cooldown_stages)) ||
           (raw.series.stop_on_increase !== undefined && typeof raw.series.stop_on_increase !== "boolean") ||
@@ -187,7 +197,7 @@ window.ApolloPlanning = (() => {
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
           (job.retrieval_query !== undefined && typeof job.retrieval_query !== "string") || !optionalList(job.needs) || !optionalList(job.guidance) || !optionalList(job.disclose) || !optionalList(job.observe_jobs) ||
           (job.observer_trigger !== undefined && (!job.observe_jobs || !object(job.observer_trigger) ||
-            Object.keys(job.observer_trigger).some(key => !["events", "minimum", "resource_gate"].includes(key)) ||
+            Object.keys(job.observer_trigger).some(key => !["events", "minimum", "resource_gate", "event_window"].includes(key)) ||
             (job.observer_trigger.resource_gate !== undefined && !resourceGate(job.observer_trigger.resource_gate)) ||
             !eventList(job.observer_trigger.events, terminalEvents) || !Number.isInteger(job.observer_trigger.minimum) || job.observer_trigger.minimum < 1 || job.observer_trigger.minimum > 32)) ||
           (job.adaptive_gate !== undefined && (job.kind !== "harness" || !adaptiveGate(job.adaptive_gate) ||
@@ -513,8 +523,15 @@ window.ApolloPlanning = (() => {
         if (!spec.preservation.jobs.length) delete spec.preservation;
       }
       if (spec.exchange) {
+        const limits = spec.exchange.limits;
+        if (limits && Object.hasOwn(limits, previous)) {
+          if (next) Object.defineProperty(limits, next, {value:limits[previous], configurable:true, enumerable:true, writable:true});
+          delete limits[previous];
+          if (!Object.keys(limits).length) delete spec.exchange.limits;
+        }
         for (const rule of spec.exchange.rules || []) {
           if (rule.member === previous) rule.member = next ?? "";
+          if (rule.from_member === previous) rule.from_member = next ?? "";
         }
         for (const key of ["requester", "continuation"]) {
           if (spec.exchange[key] === previous) spec.exchange[key] = next ?? "";
@@ -1102,6 +1119,10 @@ window.ApolloPlanning = (() => {
       const label = element("label");
       label.append(repeat," Stop after two identical reports");
       area.append(label);
+      const milestones = textField(area, "Progress milestone IDs (optional, one per line)",
+        spec.series?.milestones?.join("\n"), () => updateOptions(), true);
+      milestones.dataset.milestones = "";
+      area.append(element("p", "Adaptive reports must list supported IDs in JSON. Missing progress, regression or a complete list stops further stages. Protected checks still apply.", "hint"));
       const cooldown = textField(area,"Stages to skip after each start",spec.series?.cooldown_stages, () => updateOptions());
       cooldown.type = "number"; cooldown.min = 0; cooldown.max = 7;
       const increase = element("input");
@@ -1116,6 +1137,8 @@ window.ApolloPlanning = (() => {
       area.append(element("p","Use the same resource condition on each stage. After a start, another stage must measure below this value before the next activation.", "hint"));
       function updateOptions() {
         if (!spec.series) return;
+        if (milestones.value.trim()) spec.series.milestones = milestones.value.trim().split(/\s+/);
+        else delete spec.series.milestones;
         if (increase.checked) spec.series.stop_on_increase = true;
         else delete spec.series.stop_on_increase;
         if (cooldown.value) spec.series.cooldown_stages = Number(cooldown.value);
@@ -1173,7 +1196,71 @@ window.ApolloPlanning = (() => {
           });
         pickList(area, "Allowed questions", ["clarify","investigate","challenge"].map(id => ({id})),
           spec.exchange.kinds, values => { spec.exchange.kinds = values; changed(); });
-        if (spec.exchange.rules) area.append(element("pre", JSON.stringify(spec.exchange.rules, null, 2)));
+        const exchange = spec.exchange;
+        const members = spec.jobs.find(job => job.id === exchange.continuation)?.quorum?.members || [];
+        for (const member of members) {
+          const pair = [["question_bytes","Question"],["reply_text_bytes","Reply text"]];
+          const fields = pair.map(([key,label]) => {
+            const input = textField(area, label + " bytes for " + member, exchange.limits?.[member]?.[key], () => {
+              const limits = new Map(Object.entries(exchange.limits || {}));
+              if (fields.some(field => field.value)) {
+                limits.set(member, Object.fromEntries(pair.map(([name], i) => [name,Number(fields[i].value || 1024)])));
+              } else limits.delete(member);
+              if (limits.size) exchange.limits = Object.fromEntries(limits);
+              else delete exchange.limits;
+              changed();
+            });
+            input.type = "number"; input.min = 1; input.max = 1024; input.placeholder = "1024";
+            return input;
+          });
+        }
+        const options = list => list.map(id => [id,id]);
+        selectField(area, "Question selection", [["choose","Requester chooses within approved rules"],
+          ["rule-order","Follow approved rule order"]], exchange.selection || "choose", value => {
+          if (value === "choose") delete exchange.selection;
+          else exchange.selection = value;
+          changed();
+        });
+        for (const [index,rule] of (exchange.rules || []).entries()) {
+          const row = element("fieldset");
+          row.append(element("legend","Question " + (index + 1)));
+          selectField(row,"When",options(["initial","available","unavailable","denied","unknown","stale"]),
+            rule.when,value => {
+              rule.when = value;
+              if (value === "initial") delete rule.from_member;
+              changed(true);
+            });
+          if (rule.when !== "initial") {
+            selectField(row,"Prior respondent",[["","Any eligible respondent"],...options(members)],
+              rule.from_member || "",value => {
+                if (value) rule.from_member = value;
+                else delete rule.from_member;
+                changed();
+              });
+          }
+          selectField(row,"Ask",options(members),rule.member,value => { rule.member = value; changed(); });
+          selectField(row,"Question type",options(exchange.kinds),rule.kind,value => { rule.kind = value; changed(); });
+          textField(row,"Approved question",rule.message,value => { rule.message = value; changed(); },true);
+          if (index) row.append(button("Move question up", () => {
+            exchange.rules.splice(index - 1, 0, exchange.rules.splice(index, 1)[0]);
+            changed(true);
+          }));
+          row.append(button("Remove question", () => {
+            exchange.rules.splice(index,1);
+            if (!exchange.rules.length) {
+              delete exchange.rules;
+              delete exchange.selection;
+            }
+            changed(true);
+          }));
+          area.append(row);
+        }
+        const add = button("Add approved question", () => {
+          (exchange.rules ??= []).push({when:"initial", member:members[0],kind:exchange.kinds[0],message:""});
+          changed(true);
+        });
+        add.disabled = !members.length || !exchange.kinds.length || exchange.rules?.length >= 64;
+        area.append(add);
       }
       parent.append(area);
     }
@@ -1211,8 +1298,20 @@ window.ApolloPlanning = (() => {
           if (spec.preservation) { spec.preservation.max_captures = Number(value); changed(); }
         });
         budget.type = "number"; budget.min = 1; budget.max = 8;
+        const threshold = textField(area, "Save from this prompt size (optional, bytes)", spec.preservation?.minimum_prompt_bytes, value => {
+          if (!spec.preservation) return;
+          if (value) spec.preservation.minimum_prompt_bytes = Number(value);
+          else delete spec.preservation.minimum_prompt_bytes;
+          changed();
+        });
+        threshold.type = "number";
+        threshold.dataset.captureThreshold = "";
+        threshold.min = 1;
+        threshold.max = 1000000000;
+        area.append(element("p", "If the prompt size cannot be verified, save on settlement within the same budget.", "hint"));
         pickList(area, "Reports to preserve", reports, spec.preservation?.jobs || [], values => {
-          if (values.length) spec.preservation = {jobs:values, max_captures:Number(budget.value), fallback:"settlement"};
+          if (values.length) spec.preservation = {jobs:values, max_captures:Number(budget.value), fallback:"settlement",
+            ...(threshold.value ? {minimum_prompt_bytes:Number(threshold.value)} : {})};
           else delete spec.preservation;
           changed();
         });
@@ -1561,10 +1660,12 @@ window.ApolloPlanning = (() => {
         ["Native attempt limit", plan.work_contract?.max_native_activations],
         ["Conditional stages", plan.series ? plan.series.jobs.join(" → ") : null],
         ["Shared stage limit", plan.series?.max_activations],
+        ["Progress milestones", plan.series?.milestones?.join(", ")],
         ["Stop on identical reports", plan.series?.stop_on_repeat ? "Yes" : null],
         ["Cooldown (stages)", plan.series?.cooldown_stages],
         ["Stop on rising usage", plan.series?.stop_on_increase ? "Yes" : null],
         ["Reset below", plan.series?.rearm_below],
+        ["Checkpoint threshold (prompt bytes)", plan.preservation?.minimum_prompt_bytes],
         ["Checkpoint budget", plan.preservation ? plan.preservation.max_captures + " across " + plan.preservation.jobs.join(", ") : null],
         ["Request rounds", plan.exchange?.stages?.map(stage => stage.requester + " to " + stage.continuation).join("\n")],
         ["Work contract", plan.work_contract ? plan.work_contract.participation + " jobs · " + plan.work_contract.max_activations + " total claims · " + plan.work_contract.max_attempts_per_job + " per job" : null],

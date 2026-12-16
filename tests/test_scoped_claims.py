@@ -16,7 +16,7 @@ class ScopedClaimTests(TestCase):
         locals()[name] = getattr(test_foundation.FoundationTests, name)
     del name
 
-    def targeted(self, *, shared=False, fact="west"):
+    def targeted(self, *, shared=False, fact="west", preserve=False):
         if not (self.project / "scope.py").exists():
             (self.project / "scope.py").write_text("def undisclosed_symbol(): pass\n# NEEDLE north\n# NEEDLE " +
                                                    "a" * 620 + "\n# NEEDLE east\n# NEEDLE south\n# NEEDLE omitted\n")
@@ -32,7 +32,10 @@ class ScopedClaimTests(TestCase):
         if shared:
             jobs[-1].pop("retrieval_query")
             jobs[-1]["disclose"] = ["private", "public"]
-        plan = planner.make_plan(self.project, ticket["id"], dict(jobs=jobs), allow_unready=True)
+        spec = dict(jobs=jobs)
+        if preserve:
+            spec["preservation"] = dict(jobs=["public"], max_captures=1, fallback="settlement")
+        plan = planner.make_plan(self.project, ticket["id"], spec, allow_unready=True)
         run = self.approve(plan)
         waiting = memory.inspect(self.project, run, "reader")
         if not shared:
@@ -216,6 +219,80 @@ class ScopedClaimTests(TestCase):
         self.git(self.project, "commit", "-qam", "Replace interface")
         with self.assertRaises(ValueError):
             runs.perform(self.project, "context-map", args)
+
+    def test_report_retirement_requires_exact_confirmation_and_denies_restored_bytes(self):
+        from run_engine import report_archive
+        run, _ = self.targeted()
+        args = dict(id=run, job="public")
+        view = memory.inspect(self.project, run, "reader")
+        stale = runs.perform(self.project, "report-retirement", args)
+        saved = memory.save(self.project, run, "reader", approval=view["id"], claims=[])
+        with self.assertRaisesRegex(ValueError, "preview changed"):
+            report_archive.retire(self.project, run, "public", approval=stale["id"])
+        preview = runs.perform(self.project, "report-retirement", args)
+        self.assertEqual(preview["affected"]["derived_views"]["count"], 1)
+        self.assertEqual(self.run_cli(run, "--retire-report", "public"), preview)
+        path = scheduler.attempt_path(self.project, run, preview["attempt"]) / "candidate.txt"
+        original = path.read_bytes()
+        self.assertFalse(preview["retired"])
+        with self.assertRaises(ValueError):
+            report_archive.retire(self.project, run, "private", approval=preview["id"])
+        with self.assertRaises(ValueError):
+            report_archive.retire(self.new_project("unrelated"), run, "public", approval=preview["id"])
+        path.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            report_archive.retire(self.project, run, "public", approval=preview["id"])
+        self.assertEqual(path.read_bytes(), b"changed")
+        path.write_bytes(original)
+        with mock.patch.object(type(path), "unlink", side_effect=PermissionError("locked")), self.assertRaises(PermissionError):
+            report_archive.retire(self.project, run, "public", approval=preview["id"])
+        self.assertFalse(path.exists())
+        isolated = path.parent / ("retiring-" + preview["id"]) / path.name
+        self.assertEqual(isolated.read_bytes(), original)
+        with self.assertRaisesRegex(ValueError, "retired"):
+            memory.inspect(self.project, run, "reader")
+        with self.assertRaises(ValueError):
+            memory.load(self.project, run, "reader", saved["id"])
+        removed = self.run_cli(run, "--retire-report", "public", "--confirm-retirement", preview["id"])
+        self.assertTrue(removed["removed"])
+        self.assertFalse(path.exists())
+        self.assertEqual(removed, runs.perform(self.project, "report-retirement", dict(args, approval=preview["id"])))
+        path.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "retired"):
+            memory.inspect(self.project, run, "reader")
+
+    child = test_foundation.FoundationTests.child
+    run_cli = test_foundation.FoundationTests.run_cli
+
+    def test_retirement_rechecks_replacement_after_isolation(self):
+        from run_engine import report_archive
+        run, _ = self.targeted()
+        preview = report_archive.retire(self.project, run, "public")
+        path = scheduler.attempt_path(self.project, run, preview["attempt"]) / "candidate.txt"
+        rename = type(path).rename
+
+        def replace_before_move(source, destination):
+            source.write_bytes(b"replacement")
+            return rename(source, destination)
+
+        with mock.patch.object(type(path), "rename", replace_before_move), self.assertRaises(ValueError):
+            report_archive.retire(self.project, run, "public", approval=preview["id"])
+        isolated = path.parent / ("retiring-" + preview["id"]) / path.name
+        self.assertEqual(isolated.read_bytes(), b"replacement")
+
+    def test_retirement_invalidates_capture_without_refunding_allowance(self):
+        run, _ = self.targeted(preserve=True)
+        status = memory.preservation_status(self.project, run, "public")
+        pin, = status["checkpoints"]
+        self.assertEqual(status["remaining"], 0)
+        preview = runs.perform(self.project, "report-retirement", dict(id=run, job="public"))
+        self.assertEqual(preview["affected"]["checkpoint_records"]["count"], 1)
+        runs.perform(self.project, "report-retirement", dict(id=run, job="public", approval=preview["id"]))
+        status = memory.preservation_status(self.project, run, "public")
+        self.assertEqual(status["remaining"], 0)
+        self.assertEqual(status["retired"], 1)
+        with self.assertRaisesRegex(ValueError, "outside current scope"):
+            memory.verify_preservation(self.project, run, "public", pin["id"])
 
     def test_removal_during_lookup_cannot_return_a_deleted_record(self):
         ticket = self.assignment(profile="Delivery")

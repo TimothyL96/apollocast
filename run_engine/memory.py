@@ -25,7 +25,7 @@ MAX_PRESERVATIONS = 8
 
 def preservation_policy(plan, raw):
     """Freeze a bounded metadata checkpoint fallback, with no inference calls."""
-    if not isinstance(raw, dict) or set(raw) != {"jobs", "max_captures", "fallback"}:
+    if not isinstance(raw, dict) or set(raw) - {"minimum_prompt_bytes"} != {"jobs", "max_captures", "fallback"}:
         raise ValueError("Preservation requires jobs, max_captures and settlement fallback")
     jobs, limit = raw["jobs"], raw["max_captures"]
     if (not isinstance(jobs, list) or not jobs or len(jobs) > len(plan["jobs"]) or
@@ -35,7 +35,13 @@ def preservation_policy(plan, raw):
     eligible = {job["id"] for job in plan["jobs"] if job["kind"] == "harness" and "acceptance" not in job}
     if not set(jobs) <= eligible:
         raise ValueError("Preservation supports ordinary report jobs only")
-    return dict(version=1, jobs=sorted(jobs), max_captures=limit, fallback="settlement",
+    condition = {}
+    if "minimum_prompt_bytes" in raw:
+        minimum = raw["minimum_prompt_bytes"]
+        if type(minimum) is not int or not 1 <= minimum <= 1000000000:
+            raise ValueError("Choose a positive prompt size up to one billion bytes")
+        condition["minimum_prompt_bytes"] = minimum
+    return dict(version=1, jobs=sorted(jobs), max_captures=limit, fallback="settlement", **condition,
                 pressure="unknown", authority="approved-metadata-checkpoint-only")
 
 
@@ -70,13 +76,61 @@ def _preservation_plan(project, run, job):
         if digest(plan) != run:
             raise ValueError("Approved preservation plan changed")
         policy = plan.get("preservation")
-        if not policy or preservation_policy(plan, {k: policy[k] for k in ("jobs", "max_captures", "fallback")}) != policy:
+        if not policy or preservation_policy(plan, {k: policy[k] for k in ("jobs", "max_captures", "fallback", "minimum_prompt_bytes") if k in policy}) != policy:
             raise ValueError("Run has no valid approved preservation policy")
         if job not in policy["jobs"]:
             raise ValueError("Job is outside the approved preservation policy")
         from . import amendment
         chain = amendment.contract_lineage(db, run, plan)
     return workspace, plan, policy, chain
+
+
+def capture_context(project, db, run, plan, job, attempt, through):
+    """Freeze metadata from the same prefix as the checkpoint, without copying report text."""
+    from . import collective, trace
+    rows, complete = trace.trace_window(db, run, through)
+    specs = {item["id"]: item for item in plan["jobs"]}
+    if not complete:
+        raise ValueError("Checkpoint history is incomplete")
+    required = set(plan.get("work_contract", {}).get("required_jobs", specs))
+    pending = required.difference(plan.get("amendment", {}).get("carried", {}))
+    decisions, failures, dispatches, ends = [], [], [], []
+    for row in rows:
+        event = trace.decode(row, run, specs)
+        if event is None:
+            raise ValueError("Invalid checkpoint history")
+        key, kind = event["job"], event["kind"]
+        if kind == "attempt-passed":
+            pending.discard(key)
+        elif kind == "control-accepted":
+            requeued = event["details"].get("requeued", [])
+            if not isinstance(requeued, list) or any(not isinstance(k, str) or k not in specs for k in requeued):
+                raise ValueError("Invalid checkpoint retry scope")
+            pending.update(required.intersection(requeued))
+            if job in requeued:
+                decisions.append(event["id"])
+        elif kind == "attempt-started" and key in required:
+            pending.add(key)
+        if key != job:
+            continue
+        if kind in ("attempt-failed", "attempt-blocked", "attempt-interrupted", "attempt-cancelled"):
+            failures.append(event["id"])
+        if kind in ("attempt-started", "job-skipped"):
+            decisions.append(event["id"])
+        if event["attempt"] == attempt:
+            if kind == "attempt-dispatched":
+                dispatches.append(event)
+            if kind in collective.OBSERVED_TERMINAL:
+                ends.append(event)
+    size, exposure = None, None
+    if len(dispatches) == len(ends) == 1:
+        dispatch = dispatches[0]
+        size = collective.measured_prompt_bytes(project, db, run, plan, dict(job=job, attempt=attempt), dispatch, ends[0])
+        exposure = dict(event=dispatch["id"], inputs_sha256=digest(dispatch["details"].get("communications", [])))
+    return dict(goal_sha256=digest({k: plan["assignment"][k] for k in ("title", "criteria")}),
+                contract_sha256=digest(plan.get("work_contract")), input_sha256=digest(specs[job]),
+                unfinished_required=sorted(pending), decisions=decisions, failures=failures,
+                exposure=exposure, prompt_bytes=size)
 
 
 def proactive_checkpoint(project, run, job, attempt):
@@ -100,12 +154,19 @@ def proactive_checkpoint(project, run, job, attempt):
             if len(current) != 1 or history[-1] != current[0] or current[0]["state"] not in ("passed", "failed", "blocked"):
                 raise ValueError("Preservation needs one verified settled attempt")
             pin = continuation.journal_pin(db, run, plan)
+            context = capture_context(project, db, run, plan, job, attempt, pin["through"])
         if pin["through"] == view["view"]["manifest"]["through"]:
             break
     else:
         raise ValueError("The run kept advancing while preserving; a later settlement may retry")
-    doc = dict(version=1, run=run, job=job, attempt=attempt, policy_sha256=digest(policy),
-               trigger="settlement", pressure="unknown", manifest=view["manifest"],
+    minimum = policy.get("minimum_prompt_bytes")
+    trigger = "settlement"
+    if minimum and context["prompt_bytes"] is not None:
+        if context["prompt_bytes"] < minimum:
+            return dict(state="below-threshold", prompt_bytes=context["prompt_bytes"], minimum=minimum)
+        trigger = "prompt-bytes"
+    doc = dict(version=2, run=run, job=job, attempt=attempt, policy_sha256=digest(policy),
+               trigger=trigger, context=context, pressure="unknown", manifest=view["manifest"],
                journal=pin, history=history, source_revision=plan["commit"],
                claims=view["view"]["manifest"]["claimed"],
                authority="scoped-metadata-not-verified-memory")
@@ -168,13 +229,14 @@ def preservation_status(project, run, job):
             raise ValueError("Preservation checkpoint changed")
         records.append(dict(id=key, attempt=doc["attempt"], through=doc["journal"]["through"],
                             state=doc["history"][-1]["state"], source_revision=doc["source_revision"],
-                            claims=doc["claims"], pressure=doc["pressure"]))
+                            claims=doc["claims"], pressure=doc["pressure"], trigger=doc["trigger"],
+                            prompt_bytes=doc.get("context", {}).get("prompt_bytes")))
     captured = {item["attempt"] for item in records}
     return dict(policy=policy, used=used, approvals=len(chain), inherited=inherited, remaining=max(0, policy["max_captures"] - used), checkpoints=records,
                 retired=len(retired),
                 settled_without_checkpoint=[attempt for attempt in settled if attempt not in captured | retired],
                 access="metadata-only; historical checkpoints need current scope and evidence revalidation",
-                missing_reason="unknown; budget exhaustion, scope drift or a capture failure may prevent a checkpoint")
+                missing_reason="Check the prompt threshold, remaining budget, scope and capture status")
 
 
 def verify_preservation(project, run, job, key):
@@ -205,6 +267,12 @@ def verify_preservation(project, run, job, key):
         if continuation.journal_pin(db, run, plan, through=doc["journal"]["through"]) != doc["journal"]:
             raise ValueError("Preservation journal prefix changed")
         history = continuation.history(project, db, run, spec)
+        if doc.get("version") == 2:
+            current_context = capture_context(project, db, run, plan, job, doc["attempt"], doc["journal"]["through"])
+            if current_context != doc.get("context"):
+                raise ValueError("Preserved context changed")
+        elif doc.get("version") != 1:
+            raise ValueError("Unsupported preservation checkpoint")
         if history[:len(doc["history"])] != doc["history"]:
             raise ValueError("Preserved attempt history changed")
         claims = sum(contracts.counts(db, run).values())
@@ -220,12 +288,19 @@ def verify_preservation(project, run, job, key):
         raise ValueError("Current scoped evidence changed during validation")
     return dict(id=key, run=run, job=job, attempt=doc["attempt"],
                 state="references-verified", claimed_at_capture=doc["claims"], claims_now=claims,
-                captured_through=doc["journal"]["through"], pressure="unknown",
+                captured_through=doc["journal"]["through"], pressure="unknown", context=doc.get("context"),
                 authority="metadata-only-not-native-resume-or-task-acceptance")
 
 
 def artifact_id(kind, origin):
     return digest(dict(version=VERSION, kind=kind, origin=origin))
+
+
+def visibility(db, run, job):
+    from . import report_archive
+    removed = sorted(report_archive.retired(db, run))
+    withheld = sorted(redactions(db, run, job))
+    return digest(dict(retired=removed, withheld=withheld) if removed else withheld)
 
 
 def redactions(db, run, job):
@@ -271,7 +346,7 @@ def redact(project, run, job, *, approval, artifact):
 def require_visibility(db, run, job, view):
     # Serialize policy updates with claim saves without holding a project
     # write lock during Git or workspace reads.
-    if digest(sorted(redactions(db, run, job))) != view["view"]["visibility_sha256"]:
+    if visibility(db, run, job) != view["view"]["visibility_sha256"]:
         raise ValueError("The scoped evidence view changed; inspect it again")
 
 

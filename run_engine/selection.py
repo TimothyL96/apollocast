@@ -280,14 +280,21 @@ def decision_diagnostics(comparison, normalized, outcome):
                 scope="deterministic-sensitivity-of-recorded-preferences-not-judge-validity")
 
 
-def adjudicate(project, runs, comparison, requested):
+def adjudicate(project, runs, comparison, requested, *, prior=None):
     """Compare separately executed distinguishing checks on exact eligible trees.
 
     This uses the existing protected-check evidence path. It does not let a
     supplemental test make an ineligible tree eligible, nor turn preference
     into verification. Results are scoped to the operator-selected check pool.
     """
-    if set(requested) - {"method", "investigations", "excluded"}:
+    policy = dict(requested)
+    if prior is not None:
+        if policy.pop("assess_parent", None) is not True:
+            raise ValueError("Choose whether to assess the prior decision")
+        escalation = policy.pop("escalation", "require-agreement")
+        if escalation not in ("require-agreement", "use-checks"):
+            raise ValueError("Choose agreement or separate protected adjudication")
+    if set(policy) - {"method", "investigations", "excluded"}:
         raise ValueError("Distinguishing checks do not accept preferences or arbitrary scores")
     investigation_runs = ids(requested.get("investigations"), "investigation run", maximum=8, schema=HASH)
     if len(investigation_runs) < 2 or set(runs).intersection(investigation_runs):
@@ -367,10 +374,38 @@ def adjudicate(project, runs, comparison, requested):
         reason = "abstain-multiple-trees-pass-distinguishing-checks"
     else:
         reason = "no-tree-passes-all-distinguishing-checks"
-    return dict(base, request=dict(method="distinguishing-checks", investigations=investigation_runs, excluded=[]),
-                investigation=evidence, distinguishing_matrix=matrix, missing_trees=incomplete, disputed_trees=disputed,
-                selected_tree=selected, selected_runs=sorted(run for run, item in eligible.items() if item["target"] == selected),
-                reason=reason, authority="verified-distinguishing-checks-in-selected-pool; advice-only-human-review-required")
+    outcome = dict(base, request=dict(method="distinguishing-checks", investigations=investigation_runs, excluded=[]),
+                   investigation=evidence, distinguishing_matrix=matrix, missing_trees=incomplete, disputed_trees=disputed,
+                   selected_tree=selected, selected_runs=sorted(run for run, item in eligible.items() if item["target"] == selected),
+                   reason=reason, authority="verified-distinguishing-checks-in-selected-pool; advice-only-human-review-required")
+    if prior is not None:
+        assess_preference(outcome, prior, trees, passing, escalation)
+    return outcome
+
+
+def assess_preference(outcome, prior, trees, passing, escalation):
+    """Evaluate a frozen choice on supplemental checks. Never infer blindness or general validity."""
+    choice = prior["selected_tree"]
+    checked = outcome["selected_tree"]
+    unknown = set(outcome["missing_trees"]) | set(outcome["disputed_trees"])
+    outcome["request"].update(assess_parent=True, escalation=escalation)
+    outcome.update(missing_voters=prior["missing_voters"], vetoed_trees=prior["vetoed_trees"])
+    outcome["parent_assessment"] = dict(
+        selected_tree=choice, selected_success=None if unknown or choice is None else choice in passing,
+        oracle_success=None if unknown else bool(passing), evaluated_trees=sorted(trees - unknown),
+        passing_trees=sorted(passing), coverage="unknown" if unknown else "complete",
+        checked_tree=checked, preference_reason=prior["reason"], scope="supplemental-checks-only-blinding-unknown")
+    if checked is None:
+        return
+    if prior["missing_voters"]:
+        reason = "missing-required-voters"
+    elif checked in prior["vetoed_trees"]:
+        reason = "abstain-mandatory-veto"
+    elif escalation == "require-agreement" and checked != choice:
+        reason = "abstain-unconfirmed-preference"
+    else:
+        return
+    outcome.update(selected_tree=None, selected_runs=[], reason=reason)
 
 
 def stored(db, anchor, key):
@@ -394,7 +429,18 @@ def preview(project, runs, requested, *, parent=None):
         if earlier["runs"] != runs or earlier["comparison"]["evaluator"] != comparison["evaluator"]:
             raise ValueError("Decision parent must use the same ordered candidate pool and evaluator")
     if isinstance(requested, dict) and requested.get("method") == "distinguishing-checks":
-        outcome = adjudicate(project, runs, comparison, requested)
+        prior = None
+        if "assess_parent" in requested:
+            if parent is None or requested["assess_parent"] is not True:
+                raise ValueError("Assessment requires a saved parent preference and assess_parent=true")
+            # Only one level of assessment. Revalidate reports, repeat ballots,
+            # safeguards and the ordered pool before trusting the saved choice.
+            ballot = earlier["outcome"]["request"]
+            if (ballot.get("method") not in ("preference", "majority", "ranked") or ballot.get("excluded") or
+                    earlier["comparison"] != comparison or not load(project, runs[0], parent)["current"]):
+                raise ValueError("Assessment needs a current preference over the full candidate pool")
+            prior = earlier["outcome"]
+        outcome = adjudicate(project, runs, comparison, requested, prior=prior)
     elif isinstance(requested, dict) and "report_ballots" in requested:
         from . import ballots
         if "ballots" in requested or requested.get("method") not in ("preference", "majority", "ranked"):

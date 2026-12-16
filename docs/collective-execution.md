@@ -202,6 +202,8 @@ To recheck one active, independently passing reviewed checkpoint rather than mer
 
 A candidate decision can then use `{"alternatives":["RUN_B"],"policy":{"method":"distinguishing-checks","investigations":["RECHECK_A","RECHECK_B"]}}`. These investigations must be distinct from the original candidate runs, have matching expanded evaluator contracts and cover every originally eligible distinct tree with fresh verified checks. At least one new pinned check is required. Exclusions cannot hide a counterexample. Contradictory retained evidence, incomplete coverage or more than one passing tree holds or abstains; a unique passing tree yields advice only. The Office comparison inspector and decision record show the exact check matrix, observations and conflicts. Human review and the original mandatory checks still control acceptance/export. This is a deterministic discrimination route, not automatic acquisition or a claim of statistical independence. See the [integrated fixture](../tests/test_collective_integrated.py).
 
+With a saved preference as parent, you can [measure that choice against separate checks](decision-policies.md#measure-a-saved-choice-against-additional-checks). The default assessment requires the preference and protected recommendation to agree.
+
 ## Observer-attributed bounded retry
 
 An advisory observer with an explicit subject subscription to the current failed attempt's lifecycle event can propose the already pinned retry rule. Passive, unrelated or stale observations cannot do so. This is an operator-confirmed control, not independent observer authority or an instruction to a native session. Use the Office observer inspector or:
@@ -301,6 +303,18 @@ By default the first eligible replies meeting the approved minimum close the wai
 
 The [offline exchange tests](../tests/test_exchange.py) cover two rounds sharing one slot, variable waits, refusal of forged evidence and stale correlation, and detection of altered disclosure. Capacity is reserved for all possible recipients. Declined or closed slots cannot fund new work. Open-ended delegation, new seats, native-session suspension, retrying this route and a general action controller remain outside this policy.
 
+### Select questions in rule order
+
+Set `exchange.selection` to `"rule-order"` to have Apollo choose the exact list of questions. Keep the approved `rules`, `max_requests` and quorum limits. For example, to ask the archive only when the catalog reports that a record is missing, use this follow-up rule.
+
+```json
+{"when":"unavailable","from_member":"catalog","member":"archive","kind":"investigate","message":"Is there an earlier copy?"}
+```
+
+`from_member` refers to the first-round job ID of the previous round's respondent. It is optional for later questions and invalid on an initial question. A matching status from a different respondent cannot substitute. Only replies actually selected and supplied to the requester can match. Without `from_member`, any supplied respondent may qualify.
+
+Apollo takes the first matching rule per recipient. It puts required recipients first, preserving rule order within each group, and stops at the approved request limit. When several replies match one rule, the smallest candidate digest determines the basis. The requester still produces a report and must return the exact ordered list. A missing required question, an altered recipient, a dropped question or an unreachable minimum fails the round. Without `selection`, the requester chooses among allowed questions. Neither mode grants additional access. The respondent receives only its own approved question and kind.
+
 ### Require a specific reply
 
 When a particular worker holds evidence that others cannot supply, choose **Correlated typed responses**, **Only reported available responses**, then **Replies that must be available**. Select the jobs whose answers are essential. For example, an export change might need the compatibility checker's answer and any one other report.
@@ -353,7 +367,15 @@ Select one of the eight named Graph profiles and configure its actual seats/runt
 
 Office's **Prepare fresh action** inspector or `python -I orchestrate.py run RUN_ID --project PROJECT --fresh-action options.json` generates an editable one-job report specification with `fresh_action: {"kind":"replicate","run":"RUN_DIGEST","job":"ORIGIN_JOB"}`. Options select `kind`, `job`, `target` and optional `instruction`, `paths`, `query`. `replicate` preserves exact original explicit task, paths and query; `investigate`, `escalate-fresh` and `reassign-settled` require an explicit new task and cannot widen the original source scope. Reassignment is limited to an unsuccessful settled origin; none of these actions alters its attempts or claims. Use a different eligible configured seat, same assignment and source revision, isolated report route, no inherited report, tool, dependency or native state. Origin metadata, terminal event, revision, job digest and consumed claims are pinned and rechecked at approval and dispatch. Import, preview, approve and start separately with its own single-activation/attempt review contract. No automatic stronger-model selection is inferred. Existing retry, pause/cancel, evidence release and candidate actions retain their independent admission paths.
 
+## Inspect relationships and exchanged text
+
+Office separates planned organization, membership and disclosure from recorded dispatch, disclosure, observation, decision and settlement events. Check the event position before comparing views. A configured channel alone tells you nothing about a particular delivery.
+
+Use `exchange.limits` to cap text for one or more first-round respondents. For example, `{"fast":{"question_bytes":80,"reply_text_bytes":160}}` applies to fast and its later round copies. Each limit is 1–1024 UTF-8 bytes after decoding. The encoded request and entire typed reply still have their own 1024-byte bounds. Invalid fixed questions fail validation. Overlong generated questions or replies fail the attempt before further disclosure. Use exact question rules to constrain content.
+
 ## Run conditional stages in order
+
+An adaptive series may name up to 32 distinct `milestones`. Each stage must return a JSON object such as `{"milestones":["scope"],"report":"Checked the file list"}` within 8192 bytes. The controller holds later stages on malformed claims, lost progress, no additions or completion. These are reported milestones. Independent checks still determine acceptance.
 
 In Builder, create conditional observer or adaptive report jobs. Choose **Run conditional stages in order** and select two to eight jobs in the order they should run. The order appears below the choices. Each job keeps its own subjects, thresholds, permissions and seat. Preview adds a scheduling dependency on the previous stage. This dependency carries no extra report content. A stage still needs its own approved inputs.
 
@@ -409,7 +431,7 @@ All watched subjects and advisors are exact dependencies and settle before a dec
 
 ## Reusable Custom compositions and executable workflows
 
-A saved report workflow may include `series`, `exchange` and `preservation`. Reopen it against the selected assignment and preview the plan again. Combining workflows with these plan-wide rules is blocked because separate budgets and ordering could change. You can still compose the seats and define a new policy before approval.
+A saved report workflow may include `series`, `exchange` and `preservation`. Reopen it against the selected assignment and preview the plan again. A composition may remap one ordered series. Combining checkpoint policies requires enough capacity for every selected job under the single-claim contract. Competing series, shared exchange schedules and ambiguous checkpoint budgets are refused.
 
 In a bounded graph, a repeated reported session reference within a run or an ambiguous opening disqualifies the affected result. This check happens after observation. It cannot isolate a provider before dispatch or compare unrelated runs. A missing identifier leaves independence unknown.
 
@@ -433,6 +455,10 @@ When several trees qualify, supply an optional saved decision ID in Office or se
 See [continuation tests](../tests/test_collective_g08.py) for no-account scheduler fixtures covering composition, available-only selection, unknown/zero measurement and tamper/retention refusal.
 
 ## Inspect thresholds and decisions
+
+For an `observer_trigger` or `adaptive_gate`, set `event_window` to count only the latest N scoped subject settlements in journal order. All watched jobs must settle first. N must cover the event minimum and fit the number of watched jobs. The proof lists the jobs considered and those that matched. The action's primary source must still match its trigger, and a veto anywhere in the full watched set still holds the action. Council votes are separate from the settlement window.
+
+To check context size, add `"resource_gate":{"metric":"prompt_bytes","minimum":8192,"window":2}` to the same trigger. This example requires at least 8192 UTF-8 bytes across the latest two dispatched report prompts. Apollo reconstructs ordinary report prompts and checks their digests against dispatch, result and settlement evidence. The observer receives the aggregate measure. Prompt text, source and report bodies remain outside the metadata subscription. Missing proof or an unsupported subject such as another conditional observer gives unknown coverage and holds that stage. This measure cannot establish model utilization, native context size or cost. Use a preapproved series for repeated evaluation with bounded activations.
 
 For a resource gate, set `window` to sum the latest N distinct watched settlements in journal order. Add `minimum_drop` to require a decrease from the previous N settlements as well as the current range check. Include enough jobs for both windows. Missing measurements hold the action. The gate checks a fixed set once and cannot enforce a provider spending cap.
 

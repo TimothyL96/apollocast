@@ -86,6 +86,36 @@ class ExchangeTests(TestCase):
         self.assertNotIn("PRIVATE rationale", json.dumps(prompts[1]))
         self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
 
+    def test_recipient_limits_follow_generated_rounds(self):
+        ticket, spec = self.configuration()
+        spec["exchange"]["limits"] = dict(fast=dict(question_bytes=11, reply_text_bytes=22),
+                                          late=dict(question_bytes=10, reply_text_bytes=9))
+        _, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(prompts[2]["approved_exchange"]["limits"]["late-r2"]["question_bytes"], 10)
+        self.assertEqual(prompts[3]["reply_text_bytes"], 9)
+
+    def test_overlong_question_blocks_dispatch(self):
+        ticket, spec = self.configuration()
+        spec["exchange"]["limits"] = dict(fast=dict(question_bytes=10, reply_text_bytes=22))
+        _, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(result["jobs"]["required"]["state"], "failed")
+
+    def test_reply_over_limit_cannot_reach_continuation(self):
+        ticket, spec = self.configuration()
+        spec["exchange"]["limits"] = dict(late=dict(question_bytes=10, reply_text_bytes=8))
+        _, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(len(prompts), 4)
+        self.assertEqual(result["jobs"]["late-r2"]["state"], "failed")
+
+    def test_limits_reject_unknown_recipient_and_oversized_fixed_question(self):
+        ticket, spec = self.rules()
+        for key in ("other", "fast"):
+            spec["exchange"]["limits"] = {key: dict(question_bytes=10, reply_text_bytes=22)}
+            with self.assertRaises(ValueError):
+                self.plan(ticket, spec)
+
     def test_same_run_followup_rechecks_evidence_and_pins_owner(self):
         ticket, spec = self.configuration()
         original = copy.deepcopy(spec)
@@ -168,6 +198,42 @@ class ExchangeTests(TestCase):
         _, result, prompts = self.exercise(self.plan(ticket, spec))
         self.assertEqual(len(prompts), 3)
         self.assertEqual(result["jobs"]["reader-r1"]["state"], "failed")
+
+    def test_ordered_rules_bind_prior_owner_and_choose_first_matching_question(self):
+        ticket, spec = self.rules()
+        policy = spec["exchange"]
+        policy["selection"] = "rule-order"
+        follow = policy["rules"][1]
+        follow["from_member"] = "fast"
+        policy["rules"].insert(1, dict(follow, from_member="late", message="Wrong source"))
+        policy["rules"].append(dict(follow, message="Lower priority"))
+        run, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual([q["message"] for q in prompts[2]["allowed_questions"]], ["What date?"])
+        self.assertNotIn("PRIVATE", json.dumps(prompts[3]))
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+        policy["rules"].insert(1, dict(follow, message="Higher priority"))
+        _, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(result["jobs"]["reader-r1"]["state"], "failed")
+
+    def test_ordered_rules_reject_dropped_recipient_and_unapproved_owner(self):
+        ticket, spec = self.rules()
+        policy = spec["exchange"]
+        policy["selection"] = "rule-order"
+        spec["jobs"][3]["max_requests"] = 2
+        policy["rules"].append(dict(policy["rules"][0], member="late", message="Can you check?"))
+        _, result, prompts = self.exercise(self.plan(ticket, spec))
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(result["jobs"]["required"]["state"], "failed")
+        for i, member in ((0, "fast"), (1, "private")):
+            changed = copy.deepcopy(spec)
+            changed["exchange"]["rules"][i]["from_member"] = member
+            with self.assertRaises(ValueError):
+                self.plan(ticket, changed)
+        del policy["rules"]
+        with self.assertRaises(ValueError):
+            self.plan(ticket, spec)
 
     def test_rules_cannot_depend_on_status_hidden_from_the_requester(self):
         ticket, spec = self.rules()
