@@ -141,6 +141,8 @@ def acp_session_observation(invocation, values):
                                for name in ACP_CATEGORIES for count in [values.get('option_counts', {}).get(name)
                                    if isinstance(values.get('option_counts'), dict) else None]},
                 usage_update=fact('observed' if values.get('usage_update_observed') is True else 'unknown', 'acp-session-update'),
+                requested_options={name: "matched" if values.get("requested_options", {}).get(name) == "matched"
+                                   else "unknown" for name in ("model", "thought_level")},
                 effective_model='unknown', effective_account='unknown', tool_visibility='unknown')
 
 

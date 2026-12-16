@@ -17,6 +17,16 @@ Inspect the exact preview, scope and readiness before issuing the grant. Issuanc
 
 ## Connect a selected local client
 
+In the Live Office delegation inbox, expand **Connect a local client** on a current grant. Select a participant and client, then **Prepare local stdio settings**. To generate the same preview from the CLI, supply both identifiers.
+
+```sh
+python -I -B orchestrate.py mcp --project PROJECT registration --harness codex --grant GRANT_ID --actor PARTICIPANT
+```
+
+The arguments bind this launch to the selected client label, grant, participant and current credential. The label is operator supplied. It cannot attest which native app started the process. Inspect the listed tools and lease before connecting. A stale grant, wrong actor or rotated credential invalidates the bound launch. Close an active session first. After an uncertain exit use the existing actor rotation procedure and generate a fresh preview. Registration grants no permission to approve or start work.
+
+For a generic command template without a participant binding, use the following command.
+
 ```sh
 python -I -B orchestrate.py mcp --project PROJECT registration --harness other
 ```

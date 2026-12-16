@@ -25,9 +25,15 @@ class Observation:
     stderr: bytes
 
 
+def process_list():
+    """Recovery and exit checks must share the same trusted system tool."""
+    return next((path for path in ("/bin/ps", "/usr/bin/ps")
+                 if os.path.isfile(path) and os.access(path, os.X_OK)), None)
+
+
 def supported():
     return (os.name == 'posix' and hasattr(os, 'killpg') and hasattr(os, 'setsid') and
-            hasattr(os, 'set_blocking'))
+            hasattr(os, 'set_blocking') and process_list() is not None)
 
 
 def validate_limits(payload, timeout, output_limit):
@@ -238,7 +244,9 @@ def group_live(pgid, *, ignore=None):
     except OSError:
         return None
     try:
-        ps = '/bin/ps' if os.access('/bin/ps', os.X_OK) else '/usr/bin/ps'
+        ps = process_list()
+        if ps is None:
+            return None
         output = subprocess.run([ps, '-axo', 'pid=,pgid=,stat='],
                                 env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

@@ -13,6 +13,7 @@ from tool_catalog.mcp import VERSION, error, tool_result
 from . import delegation, evidence_exchange, structured_reports
 
 TOKEN_ENV = "APOLLO_MCP_TOKEN"
+CLIENTS = ("codex", "claude", "copilot", "cline", "opencode", "other")
 MAX_MESSAGE = 32 * 1024
 MAX_MESSAGES = 2048
 CALL_RATE = 10
@@ -33,6 +34,14 @@ TOOLS.update({
 PROPOSAL_TOOLS = {"apollo_propose_task", "apollo_request_review", "apollo_request_evidence"}
 
 
+def allowed_tools(grant, actor):
+    return {name: entry for name, entry in TOOLS.items()
+            if (name not in PROPOSAL_TOOLS or actor == grant["requester"])
+            and ("managed_source" not in grant or name not in {"apollo_propose_task", "apollo_request_review"})
+            and (name != "apollo_get_result" or actor == grant["recipient"])
+            and (name not in QUERY_TOOLS or (grant.get("evidence_queries") is True and actor == grant["recipient"]))}
+
+
 class Session:
     def __init__(self, connection):
         self.connection = connection
@@ -41,12 +50,7 @@ class Session:
         self.last = time.monotonic()
 
     def tools(self, grant):
-        actor = self.connection.actor
-        return {name: entry for name, entry in TOOLS.items()
-                if (name not in PROPOSAL_TOOLS or actor == grant["requester"])
-                and ("managed_source" not in grant or name not in {"apollo_propose_task", "apollo_request_review"})
-                and (name != "apollo_get_result" or actor == grant["recipient"])
-                and (name not in QUERY_TOOLS or (grant.get("evidence_queries") is True and actor == grant["recipient"]))}
+        return allowed_tools(grant, self.connection.actor)
 
     def call(self, name, args, grant):
         if not isinstance(name, str) or name not in self.tools(grant):
@@ -125,11 +129,11 @@ class Session:
         return dict(jsonrpc="2.0", id=key, result=result)
 
 
-def serve(project):
+def serve(project, *, binding=None, client=None):
     # Remove the credential from our environment before any subprocess (Git).
     token = os.environ.pop(TOKEN_ENV, None)
     try:
-        connection = delegation.Connection(project, token)
+        connection = delegation.Connection(project, token, binding=binding, client=client)
     except (ValueError, OSError, sqlite3.Error, KeyError, TypeError, RecursionError):
         print("Delegation connection denied; inspect the local grant and project.", file=sys.stderr)
         return 1
@@ -161,14 +165,32 @@ def serve(project):
             connection.close()
 
 
-def registration_preview(project, harness):
-    # The adapter configuration remains the user's responsibility. No discovery,
-    # registration, credential persistence, native command launch or probe.
-    return dict(harness=harness, status="manual-unqualified", transport="stdio",
-                command=sys.executable, args=["-I", "-B", str(Path(__file__).resolve().parents[1] / "orchestrate.py"),
-                                             "mcp", "--project", str(project), "serve"],
-                required_environment=[TOKEN_ENV],
-                note="Use the selected harness's local stdio registration and secure environment injection; do not store the credential in project config. No automatic native registration or permission grant.")
+REGISTRATION_GUIDES = {
+    "codex": "https://developers.openai.com/codex/mcp/",
+    "claude": "https://code.claude.com/docs/en/mcp",
+    "copilot": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers",
+    "cline": "https://github.com/cline/cline/tree/main/docs/cli",
+    "opencode": "https://opencode.ai/docs/mcp-servers",
+}
+
+
+def registration_preview(project, harness, *, grant=None, actor=None):
+    if harness not in CLIENTS or (grant is None) != (actor is None):
+        raise ValueError("Choose a supported client and supply both grant and actor for scoped registration")
+    args = ["-I", "-B", str(Path(__file__).resolve().parents[1] / "orchestrate.py"),
+            "mcp", "--project", str(project), "serve"]
+    result = dict(harness=harness, status="manual-unqualified", transport="stdio",
+                  command=sys.executable, args=args, required_environment=[TOKEN_ENV],
+                  guide=REGISTRATION_GUIDES.get(harness),
+                  note="Use local stdio with private per-process environment injection. Never store the token in project settings.")
+    if grant is not None:
+        scope, binding, leased = delegation.registration_scope(project, grant, actor, harness)
+        args.extend(["--client", harness, "--binding", binding])
+        result.update(grant=grant, actor=actor, expires=scope["expires"], lease_recorded=leased,
+                      tools=sorted(allowed_tools(scope, actor)), client_identity="operator-selected-unverified",
+                      instructions="Close the existing session or rotate its credential before reconnecting."
+                      if leased else "Supply only this actor's credential to the selected client subprocess.")
+    return result
 
 
 def configure(parser, _command):
@@ -187,7 +209,9 @@ def configure(parser, _command):
     grant.add_argument("--source-run", help="bind collection to an exact managed source run")
     grant.add_argument("--source-job", help="bind collection to an exact managed report job")
     grant.add_argument("--evidence-queries", action="store_true", help="allow bounded operator-reviewed report excerpt requests")
-    actions.add_parser("serve", help="serve the scoped stdio session (credential from environment)", allow_abbrev=False)
+    server = actions.add_parser("serve", help="serve the scoped stdio session (credential from environment)", allow_abbrev=False)
+    server.add_argument("--binding")
+    server.add_argument("--client", choices=CLIENTS)
     actions.add_parser("list", help="operator-only list of grants and proposals", allow_abbrev=False)
     revoke = actions.add_parser("revoke", help="revoke a grant and all associated MCP access", allow_abbrev=False)
     revoke.add_argument("grant")
@@ -214,12 +238,14 @@ def configure(parser, _command):
     collect.add_argument("grant")
     collect.add_argument("--approve", metavar="DIGEST")
     registration = actions.add_parser("registration", help="print local stdio registration preview; no changes", allow_abbrev=False)
-    registration.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode", "other"))
+    registration.add_argument("--harness", required=True, choices=CLIENTS)
+    registration.add_argument("--grant")
+    registration.add_argument("--actor")
 
 
 def execute(args, project):
     if args.mcp_action == "serve":
-        return serve(project)
+        return serve(project, binding=args.binding, client=args.client)
     if args.mcp_action == "grant":
         if (args.source_run is None) != (args.source_job is None):
             raise ValueError("Use both --source-run and --source-job")
@@ -249,6 +275,6 @@ def execute(args, project):
     elif args.mcp_action == "evidence-release":
         result = evidence_exchange.preview(project, args.query, approval=args.approve)
     else:
-        result = registration_preview(project, args.harness)
+        result = registration_preview(project, args.harness, grant=args.grant, actor=args.actor)
     print(json.dumps(result, indent=2))
     return 0

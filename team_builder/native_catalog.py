@@ -16,6 +16,7 @@ from run_engine import capabilities, registration
 from tool_catalog.checks import digest
 from . import guidance_paths, mcp_inventory, mcp_sources as ms
 from .projects import identity
+from .run_evidence import TOKEN
 from .store import Conflict
 
 LIMIT = 128
@@ -61,6 +62,9 @@ SOURCES = {s.id: s for s in (
     Source('claude-home-guidance', 'claude', 'user', '$CLAUDE_CONFIG_DIR/.', 'guidance'),
     Source('copilot-project-guidance', 'copilot', 'project', '.', 'guidance'),
     Source('copilot-user-guidance', 'copilot', 'user', '~/.copilot', 'guidance'),
+    Source('copilot-user-shared-skills', 'copilot', 'user', '~/.agents', 'guidance'),
+    Source('cline-project-guidance', 'cline', 'project', '.', 'guidance'),
+    Source('cline-user-guidance', 'cline', 'user', '~/.cline', 'guidance'),
     Source('opencode-project-guidance', 'opencode', 'project', '.', 'guidance'),
     Source('opencode-user-guidance', 'opencode', 'user', '~/.config/opencode', 'guidance'),
 )}
@@ -89,7 +93,7 @@ def safe_label(value, *, model=False):
     pattern = MODEL if model else LABEL
     if (not isinstance(value, str) or not pattern.fullmatch(value) or
             '://' in value or value.lower().startswith(('/', '.', 'sk-', 'ghp_', 'github_pat_')) or
-            '..' in value or '\\' in value):
+            '..' in value or '\\' in value or TOKEN.search(value)):
         return None
     return value
 
@@ -118,9 +122,9 @@ class CodexCatalog(ms.TomlScanner):
     Unknown key values are streamed past, not materialized. Only the explicit
     model/provider selection, provider/plugin IDs and policy presence are read.
     """
-    ROOTS = ('model', 'model_provider', 'model_reasoning_effort', 'model_providers', 'plugins',
+    ROOTS = ('model', 'model_provider', 'model_reasoning_effort', 'model_providers', 'plugins', 'apps',
              'approval_policy', 'sandbox_mode', 'model_instructions_file', 'model_catalog_json')
-    MAPS = ('model_providers', 'plugins')
+    MAPS = {'model_providers': 'provider', 'plugins': 'plugin', 'apps': 'connector'}
 
     def __init__(self, stream):
         super().__init__(stream, None, None)
@@ -130,37 +134,49 @@ class CodexCatalog(ms.TomlScanner):
             key = self.fingerprint()
             key.update(field.encode('ascii'))
             self.roots[key.digest()] = field
-        self.plugin_enabled = self.fingerprint()
-        self.plugin_enabled.update(b'enabled')
-        self.plugin_enabled = self.plugin_enabled.digest()
+        self.fields = {}
+        for field in ('enabled', 'tools'):
+            key = self.fingerprint()
+            key.update(field.encode('ascii'))
+            self.fields[key.digest()] = field
 
     def key(self, parent):
         # The shared scanner supplies the bounded key decoder. Its dynamic
         # token alphabet is extended only for this projection, not MCP.
-        if parent and len(parent) == 1 and parent[0] in self.MAPS:
-            key, selected = self.catalog_key(parent)
-            return key, selected
+        tool = bool(parent and len(parent) == 3 and parent[0] == 'apps' and parent[2] == 'tools')
+        if tool or parent and len(parent) == 1 and parent[0] in self.MAPS:
+            key, selected = super().key(ms.TOML_ROOT, catalog=True, connector_tool=tool)
+            label = safe_label(selected[-1], model=tool) if selected else None
+            if not label or tool and parent[1] == '_default':
+                self.projection.partial = True
+                return key, None
+            return key, parent + (label,)
         key, _ = super().key(None)
         if parent == () and key in self.roots:
             return key, (self.roots[key],)
-        if parent and len(parent) == 2 and parent[0] == 'plugins' and key == self.plugin_enabled:
-            return key, parent + ('enabled',)
+        field = self.fields.get(key)
+        if parent and len(parent) == 2 and parent[0] in ('plugins', 'apps') and field == 'enabled':
+            return key, parent + (field,)
+        if parent and parent[0] == 'apps' and ((len(parent) == 2 and field == 'tools') or
+                                              (len(parent) == 4 and field == 'enabled')):
+            return key, parent + (field,)
         return key, None
 
-    def catalog_key(self, parent):
-        # Decode a TOML key with the same scanner's bounded identifier hook.
-        key, selected = super().key(ms.TOML_ROOT, catalog=True)
-        return key, parent + (selected[-1],) if selected else None
+    def record_key(self, path):
+        if path == ('apps', '_default'):
+            return 'setting', 'apps._default'
+        if len(path) == 4:
+            return 'connector-tool', path[1] + '/' + path[3]
+        return self.MAPS[path[0]], path[1]
 
     def mark_table(self, selected, *, array=False):
         if selected is None:
             return
         if array:
             raise ms.Unavailable()
-        if len(selected) == 2 and selected[0] in self.MAPS:
-            kind = 'provider' if selected[0] == 'model_providers' else 'plugin'
-            self.projection.add(kind, safe_label(selected[1]), enabled=None, declaration='table')
-        elif len(selected) == 3:
+        if len(selected) in (2, 4) and selected[0] in self.MAPS:
+            self.projection.add(*self.record_key(selected), enabled=None, declaration='table')
+        elif selected[-1] == 'enabled':
             self.projection.partial = True
 
     def assignment(self, table, depth=0, pending=None):
@@ -188,12 +204,12 @@ class CodexCatalog(ms.TomlScanner):
                 self.projection.partial = True
             self.value(None, depth)
             return
-        if selected and len(selected) == 3 and selected[0] == 'plugins':
+        if selected and len(selected) in (3, 5) and selected[-1] == 'enabled':
             value = self.bare() if self.peek() in (102, 116) else None
             if value is None:
                 self.projection.partial = True
             else:
-                record = self.projection.records.get(('plugin', selected[1]))
+                record = self.projection.records.get(self.record_key(selected[:-1]))
                 if record is not None:
                     record['enabled'] = value
                 return
@@ -356,8 +372,9 @@ def guidance_scan(project, source):
         instructions = {'codex': ('AGENTS.md', 'AGENTS.override.md'),
                         'claude': ('CLAUDE.md', 'CLAUDE.local.md'),
                         'copilot': ('.github/copilot-instructions.md', 'AGENTS.md') if source.scope == 'project' else ('copilot-instructions.md',),
+                        'cline': ('AGENTS.md',) if source.scope == 'project' else (),
                         'opencode': ('AGENTS.md',)}[source.harness]
-        if source.id == 'codex-user-shared-skills':
+        if source.id.endswith('-shared-skills'):
             instructions = ()
         for relative in instructions:
             prefix, _, name = relative.rpartition('/')
@@ -367,6 +384,7 @@ def guidance_scan(project, source):
         skills = {'codex': '.agents/skills' if source.scope == 'project' else 'skills',
                   'claude': '.claude/skills' if source.scope == 'project' else 'skills',
                   'copilot': '.github/skills' if source.scope == 'project' else 'skills',
+                  'cline': '.cline/skills' if source.scope == 'project' else 'skills',
                   'opencode': '.opencode/skills' if source.scope == 'project' else 'skills'}[source.harness]
 
         def skill_dirs(directory):
@@ -477,7 +495,7 @@ def snapshot(project, key, db):
                 # A selected model/provider is one setting per source, even
                 # when two sources declare different identifiers. Other records
                 # overlap by kind/name, never by name alone across harnesses.
-                name = None if record['kind'] in ('model-selection', 'provider-selection') else record['name']
+                name = None if record['kind'] in ('model-selection', 'provider-selection', 'instruction') else record['name']
                 conflicts.setdefault((source.harness, record['kind'], name), []).append(item)
             if fresh and record['kind'] == 'provider':
                 # A project-local Codex provider table is not an eligible native connection.
@@ -489,12 +507,16 @@ def snapshot(project, key, db):
         rows.append(row)
     for items in conflicts.values():
         for item in items:
-            peers = [peer for peer in items if peer['source'] != item['source']]
+            peers = [peer for peer in items if peer is not item]
             item['possible_conflicts'] = sorted({peer['source'] for peer in peers})
             item['competing_declarations'] = [dict(source=peer['source'], name=peer['name'],
                 value=peer.get('value'), enabled=peer.get('enabled')) for peer in peers
                 if (peer['name'], peer.get('value'), peer.get('enabled')) !=
                    (item['name'], item.get('value'), item.get('enabled'))]
+            if item['kind'] == 'connector-tool':
+                parent = item['name'].split('/', 1)[0]
+                owners = conflicts.get((item['harness'], 'connector', parent), [])
+                item['disabled_in_sources'] = sorted(owner['source'] for owner in owners if owner.get('enabled') is False)
     groups = []
     for group, members in documents(db, key, 'native_gateway_groups').items():
         groups.append(dict(id=group, connections=[member['id'] for member in members], members=members,

@@ -6,6 +6,10 @@ Automated regression tests stay with the change they cover. Runtime approval, sc
 
 ## Scenarios by original requirement
 
+### Native routes after Batch 2
+
+Use the [platform matrix](platform-support.md), [native evidence guide](harness-qualification.md) and [delegation procedure](local-delegation.md). Record host, exact executable version, account type, permission profile, observed outcome and evidence reference. Keep credentials private. Review macOS lifecycle and interrupted recovery, live inference and denied permissions per route, two-harness guidance delivery, native precedence, harmless MCP and skill use, and external delegation through cross-harness review and revocation. No registration preview, metadata scan or synthetic test establishes these outcomes.
+
 ### P01.5
 
 **Platform verification.** Exercise report, scoped edit, project check, cancellation, interruption/recovery and reviewed patch export on all three hosts. Include child-process cleanup, PID reuse/unknown ownership, failed launch, concurrent runs, credentials, Unicode paths and read/write scope regressions. Expand Chromium/browser verification beyond Windows. Qualify macOS first; label any untested route honestly.

@@ -55,6 +55,33 @@ class SharedGuidanceTests(unittest.TestCase):
         target.write_text('keep original', encoding='utf8')
         self.assertEqual(self.call('-setup', **args)['state'], 'conflict')
         self.assertEqual(target.read_text(encoding='utf8'), 'keep original')
+        override = self.project / 'CLAUDE.local.md'
+        override.write_text('unread competing instructions')
+        result = self.call('-setup', **args)
+        self.assertIn(dict(target='CLAUDE.local.md', state='conflict'), result['alternatives'])
+        self.assertNotIn('unread competing instructions', repr(result))
+        self.assertFalse(result['apply_supported'])
+
+    def test_selected_skill_dependencies_are_bounded_and_manifest_conflicts_survive_aliases(self):
+        manifest = self.source / 'SKILL.md'
+        manifest.write_text('---\nname: review\ndescription: Inspect.\n---\n'
+                            '[Notes](./notes.md) [Other](unselected-private.md) [Escape](../private.md)')
+        with mock.patch.object(sg.ms, '_open_local', wraps=sg.ms._open_local) as opened:
+            saved = self.register(dict(self.args, files=['SKILL.md', 'notes.md'], kind='skill', name='alias'))
+            result = self.call('-compose', team=[saved['ref']], seat=[], task=[], approved=True)
+            setup = self.call('-setup', ref=saved['ref'], revision=saved['revision'],
+                              harness='codex', scope='project', approved=True)
+        self.assertEqual({call.args[0] for call in opened.call_args_list}, {manifest, self.file})
+        self.assertEqual(setup['dependencies'], dict(coverage='simple-inline-markdown-only', selected=['notes.md'],
+                                                     unselected_links=1, unsupported_links=1))
+        self.assertEqual(result['dependencies'], [dict(ref=saved['ref'], **setup['dependencies'])])
+        self.assertNotIn('private.md', repr(result) + repr(setup))
+        other = self.root / 'second'
+        other.mkdir()
+        (other / 'SKILL.md').write_text('---\nname: "review"\ndescription: Conflicting skill.\n---\nDifferent.')
+        peer = self.register(dict(self.args, root=str(other), files=['SKILL.md'], kind='skill', name='other'))
+        with self.assertRaisesRegex(ValueError, 'Conflicting skill names'):
+            self.call('-compose', team=[saved['ref']], seat=[peer['ref']], task=[], approved=True)
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX directory-relative project link')
     def test_single_instruction_link_requires_exact_approval(self):
@@ -184,8 +211,9 @@ class SharedGuidanceTests(unittest.TestCase):
         self.call('-forget', ref=current['ref'], revision=current['revision'])
         self.assertTrue(self.file.exists())
 
-    @unittest.skipUnless(os.name == 'posix', 'POSIX local file fixture')
     def test_owned_versions_supporting_text_and_setup(self):
+        if not self.call()['author_supported']:
+            self.skipTest('Private file creation is unavailable')
         files = {'SKILL.md': '---\nname: review\ndescription: Review an interface\n---\nRead the approved input.',
                  'scripts/check.py': 'raise RuntimeError("not executed")'}
         args = dict(kind='skill', name='review', files=files, ref=None, revision=None, approved=True)
@@ -203,15 +231,79 @@ class SharedGuidanceTests(unittest.TestCase):
             self.assertEqual(preview['state'], 'missing')
             self.assertFalse(preview['apply_supported'])
             self.assertFalse((self.project / '.claude').exists())
-            target = self.project / '.claude/skills/review'
-            target.parent.mkdir(parents=True)
-            target.symlink_to(Path(self.call()['resources'][0]['source_root']), target_is_directory=True)
-            self.assertEqual(self.call('-setup', ref=newer['ref'], revision=newer['revision'], harness='claude', scope='project', approved=True)['state'], 'linked-path-only')
-            self.assertEqual(self.call('-setup', ref=newer['ref'], revision=newer['revision'], harness='cline', scope='project', approved=True)['state'], 'unsupported')
+            if os.name == 'posix':
+                target = self.project / '.claude/skills/review'
+                target.parent.mkdir(parents=True)
+                target.symlink_to(Path(self.call()['resources'][0]['source_root']), target_is_directory=True)
+                self.assertEqual(self.call('-setup', ref=newer['ref'], revision=newer['revision'], harness='claude', scope='project', approved=True)['state'], 'linked-path-only')
+            self.assertEqual(self.call('-setup', ref=newer['ref'], revision=newer['revision'], harness='cline', scope='project', approved=True)['target'], '.cline/skills/review/SKILL.md')
 
-    @unittest.skipUnless(os.name == 'posix', 'POSIX file guards')
+    def test_import_pins_selection_and_preserves_external_and_owned_versions(self):
+        if not self.call()['author_supported']:
+            self.skipTest('Private file creation is unavailable')
+        body = b'---\r\nname: review\r\ndescription: Review an interface\r\n---\r\nUse the selected helpers.'
+        (self.source / 'SKILL.md').write_bytes(body)
+        (self.source / 'scripts').mkdir()
+        (self.source / 'scripts/check.py').write_text('raise RuntimeError("not executed")')
+        args = dict(self.args, kind='skill', files=['SKILL.md', 'scripts/check.py'])
+        original = self.register(args)
+        route = dict(ref=original['ref'], revision=original['revision'])
+        with self.assertRaises(ValueError):
+            self.call('-import', **route, approved=False)
+        with mock.patch('subprocess.Popen', side_effect=AssertionError('unexpected execution')):
+            imported = self.call('-import', **route, approved=True)
+        self.assertNotEqual(imported['ref'], original['ref'])
+        self.assertEqual(imported['imported_from'], route)
+        resource = next(item for item in self.call()['resources'] if item['ref'] == imported['ref'])
+        root = Path(resource['source_root'])
+        self.assertEqual((root / 'SKILL.md').read_bytes(), body)
+        self.assertFalse((root / 'notes.md').exists())
+        self.assertEqual((root / 'scripts/check.py').read_bytes(), (self.source / 'scripts/check.py').read_bytes())
+        (self.source / 'scripts/check.py').write_text('changed')
+        with self.assertRaises(ValueError):
+            self.call('-import', **route, approved=True)
+        self.assertEqual((root / 'scripts/check.py').read_text(), 'raise RuntimeError("not executed")')
+        edited = self.call('-author', ref=imported['ref'], revision=imported['revision'], approved=True,
+                           files={'SKILL.md':body.decode() + ' Revised.'}, kind='skill', name='edited')
+        self.assertEqual(edited['imported_from'], route)
+        self.assertEqual((self.source / 'SKILL.md').read_bytes(), body)
+
+    def test_owned_rejects_unsafe_paths_conflicts_and_substitution(self):
+        args = dict(kind='instruction', name='test', ref=None, revision=None, approved=True)
+        for path in ('../guide.md', 'NUL.md', 'CON .txt', 'COM1/review.md', 'text:read.md', 'test./x.md'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.call('-author', **args, files={path:'test'})
+        base = self.project / sg.STATE / 'shared-guidance'
+        with mock.patch.object(sg.guidance_paths, 'author_supported', return_value=False), self.assertRaises(ValueError):
+            self.call('-author', **args, files={'review.md':'test'})
+        self.assertFalse(base.exists())
+        if not self.call()['author_supported']:
+            self.skipTest('Private file creation is unavailable')
+        create = sg.guidance_paths.create_file
+        with mock.patch.object(sg.guidance_paths, 'create_file', side_effect=lambda parent, name, data:
+                               create(parent, name, b'replacement')), self.assertRaises(store.Conflict):
+            self.call('-author', **args, files={'guide.md':'requested'})
+        self.assertEqual(self.call()['resources'], [])
+
+    def test_owned_rejects_redirected_base(self):
+        if not self.call()['author_supported']:
+            self.skipTest('Private file creation is unavailable')
+        base = self.project / sg.STATE / 'shared-guidance'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(self.source), str(base))
+            self.addCleanup(base.rmdir)
+        else:
+            base.symlink_to(self.source, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.call('-author', kind='instruction', name='test', ref=None, revision=None,
+                      approved=True, files={'notes.md':'test'})
+        self.assertEqual(list(self.source.iterdir()), [self.file])
+        self.assertEqual(self.file.read_text(), 'Review the approved interface.')
+
     def test_reject_unsafe_files_without_mutating_sources(self):
-        (self.source / 'link.md').symlink_to(self.file)
+        if os.name == 'posix':
+            (self.source / 'link.md').symlink_to(self.file)
         os.link(self.file, self.source / 'hard.md')
         (self.source / 'binary.md').write_bytes(b'\xff\xfe')
         (self.source / 'secret.md').write_text('api_key: fixture-secret-value', encoding='utf-8')

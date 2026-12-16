@@ -551,7 +551,7 @@ class TomlScanner(Scanner):
             raise Unavailable()
         return codepoint
 
-    def key(self, parent, *, catalog=False):
+    def key(self, parent, *, catalog=False, connector_tool=False):
         # Opaque keys only contribute a keyed fingerprint. Quoted and bare spellings
         # of the same key map to the same fingerprint, including Unicode escapes.
         digest = self.fingerprint()
@@ -560,7 +560,7 @@ class TomlScanner(Scanner):
         def append(byte):
             digest.update(bytes((byte,)))
             if server is not None:
-                if byte in IDENTIFIER_BYTES or catalog and byte in b"@+:":
+                if byte in IDENTIFIER_BYTES or catalog and byte in b"@+:" or connector_tool and byte == 47:
                     server.append(byte)
                 else:
                     server.raw = None

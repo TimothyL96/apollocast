@@ -27,10 +27,10 @@ class Observation:
 class Exchange:
     """Progress the protocol only after a matching response has arrived."""
 
-    def __init__(self, *, cwd, prompt, timeout, publish):
+    def __init__(self, *, cwd, prompt, timeout, publish, requested=None):
         self.cwd = cwd
         self.prompt = prompt
-        self.session = acp.ReportSession(timeout=timeout, publish=publish)
+        self.session = acp.ReportSession(timeout=timeout, publish=publish, requested=requested)
 
     def start(self):
         return self.session.initialize()
@@ -171,7 +171,8 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
 
     if not current():
         return 'blocked', 'The native ACP executable, configuration scope or local version opt-in changed.'
-    exchange = Exchange(cwd=invocation.cwd, prompt=invocation.stdin, timeout=timeout, publish=publish)
+    exchange = Exchange(cwd=invocation.cwd, prompt=invocation.stdin, timeout=timeout, publish=publish,
+                        requested=invocation.requested)
     def admit(evidence):
         return current() and started(evidence)
     try:

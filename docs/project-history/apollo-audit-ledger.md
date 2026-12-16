@@ -3,6 +3,14 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Native capabilities and scoped delegation
+
+Base `53cd1a7`. [Batch 2](../../TODO.md#post-g11-closure-sequence) covers platform and ACP controls, local runtime checks, shared guidance, scoped catalogs and participant-bound delegation. Seventeen supported implementation items are closed. P03.1 and P03.3 still need native adapter work. Thirty implementation items remain overall, plus five optional research entries.
+
+Focused Windows runs used `python -I -B tests/verify.py --pattern` for platform foundation, ACP contract and stdio, adapters, Claude, integrations, capabilities, native catalog, shared guidance, MCP sources and inventory, native MCP, delegation, run API, run engine, documentation and verification. Across distinct suites 229 passed and 24 skipped. Concurrent compilation initially hit a Windows bytecode sharing error. The affected suites passed on sequential rerun. The managed ACP scheduler cases belong to the run engine suite and require POSIX.
+
+The four Node fixture suites passed 35 tests. Chromium Headless Shell passed the Builder and Office journeys, including selected-file import and the Cline catalog shortcut. An earlier Builder handoff timed out at the Office plan dialog. Two subsequent runs passed without relaxing assertions. No live vendor requests, real native registration, macOS or Linux execution, or full CI result is claimed. See [human verification](../human-verification.md#native-routes-after-batch-2).
+
 ## 2026-12-17 | Execution completeness on supported routes
 
 Base `97617b4`. The eleven Batch 1 items cover 1C (one), 1D (two), 1E (five) and 1F (three). See the [execution map](../feature-map.md#execution-controls) and [remaining implementation](../../TODO.md#post-g11-closure-sequence). The backlog has 47 mandatory items and five optional research entries.

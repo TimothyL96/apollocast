@@ -1060,6 +1060,10 @@ function guidanceLabel(ref) {
   const item = (catalog?.shared_guidance || []).find(resource => resource.ref === ref);
   return item ? `${item.name} · ${item.kind} · ${item.origin} (${item.state})` : `${ref} · unresolved local reference`;
 }
+function guidanceDependencies(info) {
+  const count = (value, noun) => value + " " + noun + (value === 1 ? "" : "s");
+  return `Simple Markdown links · ${count(info.selected.length, "selected file")} · ${count(info.unselected_links, "link")} outside the selection · ${count(info.unsupported_links, "unsupported link")}. Other dependencies remain unverified.`;
+}
 function guidanceChoices(parent, title, selected, update) {
   const box = element("fieldset", undefined, "execution-choices");
   box.append(element("legend", title));
@@ -1286,6 +1290,7 @@ function openContext(node) {
       if (!composition.isConnected || contextSeat !== node || JSON.stringify(selection()) !== JSON.stringify(request)) return;
       composition.replaceChildren(element("p", result.guidance ? "Text composition only; native activation and dependency coverage unverified." : "No selected shared guidance."));
       for (const layer of result.layers) composition.append(element("p", `${layer.layer} · ${guidanceLabel(layer.ref)} · ${layer.disposition} · ${layer.revision.slice(0,12)}`));
+      for (const info of result.dependencies || []) composition.append(element("p", guidanceLabel(info.ref) + " · " + guidanceDependencies(info), "hint"));
       if (result.digest) composition.append(element("p", "Composition digest: " + result.digest, "readiness-paths"));
     } catch (error) {
       if (composition.isConnected && contextSeat === node && JSON.stringify(selection()) === JSON.stringify(request)) composition.textContent = error.message;

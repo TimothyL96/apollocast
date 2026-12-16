@@ -156,6 +156,11 @@ def verified_evidence(root, observed, recorded):
     if (len(records) > MAX_ATTEMPT_CALLS or any(not isinstance(item, dict) for item in records)
             or sum("receipt" in item for item in records) != 1):
         raise ValueError("Native MCP evidence requires one completed approved call")
+    # A single-use grant cannot have been consumed before its only receipt.
+    # Check the independent audit even if telemetry repeats the same sequence.
+    completed = next(index for index, item in enumerate(records) if "receipt" in item)
+    if any(item.get("denied") == "grant-already-used" for item in records[:completed]):
+        raise ValueError("Native MCP retry denial precedes the approved call")
     receipt = observed.receipt
     proof = {}
     if "telemetry_sha256" in recorded:

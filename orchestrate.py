@@ -145,8 +145,13 @@ def main():
     version.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode"))
     version.add_argument("--approve-local-probe", action="store_true",
                          help="trust the installed executable for a disposable version probe")
-    for diagnostic in (trial, version):
-        diagnostic.add_argument("--stamp", help="optional exact executable revision from integrations inventory")
+    preflight = commands.add_parser("integration-preflight", help="run the local dispatch checks without a model prompt",
+                                    allow_abbrev=False)
+    preflight.add_argument("--harness", required=True, choices=("codex", "claude", "copilot", "cline", "opencode"))
+    preflight.add_argument("--approve-local-probe", action="store_true",
+                           help="trust this installation for version and applicable local sign-in or metadata checks")
+    for diagnostic in (trial, version, preflight):
+        diagnostic.add_argument("--stamp", help="inventory preflight_stamp for runtime checks, version_stamp for version or capability checks")
     inventory = commands.add_parser("integrations", help="metadata-only local integration inventory", allow_abbrev=False)
     runtime = commands.add_parser("runtime-check", help="metadata-only native runtime request check", allow_abbrev=False)
     runtime.add_argument("--harness", required=True)
@@ -157,7 +162,7 @@ def main():
     credential = commands.add_parser("integration-credential", help="explicit project credential metadata check", allow_abbrev=False)
     credential.add_argument("--harness", choices=("claude",), required=True)
     credential.add_argument("--approve-metadata-check", action="store_true")
-    interfaces = [check, setup, trial, version, inventory, runtime, credential]
+    interfaces = [check, setup, trial, version, preflight, inventory, runtime, credential]
     for name, help_text in (("assignment", "create and edit local assignments"),
                             ("ticket", "compatibility alias for assignment"),
                             ("capability", "inspect native metadata and manage explicitly selected shared guidance"),
@@ -209,8 +214,8 @@ def main():
                        help="repeat for each desired change (preview defaults to workspace)")
     setup.add_argument("--apply", action="store_true", help="create the selected entries")
     args = parser.parse_args()
-    if args.command in ("integration-check", "integration-version") and not args.approve_local_probe:
-        (trial if args.command == "integration-check" else version).error("--approve-local-probe is required; this launches the trusted installed executable")
+    if args.command in ("integration-check", "integration-version", "integration-preflight") and not args.approve_local_probe:
+        (trial if args.command == "integration-check" else preflight if args.command == "integration-preflight" else version).error("--approve-local-probe is required; this launches the trusted installed executable")
     if args.command == "integration-credential" and not args.approve_metadata_check:
         credential.error("--approve-metadata-check is required")
     if args.command == "prepare" and args.apply and not args.select:
@@ -226,7 +231,7 @@ def main():
             args.command = "ticket"
         if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "research", "amend", "review", "patch-check", "intake", "mcp", "capability"):
             return execute(args, project) or 0
-        if args.command in ("integrations", "runtime-check", "integration-check", "integration-version", "integration-credential"):
+        if args.command in ("integrations", "runtime-check", "integration-check", "integration-version", "integration-preflight", "integration-credential"):
             import json
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             sys.dont_write_bytecode = True
@@ -234,6 +239,11 @@ def main():
             if args.command == "integrations":
                 result = integration.overview()
                 code = 0
+            elif args.command == "integration-preflight":
+                row = next(item for item in integration.overview()["harnesses"] if item["harness"] == args.harness)
+                stamp = args.stamp if args.stamp is not None else row["preflight_stamp"]
+                result = integration.preflight(project, args.harness, stamp, args.approve_local_probe)
+                code = int(result["state"] == "blocked")
             elif args.command == "integration-credential":
                 result = integration.credential_check(project, args.harness, args.approve_metadata_check)
                 code = int(result["credential_state"] != "present")

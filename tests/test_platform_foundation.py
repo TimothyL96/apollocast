@@ -17,6 +17,15 @@ from run_engine import adapters, claude, posix_process, process
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_dispatch_requires_recoverable_owner_and_group_inspection(self):
+        with mock.patch.object(process, 'backend', return_value='windows-job'), \
+                mock.patch.object(process, 'Job', create=True), \
+                mock.patch.object(process, 'process_identity', return_value=('unknown', None)):
+            self.assertFalse(process.available())
+        with mock.patch.object(os.path, 'isfile', return_value=False):
+            self.assertIsNone(posix_process.process_list())
+            self.assertFalse(posix_process.supported())
+
     def test_macos_fallbacks_and_absolute_path_order(self):
         home = Path.cwd() / 'fake home'
         custom = home / 'custom bin'

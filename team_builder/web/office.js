@@ -997,6 +997,7 @@ function replayProjection() {
         attempt.ended_event = event.id;
         attempt.reason = details.reason;
         if (details.confirmed) attempt.confirmed = details.confirmed;
+        if (details.acp_options) attempt.acp_options = details.acp_options;
         attempt.evidence = ownEvidence(event);
         job.state = attempt.state === "deferred" ? "pending" : attempt.state;
         job.reason = details.reason;
@@ -1635,6 +1636,30 @@ async function openDelegationQueue(trigger) {
               });panel.append(approve);
             }catch(error){if(active()&&op===operation)setText(note,error.message);}finally{control.disabled=false;}
           });item.append(control);
+        }
+        if(entry.state==="current"){
+          const registration=element("details");
+          registration.append(element("summary","Connect a local client"));
+          const actor=element("select"), client=element("select");
+          for(const id of new Set([g.requester,g.recipient])) actor.append(new Option(id,id));
+          for(const name of ["codex","claude","copilot","cline","opencode","other"]) client.append(new Option(name,name));
+          labeled(registration,"Participant",actor);
+          labeled(registration,"Native client",client);
+          const config=element("section");
+          let generation=0;
+          actor.onchange=client.onchange=()=>{generation++;config.replaceChildren();};
+          registration.append(button("Prepare local stdio settings",async()=>{
+            const selected=++generation;
+            config.replaceChildren();
+            try{
+              const data=await api("delegation-registration",{grant:g.id,actor:actor.value,harness:client.value});
+              if(!active()||generation!==selected)return;
+              config.append(element("p",data.instructions),element("p",data.note),
+                facts([["Client",data.harness],["Registration guide",data.guide],["Allowed tools",data.tools.join(", ")],["Private environment variable",data.required_environment[0]]]),
+                element("pre",JSON.stringify({command:data.command,args:data.args},null,2),"readiness-paths"));
+            }catch(error){if(active()&&generation===selected)config.replaceChildren(element("p",error.message));}
+          }),config);
+          item.append(registration);
         }
         if(entry.admitted)item.append(button("Open approved run",()=>openRelatedRun(entry.admitted.id)));
         if(entry.state==="current"&&!entry.admitted){
@@ -2437,7 +2462,10 @@ function openAttempts(run, id, trigger) {
       ["Attempt", attempt.id], ["Start", clock(attempt.started_at, false)], ["End", clock(attempt.ended_at, false)],
       ["Elapsed", elapsedText(attempt.elapsed_ms)], ["Dispatched", clock(attempt.dispatched_at, false)],
       ["Harness", attempt.harness], ["Version", attempt.version], ["Requested", formatSettings(attempt.requested)],
-      ["Confirmed", formatSettings(attempt.confirmed)], ["Reported tokens", attempt.harness && (usage || "Unknown")],
+      ["Confirmed", formatSettings(attempt.confirmed)],
+      ["Session model selection",attempt.acp_options?.model],
+      ["Session reasoning selection",attempt.acp_options?.thought_level],
+      ["Reported tokens", attempt.harness && (usage || "Unknown")],
       ["CLI cost estimate", estimate === undefined ? null : estimate.toLocaleString(undefined, {maximumFractionDigits: 8}) + " USD"],
       ["Billed cost", attempt.harness && "Unknown"], ["Reason", attempt.reason],
       ["Start event", attempt.started_event], ["Dispatch event", attempt.dispatched_event], ["Finish event", attempt.ended_event],

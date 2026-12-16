@@ -387,7 +387,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await capture("integrations");
   await wait("!document.querySelector('#native-catalog-refresh').disabled");
   assert.deepEqual(await js("[...document.querySelectorAll('[data-resources]')].map(e => e.dataset.resources)"), integrationHarnesses);
-  assert.equal(await js("document.querySelector('[data-catalog-for=cline]').disabled"), true);
+  assert.equal(await js("document.querySelector('[data-catalog-for=cline]').disabled"), false);
   await pointerClick("[data-resources=claude] summary");
   await js("document.querySelector('[data-harness=claude].integration-card').scrollIntoView({block:'center'})");
   await capture("agent-resources");
@@ -397,6 +397,53 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.match(await js("document.querySelector('#native-catalog-records').textContent"), /Uninspected/);
   await pointerClick("[data-shared-for=claude]");
   assert.equal(await js("document.activeElement.id"), "shared-guidance-heading");
+  // Inspect only explicit text files in the disposable fixture. Confirm the
+  // copy for this revision only, without installing or activating any skill.
+  const guidanceRoot = path.join(fixture, "local-guide");
+  await fs.mkdir(guidanceRoot);
+  await fs.writeFile(path.join(guidanceRoot, "notes.md"), "Review [extra](extra.md).");
+  await fs.writeFile(path.join(guidanceRoot, "extra.md"), "unselected-private-text");
+  await pointerClick("#shared-reference-form > summary");
+  await type("#shared-reference-name", "LocalReview");
+  await type("#shared-reference-root", guidanceRoot);
+  await type("#shared-reference-files", "notes.md");
+  const confirmGuidance = async (name, message) => js(`(() => {
+    const original = window.confirm;
+    try {
+      window.confirm = prompt => prompt.startsWith(${literal(message)});
+      [...document.querySelectorAll("#integrations-page button")].find(b => b.textContent === ${literal(name)}).click();
+    } finally { window.confirm = original; }
+  })()`);
+  await confirmGuidance("Inspect selected text files", "Read only the selected local text files?");
+  await wait("!!document.querySelector('#shared-reference-preview button')");
+  await pointerClick("#shared-reference-preview button");
+  await wait("document.querySelector('#shared-guidance-list').textContent.includes('LocalReview')");
+  await js(`(() => {
+    const scope = document.querySelector('#shared-guidance-list [aria-label="Native scope"]');
+    scope.value = "project";
+    scope.dispatchEvent(new Event("change"));
+  })()`);
+  await pointerClick("#shared-guidance-list button:first-of-type");
+  await wait("document.querySelector('#shared-guidance-list').textContent.includes('1 link outside the selection')");
+  assert.doesNotMatch(await js("document.querySelector('#shared-guidance-list').textContent"), /extra.md|unselected-private-text/);
+  const canAuthor = await js("api('runs-shared-guidance').then(r => r.author_supported)");
+  if (canAuthor) {
+    await confirmGuidance("Import as owned copy", "Copy these registered text files into a new private revision of LocalReview?");
+    await wait("document.querySelector('#shared-guidance-list').textContent.includes('Imported from revision')");
+    const copy = await js("api('runs-shared-guidance').then(r => r.resources.find(item => item.origin === 'owned'))");
+    assert.deepEqual(copy.files.map(file => file.path), ["notes.md"]);
+    assert.equal(await fs.readFile(path.join(copy.source_root, "notes.md"), "utf8"), "Review [extra](extra.md).");
+    await assert.rejects(fs.access(path.join(copy.source_root, "extra.md")), {code:"ENOENT"});
+  }
+  await js(`(async () => {
+    const {resources} = await api("runs-shared-guidance");
+    for (const {ref, revision, name} of resources) {
+      if (name === "LocalReview") await api("runs-shared-guidance-forget", {ref, revision});
+    }
+    document.querySelector("#shared-reference-form").open = false;
+  })()`);
+  await pointerClick("#shared-guidance-refresh");
+  await wait("!document.querySelector('#shared-guidance-list').textContent.includes('LocalReview')");
   // Hold the first inventory response while switching agents.
   await js(`(() => {
     const original = window.fetch;

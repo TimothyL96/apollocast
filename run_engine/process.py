@@ -237,7 +237,7 @@ def available():
         return False
     try:
         with Job():
-            return True
+            return process_identity(os.getpid())[1] is not None
     except OSError:
         return False
 
@@ -248,7 +248,7 @@ def capabilities():
     kind = backend()
     if kind == "windows-job":
         probe_available = managed
-        reason = None if managed else "Windows Job Objects are unavailable."
+        reason = None if managed else "Windows Job Objects or process ownership evidence are unavailable."
     elif kind == "posix-process-group":
         probe_available = True
         reason = ("Trusted local execution uses ordinary process-group cleanup, not a sandbox. "

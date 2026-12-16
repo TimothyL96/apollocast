@@ -256,21 +256,29 @@
       const status = element("span", mismatch ? "Version incompatible" : integrationStates[row.state] || "Unknown", "integration-status");
       status.dataset.state = mismatch ? "blocked" : row.state;
       heading.append(name, status); header.append(emblem, heading);
-      card.append(header, element("p", row.reason, "integration-reason"));
+      card.append(header, element("p", row.preflight?.note || row.reason, "integration-reason"));
       const facts = element("dl", undefined, "integration-facts");
       const versionNote = {"matches-pin":"matches route pin", mismatch:"incompatible with current route pin",
         unqualified:"no qualified version"}[row.version_compatibility];
       integrationFact(facts, "Version", row.version ? row.version + (versionNote ? " · " + versionNote : "") :
         (row.version_status === "unknown" ? "Could not verify" : "Not checked"));
-      integrationFact(facts, "Account", "Not checked");
+      integrationFact(facts, "Account", row.preflight?.account === "local-sign-in" ? "Local sign-in detected" :
+        row.preflight?.account === "native-unverified" ? "Managed by native CLI" : row.preflight ? "Unverified" : "Not checked");
+      if (row.preflight) {
+        integrationFact(facts, "Local checks", row.preflight.state === "blocked" ? "Blocked" : "Passed");
+        integrationFact(facts, "Model access", "No inference attempted");
+      }
       integrationFact(facts, "Credentials", row.credential_observation ?
         ({present:"Metadata present", missing:"Metadata missing", unavailable:"Metadata unavailable"}[row.credential_observation.credential_state] || "Unknown") :
         "Not checked");
       integrationFact(facts, "Apollo route", row.job_types.length ? row.job_types.map(key => jobLabels[key] || key).join(" · ") + (row.protocol === "acp-v1" ? " (opt-in native ACP)" : " (restricted)") : "Discovery only");
-      integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : (row.harness === "opencode" ? "Settings and skills available to inspect" : "No catalog on this route"));
+      integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : (row.extension_inventory === "guidance-only" ? "Instructions and skills available to inspect" : "Settings and skills available to inspect"));
       card.append(facts);
       const actions = element("div", undefined, "integration-actions");
       actions.append(nativeGuide(row));
+      if (row.preflight_stamp) {
+        actions.append(button(row.preflight ? "Recheck runtime" : "Check runtime", () => checkIntegrationVersion(row,true)));
+      }
       if (row.version_check_available) {
         const check = button(row.version_status === "not-checked" ? "Check version" : "Recheck version", () => checkIntegrationVersion(row));
         check.dataset.versionCheck = row.harness;
@@ -350,6 +358,7 @@
     try {
       const observed = await api("runs-integration-credential", {harness:row.harness, approved:true});
       if (observed.harness !== row.harness) throw Error("Observation changed");
+      row.preflight = null;
       row.credential_observation = observed;
       renderIntegrations(integrationSnapshot);
       integrationsMessage.textContent = observed.note;
@@ -364,15 +373,22 @@
       if (!$('integrations-page').hidden) integrationsRefresh.focus();
     }
   }
-  async function checkIntegrationVersion(row) {
+  async function checkIntegrationVersion(row, runtime=false) {
     if (integrationBusy || !integrationSnapshot || !row.version_stamp) return;
-    if (!window.confirm("Run the installed " + row.label + " CLI with --version? Only continue if you trust this executable. The check uses a temporary configuration; no model prompt or login is requested.\n\n" + row.installation.executable)) return;
+    const check = runtime ? (row.harness === "codex" ? "version, instruction locations and local sign-in status" :
+      row.harness === "claude" ? "version, policy and credential metadata" : "version and native configuration scope") :
+      "version with a temporary configuration";
+    if (!window.confirm("Check "+row.label+" "+check+"? Continue only if you trust this executable. No model prompt will be sent.\n\n"+row.installation.executable)) return;
     integrationBusy = true;
     integrationsRefresh.disabled = true;
     integrationsContent.inert = true;
-    integrationsMessage.textContent = "Checking " + row.label + " version…";
+    integrationsMessage.textContent = "Checking " + row.label + (runtime ? " runtime…" : " version…");
     try {
-      const observed = await api("runs-integration-version", {harness:row.harness, stamp:row.version_stamp, approved:true});
+      const observed = await api(runtime ? "runs-integration-preflight" : "runs-integration-version",
+        {harness:row.harness, stamp:runtime ? row.preflight_stamp : row.version_stamp, approved:true});
+      if (runtime && observed.preflight_stamp !== row.preflight_stamp) throw Error("Route changed");
+      row.preflight = runtime ? observed : null;
+      if (runtime && row.harness === "claude") row.credential_observation = {credential_state:observed.credential};
       if (observed.version_stamp !== row.version_stamp || observed.harness !== row.harness ||
           observed.expected_version !== row.expected_version || observed.protocol !== row.protocol) throw Error("Observation changed");
       row.version = observed.version;
@@ -386,7 +402,7 @@
       integrationSnapshot = null;
       updateIntegrationHints(null);
       integrationsContent.hidden = true;
-      integrationsMessage.textContent = "Version check failed or the installation changed. Refresh before trying again.";
+      integrationsMessage.textContent = "Local check failed or the installation changed. Refresh before trying again.";
     } finally {
       integrationBusy = false;
       integrationsRefresh.disabled = false;
@@ -469,7 +485,8 @@
         const value = item.value && row.freshness === "current" ? ` · ${item.value}` : "";
         const conflict = item.possible_conflicts?.length ? ` · Possible overlap: ${item.possible_conflicts.join(", ")}` : "";
         const competing = item.competing_declarations?.length ? ` · Competing declarations: ${item.competing_declarations.map(peer => `${peer.source}: ${peer.name}${peer.value ? " = " + peer.value : ""}`).join(", ")}` : "";
-        list.append(element("li", `${item.kind}: ${item.name}${value} · ${catalogRecordState(item)}${conflict}${competing}`));
+        const blocked = item.disabled_in_sources?.length ? ` · Parent connector disabled in ${item.disabled_in_sources.join(", ")}` : "";
+        list.append(element("li", `${item.kind}: ${item.name}${value} · ${catalogRecordState(item)}${blocked}${conflict}${competing}`));
       }
       content.append(list, element("p", row.records[0].precedence_note));
     } else content.append(element("p", "No retained declarations from this source. This is not proof that native resources are absent."));
@@ -647,6 +664,12 @@
       const card = element("section", undefined, "inventory-server");
       card.append(element("h3", `${item.name} · ${item.kind}`), element("p", `${item.origin} · ${item.state} · ${item.files.length} selected files`),
         element("p", item.files.map(file => file.path).join(", "), "hint"));
+      if (item.imported_from) {
+        const original = result.resources.find(resource => resource.ref === item.imported_from.ref);
+        const status = original?.revision === item.imported_from.revision && original.state === "registered"
+          ? "original registration current" : "original changed or unavailable";
+        card.append(element("p", `Imported from revision ${item.imported_from.revision.slice(0, 12)} · ${status}. This copy is independent.`, "hint"));
+      }
       const target = element("div"), scope = element("select"), harness = element("select");
       for (const name of ["codex", "claude", "copilot", "opencode", "cline"]) harness.add(new Option(name, name));
       for (const name of ["user", "project"]) scope.add(new Option(name, name));
@@ -665,7 +688,11 @@
           element("p", "Selected source root: " + preview.source_root), element("p", preview.precedence),
           element("p", preview.authentication), element("p", preview.reload),
           element("p", preview.dependency_coverage + " · " + preview.link_scope),
+          element("p", guidanceDependencies(preview.dependencies)),
           element("p", "Native activation: " + preview.native_activation), element("p", preview.action));
+        for (const alternative of preview.alternatives) {
+          target.append(element("p", `Other project instructions · ${alternative.target} · ${alternative.state}`));
+        }
         if (preview.apply_supported) {
           const link = preview.link;
           const review = button("Review project link", () => sharedWork(async () => {
@@ -686,7 +713,15 @@
           target.append(review);
         }
       })), target);
-      if (item.origin === "owned" && item.state === "registered") card.append(button("Revise owned text", () => sharedWork(async () => {
+      if (result.author_supported && item.origin === "reference" && item.state === "registered") {
+        card.append(button("Import as owned copy", () => sharedWork(async () => {
+          if (!window.confirm(`Copy these registered text files into a new private revision of ${item.name}?\n\n${item.files.map(file => file.path).join("\n")}\n\nFuture changes to the original will not update this copy.`)) return "Import cancelled.";
+          await api("runs-shared-guidance-import", {...route, approved:true});
+          await sharedList();
+          return "Imported the selected files. Select the owned copy in the team or agent settings to use it.";
+        })));
+      }
+      if (result.author_supported && item.origin === "owned" && item.state === "registered") card.append(button("Revise owned text", () => sharedWork(async () => {
         const view = await api("runs-shared-guidance-view", {...route, approved:true});
         authorRevision = route; $("shared-author-form").open = true;
         $("shared-author-kind").value = item.kind; $("shared-author-name").value = item.name;
@@ -707,14 +742,17 @@
   }
   function refreshSharedGuidance() { return sharedWork(sharedList); }
   $("shared-guidance-refresh").onclick = refreshSharedGuidance;
+  $("shared-reference-form").addEventListener("input", () => $("shared-reference-preview").replaceChildren());
   $("shared-reference-inspect").onclick = () => {
     const values = referenceValues();
     if (!window.confirm("Read only the selected local text files? Review them for private information before sending any approved plan to a native account.")) return;
     sharedWork(async () => {
       const result = await api("runs-shared-guidance-inspect", values);
+      if (JSON.stringify(referenceValues()) !== JSON.stringify(values)) return "Selection changed. Inspect the current files again.";
       const preview = $("shared-reference-preview");
       preview.replaceChildren(element("p", result.resource.files.map(file => file.path + " · " + file.bytes + " bytes").join("; ")),
         button("Register this inspected revision", () => sharedWork(async () => {
+          if (JSON.stringify(referenceValues()) !== JSON.stringify(values)) return "Selection changed. Inspect the current files again.";
           await api("runs-shared-guidance-register", {...values, digest:result.digest}); preview.replaceChildren(); await sharedList();
         })));
     });

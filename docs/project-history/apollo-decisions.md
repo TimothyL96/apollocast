@@ -5,6 +5,12 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-17 | Native capabilities and scoped delegation
+
+Keep local discovery passive. A user-approved runtime check calls the same adapter preflight as dispatch. A session that contradicts an approved model or reasoning selection cannot publish a report. Credentials stay with the native account or the existing restricted credential route.
+
+Use independent, revision-bound copies for guidance import. Preview participant-specific delegation settings without exposing a bearer. Rotation invalidates the old launch binding. Keep native extension activation blocked until one route can enforce an explicit allowlist. The [Codex App Server documentation](https://developers.openai.com/codex/app-server/) describes `plugin/list` as under development and includes marketplace discovery. That surface falls outside the approved inventory scope.
+
 ## 2026-12-17 | Execution completeness on supported routes
 
 Use the same frozen job graph for directional report filtering, evidence thresholds, optional peer fallback and scoped advisory intervention. Let human reviewers copy decision rules without reusing the original ballots or passing status. A fresh protected check can disqualify a candidate even when every preference supports it.

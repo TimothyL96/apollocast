@@ -23,6 +23,37 @@ def host(available=False, probe=True):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_operator_preflight_binds_installation_and_projects_only_safe_results(self):
+        with tempfile.TemporaryDirectory() as location:
+            project = Path(location).resolve()
+            executable = project / "test runtime.exe"
+            executable.write_bytes(b"fixture")
+            executable.chmod(0o700)
+            with mock.patch.object(integration, "discover", return_value=installation(str(executable))), \
+                 mock.patch.object(process, "capabilities", return_value=host(True)), \
+                 mock.patch.object(adapters, "probe_adapter") as probe:
+                row = integration.overview()["harnesses"][0]
+                args = dict(harness="codex", stamp=row["preflight_stamp"], approved=True)
+                self.assertEqual(row["next_step"], "check-runtime")
+                for change in (dict(approved=False), dict(stamp="stale")):
+                    with self.assertRaises(ValueError):
+                        runs.perform(project, "integration-preflight", dict(args, **change))
+                probe.assert_not_called()
+                probe.return_value = dict(ready=True, version=adapters.CODEX_VERSION, login="chatgpt",
+                                          credential_revision="private", raw="private")
+                observed = runs.perform(project, "integration-preflight", args, expected_identity=(17, 22))
+                self.assertEqual(observed["account"], "local-sign-in")
+                self.assertEqual(observed["inference"], "not-verified")
+                self.assertNotIn("private", repr(observed))
+                probe.assert_called_once_with("codex", cwd=project, expected_stamp=row["version_stamp"],
+                                              expected_identity=(17, 22))
+                def change(*args, **kwargs):
+                    executable.write_bytes(b"changed fixture")
+                    return probe.return_value
+                probe.side_effect = change
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    runs.perform(project, "integration-preflight", args)
+
     def test_native_profiles_require_explicit_supported_pins(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory).resolve() / 'fixture'

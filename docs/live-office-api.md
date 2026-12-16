@@ -12,6 +12,7 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `setup` | `selections` optional array | Local executable discovery, marker status and process lifecycle availability. An explicit selection also returns its file preview and `digest`. Harnesses remain `unverified` at this stage. |
 | `setup-apply` | `selections`, `digest` | Applies the exact previewed `prepare` selection to the bound project. Choices are `workspace`, `codex`, `claude`, and `copilot`. It creates only prepared paths and markers. |
 | `integrations` | Empty object | Local native route discovery and schema-v1 `capability_manifest` per route; no process launch. |
+| `integration-preflight` | `harness`, `stamp` (inventory `preflight_stamp`), `approved: true` | Run local adapter checks without inference. Refresh if route identity changes. |
 | `integration-version` | `harness`, `stamp`, `approved: true` | Exact executable revision-bound version diagnostic; no readiness claim. |
 | `integration-capabilities` | `harness`, `stamp`, `approved: true` | Trusted ACP initialize-only diagnostic, sanitized fixed advertisements and timestamp; no model prompt or grant. |
 | `integration-runtime` | `settings` (harness/provider/model/reasoning subset), optional `job_kind` (`harness` or `edit`), optional `include_declarations: true` | Metadata-only shared request validator; separates syntax, installation and route from actual observed settings. Optional current previously consented model IDs with source provenance, bounded to 32; no launch or approval. |
@@ -30,7 +31,8 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `shared-guidance-compose` | `team`, `seat`, `task` (ordered lists of registered IDs), `approved: true` | Metadata-only exact composition digest and ordered layer dispositions, including deduplicated aliases; no text disclosure, new manifest version, grant or native activation. Uses the same frozen selection checks as planning. |
 | `shared-guidance-inspect` | `root`, `kind` (`instruction` or `skill`), `name`, ordered `files` (relative text paths), `approved: true` | Metadata and registration digest; no registration or native change. |
 | `shared-guidance-register` | Same fields plus exact `digest` | Registers that inspected source revision; rejects drift and conflicting registration changes. |
-| `shared-guidance-author` | `kind`, `name`, `files` (relative path to exact text object, `SKILL.md` first for skills), `ref`, `revision` (both null for new), `approved: true` | Creates a private new owned revision; POSIX only. No external overwrite or script execution. |
+| `shared-guidance-author` | `kind`, `name`, `files` (relative path to exact text object, `SKILL.md` first for skills), `ref`, `revision` (both null for new), `approved: true` | Creates a private new owned revision when `author_supported`. No external overwrite or script execution. |
+| `shared-guidance-import` | `ref`, `revision`, `approved: true` | Copy the selected registered text to a fresh owned resource with `imported_from` provenance. |
 | `shared-guidance-view` | `ref`, exact `revision`, `approved: true` | Exact selected text for local review; rejects changed sources. |
 | `shared-guidance-forget` | `ref`, exact `revision` | Removes the registration without deleting original or owned files. |
 | `shared-guidance-setup` | `ref`, exact `revision`, `harness`, `scope` (`user` or `project`), `approved: true` | Read-only native target preview with selected-file metadata, dependency and link-scope limits. Eligible Claude project instructions include `apply_supported: true`, the proposed `link` and `link_digest`. Effective precedence remains unknown. |
@@ -45,6 +47,7 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `collective` | Run `id`; optional `observer`, `after`, `through`, `limit` | Planned topology plus bounded job/evidence graph (prepared vs dispatched metadata), or scope-filtered recorded lifecycle metadata and advisory inspection proposals. Operator-only, no native dispatch. |
 | `candidate-compare` | Run `id`, `alternatives` (1–7 distinct other run IDs) | Revalidates same-project compatible protected evaluator and reviewed candidate evidence, reports eligibility/abstention. No approval, merge or export. |
 | `candidate-ballot-input` | Run `id`, `alternatives` | Exact metadata-only instruction for separately reviewed voter jobs. No execution or ballot acceptance. |
+| `delegation-registration` | `grant`, `actor`, `harness` | Preview participant-bound stdio launch, lease and tool names. No token returned or client installed. |
 | `delegation-queue` | Optional `before`, `limit` (1-25) | Paged project grant/proposal metadata and admitted-run references; no raw question text, credentials or lease identifiers. Current state is not execution readiness. |
 | `delegation-proposal` | `proposal`, optional `approval` | Reconstruct exact eligible plan/readiness or approve it with the normal journal; does not start. |
 | `delegation-revoke` | `grant`, optional `approval` | Exact revoke preview or confirmation; existing approved runs unchanged. |

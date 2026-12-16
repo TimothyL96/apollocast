@@ -232,7 +232,8 @@ def inventory(*, host=None, installations=None):
                            activation=('APOLLO_' + name.upper() + '_ACP_VERSION' if native_acp(name) else
                                        'APOLLO_CLAUDE_POSIX_VERSION' if name == 'claude' and host['backend'] == 'posix-process-group' else None),
                            version_check_available=bool(info['executable'] and host['probe_available']),
-                           extension_inventory='configured-sources' if name in ('codex', 'claude', 'copilot') else 'not-implemented',
+                           extension_inventory='configured-sources' if name in ('codex', 'claude', 'copilot') else
+                               'guidance-only' if name == 'cline' else 'settings-and-guidance',
                            provider_settings='existing-restricted' if name in ('codex', 'claude', 'copilot') else 'native-only'))
     return dict(host=host, harnesses=result,
                 openchamber=dict(state='not-checked', via='opencode',
@@ -280,7 +281,57 @@ def overview():
         row['runtime_contract'] = adapters.runtime_contract(row['harness'])
         row['capability_manifest'] = route_manifest(row)
         row['readiness'] = readiness_metadata(row)
+        row['preflight_stamp'] = preflight_stamp(row)
+        row['next_step'] = next_step(row)
     return result
+
+
+def next_step(row):
+    """One local action. Never infer an account, entitlement or model response."""
+    return {"missing": "install-guide", "invalid-location": "check-location",
+            "launcher-only": "select-executable", "host-blocked": "check-platform",
+            "discovery-only": "review-opt-in"}.get(row["state"],
+                "check-runtime" if row.get("preflight_stamp") else "refresh")
+
+
+def preflight_stamp(row):
+    from tool_catalog.checks import digest
+    if row["state"] != "check-required" or not row.get("version_stamp"):
+        return None
+    return digest({key: row.get(key) for key in ("harness", "protocol", "expected_version",
+                   "version_stamp", "configuration_scope", "authentication", "job_types")})
+
+
+def preflight(project, harness, stamp, approved, *, expected_identity=None):
+    """Share the dispatch probe. Never prepare a job, decrypt a saved key or send a turn."""
+    from . import adapters
+    if approved is not True or not isinstance(harness, str) or harness not in ROUTES or not stamp:
+        raise ValueError("Select a managed route and approve its local preflight.")
+
+    def current():
+        row = next(item for item in overview()["harnesses"] if item["harness"] == harness)
+        if row["preflight_stamp"] != stamp:
+            raise ValueError("Installation or route changed. Refresh Integrations.")
+        return row
+
+    row = current()
+    report = adapters.probe_adapter(harness, cwd=project, expected_stamp=row["version_stamp"],
+                                    expected_identity=expected_identity)
+    current()
+    ready = report["ready"] and report.get("version") == row["expected_version"]
+    account = ("local-sign-in" if ready and harness == "codex" and report.get("login") == "chatgpt"
+               else "native-unverified" if native_acp(harness) else "not-verified")
+    version = report.get("version")
+    return dict(harness=harness, preflight_stamp=stamp, protocol=row["protocol"],
+                version=version, version_stamp=row["version_stamp"], expected_version=row["expected_version"],
+                version_status="observed" if version else "unknown",
+                version_compatibility="unknown" if not version else
+                    "matches-pin" if version == row["expected_version"] else "mismatch",
+                account=account, credential=report.get("credential", "not-checked"),
+                state="local-checks-passed" if ready else "blocked",
+                inference="not-verified", permissions="per-job-approval-required",
+                note=report.get("reason") or ("Local checks passed. Review job access and costs before approval."
+                     if ready else "Check the selected installation and version."))
 
 
 def readiness_metadata(row):

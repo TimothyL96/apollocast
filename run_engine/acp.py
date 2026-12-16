@@ -99,12 +99,15 @@ class ReportSession:
     check, and must discard this object if the transport reports a failure.
     """
 
-    def __init__(self, *, timeout, publish=lambda _: None, clock=time.monotonic):
+    def __init__(self, *, timeout, publish=lambda _: None, clock=time.monotonic, requested=None):
         if type(timeout) not in (int, float) or not 0 < timeout <= 3600:
             raise ValueError('Invalid ACP session timeout')
         self.clock = clock
         self.deadline = clock() + timeout
         self.publish = publish
+        self.requested = {category: requested[key] for category, key in
+                          (("model", "model"), ("thought_level", "reasoning"))
+                          if requested and requested.get(key)}
         self.frames = Frames()
         self.phase = 'new'
         self.pending = None
@@ -120,6 +123,29 @@ class ReportSession:
         # Local correlation only. Never retain tool names, titles, arguments,
         # results, paths or native IDs in a durable observation.
         self._observed_calls = {}
+
+    def _check_configuration(self, options):
+        """The native command selects settings. A contradictory session cannot proceed."""
+        if not self.requested:
+            return
+        observed = self.capabilities.setdefault("requested_options", {})
+        if options is not None and (not isinstance(options, list) or len(options) > capabilities.MAX_OPTION_ENTRIES
+                                    or any(not isinstance(item, dict) for item in options)):
+            self._fail("Invalid ACP session configuration")
+        counts = capabilities.acp_option_counts(options)
+        for category, expected in self.requested.items():
+            matches = [item for item in options or [] if isinstance(item, dict) and item.get("category") == category]
+            if not matches:
+                if observed.get(category) == "matched":
+                    self._fail("ACP session lost an approved selection")
+                observed[category] = "unknown"
+                continue
+            if len(matches) != 1 or not counts[category] or matches[0].get("currentValue") != expected:
+                self._fail("ACP session configuration differs from the approved request")
+            choices = matches[0]["options"]
+            if not any(option["value"] == expected for group in choices for option in group.get("options", [group])):
+                self._fail("ACP selection is outside the advertised options")
+            observed[category] = "matched"
 
     def _observe_call(self, kind, key, state):
         if key in self._observed_calls or len(self._observed_calls) < 32:
@@ -246,6 +272,13 @@ class ReportSession:
         if not isinstance(update, dict):
             self._fail('Invalid ACP session update')
         kind = update.get('sessionUpdate')
+        if kind == "config_option_update" and self.phase != "cancelled":
+            # Transport still drains after end_turn. Reject contradictory metadata
+            # until EOF, without promoting late matches to evidence for the turn.
+            previous = self.capabilities.get("requested_options", {}).copy()
+            self._check_configuration(update.get("configOptions"))
+            if self.phase == "completed" and self.requested:
+                self.capabilities["requested_options"] = previous
         # ACP v1 permits core metadata outside an active prompt, including
         # session_info_update. Discard these payloads, including any title,
         # commands or usage; never treat them as authority or result evidence.
@@ -326,6 +359,7 @@ class ReportSession:
                 self._fail('ACP session identity is missing or invalid')
             self.session = session
             options = result.get('configOptions')
+            self._check_configuration(options)
             # Record only fixed capability flags and bounded option counts.
             # No arbitrary native IDs, labels, values or session identities.
             self.capabilities['config_options_advertised'] = isinstance(options, list)

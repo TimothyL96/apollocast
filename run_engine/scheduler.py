@@ -358,6 +358,8 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
                       **({"typed_reply": result["typed_reply"]} if "typed_reply" in result else {}),
                       **({"slot_cancellation": slot["event"]} if slot and state == "cancelled" else {}),
                       **({"confirmed": result["confirmed"]} if "confirmed" in result else {}),
+                      **({"acp_options": result["native_capabilities"]["requested_options"]}
+                         if state == "passed" and "requested_options" in result.get("native_capabilities", {}) else {}),
                       **({"mcp": digest(result["mcp"])} if "mcp" in result else {}),
                       **({"scope": result["scope"]["id"]} if "scope" in result else {}),
                       **({"delivery": result["delivery"]} if "delivery" in result else {}),

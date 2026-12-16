@@ -561,10 +561,33 @@ def record_admission(db, plan, run):
         raise ValueError("Delegation proposal already admitted to another run")
 
 
+def registration_binding(grant, actor, credential, client):
+    """An additional scope restriction, never a substitute for the bearer."""
+    return digest(dict(version=1, transport="stdio", grant=grant, actor=actor,
+                       credential=credential, client=client))
+
+
+def registration_scope(project, key, actor, client):
+    validate(KEY, key, "grant ID")
+    validate(KEY, actor, "delegation actor")
+    with database(project, read_only=True) as db:
+        db.execute("BEGIN")
+        grant, revoked = load_grant(db, key)
+        current(project, db, grant, revoked)
+        if actor not in (grant["requester"], grant["recipient"]):
+            raise ValueError("Choose a participant in this grant")
+        rows = db.execute("SELECT hash,lease FROM delegation_credentials WHERE grant_id=? AND actor=?",
+                          (key, actor)).fetchall()
+        if len(rows) != 1:
+            raise ValueError("No current credential for this participant")
+        credential, lease = rows[0]
+        return grant, registration_binding(grant, actor, credential, client), lease is not None
+
+
 class Connection:
     """One bearer capability, one active stdio lease; native identity not attested."""
 
-    def __init__(self, project, token):
+    def __init__(self, project, token, *, binding=None, client=None):
         self.project = project
         self.root = root_identity(project)
         self.key = token_hash(token)
@@ -588,6 +611,10 @@ class Connection:
             if self.actor not in {grant["requester"], grant["recipient"]}:
                 raise ValueError("Credential actor is outside the issued grant")
             current(project, db, grant, revoked)
+            if binding is not None or client is not None:
+                validate(HASH, binding, "registration binding")
+                if not client or binding != registration_binding(grant, self.actor, self.key, client):
+                    raise ValueError("Registration does not match this actor and grant")
             db.execute("UPDATE delegation_credentials SET lease=? WHERE hash=?", (self.lease, self.key))
 
     def close(self):

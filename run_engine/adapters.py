@@ -179,7 +179,7 @@ def _readiness(kind, executable=None, version=None, reason=None, *, local_login=
                                   integration.ACP_PROFILES.get(kind) if integration.native_pin(kind) else None}
 
 
-def _probe_claude(executable, project):
+def _probe_claude(executable, project, *, expected_identity=None):
     problem = claude.managed_policy_problem()
     if problem:
         return _readiness("claude", executable, reason=problem)
@@ -206,12 +206,13 @@ def _probe_claude(executable, project):
         return _readiness("claude", executable, version,
                           f"This Claude Code report profile supports CLI {claude.VERSION} only.")
     try:
-        source, revision = claude.credential_selection(project)
+        source, revision = claude.credential_selection(project, expected_identity=expected_identity)
     except provider_keys.ProviderKeyUnavailable:
         report = _readiness("claude", executable, version, claude.SAVED_CREDENTIAL_UNAVAILABLE)
         report["credential"] = "unavailable"
         return report
-    problem = None if source else "Save an Anthropic Console API key for this project or supply ANTHROPIC_API_KEY."
+    problem = None if source else ("Save an Anthropic Console API key for this project or supply ANTHROPIC_API_KEY."
+                                   if os.name == "nt" else "Supply ANTHROPIC_API_KEY in the launching environment.")
     report = _readiness("claude", executable, version, problem)
     report["executable_revision"] = stamp
     report["credential"] = "present" if source else "missing"
@@ -220,13 +221,15 @@ def _probe_claude(executable, project):
     return report
 
 
-def probe_adapter(kind, *, cwd=None):
+def probe_adapter(kind, *, cwd=None, expected_stamp=None, expected_identity=None):
     """Run fixed, bounded local checks. A ready route still needs live inference evidence."""
     if kind not in integration.ROUTES:
         return _readiness(kind, reason="Choose an explicit supported harness for this seat.")
     executable = _executable(kind)
     if executable is None:
         return _readiness(kind, reason=f"No native {kind} executable found in supported install locations.")
+    if expected_stamp is not None and integration.executable_stamp(executable) != expected_stamp:
+        raise ValueError("The selected executable changed before preflight.")
     route = integration.route_for(kind)
     if route.active_protocol is None:
         return _readiness(kind, executable, reason="Managed execution is not implemented for this harness. See Integrations for diagnostics.")
@@ -257,7 +260,7 @@ def probe_adapter(kind, *, cwd=None):
                       status="local-preflight", note="Native configuration and billing are operator-owned; account/model are not independently verified.")
         return report
     if kind == "claude":
-        return _probe_claude(executable, cwd)
+        return _probe_claude(executable, cwd, expected_identity=expected_identity)
     # Look up the user's installed CLI without loading the assignment workspace.
     probe_cwd = Path(tempfile.gettempdir())
     stamp = integration.executable_stamp(executable)

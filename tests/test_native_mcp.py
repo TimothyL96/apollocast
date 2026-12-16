@@ -126,6 +126,24 @@ class NativeMcpTests(unittest.TestCase):
         return dict(adapters._readiness("codex", path, adapters.CODEX_VERSION, local_login=adapters.CODEX_PROVIDER),
                     executable_revision=adapters.integration.executable_stamp(path))
 
+    def test_matching_telemetry_cannot_validate_a_retry_before_use(self):
+        plan = self.plan()
+        root = self.project / "attempt"
+        (root / "mcp").mkdir(parents=True)
+        audit = root / "mcp" / native_mcp.AUDIT_FILE
+        observed = native_mcp.Observations(self.project, plan, digest(plan), plan["jobs"][0], "a-fixture")
+        retry = dict(denied="grant-already-used")
+        receipt = dict(receipt=observed.receipt["id"])
+
+        def verify(events):
+            audit.write_text("".join(json.dumps(item) + "\n" for item in events), encoding="ascii")
+            calls = [dict(event, id=f"item_{index}") for index, event in enumerate(events)]
+            return native_mcp.verified_evidence(root, observed, {"calls": calls})
+
+        with self.assertRaisesRegex(ValueError, "precedes"):
+            verify([retry, receipt])
+        self.assertEqual(verify([receipt, retry])[1]["denials"], ["grant-already-used"])
+
     def test_cleanup_failure_keeps_the_unconfirmed_process_lease(self):
         plan = self.plan()
         run = digest(plan)

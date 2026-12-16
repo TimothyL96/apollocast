@@ -45,6 +45,34 @@ class AcpContractTests(unittest.TestCase):
         self.assertNotIn('private', repr(self.client.capabilities))
         return self.client.prompt('approved fixture')
 
+    def test_advertised_settings_bind_the_requested_turn_without_retaining_ids(self):
+        def start(options):
+            client = acp.ReportSession(timeout=10, requested=dict(model="private-model"))
+            client.feed(response(client.initialize(), protocolVersion=1))
+            client.feed(response(client.new_session(Path.cwd()), sessionId="fixture", configOptions=options))
+            return client
+
+        option = dict(category="model", type="select", currentValue="private-model",
+                      options=[dict(value="private-model", name="Example")])
+        self.assertEqual(start([]).capabilities["requested_options"]["model"], "unknown")
+        client = start([option])
+        self.assertEqual(client.capabilities["requested_options"]["model"], "matched")
+        self.assertNotIn("private-model", repr(client.capabilities))
+        client.prompt("approved")
+        with self.assertRaises(acp.ProtocolError):
+            client.feed(update("config_option_update", configOptions=[]))
+        client = start([option])
+        prompt = client.prompt("approved")
+        client.feed(update("agent_message_chunk", content={"type": "text", "text": "candidate"}))
+        client.feed(response(prompt, stopReason="end_turn"))
+        with self.assertRaises(acp.ProtocolError):
+            client.feed(update("config_option_update", configOptions=[dict(option, currentValue="other")]))
+        with self.assertRaises(acp.ProtocolError):
+            client.result()
+        for options in ([None], [option, option], [dict(option, currentValue="other")], [dict(option, options=[])]):
+            with self.assertRaises(acp.ProtocolError):
+                start(options)
+
     def test_fragmented_report_and_correlated_result(self):
         prompt = self.ready()
         frame = update('agent_message_chunk', content={'type': 'text', 'text': 'Hello ∑'})

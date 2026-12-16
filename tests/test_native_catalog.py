@@ -80,6 +80,65 @@ enabled = false
             self.assertNotIn('fixture-private', '\n'.join(db.iterdump()))
         self.assertEqual(data['completeness'], 'partial')
 
+    def test_declared_connectors_and_tool_overrides_do_not_grant_access(self):
+        source = 'codex-user-settings'
+        path = self.write(source, '''
+[apps._default]
+enabled = false
+[apps.docs]
+enabled = false
+headers = { Authorization = "Bearer fixture-private" }
+[apps.docs.tools."repos/list"]
+enabled = true
+approval_mode = "fixture-private"
+[apps.notes]
+tools = { write = { enabled = false } }
+[apps."ghp_01234567890123456789"]
+enabled = true
+[plugins.docs]
+enabled = true
+''')
+        data = self.inspect(source)
+        row = self.row(data, source)
+        records = {(r['kind'], r['name']): r for r in row['records']}
+        self.assertFalse(records['setting', 'apps._default']['enabled'])
+        self.assertFalse(records['connector', 'docs']['enabled'])
+        self.assertTrue(records['plugin', 'docs']['enabled'])
+        self.assertIsNone(records['connector', 'notes']['enabled'])
+        self.assertFalse(records['connector-tool', 'notes/write']['enabled'])
+        tool = records['connector-tool', 'docs/repos/list']
+        self.assertTrue(tool['enabled'])
+        self.assertEqual(tool['disabled_in_sources'], [source])
+        self.assertEqual(tool['availability']['authorized']['state'], 'not-granted')
+        self.assertEqual(tool['availability']['model_visible']['state'], 'unknown')
+        self.assertNotIn('fixture-private', json.dumps(data))
+        self.assertNotIn('ghp_', json.dumps(data))
+        self.assertEqual(data['connections'], [])
+        path.write_text('apps.docs.enabled = true')
+        self.assertEqual(self.row(self.call(), source)['freshness'], 'historical')
+        self.assertTrue(self.row(self.inspect(source), source)['records'][0]['enabled'])
+        path.write_text('apps.docs.enabled = true\napps.docs.enabled = false')
+        self.assertEqual(self.row(self.inspect(source), source)['source_state'], 'unavailable')
+
+    def test_guidance_overrides_and_same_root_keep_distinct_harness_identities(self):
+        for name in ('AGENTS.md', 'AGENTS.override.md'):
+            (self.project / name).write_text('unread')
+        source = 'codex-project-guidance'
+        row = self.row(self.inspect(source), source)
+        self.assertEqual(len(row['records']), 2)
+        for item in row['records']:
+            self.assertEqual(item['possible_conflicts'], [source])
+            self.assertEqual(item['precedence'], 'unknown')
+        skill = self.home / '.agents/skills/review/SKILL.md'
+        skill.parent.mkdir(parents=True)
+        skill.write_text('unread')
+        for harness in ('codex', 'copilot'):
+            source = harness + '-user-shared-skills'
+            result = self.row(self.inspect(source), source)['records']
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0]['identity']['harness'], harness)
+            self.assertEqual(result[0]['possible_conflicts'], [])
+
     def test_json_and_jsonc_projection_policy_and_conflicts(self):
         self.write('claude-project-settings', json.dumps({'model':'selected', 'enabledPlugins':{'utility@market':True, 'off@market':False},
             'env':{'ANTHROPIC_BASE_URL':'https://fixture-private.invalid', 'ANTHROPIC_API_KEY':'fixture-private'},
@@ -211,6 +270,21 @@ enabled = false
             self.assertEqual(row['records'], [])
         finally:
             link.rmdir()
+
+    def test_cline_guidance_uses_only_explicit_scope_and_file_metadata(self):
+        (self.project / 'AGENTS.md').write_text('private body')
+        for scope, root in [('project', self.project), ('user', self.home)]:
+            source = 'cline-' + scope + '-guidance'
+            skill = root / '.cline/skills' / scope / 'SKILL.md'
+            skill.parent.mkdir(parents=True)
+            skill.write_text('private body')
+            view = self.inspect(source)
+            records = self.row(view, source)['records']
+            expected = {('skill', scope)}
+            if scope == 'project':
+                expected.add(('instruction', 'AGENTS.md'))
+            self.assertEqual({(r['kind'], r['name']) for r in records}, expected)
+            self.assertNotIn('private body', json.dumps(view))
 
     def test_guidance_names_only_hardlinks_and_freshness(self):
         source = 'codex-project-guidance'

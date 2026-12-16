@@ -18,8 +18,8 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"action-proposal", "integrations", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
-           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "report-retirement", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
+ACTIONS = {"action-proposal", "integrations", "integration-preflight", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
+           "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-registration", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "report-retirement", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            "observer-cancel-slot", *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
 SETTING_FIELDS = ("harness", "provider", "model", "reasoning")
@@ -297,6 +297,14 @@ def proof_view(proof):
     return {key: proof[key] for key in ("id", "input_manifest_sha256", "prompt_sha256")}
 
 
+def session_options(details):
+    options = details.get("acp_options")
+    if not isinstance(options, dict):
+        return {}
+    return {"acp_options": {name: "matched" if options.get(name) == "matched" else "unknown"
+                            for name in ("model", "thought_level")}}
+
+
 def clean_event(event, proofs):
     details = event["details"]
     if event["kind"] == "attempt-progress":
@@ -321,7 +329,7 @@ def clean_event(event, proofs):
     for key in ("requested", "confirmed"):
         if key in details:
             visible[key] = settings(details[key])
-    return {**event, "details": visible}
+    return {**event, "details": {**visible, **session_options(details)}}
 
 
 def decode(row):
@@ -369,6 +377,7 @@ def attempt_view(item, events, captured_at, job):
                 harness=display(execution.get("harness")), version=display(execution.get("version")),
                 requested=settings(execution.get("requested")), confirmed=settings(execution.get("confirmed")),
                 evidence=evidence, inputs=inputs(handoff.get("details", {})),
+                **session_options(finish.get("details", {})),
                 **({"context_proof": proof} if proof else {}),
                 **journal.attempt_metrics(item["state"], events, result, captured_at))
 
@@ -744,6 +753,7 @@ def perform(project, action, args, *, expected_identity=None):
     if action in mcp_inventory.REQUESTS:
         return mcp_inventory.perform(project, action, args, expected_identity=expected_identity)
     shapes = {
+        "integration-preflight": (("harness", "stamp", "approved"), ()),
         "integrations": ((), ()), "integration-version": (("harness", "stamp", "approved"), ()),
         "integration-capabilities": (("harness", "stamp", "approved"), ()),
         "integration-runtime": (("settings",), ("job_kind", "include_declarations")),
@@ -757,6 +767,7 @@ def perform(project, action, args, *, expected_identity=None):
         "collective": (("id",), ("observer", "after", "through", "limit")),
         "candidate-compare": (("id", "alternatives"), ()),
         "candidate-ballot-input": (("id", "alternatives"), ("reverse",)),
+        "delegation-registration": (("grant", "actor", "harness"), ()),
         "delegation-queue": ((), ("before", "limit")),
         "delegation-proposal": (("proposal",), ("approval",)),
         "delegation-revoke": (("grant",), ("approval",)),
@@ -805,6 +816,9 @@ def perform(project, action, args, *, expected_identity=None):
     planner.known_fields(args, required, optional, "run request")
     if action == "integrations":
         return integration.overview()
+    if action == "integration-preflight":
+        return integration.preflight(project, args["harness"], args["stamp"], args["approved"],
+                                     expected_identity=expected_identity)
     if action == "integration-version":
         return integration.version_check(args["harness"], args["stamp"], args["approved"])
     if action == "integration-capabilities":
@@ -833,6 +847,9 @@ def perform(project, action, args, *, expected_identity=None):
         from run_engine import delegation, evidence_exchange
         if expected_identity is not None and tuple(delegation.root_identity(project)["identity"]) != tuple(expected_identity):
             raise Conflict("The selected project identity changed")
+        if action == "delegation-registration":
+            from run_engine import delegation_mcp
+            return delegation_mcp.registration_preview(project, **args)
         if action == "delegation-queue":
             return delegation.operator_queue(project, **args)
         if action == "delegation-proposal":

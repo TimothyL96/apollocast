@@ -326,6 +326,35 @@ class DelegationTests(unittest.TestCase):
         self.assertNotEqual(denied.returncode, 0)
         self.assertEqual(denied.stdout, "")
 
+    def test_bound_registration_uses_the_selected_actor_and_rotates_with_credential(self):
+        from team_builder import runs
+        ticket, _ = self.saved()
+        issued = self.grant(ticket)
+        grant = issued["grant"]["id"]
+        options = dict(grant=grant, actor="requester", harness="codex")
+        preview = runs.perform(self.project, "delegation-registration", options)
+        self.assertIn("apollo_propose_task", preview["tools"])
+        self.assertNotIn("apollo_get_result", preview["tools"])
+        self.assertFalse(preview["lease_recorded"])
+        self.assertNotIn(issued["credentials"]["requester"], json.dumps(preview))
+        self.assertNotIn("apollo_propose_task", runs.perform(self.project, "delegation-registration",
+                         dict(options, actor="consumer"))["tools"])
+        with self.assertRaises(ValueError):
+            runs.perform(self.project, "delegation-registration", dict(options, actor="outsider"))
+
+        def launch(token):
+            return subprocess.run([preview["command"], *preview["args"]], input="", text=True,
+                capture_output=True, timeout=20, env=dict(os.environ, APOLLO_MCP_TOKEN=token))
+
+        self.assertNotEqual(launch(issued["credentials"]["consumer"]).returncode, 0)
+        self.assertEqual(launch(issued["credentials"]["requester"]).returncode, 0)
+        pin = delegation.rotate(self.project, grant, "requester")
+        rotated = delegation.rotate(self.project, grant, "requester", approval=pin["id"])
+        self.assertNotEqual(launch(rotated["credential"]).returncode, 0)
+        preview = runs.perform(self.project, "delegation-registration", options)
+        self.assertEqual(launch(rotated["credential"]).returncode, 0)
+        self.assertEqual([row["proposal"] for row in delegation.list_proposals(self.project)], [None])
+
     def test_registration_preview_no_secret_or_mutation(self):
         for harness in ("codex", "claude", "copilot", "cline", "opencode"):
             result = delegation_mcp.registration_preview(self.project, harness)
