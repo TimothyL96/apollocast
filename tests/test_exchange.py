@@ -22,7 +22,7 @@ class ExchangeTests(TestCase):
         spec["work_contract"].update(max_activations=9, max_depth=5)
         return ticket, spec
 
-    def exercise(self, plan, fault=None):
+    def exercise(self, plan, fault=None, *, follow_rules=False):
         original = scheduler.instruction
         prompts, outputs = [], {}
 
@@ -36,6 +36,8 @@ class ExchangeTests(TestCase):
                 task = dict(job="fast" if first else "late-r2", kind="clarify" if first else "investigate",
                             message="Which file?" if first else "What date?",
                             basis=None if first else data["dependencies"][0]["candidate"])
+                if follow_rules:
+                    task, = data["allowed_questions"]
                 if not first and fault == "basis":
                     task["basis"] = "0" * 64
                 if first and fault == "extra":
@@ -194,6 +196,55 @@ class ExchangeTests(TestCase):
             dict(when="unknown", member="late", kind="investigate", message="What date?"),
             dict(when="stale", member="fast", kind="clarify", message="Check timestamp")]
         return ticket, spec
+
+    def test_saved_exchange_composition_preserves_respondent_limits_and_generated_capacity(self):
+        from team_builder import configurations
+        from team_builder.store import database, perform
+        ticket, spec = self.rules()
+        spec["exchange"].update(selection="rule-order", limits={"late": dict(question_bytes=10, reply_text_bytes=9)})
+        spec["exchange"]["rules"][1]["from_member"] = "fast"
+        solo = dict(jobs=[dict(id="fast", seat="fast", kind="harness", instruction="FIXTURE-solo", paths=[])],
+                    work_contract=dict(participation="exact", max_activations=1, max_attempts_per_job=1, max_depth=5),
+                    review=dict(authors=["fast"], criteria=[dict(id="solo", requested="Inspect", evidence=["fast"])]))
+        with database(self.project) as db:
+            def save(template):
+                workflow = dict(participation=template["work_contract"]["participation"],
+                                max_attempts_per_job=1, spec=template)
+                return configurations.pin(db, ticket["team"], workflow_definition=workflow)["id"]
+            version = save(spec)
+            with self.assertRaisesRegex(ValueError, "exchange schedules"):
+                configurations.compose(db, [version, version], slots=2, include_workflows=True)
+            pair = [save(solo), version]
+            preview = configurations.compose(db, pair, slots=2, include_workflows=True)
+            saved = configurations.compose(db, pair, slots=2, include_workflows=True, approval=preview["id"])
+            ticket["team"], _ = configurations.restore(db, saved["profile"])
+        ticket = perform(self.project, "update", ticket)
+        plan = configurations.workflow_preview(self.project, ticket["id"], ticket["revision"], saved["profile"])["plan"]
+        mapped = preview["components"][1]["jobs"]
+        self.assertEqual(len(plan["jobs"]), 10)
+        self.assertEqual(plan["work_contract"]["max_activations"], 10)
+        self.assertEqual(plan["exchange"]["rules"][1]["from_member"], mapped["fast"])
+        self.assertEqual(plan["exchange"]["limits"][mapped["late"]]["reply_text_bytes"], 9)
+        self.assertEqual(plan["exchange"]["stages"][1]["members"][1], mapped["late"]+"-r2")
+        run, result, prompts = self.exercise(plan, follow_rules=True)
+        self.assertEqual(result["state"], "completed", result)
+        self.assertEqual(len(prompts), 6)
+        self.assertFalse(review.inspect(self.project, run)["handoff"]["issues"])
+        self.assertNotIn("PRIVATE", json.dumps(next(item for item in prompts if "FIXTURE-solo" in item["job"])))
+
+    def test_mandatory_available_member_stays_in_its_own_population(self):
+        from team_builder import configurations
+        from team_builder.store import database
+        ticket, spec = self.setup_typed()
+        spec["jobs"][-1]["quorum"].update(selection="reported-available", required_available=["fast"])
+        workflow = dict(participation="minimum", max_attempts_per_job=1, spec=spec)
+        with database(self.project) as db:
+            version = configurations.pin(db, ticket["team"], workflow_definition=workflow)["id"]
+            preview = configurations.compose(db, [version, version], slots=2, include_workflows=True)
+        jobs = {item["id"]: item for item in preview["workflow"]["spec"]["jobs"]}
+        for component in preview["components"]:
+            mapping = component["jobs"]
+            self.assertEqual(jobs[mapping["reader"]]["quorum"]["required_available"], [mapping["fast"]])
 
     def test_only_status_matched_questions_and_exact_exposure_survive_replay(self):
         plan = self.plan(*self.rules())

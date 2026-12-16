@@ -346,7 +346,8 @@ def compose_report_workflows(components, source_slots, slots):
     from run_engine.limits import MAX_JOBS
     jobs, authors, criteria, required, groups = [], [], [], [], {}
     modes, depths = [], []
-    series, captures = None, []
+    series, exchange_policy, captures = None, None, []
+    extra_jobs = 0
     total = 0
     for component, old_slots in zip(components, source_slots):
         workflow = component["source_workflow"]
@@ -354,8 +355,14 @@ def compose_report_workflows(components, source_slots, slots):
             raise ValueError("Workflow composition requires an explicit one-claim report workflow in every population")
         spec = copy.deepcopy(workflow["spec"])
         portable_spec(spec, workflow)
+        source_count = len(spec["jobs"])
         if "exchange" in spec:
-            raise ValueError("Expand exchange templates separately before composing independent populations")
+            from run_engine import exchange
+            if exchange_policy is not None:
+                raise ValueError("Independent exchange schedules need separate plans")
+            expanded = exchange.expand(spec)
+            source_count = len(expanded["jobs"])
+            extra_jobs = source_count - len(spec["jobs"])
         if "retry_policy" in spec or any("restart_context" in job for job in spec["jobs"]):
             raise ValueError("Retry controllers and restart context are not portable across composed workflows")
         if "review" not in spec:
@@ -376,6 +383,16 @@ def compose_report_workflows(components, source_slots, slots):
             if not isinstance(values, list) or any(not isinstance(value, str) for value in values) or len(set(values)) != len(values):
                 raise ValueError("Composed workflow references must be a unique list")
             return [ref(key) for key in values]
+        if "exchange" in spec:
+            exchange_policy = spec["exchange"]
+            for field in ("requester", "continuation"):
+                exchange_policy[field] = ref(exchange_policy[field])
+            for rule in exchange_policy.get("rules", []):
+                rule["member"] = ref(rule["member"])
+                if "from_member" in rule:
+                    rule["from_member"] = ref(rule["from_member"])
+            if "limits" in exchange_policy:
+                exchange_policy["limits"] = {ref(key): bounds for key, bounds in exchange_policy["limits"].items()}
         for job in spec["jobs"]:
             seat = job["seat"]
             if seat not in component["seats"]:
@@ -400,6 +417,8 @@ def compose_report_workflows(components, source_slots, slots):
                 from run_engine import quorum
                 q = quorum.normalize(job["quorum"])
                 q["members"] = refs(q["members"])
+                if "required_available" in q:
+                    q["required_available"] = refs(q["required_available"])
                 job["quorum"] = q
             if "observer_trigger" in job:
                 job["observer_trigger"] = graph.normalize_observer_trigger(job["observer_trigger"])
@@ -442,8 +461,8 @@ def compose_report_workflows(components, source_slots, slots):
             if not contract.get("required_jobs"):
                 raise ValueError("Composed optional participation requires explicit required jobs")
             required.extend(refs(contract["required_jobs"]))
-        limit = contract.get("max_activations", len(mapping))
-        if type(limit) is not int or not 1 <= limit <= len(mapping):
+        limit = contract.get("max_activations", source_count)
+        if type(limit) is not int or not 1 <= limit <= source_count:
             raise ValueError("Invalid source one-claim activation limit")
         total += limit
         depth = contract.get("max_depth")
@@ -463,7 +482,7 @@ def compose_report_workflows(components, source_slots, slots):
             if "max_parallel" in limits:
                 groups[component["groups"][key]]["max_parallel"] = min(limits["max_parallel"], slots)
         jobs.extend(spec["jobs"])
-    if len(jobs) > MAX_JOBS or len(criteria) > 128 or len(set(depths)) != 1:
+    if len(jobs) + extra_jobs > MAX_JOBS or len(criteria) > 128 or len(set(depths)) != 1:
         raise ValueError("Composed workflow exceeds a bound or has incompatible depth policies")
     mode = "adaptive" if "adaptive" in modes else "minimum" if "minimum" in modes else "exact"
     contract = dict(participation=mode, max_attempts_per_job=1, max_activations=total, group_limits=groups)
@@ -472,6 +491,9 @@ def compose_report_workflows(components, source_slots, slots):
     if depths[0] is not None:
         contract["max_depth"] = depths[0]
     result = dict(jobs=jobs, work_contract=contract, review=dict(authors=authors, criteria=criteria))
+    if exchange_policy:
+        result["exchange"] = exchange_policy
+        exchange.expand(result)
     if series:
         result["series"] = series
     if captures:

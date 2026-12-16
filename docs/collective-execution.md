@@ -445,7 +445,9 @@ All watched subjects and advisors are exact dependencies and settle before a dec
 
 ## Reusable Custom compositions and executable workflows
 
-A saved report workflow may include `series`, `exchange` and `preservation`. Reopen it against the selected assignment and preview the plan again. A composition may remap one ordered series. Combining checkpoint policies requires enough capacity for every selected job under the single-claim contract. Competing series, shared exchange schedules and ambiguous checkpoint budgets are refused.
+A saved report workflow may include `series`, `exchange` and `preservation`. Reopen it against the selected assignment and preview the plan again. A composition may remap one ordered series and one exchange template. It counts generated rounds against the original population cap and remaps mandatory respondents, prior speakers, question rules and byte limits. Combining checkpoint policies requires enough capacity for every selected job under the single-claim contract. Competing series, multiple exchange templates and ambiguous checkpoint budgets are refused.
+
+In Builder, open **Reusable components & versions**, then **Compose independent populations**. Choose a saved profile and select **Add population**. Repeat to add another copy or a different profile. You can also paste exact version IDs in order. Preview the combined roster, channels, slots and optional workflow. Changing the list, slots or workflow option clears the preview. Pin the reviewed composition, then restore a named copy for editing. Each instantiated plan still needs approval.
 
 In a bounded graph, a repeated reported session reference within a run or an ambiguous opening disqualifies the affected result. This check happens after observation. It cannot isolate a provider before dispatch or compare unrelated runs. A missing identifier leaves independence unknown. A group with [required evidence](#position-nodes-and-inspect-reported-sessions) refuses that result.
 

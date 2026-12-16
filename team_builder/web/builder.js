@@ -1730,18 +1730,49 @@ function renderVersions(selected = "") {
   if (!versionRows.length) area.append(element("p","No immutable component versions yet. Pin a named profile or create a component."));
   const composition = element("details"); composition.append(element("summary","Compose independent populations"),
     element("p","Enter two to eight typed profile version IDs, one per line. Repeating a version makes independent seats and groups. Connections and permissions between populations are never inferred.","hint"));
+  const member = field(composition,"Add saved population",select([["","Choose a profile"],
+    ...versionRows.filter(row=>row.kind==="profile" && !row.retired).map(row=>[row.id,versionLabel(row)])],""));
+  member.dataset.composeProfile="";
+  const addMember = button("Add population",()=>{
+    if (!member.value) { member.focus(); return; }
+    members.value=[...versions(),member.value].join("\n");
+    updateComposition();
+    member.focus();
+  });
+  composition.append(addMember);
   const members = input(composition,"Profile version IDs (ordered)","",()=>{},true);
+  members.dataset.composeIds="";
+  const versions = () => members.value.trim().split(/\s+/).filter(Boolean);
   const slots = input(composition,"Parallel slots","1",()=>{});slots.type="number";slots.min="1";slots.max=String(catalog.planning_limits.slots);
   const includeWorkflows=element("input");includeWorkflows.type="checkbox";
   const includeLabel=element("label");includeLabel.append(includeWorkflows," Include explicit one-claim report workflows and their bounded review policies");composition.append(includeLabel);
   const output = element("div");
+  const populationCount = element("p");
+  populationCount.setAttribute("role","status");
+  composition.append(populationCount);
+  function updateComposition() {
+    output.replaceChildren();
+    const count = versions().length;
+    populationCount.textContent=count+" of 8 populations selected";
+    addMember.disabled=count>=8 || !member.value;
+  }
+  member.onchange=()=>{addMember.disabled=versions().length>=8 || !member.value;};
+  for (const control of [members,slots,includeWorkflows]) control.addEventListener("input",updateComposition);
+  updateComposition();
   composition.append(button("Preview population composition",()=>versionWork(async current=>{
-    const args={versions:members.value.trim().split(/\s+/).filter(Boolean),slots:Number(slots.value),...(includeWorkflows.checked?{include_workflows:true}:{})};
+    const args={versions:versions(),slots:Number(slots.value),...(includeWorkflows.checked?{include_workflows:true}:{})};
     const data=await api("profile-compose",args);if(!current())return;
     output.replaceChildren(element("p",`${data.team.nodes.length} seats · ${data.components.length} independent populations`),
+      element("p",data.team.architecture.groups.length+" groups · "+data.team.architecture.edges.length+
+        " directed channels · "+data.team.slots+" parallel slots"),
       element("pre",JSON.stringify(data.components,null,2)));
     if(data.workflow)output.append(element("h4","Remapped workflow (not an approved run)"),element("pre",JSON.stringify(data.workflow,null,2)));
     output.append(button("Pin exact composition",()=>versionWork(async active=>{
+      if (JSON.stringify(versions())!==JSON.stringify(args.versions) || Number(slots.value)!==args.slots ||
+          includeWorkflows.checked!==Boolean(args.include_workflows)) {
+        output.replaceChildren();
+        throw Error("Preview the changed populations again.");
+      }
       const saved=await api("profile-compose",{...args,approval:data.id});
       if(active()){await fetchVersions(active,false,saved.profile);$("version-message").textContent="Pinned independent population composition. Restore and edit a named copy to add explicit connections.";}
     })));

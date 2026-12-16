@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Compose a saved exchange with independent reports
+
+The Linux exchange suite passed 21 tests. A saved two-round exchange and independent report used ten reserved jobs and six actual report activations. The isolated report received no exchange content. Each copy of a quorum kept its own mandatory respondent. Builder Chromium added a profile twice, checked four seats, discarded a stale preview and pinned the new preview. Native isolation and general dynamic delegation remain open. The earlier [809c154 run](https://github.com/TimothyL96/apollocast/actions/runs/49864029748) finished with all 13 jobs passing, including the original 753-second macOS Python job.
+
 ## 2026-12-17 | Scope observer channels and session evidence
 
 On [809c154](https://github.com/TimothyL96/apollocast/actions/runs/49864029748), all eight Windows Python partitions passed. Python 3.8 covered 635 tests with 47 skips. Its longest partition ran for 584 seconds. Ubuntu Python and all three browser jobs passed. The delivery revision splits macOS Python into two required partitions.
