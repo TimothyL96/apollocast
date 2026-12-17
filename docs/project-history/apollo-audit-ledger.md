@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Paperclip comparison
+
+[Design research](../design-research.md#paperclip-and-live-office) separates the built-in dashboard from an independent office plugin and proposes a paired comparison. A second review identified overlapping task graphs, approval policies and evaluation features. Reviewed public documentation, evaluation and review code, UI source and a fixture screenshot against Apollo `3460fae`. No competitor runtime trial or dependency adoption. The follow-up clarifies P11.2b–c, P11.3b and P11.4a/d/g acceptance criteria. The 17 implementation packets and five optional research entries retain their order and status.
+
 ## 2026-12-17 | Batch 2E implementation
 
 Base `5088de5`. [Code intelligence](../code-intelligence.md) adds seven scoped implementation items. Seventeen P11 items and five optional research entries remain. Review corrected the operation lookup, context grant metadata, repeated-call audit, missing advertised tools, broad filename matching and project-wide caller consent. The isolated helper requires both a local audit and a matching harness completion for a successful MCP read.

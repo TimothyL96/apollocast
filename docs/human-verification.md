@@ -4,6 +4,10 @@ Use this reference for manual testing and release decisions. The [implementation
 
 Automated regression tests stay with the change they cover. Runtime approval, scope, protected checks and human delivery decisions still apply. See the [verification recipe](verification/SKILL.md) and [native route limits](harness-qualification.md).
 
+## Everyday recommendations after Batch 4
+
+Once available, try a small change and a change with conflicting evidence. From the task plan, identify the suggested route, extra cost, unknowns and available alternatives. Edit or decline the suggestion and check that no work starts until explicit approval. Inspect a blocker and the deciding evidence on both wide and narrow screens. Record any hidden warning, clipped action or lost draft. Keep experimental strategy results distinct from acceptance of a particular patch.
+
 ## Code intelligence
 
 For [2E](code-intelligence.md), record the actual generator, input build, IDE, MCP protocol and harness versions. Use a permitted disposable project with labeled references and excluded files. Check an unsaved buffer, a changed commit, stale index, server schema mismatch and member isolation. Confirm that the operator's saved-state assertion is justified before any query. Inspect caller authorization separately from agent disclosure. Compare the frozen locations, prompt or MCP receipt and final report. Obtain separate authorization for builds, native calls or paid activity. Synthetic fixtures cannot qualify a live route.

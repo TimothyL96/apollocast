@@ -1351,6 +1351,8 @@ Now we have enough theory. The most interesting discoveries from this point onwa
 
 This appendix is Apollo's reconciliation of the supplied research with the already approved end goal. It is explanatory, not an independent backlog. Existing G01/G02 runtime, journal, planner, scheduler, source, review and acceptance boundaries remain authoritative until explicitly replaced and qualified. Manual control and deterministic policies are required capabilities; sophisticated statistical algorithms are later candidates. None may change mandatory authority, budgets or evaluation definitions.
 
+**How the results reach users.** [Batch 4](../TODO.md#post-g11-closure-sequence) connects reproducible runs (4A), controlled comparisons (4B), inspectable results (4C) and recommendations in ordinary planning (4D). A recommendation must explain what changes relative to a simpler route, what evidence supports it and where the evidence runs out. The [source comparison](design-research.md#what-the-public-source-shows) gives reasons to measure outcomes beyond the existence of an evaluation framework.
+
 | Research mechanism / section | Concrete contract and planned ownership |
 | --- | --- |
 | 1–4: HiddenBench; communication sufficiency, selection and utilization; information gaps; conditional disclosure | P09.3/P09.4 store scoped evidence refs, required facts and retrieval coverage; P10.1/P10.3 support independently configurable observation, query-first and one-shot exchanges, freeze initial findings, request missing facts and track changes in conclusions; P10.5 blocks unsupported closure. |

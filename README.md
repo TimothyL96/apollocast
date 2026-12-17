@@ -25,6 +25,8 @@ Try a [local check](examples/README.md#run-your-first-check), [investigate with 
 
 The [Research Lab](docs/README.md) supports controlled comparisons. Broader strategy optimization remains on the [roadmap](TODO.md). The [research index](docs/research-index.md) separates design proposals and illustrative results from shipped behavior. Explore the diagrams of [coordination patterns](docs/assets/design/readme-intelligence-patterns.svg) and [illustrative quality and cost tradeoffs](docs/assets/research/23_quality_cost_pareto_frontier.svg).
 
+The [Batch 4 goal](TODO.md#post-g11-closure-sequence) is to recommend a suitable way to tackle a task and explain the tradeoffs before you approve it. For a small change, one coding agent may be enough. For a risky change, a second proposal or an independent check may earn its cost. [How we would compare these approaches](docs/design-research.md#where-apollo-could-earn-repeat-use).
+
 <a name="quick-start"></a>
 
 ## 🚀 Quick start

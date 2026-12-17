@@ -384,6 +384,12 @@ Additional mechanisms to study: [AFlow](https://arxiv.org/abs/2410.10762) (workf
 
 Biological inspiration is a source of testable computational hypotheses, not a claim of human-like cognition, consciousness, guaranteed emergence or direct equivalence to a neural circuit. Organisms optimize different objectives under different constraints. Translate useful mechanisms into observable state and experiments.
 
+**From swarm behavior to a task recommendation.**
+
+One proposed [Batch 4](../TODO.md#post-g11-closure-sequence) experiment asks whether a second agent catches a plausible but incorrect fix. Start with a solo agent, then compare two independent proposals with and without a bounded challenge round. Keep tasks, model access, total resource limits and mandatory checks matched. Record which evidence each participant saw. A second agent repeating the same source is weak corroboration.
+
+Measure correct selections, rejected good fixes, incorrect approvals, reviewer minutes and cost. Compare challenge against the two-proposal control to isolate its effect. The solo comparison measures the whole workflow. On held-out tasks, report uncertainty and where the extra round hurt. For example, shared mistakes may survive a unanimous vote. A recommendation should explain whether another check would resolve a specific disagreement. Any policy change still needs review and rollback support.
+
 | Inspiration | Computational interpretation | Limitation and test |
 | --- | --- | --- |
 | Excitation / sparse activation / reflex | Activate useful specialists only when needed; deterministic fast path | Measure quality and overhead; never skip required approval/checks. |

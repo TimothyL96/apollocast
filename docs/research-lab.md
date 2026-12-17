@@ -1,5 +1,7 @@
 # Research Lab
 
+[Batch 4](../TODO.md#post-g11-closure-sequence) aims to bring an editable recommendation into ordinary planning. The [swarm experiment](scientific-research.md#9-biology-neuroscience-and-evolution) illustrates how a comparison could inform it. The example has no measured outcome.
+
 Research Lab is optional for ordinary engineering work. It compares actual approved run evidence and records scientific limitations. It is not a model trainer, a second scheduler, a native subscription manager, or a source of fabricated performance results.
 
 ## Current routes and authority
