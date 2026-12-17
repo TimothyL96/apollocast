@@ -101,3 +101,19 @@
 #team-page[data-journey="3"] #execution-editor {max-width:1080px;margin-inline:auto}
 #guided-edit-tasks {margin-bottom:12px}
 #guided-steps {scroll-margin-top:16px}
+
+.navigation-options, .navigation-review {
+  min-width:0; max-width:100%; margin:12px 0; padding:14px 16px;
+  border:1px solid var(--edge); border-radius:10px; overflow-wrap:anywhere;
+}
+.navigation-options summary {font-weight:650; cursor:pointer}
+.navigation-options[open] summary {margin-bottom:12px}
+.navigation-options [role=status] {white-space:pre-line}
+.navigation-options [role=status]:empty {display:none}
+.navigation-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));
+  gap:12px 16px; margin:14px 0; align-items:end;
+}
+.navigation-grid .field,.navigation-options :is(select,input) {min-width:0; width:100%; margin:0}
+.navigation-options button {max-width:100%; white-space:normal}
+.navigation-review :is(dl,dd) {min-width:0; overflow-wrap:anywhere}

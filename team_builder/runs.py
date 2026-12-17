@@ -19,7 +19,7 @@ from .run_evidence import display, preview
 from .store import Conflict, Missing, database
 
 
-ACTIONS = {"action-proposal", "integrations", "integration-preflight", "integration-inventory", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
+ACTIONS = {"navigation", "navigation-inspect", "action-proposal", "integrations", "integration-preflight", "integration-inventory", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential", "projects", "setup", "setup-apply", "list", "plan", "approve", "prepare-job", "status", "trace", "trace-otlp", "trace-retain", "trace-pages", "trace-load", "trace-remove", "progress-receipt", "preservation-status", "preservation-verify", "control", "review", "verdict",
            "collective", "candidate-compare", "candidate-ballot-input", "managed-inbox", "managed-collect", "managed-child", "managed-cancel", "delegation-queue", "delegation-registration", "delegation-proposal", "delegation-revoke", "delegation-evidence-list", "delegation-evidence-release", "fresh-action", "candidate-decision", "candidate-decision-load", "candidate-history", "candidate-checkpoint", "candidate-fork-preview", "candidate-merge", "policy-preview", "policy-apply", "observer-retry", "foundation", "context-map", "memory", "report-retirement", "memory-save", "memory-load", "memory-remove", "memory-redact", "memory-search", "memory-list", "evidence", "export-handoff", "export-patch", "amendment-preview", "amendment-apply",
            "observer-cancel-slot", *mcp_inventory.REQUESTS, *native_catalog.REQUESTS, *shared_guidance.REQUESTS}
 MAX_CURSOR = (1 << 63) - 1
@@ -266,6 +266,8 @@ def plan_view(plan, *, full_text=False):
                 item[field] = job[field]
         if "managed_reply" in job:
             item["managed_reply"] = {key: value for key, value in job["managed_reply"].items() if full_text or key != "selection"}
+        if "navigation" in job:
+            item["navigation"] = job["navigation"]
         if "native_skill" in job:
             item["native_skill"] = {k: v for k, v in job["native_skill"].items() if full_text or k != "content"}
         if "guidance" in job:
@@ -386,6 +388,14 @@ def attempt_view(item, events, captured_at, job):
     execution = {**dispatch.get("details", {}), **result}
     handoff = events.get("dependency-handoff", {})
     proof = attempt_proof(item, job, dispatch, finish, result, events.get("duplicate_kinds", set()))
+    nav = None
+    if proof and "navigation" in job:
+        from run_engine import navigation
+        expected = navigation.receipt(job)
+        delivery = result.get("navigation", {})
+        if (dispatch["details"].get("navigation") == expected and isinstance(delivery, dict)
+                and finish.get("details", {}).get("navigation") == digest(delivery)):
+            nav = dict(expected, observed=delivery.get("observed") is True)
     return dict(id=item["id"], state=item["state"], started_at=origin.get("at"), dispatched_at=dispatch.get("at"),
                 ended_at=finish.get("at"),
                 started_event=origin.get("id"), dispatched_event=dispatch.get("id"), ended_event=finish.get("id"),
@@ -394,6 +404,7 @@ def attempt_view(item, events, captured_at, job):
                 requested=settings(execution.get("requested")), confirmed=settings(execution.get("confirmed")),
                 evidence=evidence, inputs=inputs(handoff.get("details", {})),
                 **session_options(finish.get("details", {})),
+                **({"navigation": nav} if nav else {}),
                 **({"context_proof": proof} if proof else {}),
                 **journal.attempt_metrics(item["state"], events, result, captured_at))
 
@@ -771,6 +782,8 @@ def perform(project, action, args, *, expected_identity=None):
     shapes = {
         "integration-inventory": (("stamp", "approved"), ()),
         "integration-preflight": (("harness", "stamp", "approved"), ()),
+        "navigation": ((), ()),
+        "navigation-inspect": (("commit", "revision", "paths", "request", "approved"), ("project_scope",)),
         "integrations": ((), ()), "integration-version": (("harness", "stamp", "approved"), ()),
         "integration-capabilities": (("harness", "stamp", "approved"), ()),
         "integration-runtime": (("settings",), ("job_kind", "include_declarations")),
@@ -831,6 +844,9 @@ def perform(project, action, args, *, expected_identity=None):
     }
     required, optional = shapes[action]
     planner.known_fields(args, required, optional, "run request")
+    if action in ("navigation", "navigation-inspect"):
+        from run_engine import navigation
+        return navigation.inventory(project) if action == "navigation" else navigation.inspect_ide(project, args)
     if action == "integrations":
         return integration.overview()
     if action == "integration-inventory":

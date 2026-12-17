@@ -2487,6 +2487,13 @@ function openAttempts(run, id, trigger) {
       ["Billed cost", attempt.harness && "Unknown"], ["Reason", attempt.reason],
       ["Start event", attempt.started_event], ["Dispatch event", attempt.dispatched_event], ["Finish event", attempt.ended_event],
     ]));
+    if (attempt.navigation) {
+      const nav = attempt.navigation;
+      section.append(element("h3","Code intelligence"), facts([
+        ["Source",nav.backend + " · " + nav.operation],
+        ["Delivery",nav.delivery === "managed" ? "Report context" : nav.observed ? "MCP read observed" : "MCP read unverified"],
+        ["Locations",nav.locations + " · " + nav.coverage],["Digest",nav.sha256]]));
+    }
     if (attempt.context_proof) {
       const context = element("details");
       context.append(element("summary","Observed context manifest"),
@@ -3204,6 +3211,7 @@ function planPreview(result) {
       ["Approved files", ApolloReadiness.pathLines(ApolloReadiness.inputFiles(job))],
       ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));
+    if (job.navigation) item.append(ApolloReadiness.navigation(job.navigation));
     if (job.native_skill) item.append(ApolloReadiness.nativeSkill(job.native_skill));
     if (job.guidance) {
       const guidance = element("details"); guidance.append(element("summary", "Exact shared guidance · approved text delivery"), element("p", job.guidance.precedence));

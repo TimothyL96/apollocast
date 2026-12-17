@@ -226,6 +226,11 @@ def job_manifest(job, seat, report):
                     native_skill=fact('not-granted', 'no-native-skill-grant'),
                     arbitrary_command=fact('not-granted', 'no-arbitrary-command-grant'),
                     git_push=fact('not-granted', 'no-push-grant'))
+    if native and 'navigation' in job:
+        nav = job['navigation']
+        controls['navigation'] = fact(
+            'exact-input-pending-plan-approval' if report.get('ready') else 'blocked',
+            'frozen-navigation', delivery=nav['delivery'], sha256=nav['sha256'])
     if native and 'native_skill' in job:
         skill = job['native_skill']
         controls['native_skill'] = fact(

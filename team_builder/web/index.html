@@ -205,6 +205,14 @@
         <button id="integrations-refresh" type="button">Refresh discovery</button>
       </div>
       <p id="integrations-message" role="status" aria-live="polite"></p>
+      <details class="navigation-options" id="navigation-sources">
+        <summary>Code intelligence</summary>
+        <p>Find definitions and references in a pinned SCIP index, or ask a configured IntelliJ MCP server for symbols and caller files.</p>
+        <button id="navigation-check" type="button">Check local sources</button>
+        <p class="hint">Checks this revision and local bindings. No IDE starts, no build runs and no endpoint is contacted.</p>
+        <div id="navigation-status" role="status"></div>
+        <p class="hint">To add a query, open Plan tasks, select a harness response and expand Code intelligence. Leave it off to keep ordinary source retrieval.</p>
+      </details>
       <div id="integrations-content" hidden>
         <section class="integration-host" aria-labelledby="integration-host-heading">
           <div><h2 id="integration-host-heading">Local execution</h2><p id="integration-host-summary"></p></div>

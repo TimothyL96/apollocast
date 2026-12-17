@@ -165,6 +165,8 @@ window.ApolloPlanning = (() => {
       throw Error("A plan can contain up to " + limit + " jobs.");
     }
     if (!object(raw) || !Array.isArray(raw.jobs) ||
+        (raw.navigation !== undefined && (!object(raw.navigation) ||
+           (raw.navigation.members !== undefined && !object(raw.navigation.members)))) ||
         (raw.series !== undefined && (!object(raw.series) || !stringList(raw.series.jobs) ||
           !Number.isInteger(raw.series.max_activations) ||
           (raw.series.first_success !== undefined && typeof raw.series.first_success !== "boolean") ||
@@ -195,6 +197,8 @@ window.ApolloPlanning = (() => {
         !optionalList(raw.satisfaction) || raw.jobs.some(job => !object(job) || typeof job.id !== "string" || !idPattern.test(job.id) ||
           !Object.hasOwn(kinds, job.kind) || typeof job.seat !== "string" ||
           typeof job.instruction !== "string" ||
+          (job.navigation !== undefined && (!object(job.navigation) || !object(job.navigation.request) ||
+            job.kind !== "harness" || job.acceptance || job.mcp)) ||
           (job.native_skill !== undefined && (typeof job.native_skill !== "string" || job.kind !== "harness" ||
             job.acceptance || job.mcp || job.managed_reply || job.fresh_action || job.request_payload)) ||
           (job.restart_context !== undefined && typeof job.restart_context !== "string") ||
@@ -265,6 +269,110 @@ window.ApolloPlanning = (() => {
     const seatFor = id => assignment.team.nodes.find(seat => seat.id === id);
     const seatName = id => seatFor(id)?.display_name || id;
     const editable = () => spec && !teamDirty && !busy;
+
+    function navigationFields(parent, job, owner) {
+      const panel = element("details", null, "navigation-options");
+      const nav = job.navigation;
+      const settings = spec.navigation || {team:"off", members:{}};
+      const inherited = settings.members?.[job.seat] || settings.team || "off";
+      const backend = nav?.backend || inherited;
+      const labels = {off:"Off", scip:"SCIP index", intellij:"IntelliJ MCP"};
+      panel.append(element("summary", "Code intelligence · " + (nav ? labels[backend] : "Off")));
+      const info = element("p", "Keep the usual source context or add one scoped navigation query. A default applies only to tasks with a query.", "hint");
+      const status = element("p", null, "hint");
+      status.setAttribute("role","status");
+      const inspect = button("Check local sources", () => request(async current => {
+        const sources = await api("runs-navigation");
+        if (current()) status.textContent = ["scip","intellij"].map(key =>
+          labels[key] + " · " + sources[key].reason).join("\n");
+      }));
+      panel.append(info, inspect, status);
+      parent.append(panel);
+      const grid = element("div", null, "navigation-grid");
+      panel.append(grid);
+      const refresh = () => {
+        changed(true);
+        const current = $("execution-job").querySelector(".navigation-options");
+        if (current) { current.open = true; current.querySelector("summary").focus({preventScroll:true}); }
+      };
+      const options = Object.entries(labels);
+      const resetQuery = item => {
+        if (item.navigation) delete item.navigation.evidence;
+      };
+      const update = (member, value) => {
+        spec.navigation ||= {team:"off", members:{}};
+        spec.navigation.members ||= {};
+        if (!member) spec.navigation.team = value;
+        else if (value) spec.navigation.members[member] = value;
+        else delete spec.navigation.members[member];
+        for (const item of spec.jobs) {
+          if (item.navigation && !item.navigation.backend && (!member || member === item.seat)) {
+            resetQuery(item);
+            const next = spec.navigation.members[item.seat] || spec.navigation.team;
+            if (next === "off") delete item.navigation;
+            else if (next === "intellij" && !("symbol" in item.navigation.request))
+              Object.assign(item.navigation.request, {operation:"symbols",symbol:""});
+            else if (next === "scip" && "symbol" in item.navigation.request) {
+              delete item.navigation.request.symbol;
+              item.navigation.request.operation = "definitions";
+            }
+          }
+        }
+        refresh();
+      };
+      selectField(grid,"Team navigation",options,settings.team || "off",v => update(null,v));
+      selectField(grid,"Member navigation",[["","Use team"],...options],settings.members?.[job.seat],v => update(job.seat,v));
+      selectField(grid,"Task navigation",[["off","Off"],...(inherited !== "off" ? [["","Use " + labels[inherited]]] : []),
+        ...options.slice(1)],nav ? nav.backend || "" : "off",value => {
+        if (value === "off") delete job.navigation;
+        else {
+          const ide = (value || inherited) === "intellij";
+          job.navigation = {request:{path:job.paths?.find(p => !p.endsWith("/")) || "",line:1,column:1,
+            ...(ide ? {operation:"symbols",symbol:""} : {operation:"definitions"})}};
+          if (value) job.navigation.backend = value;
+        }
+        refresh();
+      });
+      if (!nav) return;
+      const q = nav.request;
+      const edit = (key, value) => { q[key] = value; resetQuery(job); changed(); };
+      const ide = backend === "intellij";
+      const modes = [["managed","Include in report context"]];
+      if ((owner?.effective?.harness === "codex" && !owner.tools?.length) || nav.delivery === "mcp")
+        modes.push(["mcp","Codex · one frozen MCP read"]);
+      selectField(grid,"Delivery",modes,nav.delivery || "managed",value => { nav.delivery = value; changed(); });
+      selectField(grid,"Navigation query",ide ? [["symbols","Symbol candidates"],["callers","Caller files"]] :
+        [["definitions","Definitions"],["references","References"],["implementations","Implementations"]],
+        q.operation,value => { edit("operation",value); refresh(); });
+      textField(grid,"Approved file",q.path,v => edit("path",v));
+      for (const key of ["line","column"]) {
+        const input = textField(grid,key === "line" ? "Line" : "Column (UTF-16)",String(q[key]),v => edit(key,Number(v)));
+        input.type = "number"; input.min = 1;
+      }
+      panel.append(element("p","Use one-based positions within the committed read paths. Results are partial. Clear targeted lexical queries and other tool grants first.", "hint"));
+      if (ide) {
+        textField(grid,q.operation === "callers" ? "Fully qualified method" : "Symbol name",q.symbol,v => edit("symbol",v));
+        panel.append(element("p","IntelliJ searches by name. The file position anchors your scope but does not prove a match. Only approved locations are retained.", "hint"));
+        panel.append(button("Review IntelliJ query", () => request(async current => {
+          const sources = await api("runs-navigation");
+          if (!current()) return;
+          if (!sources.intellij.available) { status.textContent = sources.intellij.reason; return; }
+          const paths = job.paths || [];
+          const projectWide = q.operation === "callers";
+          if (!window.confirm("Send one read-only " + q.operation + " query for " + q.symbol +
+              " to the configured local IDE? " + (projectWide ?
+                "Authorize a project-wide caller search, including files outside this task. Only listed paths may reach the agent." :
+                "Search only the selected paths.") + "\nProject commit " + sources.commit + "\nRead paths\n" + paths.join("\n") +
+              "\nStore up to 24 locations in this project. IDE buffers are operator-asserted.")) return;
+          const result = await api("runs-navigation-inspect",{request:q,paths,approved:true,commit:sources.commit,
+            revision:sources.intellij.revision, ...(projectWide ? {project_scope:sources.intellij.revision} : {})});
+          if (!current()) return;
+          nav.evidence = result.id;
+          changed();
+          status.textContent = result.coverage + " · " + result.hits.length + " locations. Save and preview to review them.";
+        })));
+      }
+    }
 
     function controls() {
       const stale = basedOn && basedOn !== assignment.revision;
@@ -549,7 +657,7 @@ window.ApolloPlanning = (() => {
       }
     }
     function editJob(parent, job) {
-      const heading = element("h3", "Job details");
+      const heading = element("h3", "Task details");
       heading.tabIndex = -1;
       parent.append(heading);
       const identifiers = element("div", null, "execution-pair");
@@ -582,7 +690,7 @@ window.ApolloPlanning = (() => {
         if (job.merge) { kind.value = job.kind; return; }
         const oldPaths = job.paths || [];
         for (const key of ["tool", "input", "input_file", "paths", "write_paths", "new_paths", "timeout_seconds",
-          "mcp", "candidate", "acceptance", "native_skill", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"]) delete job[key];
+          "mcp", "candidate", "acceptance", "native_skill", "navigation", "guidance", "disclose", "routes", "restart_context", "retrieval_query", "observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"]) delete job[key];
         job.kind = value;
         if (value !== "tool" && spec.work_contract?.verification_reserve) delete spec.work_contract.verification_reserve[job.id];
         if (value === "tool") Object.assign(job, {tool: "", input: {}});
@@ -648,7 +756,7 @@ window.ApolloPlanning = (() => {
             parent.append(choices);
           }
           textField(parent, "Approved read paths (one per line)", (job.paths || []).join("\n"), value => {
-            job.paths = lines(value); changed();
+            job.paths = lines(value); if (job.navigation) delete job.navigation.evidence; changed();
           }, true).readOnly = Boolean(job.merge);
           parent.append(element("p", sourceExcluded ?
             "The owning seat’s context excludes committed files. Read paths are withheld." :
@@ -681,7 +789,7 @@ window.ApolloPlanning = (() => {
         timeout.max = 1800;
         timeout.placeholder = "300";
       }
-      if (!job.acceptance) pickList(parent, "Job dependencies", spec.jobs.filter(item =>
+      if (!job.acceptance) pickList(parent, "Task dependencies", spec.jobs.filter(item =>
         item !== job && (!job.candidate || item.kind === "edit")), job.needs || [], (values, id) => {
         const candidate = {...job, needs:values};
         const jobs = spec.jobs.map(item => item === job ? candidate : item);
@@ -907,6 +1015,7 @@ window.ApolloPlanning = (() => {
         }
       }
       if (job.kind === "harness" && !job.acceptance && !job.mcp) {
+        navigationFields(parent, job, owner);
         const retrieval = textField(parent, "Targeted lexical context query (optional)", job.retrieval_query, value => {
           if (!value.trim()) delete job.retrieval_query;
           else job.retrieval_query = value;
@@ -943,6 +1052,7 @@ window.ApolloPlanning = (() => {
           delete job.paths;
           delete job.mcp;
           delete job.native_skill;
+          delete job.navigation;
           delete job.guidance;
           delete job.disclose;
           delete job.routes;
@@ -986,6 +1096,7 @@ window.ApolloPlanning = (() => {
       check.dataset.nativeMcp = "";
       check.onchange = () => {
         if (check.checked) {
+          delete job.navigation;
           job.mcp = {tool: nativeCsvTool, input: head ? {commit: head} : {}};
           delete job.restart_context;
           delete job.retrieval_query;
@@ -1783,6 +1894,7 @@ window.ApolloPlanning = (() => {
               Object.entries(owner?.settings || {}).map(([key, value]) => key + " · " +
                 (value ? value + " (" + owner.settings_source[key] + ")" : "Default")).join("\n")],
           ]));
+        if (job.navigation) card.append(ApolloReadiness.navigation(job.navigation));
         if (job.native_skill) card.append(ApolloReadiness.nativeSkill(job.native_skill));
         if (job.guidance) {
           const shared = element("details", null, "execution-preview-job");

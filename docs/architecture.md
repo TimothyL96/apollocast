@@ -49,14 +49,14 @@ The current runtime and delegation mechanisms keep admission separate from model
 
 **Current boundary.** [Scoped retrieval](../run_engine/retrieval.py) searches approved text. [Structural hints](../run_engine/foundation.py) use Python syntax. The [MCP endpoint check](../team_builder/mcp_check.py) can initialize a server and list tools with consent. [External inventory](../run_engine/capabilities.py) confers no execution grant. Apollo's own MCP servers and its exact native CSV grant do not give agents general access to an IDE.
 
-**Planned in [Batch 2E](../TODO.md#batch-2e-code-intelligence-and-semantic-mcp).** Reuse plan admission, scheduling, context policy and receipts. Start with definitions, references, implementations and callers. Require a qualified route for each operation. An IDE may see unsaved buffers, dependencies and other projects beyond the approved snapshot.
+**[Batch 2E](code-intelligence.md)** adds an explicit report input. The planner freezes one scoped SCIP query or reuses a consented IntelliJ observation. Source-blind seats and delegated reports cannot receive this input. The scheduler and journal retain the existing approval boundary.
 
-| Proposed delivery | Enforcement and evidence |
+| Report delivery | Enforcement and evidence |
 | --- | --- |
-| Direct MCP | An agent requests a specific operation through a restricted connection. Enforce the approved project, revision, arguments, output scope and call budget before results reach the agent. Block this route if the client can bypass those controls or the backend cannot establish snapshot identity. |
-| Apollo-managed evidence | Apollo queries an approved index or service and supplies bounded, attributed results as task context. Record what was delivered. The agent receives no server credentials or interactive grant. |
+| Restricted MCP read | A Codex report can request its exact frozen result once over stdio. The scheduler requires the local helper audit and a corresponding tool completion. No interactive connection to the IDE is exposed. |
+| Apollo-managed evidence | The report prompt includes bounded locations and coverage. Context proofs and the dispatch event bind the input. |
 
-Bind results to the project and commit or candidate tree, build inputs, backend version, index identity and query. Record source locations, coverage, omissions, freshness and cost where observable. Filter paths and snippets before disclosure. Apply each task's scope to cached results too. Reject stale or mismatched evidence. Use lexical fallback only when the plan permits it and label the change of method.
+The [navigation contract](../run_engine/navigation.py) binds the commit, selected files, backend revision and query. The [SCIP reader](../run_engine/scip.py) caches one artifact with per-query scope. The [IntelliJ adapter](../run_engine/intellij.py) checks disk state around the call and requires separate project-wide inspection consent for callers. The operator asserts saved IDE state. Incompatible routes fail closed. To revert to lexical retrieval, remove the selection and review the changed plan.
 
 An index build or language-server import may execute project code or fetch dependencies. Review that authority separately. Exclude writes, refactoring, terminal, database and debugger access from navigation grants. Static references cannot establish runtime wiring or replace independent acceptance checks. See [backend options and evaluation](scientific-research.md#semantic-navigation-experiment).
 

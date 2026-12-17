@@ -435,10 +435,14 @@ def probe_seat(seat, *, cwd=None, native_mcp=False, job_kind=None, route_reports
 
 
 def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=None, source_blind=False,
-                    isolated_context=False, skill=None):
+                    isolated_context=False, skill=None, navigation_digest=None):
     """Build a fixed vendor command for an empty attempt directory and explicit stdin."""
     options = {"include_credential_revision": True}
-    if mcp_root is not None:
+    if navigation_digest is not None:
+        if (not re.fullmatch(r"[a-f0-9]{64}", navigation_digest) or mcp_root is None or seat.get("tools")
+                or seat["effective"].get("harness") != "codex" or source_blind or skill):
+            raise AdapterUnavailable("Navigation requires a dedicated Codex report grant.")
+    elif mcp_root is not None:
         options["native_mcp"] = True
     if project is not None:
         options["cwd"] = project
@@ -516,7 +520,7 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
     projects = 'projects={' + json.dumps(str(cwd), ensure_ascii=False) + '={trust_level="untrusted"}}'
     for option in (*_CODEX_CONFIG, projects):
         if mcp_root is not None and option == "mcp_servers={}":
-            option = mcp_config(cwd, mcp_root)
+            option = mcp_config(cwd, mcp_root, navigation_digest)
         argv.extend(("-c", option))
     for feature in _DISABLED_FEATURES:
         if mcp_root is not None and feature == "code_mode":
@@ -540,10 +544,14 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
                              executable_revision=report["executable_revision"])
 
 
-def mcp_config(cwd, root):
+def mcp_config(cwd, root, navigation_digest=None):
     command = json.dumps(sys.executable, ensure_ascii=False)
-    args = json.dumps(["-I", "-B", str(MCP_ENTRY), str(root)], ensure_ascii=False)
-    tool = json.dumps(wire_name(CSV_ROWS))
+    entry = MCP_ENTRY.with_name("_navigation_mcp.py") if navigation_digest else MCP_ENTRY
+    args = ["-I", "-B", str(entry), str(root)]
+    if navigation_digest:
+        args.append(navigation_digest)
+    args = json.dumps(args, ensure_ascii=False)
+    tool = json.dumps(wire_name("navigation@1.0.0" if navigation_digest else CSV_ROWS))
     directory = json.dumps(str(cwd), ensure_ascii=False)
     return (f"mcp_servers={{{MCP_SERVER}={{command={command},args={args},cwd={directory},"
             f"enabled_tools=[{tool}],env_vars=[],required=true,startup_timeout_sec=10,tool_timeout_sec=10}}}}")

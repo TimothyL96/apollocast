@@ -542,6 +542,13 @@ class Projection:
                     visible["structured_restart"] = dict(checkpoint=details["structured_restart"], lifecycle="fresh-activation")
                 else:
                     self.clean = False
+            if "navigation" in spec:
+                from . import navigation
+                expected = navigation.receipt(spec)
+                if details.get("navigation") == expected:
+                    visible["navigation"] = expected
+                else:
+                    self.clean = False
             if spec.get("guidance"):
                 from team_builder.shared_guidance import projection
                 selected = projection(spec["guidance"])

@@ -359,7 +359,7 @@ def save_approval(project, plan, expected, *, draft_revision=None):
     with database(project, read_only=True) as project_db, project_db:
         project_db.execute("BEGIN")
         preparation.require_current(project_db, plan, draft_revision)
-        preparation.require_approval(project_db, plan, expected)
+        preparation.require_approval(project_db, plan, expected, project=project)
         delegation.require_approval(project_db, plan, project=project)
         managed_replies.require_current(project, plan, project_db=project_db)
     with registration.approve(workspace) as admissions, connection(workspace, write=True) as db:
@@ -374,7 +374,7 @@ def save_approval(project, plan, expected, *, draft_revision=None):
         with database(project) as project_db:
             project_db.execute("BEGIN IMMEDIATE")
             preparation.require_current(project_db, plan, draft_revision)
-            preparation.require_approval(project_db, plan, expected)
+            preparation.require_approval(project_db, plan, expected, project=project)
             delegation.require_approval(project_db, plan, project=project, workspace_db=db)
             managed_replies.require_current(project, plan, db=db, project_db=project_db)
             fresh_actions.require_current(project, plan, db=db)

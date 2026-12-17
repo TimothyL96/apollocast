@@ -149,7 +149,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
       if (msg.error) reject(Error(msg.error.message)); else resolve(msg.result);
     }
     if (msg.method === "Input.dragIntercepted") dragged = msg.params.data;
-    if (msg.method === "Runtime.exceptionThrown") errors.push(msg.params.exceptionDetails.text);
+    if (msg.method === "Runtime.exceptionThrown") {
+      const {text, lineNumber, columnNumber, exception, url} = msg.params.exceptionDetails;
+      errors.push([text, exception?.className, url?.split("/").pop()?.split("?")[0], lineNumber + 1, columnNumber + 1]);
+    }
   });
   const send = (method, params = {}, sessionId, label = method) => bounded(new Promise((resolve, reject) => {
     const id = ++serial; pending.set(id, {resolve,reject}); ws.send(JSON.stringify({id,method,params,sessionId}));
@@ -158,7 +161,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   async function capture(name, directory = output) {
     if (!directory) return;
     await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-    if (/^(guided-goal|guided-review|project-check-preview|plan-preview|team-builder|apollo-cast-office-|office-review)/.test(name)) {
+    if (/^(guided-goal|guided-review|navigation-options|project-check-preview|plan-preview|team-builder|apollo-cast-office-|office-review)/.test(name)) {
       const issues = await js("(" + layoutIssues.toString() + ")()");
       assert.deepEqual(issues, [], "Check layout at " + name + ": " + issues.join(", "));
     }
@@ -358,6 +361,12 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await pointerClick(".seat-overrides [data-manage-integrations]");
   await wait("document.activeElement.id === 'integrations-heading'");
   await wait("!document.querySelector('#integrations-content').hidden");
+  await wait("!document.querySelector('#integrations-refresh').disabled");
+  await pointerClick("#navigation-sources summary");
+  await pointerClick("#navigation-check");
+  await wait("document.querySelector('#navigation-status').textContent.includes('IntelliJ MCP')");
+  await assertNoDocumentOverflow();
+  await pointerClick("#navigation-sources summary");
   await pointerClick("#team-setup");
   assert.equal(await js('JSON.stringify(seat("worker-2").settings)'), beforeRuntime);
   await pointerClick("#close-seat");
@@ -1377,6 +1386,27 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait('document.querySelector("#execution-state").textContent === "Plan draft · revision 4"');
   assert.deepEqual(JSON.parse(cli("plan", await js("draft.id"))).plan.satisfaction, []);
   await setField("Task type", "harness", "change");
+  await pointerClick(".navigation-options summary");
+  await pointerClick(".navigation-options button");
+  await wait("document.querySelector('.navigation-options [role=status]').textContent.includes('SCIP')");
+  await setField("Team navigation", "scip", "change");
+  await setField("Task navigation", "", "change");
+  await wait("document.querySelector('.navigation-options summary').textContent.includes('SCIP')");
+  await js("document.querySelector('.navigation-options').scrollIntoView({block:'start'})");
+  await capture("navigation-options");
+  await send("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:false});
+  await assertNoDocumentOverflow();
+  await js("document.querySelector('.navigation-options').scrollIntoView({block:'start'})");
+  await capture("navigation-options-mobile");
+  await send("Emulation.clearDeviceMetricsOverride");
+  await setField("Task navigation", "intellij", "change");
+  await setField("Navigation query", "callers", "change");
+  assert.match(await js("document.querySelector('.navigation-options').textContent"), /Fully qualified method/);
+  await setField("Task navigation", "", "change");
+  await setField("Member navigation", "off", "change");
+  assert.match(await js("document.querySelector('.navigation-options summary').textContent"), /Off/);
+  await setField("Member navigation", "", "change");
+  await setField("Team navigation", "off", "change");
   await click("#execution-save");
   await wait('document.querySelector("#execution-state").textContent === "Plan draft · revision 5"');
   const reportSpec = await js('(async () => (await api("plan-draft", {assignment:draft.id})).draft.spec.jobs[0])()');

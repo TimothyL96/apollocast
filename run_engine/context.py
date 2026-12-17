@@ -13,6 +13,12 @@ def check_route(seat, job):
     policy = seat["effective_context"] if "effective_context" in seat else seat_context(seat)
     if policy["mode"] == ACCEPTANCE_CONTEXT and (job["kind"] != "harness" or "acceptance" not in job):
         raise ValueError(f"Seat {seat['id']} requires a source-blind acceptance job")
+    if "navigation" in job:
+        nav = job["navigation"]
+        if (not isinstance(nav, dict) or job["kind"] != "harness" or "acceptance" in job
+                or "source" not in policy["inputs"] or
+                (nav.get("delivery") == "mcp" and "native_tool" not in policy["inputs"])):
+            raise ValueError("Navigation requires source access and any requested native tool permission")
     if ("mcp" in job or "native_skill" in job) and "native_tool" not in policy["inputs"]:
         raise ValueError(f"Seat {seat['id']} excludes native tool calls from job context")
     return policy
@@ -42,6 +48,8 @@ def manifest(seat, job):
         raise ValueError("Disclosure must select only approved content dependencies")
     if seat.get("effective_instructions"):
         effective.append("role_instructions")
+    if "navigation" in job:
+        effective.append("navigation")
     if "native_skill" in job:
         effective.append("native_skill")
     if job.get("guidance"):
@@ -59,7 +67,7 @@ def manifest(seat, job):
     if job.get("restart_context") == "structured":
         effective.append("structured_restart")
     available = dict(role_instructions=True, assignment_note=True, written_scope=True,
-                     source=bool(job["files"]), dependency_outputs=bool(disclosed), native_tool="mcp" in job)
+                     source=bool(job["files"]), dependency_outputs=bool(disclosed), native_tool="mcp" in job or job.get("navigation", {}).get("delivery") == "mcp")
     effective.extend(key for key in selected if available[key])
     return dict(version=CONTEXT_VERSION, mode=policy["mode"], selected=selected, effective=effective,
                 order_only_dependencies=[key for key in job["needs"] if key not in disclosed])

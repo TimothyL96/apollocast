@@ -92,7 +92,7 @@ def bounded_plan(project, assignment, draft):
         raise ValueError("Delegation requires one saved report/check job and a review checkpoint")
     job = plan["jobs"][0]
     if (job["needs"] or job.get("unresolved_dependencies") or job.get("candidate") or
-            job["kind"] not in ("harness", "tool") or "mcp" in job or "native_skill" in job or "acceptance" in job or
+            job["kind"] not in ("harness", "tool") or "mcp" in job or "native_skill" in job or "navigation" in job or "acceptance" in job or
             job.get("restart_context") or "managed_reply" in job or "fresh_action" in job or (job["kind"] == "tool" and job["tool"] not in (CSV_ROWS, SCOPE))):
         raise ValueError("Delegation supports independent ordinary reports or built-in read-only checks only")
     # No discretionary activations, retries, or descendant allowances in this

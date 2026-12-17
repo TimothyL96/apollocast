@@ -44,7 +44,7 @@
     role_instructions: "Reusable role instructions", shared_guidance: "Selected shared guidance text", assignment_note: "Assignment notes",
     written_scope: "Written assignment scope", source: "Committed job files",
     dependency_outputs: "Dependency receipts and outputs", native_tool: "Approved native tool call",
-    native_skill: "Selected native report skill",
+    navigation: "Scoped code intelligence", native_skill: "Selected native report skill",
   };
 
   function contextFacts(context) {
@@ -247,6 +247,22 @@
     container.replaceChildren(section);
   }
 
+  function navigation(nav) {
+    const section = element("section",null,"navigation-review");
+    const {binding,result} = nav, q = binding.request;
+    section.append(element("h4","Code intelligence · " + (binding.backend === "scip" ? "SCIP" : "IntelliJ MCP")),
+      element("p", (nav.delivery === "mcp" ? "One frozen MCP read" : "Managed report context") +
+        " · " + q.operation + " · " + result.coverage + " · up to " + binding.limit + " locations"),
+      facts([["Anchor",pathLines([q.path]) + " · " + q.line + ":" + q.column],
+        ["Requested symbol",q.symbol],["Inspection scope",binding.inspection_scope],["Source revision",binding.revision],
+        ["Server version",binding.backend === "intellij" ? result.provenance?.server_version || "Unknown" : null],
+        ["Tool schema",result.provenance?.schema_sha256],["Index SHA-256",binding.identity?.artifact],
+        ["Evidence SHA-256",nav.sha256],["Missing documents",String(result.missing_documents ?? "Unknown")],
+        ["Locations", result.hits.map(hit => pathLines([hit.path]) + (hit.line ? ":" + hit.line : " (file only)")).join("\n") || "None reported","readiness-paths"]]));
+    if (binding.backend === "intellij") section.append(element("p","IDE snapshot asserted by the operator. Name matches do not prove resolution.","hint"));
+    return section;
+  }
+
   function nativeSkill(skill) {
     const section = element("section");
     section.append(element("h4","Native skill · " + skill.source),
@@ -287,5 +303,5 @@
     return section;
   }
 
-  window.ApolloReadiness = {nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
+  window.ApolloReadiness = {navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
 })();

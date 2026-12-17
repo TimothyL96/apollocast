@@ -132,7 +132,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
               allow_unready=False):
     validate(KEY, assignment, "assignment ID")
     known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version",
-                                  "retry_policy", "preservation", "exchange", "series"), "execution specification")
+                                  "retry_policy", "preservation", "exchange", "series", "navigation"), "execution specification")
     if not isinstance(spec["jobs"], list) or not 1 <= len(spec["jobs"]) <= MAX_JOBS:
         raise ValueError(f"Plan needs one to {MAX_JOBS} useful jobs")
     workspace, workspace_slots, project_slots = journal.workspace_policy(
@@ -145,10 +145,13 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
     verified_commits = set()
     source_files = {}
     guidance_bytes = 0
+    from . import navigation
     with database(project, read_only=True) as db:
         if not journal.exists_table(db, "tickets"):
             raise ValueError("Create and save an assignment before planning")
         ticket = get_ticket(db, assignment)
+        if "navigation" in spec:
+            navigation.defaults(spec["navigation"], {n["id"] for n in ticket["team"]["nodes"]})
         configuration_lineage = None
         if "configuration_version" in spec:
             from team_builder import configurations
@@ -180,7 +183,7 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     if raw["kind"] == "harness":
                         optional += ("observe_jobs", "observer_trigger", "adaptive_gate", "managed_reply", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests")
                 if raw["kind"] == "harness":
-                    optional += ("mcp", "restart_context", "retrieval_query")
+                    optional += ("mcp", "restart_context", "retrieval_query", "navigation")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
                 known_fields(raw, common + ("paths",), optional + ("timeout_seconds",) + edit_fields, raw["kind"] + " job")
             job_id = raw["id"]
@@ -264,6 +267,10 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                     tool_job(project, db, rev, entries, request, grant, seats, allow_unready, verified_commits)
                     job["mcp"] = grant
                     job["permissions"].append("run one native MCP CSV check with the exact approved input")
+            if "navigation" in raw:
+                job["navigation"] = navigation.freeze(project, db, rev, job, raw, seats[seat], spec.get("navigation", {}))
+                nav = job["navigation"]
+                job["permissions"].append("receive scoped " + nav["binding"]["request"]["operation"] + " evidence via " + nav["delivery"])
             if "native_skill" in raw:
                 from . import native_skill
                 if (raw["kind"] != "harness" or harness != "claude" or
@@ -394,6 +401,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
     plan = dict(schema=1, workspace=str(workspace), project=journal.project_key(project, workspace),
                 workspace_slots=workspace_slots, project_slots=project_slots, run_slots=ticket["team"]["slots"],
                 assignment=ticket, commit=rev, satisfaction=satisfied, jobs=list(specs.values()))
+    if "navigation" in spec:
+        plan["navigation"] = spec["navigation"]
     if combined:
         plan["delivery"] = combined
     if "review" in spec:

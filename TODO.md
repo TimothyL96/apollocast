@@ -6,7 +6,7 @@ Apollo Cast should make simple AI-assisted engineering effortless and complex co
 
 The [implementation sequence](#post-g11-closure-sequence) tracks concrete deliverables. Original IDs remain stable for reference. The G01–G11 checkpoints describe earlier work.
 
-**24 implementation items remain.** Seven belong to [Batch 2E](#batch-2e-code-intelligence-and-semantic-mcp) and 17 to Batch 4. The count excludes parent summaries, manual checks and five optional research ideas. [Human verification](docs/human-verification.md) stays separate from engineering progress.
+**17 implementation items remain.** All belong to Batch 4. Five optional research entries and [human verification](docs/human-verification.md) are counted separately.
 
 | Earlier checkpoint | Outcome | Original scope |
 | --- | --- | --- |
@@ -26,21 +26,21 @@ The [implementation sequence](#post-g11-closure-sequence) tracks concrete delive
 
 ### Post-G11 closure sequence
 
-Batches 1, 2A–2D and 3 are implemented for the supported routes. **Next is 2E → 4A → 4B → 4C → 4D → 5** (human release review). Checked items describe implementation. See [human verification](docs/human-verification.md#native-routes-after-batch-2) for live acceptance.
+Batches 1–3 have implementation checkpoints for the supported routes, including 2E. **Next is 4A → 4B → 4C → 4D → 5** (human release review). Live acceptance remains separate.
 
 | Batch | Implementation scope | Open | Deliverable |
 | --- | --- | ---: | --- |
 | 1. Execution completeness | P09 and P10 | 0 | [Execution controls and supported boundaries](docs/feature-map.md#execution-controls) |
 | 2A–2D. Native capabilities | P01.1–4, P02.2–6, P03.1–7, P08.1–3 | 0 | [Native inventory and restricted skill adapter](docs/harness-qualification.md#native-registry-and-single-skill-reports) |
 | 3. Product experience | P04.1–4, P05.1–3, P06.1 and P06.3–5 | 0 | [Guided workflow, Office, review and examples](docs/workflow.md) |
-| 2E. Code intelligence and semantic MCP | 2E.1–2E.7 | 7 | [Shared navigation, optional backends and scoped delivery](#batch-2e-code-intelligence-and-semantic-mcp) |
+| 2E. Code intelligence and semantic MCP | 2E.1–2E.7 | 0 | [Shared navigation, optional backends and scoped delivery](#batch-2e-code-intelligence-and-semantic-mcp) |
 | 4. Strategy and Research Lab | P11.1a–c, P11.2a–d, P11.3a–c, P11.4a–g | 17 | Experiments, measurements, recommendations and rollback |
 | 5. Release review | Human decision | 0 | [Manual release guidance](docs/human-verification.md#p124) |
-| **Total** | Each implementation item counted once | **24** | |
+| **Total** | Each implementation item counted once | **17** | |
 
 **Dependencies and authority.** Use the existing scheduler, admission policy, journal and evidence path. Keep unsupported capabilities blocked. P01–P03 own platform and native prerequisites. Real native requests, paid trials, permanent setup and external actions require appropriate consent. Missing environments do not block independent implementation. Human reviewers own P07 and the final release decision.
 
-**Planning change.** The core integration work moved from R03 into 2E after Batch 3. Apollo must support semantic navigation. Users can skip it and continue with lexical retrieval. A JetBrains installation or subscription remains optional.
+**Batch 2E.** [Code intelligence](docs/code-intelligence.md) is available to ordinary reports by explicit selection. No IDE installation or subscription is required for standard Apollo workflows.
 
 #### Closure 1 internal packets: execution completeness
 
@@ -106,17 +106,17 @@ P09.2a–d cover the retained journal. See `test_run_trace` for causal replay, l
 
 #### Batch 2E: Code intelligence and semantic MCP
 
-Build actual harness integrations through the [existing execution boundary](docs/architecture.md#semantic-code-intelligence-proposal). [Setup](docs/design-research.md#semantic-navigation-in-setup) should offer navigation by default. Discovery, access and execution are separate decisions.
+[Setup and operating limits](docs/code-intelligence.md) · [Execution boundary](docs/architecture.md#semantic-code-intelligence) · [Live qualification](docs/human-verification.md#code-intelligence)
 
-- [ ] **2E.1 · Provider-neutral interface.** Define operations for definitions, references, implementations and callers. Bind requests to project, tree, task and limits. Return source locations, backend identity, coverage and explicit unsupported, ambiguous or stale results.
-- [ ] **2E.2 · Discovery and setup.** Show compatible local IDE connections and indexes, versions, freshness, permission needs and an off choice. Explain lexical fallback. Keep probes, imports, configuration changes and launches behind consent.
-- [ ] **2E.3 · Read-only IntelliJ MCP adapter.** Implement an allowlisted route for supported semantic queries. Verify the selected project, snapshot and advertised tool schema. Reject unbounded results, mismatched buffers, writes, builds, terminal, database and debugger access.
-- [ ] **2E.4 · SCIP-Java integration.** Read a pinned index and resolve symbols and references across modules. Bind the artifact digest to source, build inputs and generator version. Report missing coverage and reject stale indexes. Treat generation as a separately approved build.
-- [ ] **2E.5 · Managed evidence and index reuse.** Supply bounded, attributed results to agents without interactive MCP. Reuse compatible indexes while independently enforcing each task's file and disclosure limits. Prevent cross-project and source-blind leaks.
-- [ ] **2E.6 · Authority and receipts.** Extend the existing plan, admission and journal contracts for both delivery modes. Freeze the operation, input scope, backend and budget. Recheck before dispatch and disclosure. Record denials, delivered evidence, omissions and observed costs. Keep unknown usage explicit.
-- [ ] **2E.7 · Agent controls.** Let operators preview and enable eligible operations by team, member and task. Show the effective route and evidence in Builder and Live Office. Preserve overrides and require fresh approval for changed access. Never expose an unrestricted server.
+- [x] **2E.1 · Provider-neutral interface.** Shared position and symbol requests, explicit backend operations, coverage and bounded file or line results.
+- [x] **2E.2 · Discovery and setup.** Setup checks launcher hints, process bindings, revision and index pins without calling an endpoint. The consented lookup checks the advertised schema and records available version metadata.
+- [x] **2E.3 · Read-only IntelliJ MCP adapter.** Supports scoped symbol candidates and file-only callers. Caller lookup requires separate project-wide inspection consent. Git checks cannot attest IDE buffers. Live compatibility remains open.
+- [x] **2E.4 · SCIP-Java integration.** Reads pinned, bounded SCIP documents with UTF-16 positions. Resolves definition, reference and implementation locations across selected modules. Build provenance is operator-declared.
+- [x] **2E.5 · Managed evidence and index reuse.** Reports receive scoped locations. Artifact reuse preserves per-task filtering. Source-blind and delegated jobs cannot select navigation.
+- [x] **2E.6 · Authority and receipts.** Plan approval binds the request, sources, scope and results. Dispatch rechecks the binding. One-shot MCP delivery requires matching local and harness evidence. Missing cost remains unknown.
+- [x] **2E.7 · Agent controls.** Team and member defaults, explicit task selections, approval details and Office evidence. Codex can read the frozen result through one restricted MCP tool. Agents never get a live IDE endpoint.
 
-**Build order.** Start with 2E.1. Develop 2E.2, the two adapters and 2E.6 in parallel against that contract. Integrate 2E.5 with 2E.4 and 2E.6, then finish 2E.7 across both routes. Keep adapters unavailable for real calls until enforcement is in place. The [paired benchmark](docs/scientific-research.md#semantic-navigation-experiment) remains optional research using 4A and 4B.
+The [paired benchmark](docs/scientific-research.md#semantic-navigation-experiment) remains optional research using 4A and 4B. No performance advantage is assumed.
 
 #### Closure 4 internal packets: intelligence acceptance
 

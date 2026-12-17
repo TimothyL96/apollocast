@@ -15,7 +15,7 @@ from pathlib import Path
 from orchestrate import RUNS, exists_as
 from team_builder.store import database, matches_ticket
 from team_builder import shared_guidance
-from . import native_skill
+from . import native_skill, navigation
 from tool_catalog.checks import BUILTINS, CSV_ROWS, HASH, SCOPE, digest, validate
 from tool_catalog import project_checks
 from tool_catalog.registry import evaluate, initialize, lookup, publish
@@ -63,6 +63,7 @@ def current_inputs(project, plan, db, *, workspace_db=None):
     for job in plan["jobs"]:
         shared_guidance.require_current(db, plan, job, seats.get(job["seat"], {}))
         native_skill.require_current(db, job, seats.get(job["seat"], {}))
+        navigation.require_current(project, plan, job)
 
 
 def dispatch_ready(db, run, state, expected):
@@ -362,6 +363,7 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
                       **({"confirmed": result["confirmed"]} if "confirmed" in result else {}),
                       **({"acp_options": result["native_capabilities"]["requested_options"]}
                          if state == "passed" and "requested_options" in result.get("native_capabilities", {}) else {}),
+                      **({"navigation": digest(result["navigation"])} if "navigation" in result else {}),
                       **({"mcp": digest(result["mcp"])} if "mcp" in result else {}),
                       **({"scope": result["scope"]["id"]} if "scope" in result else {}),
                       **({"delivery": result["delivery"]} if "delivery" in result else {}),
@@ -767,6 +769,19 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
         parts.append(edits.PROTOCOL)
         supplied["write_paths"] = job["write_paths"]
         supplied["new_paths"] = job.get("new_paths", [])
+    if "navigation" in job:
+        nav = job["navigation"]
+        supplied["navigation"] = dict(query=nav["binding"]["request"], **navigation.receipt(job))
+        parts.append("Navigation locations are partial hints in approved files. They cannot prove runtime behavior. "
+                     "IDE names and callers are candidates, not verified resolutions at the selected position.")
+        if nav["delivery"] == "managed":
+            supplied["navigation"]["result"] = nav["result"]
+        else:
+            from .adapters import MCP_SERVER
+            from tool_catalog.mcp import wire_name
+            supplied["approved_mcp"] = dict(server=MCP_SERVER, tool=wire_name("navigation@1.0.0"),
+                                            arguments=dict(sha256=nav["sha256"]))
+            parts.append("Call approved_mcp once with the exact arguments to read the frozen navigation result.")
     if "mcp" in job:
         from tool_catalog.mcp import wire_name
 
@@ -902,6 +917,12 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             except (ValueError, OSError):
                 reply_drift = True
                 return False
+        if "navigation" in job:
+            try:
+                navigation.require_current(project, plan, job)
+            except ValueError as error:
+                launch_problem = str(error)
+                return False
         if "guidance" in job or "native_skill" in job:
             try:
                 with database(project, read_only=True) as db:
@@ -931,7 +952,13 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             owned_run(db, workspace, admission)
             journal.event(db, run, "attempt-progress", job=job["id"], attempt=attempt, **progress)
 
+    nav = job.get("navigation")
+    direct = nav and nav["delivery"] == "mcp"
+    if nav:
+        navigation.require_current(project, plan, job)
     with native_mcp.staged(project, plan, run, job, attempt, seat, root) as options:
+        if direct:
+            options.update(navigation.stage(root, nav))
         if scratch:
             options["project"] = project
         if "native_skill" in job:
@@ -973,6 +1000,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             details["fresh_action"] = digest(job["fresh_action"])
         if restart is not None:
             details["structured_restart"] = restart["checkpoint"]
+        if nav:
+            details["navigation"] = navigation.receipt(job)
         if "native_skill" in job:
             details["skill_sha256"] = job["native_skill"]["sha256"]
         if "guidance" in job:
@@ -980,7 +1009,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         mcp_observations = native_mcp.Observations(project, plan, run, job, attempt) if "mcp" in job else None
         byte_limit = process.OUTPUT_LIMIT if scratch else process.TELEMETRY_LIMIT
         acceptance = diagnostics.CodexAcceptance() if source_blind else None
-        observer = acceptance or mcp_observations
+        delivery_observer = navigation.Delivery(nav) if direct else None
+        observer = acceptance or mcp_observations or delivery_observer
         structured = getattr(invocation, "protocol", "restricted-cli") == "acp-v1"
         # ACP publishes only redacted milestones. Do not feed raw ACP frames
         # into an unrelated native JSONL parser or imply complete tool coverage.
@@ -1054,6 +1084,11 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         with output.open("xb") as candidate:
             candidate.write(data)
         details["confirmed"] = confirmed
+    if direct:
+        observed = delivery_observer.valid and navigation.observed(root, nav)
+        details["navigation"]["observed"] = observed
+        if state == "passed" and not observed:
+            state, reason = "failed", "The exact navigation MCP delivery could not be verified."
     if not scratch and state != "passed":
         output.unlink(missing_ok=True)
     if state == "passed":

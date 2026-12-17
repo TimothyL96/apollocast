@@ -375,7 +375,7 @@ def perform(project, run, *, handoff, spec=None, approval=None):
         if result["digest"] != approval:
             raise Conflict("The amendment changed. Review and approve the current preview.")
         successor = result["successor"]
-        preparation.require_approval(project_db, plan, successor)
+        preparation.require_approval(project_db, plan, successor, project=project)
         schema = journal.execution_schema(db)
         db.execute(f"CREATE TABLE IF NOT EXISTS {schema}.amendments ("
                    "parent TEXT PRIMARY KEY REFERENCES execution(id), "

@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Batch 2E implementation
+
+Base `5088de5`. [Code intelligence](../code-intelligence.md) adds seven scoped implementation items. Seventeen P11 items and five optional research entries remain. Review corrected the operation lookup, context grant metadata, repeated-call audit, missing advertised tools, broad filename matching and project-wide caller consent. The isolated helper requires both a local audit and a matching harness completion for a successful MCP read.
+
+The compile-first run covered 17 focused suites with 220 passes and 16 POSIX-only skips. All 37 Node tests passed. Coverage includes generated SCIP records, simulated loopback responses, real Git and stdio with a synthetic harness and denied duplicate reads. Initial parallel bytecode compilation conflicted on Windows. Sequential reruns passed. An unmatched amendment test pattern was excluded from the counts. The foundation and Office suites include amendment cases. Initial fixture failures included an incorrect invocation field and a misencoded hierarchy fixture. Builder needed a no-commit discovery state. Both Chromium journeys passed on the final version. One earlier Office run timed out waiting for the stale assignment notice during concurrent tests and passed on a solo rerun. Live IDE memory, actual generator compatibility, vendor dispatch, other hosts and the full hosted matrix remain unqualified.
+
 ## 2026-12-17 | Code intelligence enters the implementation sequence
 
 Planning update from `6006049`. Seven open 2E items bring the implementation total to 24. The 17 P11 entries retain their order and five optional research entries remain. No runtime, dependency or qualification change.

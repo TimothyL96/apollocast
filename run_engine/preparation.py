@@ -135,7 +135,7 @@ def unresolved(job):
     return "Unresolved prerequisites: " + ", ".join(names)
 
 
-def require_approval(db, plan, plan_id):
+def require_approval(db, plan, plan_id, *, project=None):
     from team_builder import configurations
     configurations.require_lineage(db, plan, new=True)
     contracts.require(plan)
@@ -149,6 +149,11 @@ def require_approval(db, plan, plan_id):
         context.require_manifest(seats.get(job["seat"], {}), job)
         shared_guidance.require_current(db, plan, job, seats.get(job["seat"], {}))
         native_skill.require_current(db, job, seats.get(job["seat"], {}))
+        if "navigation" in job:
+            from . import navigation
+            if project is None:
+                raise ValueError("Navigation approval requires the bound project.")
+            navigation.require_current(project, plan, job)
         problem = unresolved(job)
         if problem:
             raise ValueError(problem)
@@ -245,6 +250,9 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
     try:
         shared_guidance.require_current(db, plan, job, seat)
         native_skill.require_current(db, job, seat)
+        if "navigation" in job:
+            from . import navigation
+            navigation.require_current(project, plan, job)
     except ValueError as error:
         return dict(blocked(str(error)), approval_blocked=True, tools=[], requirements=[],
                     route=dict(name="Shared guidance", status="blocked"))

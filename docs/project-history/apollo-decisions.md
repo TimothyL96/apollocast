@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-17 | Scoped navigation for ordinary reports
+
+[Batch 2E](../code-intelligence.md) separates IDE inspection from agent delivery. A confirmed local operator query or a scoped SCIP lookup supplies locations for the frozen plan. A Codex agent may request that result once via a dedicated stdio helper. It cannot choose another query or contact the IDE through the helper. Project-wide caller inspection requires a separate binding-specific choice even though the returned locations are filtered. A managed prompt supplies the same evidence to other eligible report routes. Preserve the distinction between a navigation hint, an observed tool call and independent acceptance.
+
 ## 2026-12-17 | Code intelligence enters the implementation sequence
 
 Promote semantic navigation from R03 to [Batch 2E](../../TODO.md#batch-2e-code-intelligence-and-semantic-mcp) before 4A. Apollo needs both a restricted interactive adapter and managed evidence for agents without native MCP. Keep vendor installation optional. Remote IDEs, JetBrains IDE CLI, JDT LS, semantic edits and the benchmark remain optional.

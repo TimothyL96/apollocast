@@ -127,6 +127,25 @@
 
   // A single read-only view of the native resolver/route contract. Never mark
   // a CLI ready solely because its executable or version was observed.
+  $("navigation-check").onclick = async () => {
+    const output = $("navigation-status");
+    $("navigation-check").disabled = true;
+    output.textContent = "Checking project bindings…";
+    try {
+      const data = await api("runs-navigation");
+      output.replaceChildren(element("h3",data.commit ? "Commit " + data.commit.slice(0,12) : "No committed revision"));
+      for (const [key,label] of [["scip","SCIP index"],["intellij","IntelliJ MCP"]]) {
+        const source = data[key];
+        const row = element("p",label + " · " + (source.available ? "Bound" : "Unavailable"));
+        output.append(row, element("p",source.reason,"hint"));
+        if (source.available) output.append(element("p",source.operations.join(" · ") +
+          " · Binding " + source.revision.slice(0,12),"hint"));
+        if (source.launcher_on_path) output.append(element("p","IDE launcher found on PATH. Server compatibility is unverified.","hint"));
+      }
+    } catch (error) { output.textContent = error.message; }
+    finally { $("navigation-check").disabled = false; }
+  };
+
   const integrationsRefresh = $("integrations-refresh");
   const integrationsMessage = $("integrations-message");
   const integrationsContent = $("integrations-content");
@@ -342,6 +361,7 @@
     integrationBusy = true;
     integrationsRefresh.disabled = true;
     integrationsContent.inert = true;
+    $("navigation-status").replaceChildren();
     integrationsMessage.textContent = "Finding local AI agents…";
     try {
       const data = await api("runs-integrations");
