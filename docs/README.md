@@ -2,7 +2,7 @@
 
 Working on the repository with a coding agent? Start with [AGENTS.md](../AGENTS.md) for the reading order, authority boundaries, verification and handoff.
 
-Follow the [illustrated workflow](workflow.md) from the first goal to a human decision.
+Follow the [illustrated workflow](workflow.md) from the first goal to a human decision. For planned changes, see [agent operations](design-research.md#agent-operations-across-runs), [everyday interaction](design-research.md#minimal-interface-for-everyday-work) and the [implementation sequence](../TODO.md#post-g11-closure-sequence).
 
 New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbench. [Run your first check](../examples/README.md#run-your-first-check) to see how an assignment becomes a plan, a run, and a verified receipt. [Concepts](user-guide.md#a-small-vocabulary) explain the shared UI and CLI terminology.
 

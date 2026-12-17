@@ -6,7 +6,7 @@ Apollo Cast should make simple AI-assisted engineering effortless and complex co
 
 The [implementation sequence](#post-g11-closure-sequence) tracks concrete deliverables. Original IDs remain stable for reference. The G01–G11 checkpoints describe earlier work.
 
-**17 implementation items remain.** All belong to Batch 4. Five optional research entries and [human verification](docs/human-verification.md) are counted separately.
+**24 implementation items remain.** Batch 2F has four, Batch 3D has three and Batch 4 has seventeen. Five optional research entries and [human verification](docs/human-verification.md) are counted separately.
 
 | Earlier checkpoint | Outcome | Original scope |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The [implementation sequence](#post-g11-closure-sequence) tracks concrete delive
 
 ### Post-G11 closure sequence
 
-Batches 1–3 have implementation checkpoints for the supported routes, including 2E. **Next is 4A → 4B → 4C → 4D → 5** (human release review). Live acceptance remains separate.
+Batch 1, 2A–2E and 3A–3C retain their implementation checkpoints. **Next is 2F → 3D → 4A → 4B → 4C → 4D → 5** (human release review). Live acceptance remains separate. The [Paperclip source review](docs/design-research.md#what-the-public-source-shows) prompted two additions for recurring work and everyday use. They extend the existing engine and interface.
 
 **End goal for Batch 4.** A maintainer can describe a task and get a reviewable recommendation for one agent or a team. Show which tools and checks matter, what the extra work might cost, and why the suggestion fits. Keep the simplest eligible route available. The user can change the plan before approval. Research Lab supplies evidence for these choices and stays optional in everyday work.
 
@@ -36,11 +36,13 @@ The [Paperclip review](docs/design-research.md#paperclip-and-live-office) sharpe
 | --- | --- | ---: | --- |
 | 1. Execution completeness | P09 and P10 | 0 | [Execution controls and supported boundaries](docs/feature-map.md#execution-controls) |
 | 2A–2D. Native capabilities | P01.1–4, P02.2–6, P03.1–7, P08.1–3 | 0 | [Native inventory and restricted skill adapter](docs/harness-qualification.md#native-registry-and-single-skill-reports) |
-| 3. Product experience | P04.1–4, P05.1–3, P06.1 and P06.3–5 | 0 | [Guided workflow, Office, review and examples](docs/workflow.md) |
+| 3A–3C. Product experience | P04.1–4, P05.1–3, P06.1 and P06.3–5 | 0 | [Guided workflow, Office, review and examples](docs/workflow.md) |
 | 2E. Code intelligence and semantic MCP | 2E.1–2E.7 | 0 | [Shared navigation, optional backends and scoped delivery](#batch-2e-code-intelligence-and-semantic-mcp) |
+| [2F. Agent operations](#batch-2f-agent-operations) | 2F.1–2F.4 | 4 | Persistent roles, ownership, usage limits and scheduling |
+| [3D. Everyday workflow](#batch-3d-everyday-workflow) | 3D.1–3D.3 | 3 | Task entry, attention queue and evidence inspection |
 | 4. Strategy and Research Lab | P11.1a–c, P11.2a–d, P11.3a–c, P11.4a–g | 17 | Experiments, measurements, recommendations and rollback |
 | 5. Release review | Human decision | 0 | [Manual release guidance](docs/human-verification.md#p124) |
-| **Total** | Each implementation item counted once | **17** | |
+| **Total** | Each implementation item counted once | **24** | |
 
 **Dependencies and authority.** Use the existing scheduler, admission policy, journal and evidence path. Keep unsupported capabilities blocked. P01–P03 own platform and native prerequisites. Real native requests, paid trials, permanent setup and external actions require appropriate consent. Missing environments do not block independent implementation. Human reviewers own P07 and the final release decision.
 
@@ -121,6 +123,25 @@ P09.2a–d cover the retained journal. See `test_run_trace` for causal replay, l
 - [x] **2E.7 · Agent controls.** Team and member defaults, explicit task selections, approval details and Office evidence. Codex can read the frozen result through one restricted MCP tool. Agents never get a live IDE endpoint.
 
 The [paired benchmark](docs/scientific-research.md#semantic-navigation-experiment) remains optional research using 4A and 4B. No performance advantage is assumed.
+
+#### Batch 2F: Agent operations
+
+Start with 2F.1. Ownership and usage accounting can then proceed in parallel. Scheduling depends on both. Follow the [design boundaries](docs/design-research.md#agent-operations-across-runs). Keep a single project, one agent and a one-off task fully usable without configuring any of these features.
+
+- [ ] **2F.1 · Persistent agent identity and lifecycle.** Give a project agent a stable ID, a versioned role and an explicit active, paused or retired state. Map each assignment to its exact version, separately from seats, attempts and native sessions. Expose lifecycle changes through the shared project controls and Builder. Demonstrate rename, restart, stale edit rejection and retirement without changing prior evidence or carrying grants forward.
+- [ ] **2F.2 · Durable ownership, handoff and escalation.** After 2F.1, link pending work across runs to one current owner and a versioned handoff. Record the blocker, evidence references and next action. A reviewed transfer must reject stale or competing claims. Surface a paused owner, cyclic wait or exhausted review limit to a human with the reason and recovery choices. Exercise a restart and racing transfers. Continue through existing recovery or a newly approved plan without reviving a native session by implication.
+- [ ] **2F.3 · Agent usage across runs.** After 2F.1, aggregate attributed usage by project, agent and explicit time window. Reserve enforceable local capacity atomically before dispatch and settle it once per attempt, including retries and recovery. Preserve verification reserves. Show reported spend, unknowns and alert thresholds separately. Exercise competing runs, duplicate receipts, missing cost and window rollover. Refuse unsupported hard monetary caps.
+- [ ] **2F.4 · Opt-in scheduling and bounded wakeups.** After 2F.2–3, let the operator preview, enable, pause and cancel a recurring task with a time zone, expiry, occurrence limit and missed-run policy. Persist one identity per due occurrence. A local scheduler tick only checks state. Recheck ownership, exact plan approval, revision, capacity and authority before dispatch. Queue an approval request when authority is missing. Cover restart, duplicate ticks, clock changes, stale plans and cancellation. No polling by a model or implicit background installation.
+
+#### Batch 3D: Everyday workflow
+
+Build on 3A–3C and the 2F records. Use the [minimal interface design](docs/design-research.md#minimal-interface-for-everyday-work). Keep the guided examples, advanced editor, accessible list, Custom graph and Live Office available. Update the illustrated workflow and browser coverage with the corresponding change.
+
+- [ ] **3D.1 · Start or resume a task.** Lead with the repository, goal, visible team choice and one primary planning action. Offer a direct return to unfinished work. Keep provider, graph and tool settings available on demand. Route missing prerequisites to the relevant control and restore the draft and focus on return. Cover first use, returning users, switched projects and invalid saved teams. Neither navigation nor restored preferences authorize execution.
+- [ ] **3D.2 · Show work needing attention.** Reuse 2F ownership, escalation, limits and schedule state in a project-scoped list shared with Office. Prioritize decisions and blockers. Show task, owner, reason and one next action. Open the exact run or pending occurrence with filters and selection preserved on return. Handle empty, stale and replay states without exposing another project or implying live activity. Cover a blocked handoff and a missed occurrence.
+- [ ] **3D.3 · Inspect evidence and decide in context.** Connect 3D.1–2 to a consistent detail view for the plan, blocker, check or review decision. Keep revision, scope, permissions, resource limits and unresolved warnings visible before acting. Expand traces and advanced settings on demand. Exercise keyboard and reduced-motion paths from task to Office to review at desktop and 390 px widths. Long names and paths must wrap without overlap, hidden actions or page-level horizontal scrolling. Preserve explicit approval and separate start.
+
+P11.4a will add strategy advice to the 3D.1 plan. Do not require learned recommendations to finish 3D or introduce a second task store for the UI.
 
 #### Closure 4 internal packets: intelligence acceptance
 

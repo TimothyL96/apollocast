@@ -2,6 +2,10 @@
 
 The [implementation sequence](../TODO.md#post-g11-closure-sequence) tracks product and documentation changes. [Human verification](human-verification.md) covers manual testing and release decisions. This map describes current behavior and limits. Tests use disposable fixtures unless the evidence identifies a live run.
 
+### Boundaries before 2F and 3D
+
+[Run recovery](../run_engine/recovery.py), [claims](../run_engine/scheduler.py) and [activation limits](../run_engine/contracts.py) apply to existing execution. [Cross-run ownership and scheduling](../TODO.md#batch-2f-agent-operations) remain planned. The [Builder](../tests/builder-browser.mjs) and [Office](../tests/office-browser.mjs) journeys cover existing screens. They do not qualify the [planned task and review flow](../TODO.md#batch-3d-everyday-workflow).
+
 ### Code intelligence
 
 [Report navigation](code-intelligence.md) uses `navigation.py`, `scip.py`, `intellij.py` and the isolated `_navigation_mcp.py` helper. See `test_navigation.py`, `test_intellij.py` and the Builder browser fixture. Coverage includes disposable Git and stdio, synthetic index records and simulated HTTP. Live IDE, generator and vendor compatibility remain unqualified.
