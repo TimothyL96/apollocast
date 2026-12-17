@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Semantic navigation research scope
+
+Documentation only against `cc12dc6`. Recorded [two proposed delivery modes](../architecture.md#semantic-code-intelligence-proposal), [backend and licensing constraints and a candidate comparison](../scientific-research.md#semantic-navigation-experiment). Both documentation tests passed. No vendor trial, index build, installation or runtime change. The implementation backlog remains at 17 items with five optional research entries.
+
 ## 2026-12-17 | Approval details and saved boards
 
 Review of `a8e3f8b` and `82210b4` found that the capability summary omitted native skill selection, the preview omitted nested CSV reads and project check scope, and guided resume skipped Architecture. Corrected the projections and added regression cases. The new opt-in test initially assumed the host route was available. It now exercises both held and eligible routes.

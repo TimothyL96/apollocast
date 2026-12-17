@@ -71,6 +71,14 @@ ACP `session/new` accepts a working directory and explicitly supplied `mcpServer
 
 Prefer native inventory and native execution together: the harness owns server authentication, plugin loading and tool invocation. Apollo owns presentation, explicit job selection, approval, effective scope and evidence. Do not build a parallel MCP client/credential broker merely to obtain tool lists. The existing direct endpoint checker can remain a distinct legacy/diagnostic path, with explicit consent; it is not the basis of the new integrations UX. If the harness cannot safely expose or restrict an extension for the proposed run, show that limitation and block the restricted use case; do not claim tool-level isolation from an unchecked native profile. If ACP cannot preserve the required native settings and policy, prefer the qualified native API rather than cloning secrets or widening permissions.
 
+### Semantic navigation in Setup
+
+**Proposal under R03.** Offer code intelligence as a standard category in Setup. A Java project could show a compatible local IntelliJ MCP server as a suggested source for finding callers, alongside a saved semantic index, a language server or the existing lexical search. Let the operator choose a source or stay with lexical search. No IDE installation is required.
+
+Show what is known separately for each operation. A configured endpoint may be unreachable, an advertised tool may lack permission, and a reachable index may cover another revision. Display the project, freshness, supported operations and what will be sent to each agent. Explain when coverage is unknown or results are incomplete. Keep an explicit off choice.
+
+Default visibility never authorizes probing an endpoint, importing a build, starting a process, changing client settings or making a tool call. Suggest read-only navigation for investigators and implementers. Preserve source-blind review even when another team member can query the same index. See the [proposed execution boundary](architecture.md#semantic-code-intelligence-proposal).
+
 ### Capability-first integration and fallback
 
 **Choose the mechanism per capability, not one universal protocol per harness.** ACP remains the preferred shared session transport for the existing Copilot/Cline/OpenCode report routes. Do not replace the working Codex/Claude routes merely to obtain protocol uniformity. A native structured API may expose better account, configuration, tool and skill controls than its ACP wrapper; an installed executable's documented flags or native configuration references can fill the gaps without another execution engine. Use the smallest qualified path and keep the common approval, process lifecycle, scheduler, evidence and result handling.

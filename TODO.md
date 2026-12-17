@@ -39,6 +39,8 @@ Batches 1–3 are implemented for the supported routes. Next is **4A · P11.1a�
 
 **Dependencies and authority.** Use the existing scheduler, admission policy, journal and evidence path. Keep unsupported capabilities blocked. P01–P03 own platform and native prerequisites. Real native requests, paid trials, permanent setup and external actions require appropriate consent. Missing environments do not block independent implementation. Human reviewers own P07 and the final release decision.
 
+**Optional R03 research · semantic code intelligence.** Consider [offering code navigation by default](docs/design-research.md#semantic-navigation-in-setup) with explicit grants for each supported route. The [candidate comparison](docs/scientific-research.md#semantic-navigation-experiment) can use 4A manifests and 4B measurement methods. No adapter, external trial or vendor subscription is a prerequisite for 4A–4D. The 17 implementation items and their order are unchanged.
+
 #### Closure 1 internal packets: execution completeness
 
 | Packet | Implemented IDs | Supported behavior |

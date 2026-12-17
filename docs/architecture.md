@@ -43,6 +43,21 @@ Research Lab uses the project registry and the same approved run and review reco
 
 The current runtime and delegation mechanisms keep admission separate from model reasoning. Final metadata rechecks and dispatch-bound process evidence reduce ordinary drift and ambiguous recovery, but are not an atomic executable or OS sandbox guarantee. External credentials authorize scoped requests, not arbitrary native capability; rotation is not cancellation of an already approved run. Scoped memory and candidate recovery use retained evidence and fresh approved plans rather than claiming to restore hidden native state. [Platform foundation](platform-support.md#g01-reconciliation) · [Delegation](local-delegation.md) · [Cognitive foundation](cognitive-foundation.md).
 
+## Semantic code intelligence proposal
+
+**Current boundary.** [Scoped retrieval](../run_engine/retrieval.py) searches approved text. [Structural hints](../run_engine/foundation.py) use Python syntax. The [MCP endpoint check](../team_builder/mcp_check.py) can initialize a server and list tools with consent. [External inventory](../run_engine/capabilities.py) confers no execution grant. Apollo's own MCP servers and its exact native CSV grant do not give agents general access to an IDE.
+
+**Candidate R03 extension.** Reuse plan admission, scheduling, context policy and receipts. Start with definitions, references, implementations and callers. Require a qualified route for each operation. An IDE may see unsaved buffers, dependencies and other projects beyond the approved snapshot.
+
+| Proposed delivery | Enforcement and evidence |
+| --- | --- |
+| Direct MCP | An agent requests a specific operation through a restricted connection. Enforce the approved project, revision, arguments, output scope and call budget before results reach the agent. Block this route if the client can bypass those controls or the backend cannot establish snapshot identity. |
+| Apollo-managed evidence | Apollo queries an approved index or service and supplies bounded, attributed results as task context. Record what was delivered. The agent receives no server credentials or interactive grant. |
+
+Bind results to the project and commit or candidate tree, build inputs, backend version, index identity and query. Record source locations, coverage, omissions, freshness and cost where observable. Filter paths and snippets before disclosure. Apply each task's scope to cached results too. Reject stale or mismatched evidence. Use lexical fallback only when the plan permits it and label the change of method.
+
+An index build or language-server import may execute project code or fetch dependencies. Review that authority separately. Exclude writes, refactoring, terminal, database and debugger access from navigation grants. Static references cannot establish runtime wiring or replace independent acceptance checks. See [backend options and evaluation](scientific-research.md#semantic-navigation-experiment).
+
 ## Why the boundaries matter
 
 | Decision | Benefit and cost | Where it is enforced |

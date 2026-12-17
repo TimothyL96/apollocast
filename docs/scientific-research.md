@@ -254,6 +254,31 @@ Changing what is supplied to an agent, when, and in what order can change its in
 
 For example, use blind discovery of a defect and then targeted context sharing for the chosen implementation. Avoid unintentional anchoring: a correct new discovery can still distract another investigator from a separate issue. Verified common baseline facts differ from evolving team/agent findings, candidate-specific evidence, independent verification material and observer context. Explicit disclosure policies (collaborative, isolated, delayed, selective, adversarial) govern when recipients may access those records; phase changes and actual exposure are durable evidence. Permission filtering must cover native history/config/workspaces, retrieval, tools/skills, logs/UI and observer advice, not just omit a line from a prompt. If an opaque native route cannot establish the requested independence or tool boundary, the configuration is unsupported for that purpose.
 
+### Semantic navigation experiment
+
+**Candidate only, 2026-12-17.** Does semantic evidence reduce the total cost of a correct change, especially when several agents share an index? The [Netflix case study](https://blog.jetbrains.com/ai/2026/10/how-netflix-made-ai-coding-agents-more-efficient/) reports typical efficiency gains of 20–30% across two JVM codebases using a headless engine and a custom daemon. Its headline 65% concerned navigation in one configuration. A [Python and TypeScript pilot](https://arxiv.org/abs/2608.13568) found higher reference precision with similar recall and greater token use for that task. Neither study establishes an Apollo result or a universal backend ranking.
+
+#### Candidate sources and rights
+
+| Source | What to evaluate | Availability and limits |
+| --- | --- | --- |
+| [Local IntelliJ MCP](https://www.jetbrains.com/help/idea/mcp-server.html) | Symbol information and call hierarchy in an open project | Check installed version, enabled tools, project identity and entitlements. Keep broader IDE actions outside the grant. |
+| [Remote IDE backend](https://www.jetbrains.com/help/idea/remote-development-overview.html) | An optional connection to the indexed remote workspace | Verify endpoint access, path mapping and backend revision. [Reported editor-state differences](https://youtrack.jetbrains.com/issue/IJPL-262345) make client selection an unreliable input. |
+| [JetBrains IDE CLI](https://blog.jetbrains.com/blog/2026/12/15/redefining-the-ide-intelligence-delivered-everywhere/) | Headless Java and Kotlin queries in CI | The announcement describes company testing and design partners. Public access, pricing and embedding rights remain unconfirmed. |
+| [SCIP-Java](https://github.com/scip-code/scip-java) | Generate a revision-specific Java or Kotlin index and query it offline | Apache 2.0. Account for build execution, incomplete indexing and [redistribution obligations](https://www.apache.org/licenses/LICENSE-2.0). |
+| [Eclipse JDT LS](https://github.com/eclipse-jdtls/eclipse.jdt.ls) | Interactive Java references, diagnostics and hierarchy | Validate the actual Gradle or Maven import. Review [EPL 2.0](https://github.com/eclipse-jdtls/eclipse.jdt.ls/blob/main/LICENSE) source availability and notice obligations when distributing the covered software. |
+
+[Free IntelliJ features permit commercial development](https://sales.jetbrains.com/hc/en-gb/articles/360021922640-Can-I-use-free-versions-of-IntelliJ-IDEA-and-PyCharm-for-developing-commercial-proprietary-software). For internal use, check the applicable user, plugin and concurrency terms. Before sharing a backend, hosting it for customers or bundling binaries, verify the [organizational agreement](https://www.jetbrains.com/legal/docs/toolbox/license/) and obtain any additional rights required. Review [open-source components](https://github.com/JetBrains/intellij-community/blob/master/LICENSE.txt) separately from proprietary IDE features.
+
+#### Paired comparison
+
+1. Pin a [DGS Framework](https://netflix.github.io/dgs/) revision, JDK, build inputs and protected evaluation cases. Include overloaded calls, interface implementations, cross-module impact and one small edit. Prelabel exact reference sets and ambiguous runtime cases independently of the tested backend.
+2. Compare approved lexical retrieval with the same retrieval plus Apollo-managed SCIP evidence. Use identical task scopes, model settings, instructions, team topology and total budgets. Pair repeats by task and randomize order. Separate cold index construction from warm queries. Compare single-agent and team runs in separate groups.
+3. Measure protected test success, precision and recall, missed references, tokens, elapsed time, build and refresh costs and cost per successful task. Retain blocked imports, stale indexes and partial results. Test disclosure with an excluded file and a source-blind reviewer. Any unauthorized disclosure disqualifies the route.
+4. Predeclare the minimum useful saving and acceptable correctness bounds before execution. Report paired differences and uncertainty. Add direct IntelliJ MCP only after qualification. To measure delivery mode separately, compare direct and managed queries against the same engine and snapshot.
+
+Use [P11.1 and P11.2](../TODO.md#post-g11-closure-sequence) for manifest and measurement design. Existing Research Lab views could eventually compare results. Consider routing recommendations only after replicated evidence. No adapter or experiment is required for the current roadmap.
+
 ### 7.1 Memory subsystem
 
 | Responsibility | Purpose |
