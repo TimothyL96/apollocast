@@ -15,7 +15,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Try the optional example crew voices | [Example crew voices](personas.md) |
 | Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
-| Understand why a job is held or grant an exact tool input | [Job readiness and scoped grants](readiness.md) |
+| Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
 | Request a bounded Apollo review from a local external session | [Local MCP delegation](local-delegation.md) |
 | Find installed AI agents, check versions and open native setup guides | [Integrations and platform support](platform-support.md#detect-your-installed-tools) |

@@ -1750,11 +1750,14 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   await wait("document.querySelector('#subtitle')?.textContent === 'Check the member export' && !document.querySelector('#execution-preview').disabled");
   assert.match(await js("document.querySelector('#guided-steps [aria-current=step]').textContent"), /Team & work/);
   const guidedAssignment = await js("document.querySelector('#tickets').value");
+  await pointerClick("#architecture-view");
+  await wait("document.querySelector('#canvas').dataset.view === 'architecture'");
   // Reopen without the previous tab's navigation markers, but keep project authority.
   await js(`sessionStorage.removeItem(ApolloProjects.key('builder-assignment')); sessionStorage.removeItem(ApolloProjects.key('guided:'+${literal(guidedAssignment)}));`);
   await reload();
   await wait("!document.querySelector('#guided-resume').hidden && document.querySelector('#tickets').value === "+literal(guidedAssignment));
   await pointerClick("#guided-resume");
+  await wait("document.querySelector('#architecture-view').getAttribute('aria-pressed') === 'true'");
   await wait("!document.querySelector('#execution-preview').disabled && !document.querySelector('#guided-steps').hidden");
   await pointerClick("#work-view");
   await wait("document.querySelector('#work-dependencies').textContent.includes('check-1')");

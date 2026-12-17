@@ -1,6 +1,10 @@
 # Check job readiness and prepare a grant
 
-Open a [saved plan preview](user-guide.md#plan-jobs-in-crew-portrait) and select **Review blocking jobs** when approval is held. In **Job readiness**, each job shows its owner, prerequisites, scope, tool pins, and the runtime settings Apollo Cast could confirm. CLI discovery and local credential checks leave live inference unverified. [Harness routes](harness-qualification.md)
+Open a [saved plan preview](user-guide.md#plan-jobs-in-crew-portrait) and select **Review blocked tasks** when approval is held. In **Task readiness**, each job shows its owner, prerequisites, scope, tool pins, and the runtime settings Apollo Cast could confirm. CLI discovery and local credential checks leave live inference unverified. [Harness routes](harness-qualification.md)
+
+The file count includes direct task inputs, the CSV read by an approved native MCP call and the pinned project check script. Expand each task to inspect the paths and digests. Candidate paths appear separately because a directory can contain multiple files.
+
+For a restricted Claude report, the route requires explicit version opt-in. A selected skill shows its digest and whether it is blocked or awaiting plan approval. Eligibility alone grants no access. The shared text guidance status describes a separate input.
 
 ## Resolve a missing job grant
 

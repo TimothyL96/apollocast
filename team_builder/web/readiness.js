@@ -44,6 +44,7 @@
     role_instructions: "Reusable role instructions", shared_guidance: "Selected shared guidance text", assignment_note: "Assignment notes",
     written_scope: "Written assignment scope", source: "Committed job files",
     dependency_outputs: "Dependency receipts and outputs", native_tool: "Approved native tool call",
+    native_skill: "Selected native report skill",
   };
 
   function contextFacts(context) {
@@ -255,19 +256,36 @@
     return section;
   }
 
+  function inputFiles(job) {
+    const files = [...(job.files || []), job.input_file, job.observed_file, job.mcp?.observed_file, job.check?.script];
+    return [...new Set(files.filter(Boolean).map(file => file.path))];
+  }
+
+  function accessFacts(job) {
+    return [
+      ["Native MCP tool", job.mcp?.tool],
+      ["Native MCP input digest", job.mcp?.input_sha256],
+      ["Project check script", pathLines(job.check && [job.check.script.path]), "readiness-paths"],
+      ["Script commit", job.check?.commit],
+      ["Candidate paths", pathLines(job.check?.paths), "readiness-paths"],
+    ];
+  }
+
   function accessSummary(plan) {
     const jobs = plan.jobs;
     const native = jobs.filter(j => j.kind !== "tool" && !j.merge);
     const writes = new Set(jobs.flatMap(j => [...(j.write_paths || []), ...(j.new_paths || [])]));
-    const files = new Set(jobs.flatMap(j => (j.files || [j.input_file,j.observed_file]).filter(Boolean).map(f => f.path)).filter(Boolean));
+    const files = new Set(jobs.flatMap(inputFiles));
+    const scopes = new Set(jobs.flatMap(job => job.check?.paths || []));
     const section = element("div",null,"plan-access");
     const count = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
     const counts = [count(native.length, "native task"), count(files.size, "listed input file"),
       count(writes.size, "proposed file change"),
       count(jobs.filter(j => j.guidance || j.native_skill).length, "task") + " with shared resources"];
+    if (scopes.size) counts.push(count(scopes.size, "candidate path"));
     for (const label of counts) section.append(element("span",label));
     return section;
   }
 
-  window.ApolloReadiness = {nativeSkill, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
+  window.ApolloReadiness = {nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
 })();

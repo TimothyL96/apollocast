@@ -39,6 +39,10 @@ def route_manifest(row):
         state = ('unsupported' if not implemented else
                  'eligible' if row['state'] == 'check-required' else 'blocked')
         controls[name] = fact(state, source)
+    if row['harness'] == 'claude' and contract['report']:
+        from . import native_skill
+        controls['native_skill_grant'] = (controls['report'].copy() if native_skill.enabled()
+                                          else fact('blocked', 'native-skill-opt-in-required'))
     # Neither a configured pin nor protocol support qualifies observation of a
     # model, account, session, context/cache/usage or native extension list.
     resources = {name: fact('unknown', 'not-inspected') for name in
@@ -222,6 +226,11 @@ def job_manifest(job, seat, report):
                     native_skill=fact('not-granted', 'no-native-skill-grant'),
                     arbitrary_command=fact('not-granted', 'no-arbitrary-command-grant'),
                     git_push=fact('not-granted', 'no-push-grant'))
+    if native and 'native_skill' in job:
+        skill = job['native_skill']
+        controls['native_skill'] = fact(
+            'exact-input-pending-plan-approval' if report.get('ready') else 'blocked',
+            'frozen-report-skill', sha256=skill['sha256'])
     guidance = job.get('guidance') if native else None
     return dict(schema_version=SCHEMA_VERSION, route=route, job=job['id'], seat=job['seat'],
                 harness=seat.get('effective', {}).get('harness') if native else None,

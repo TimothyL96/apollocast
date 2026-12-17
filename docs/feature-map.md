@@ -56,6 +56,8 @@ The Builder journey covers [agent resources](user-guide.md#agent-resources) from
 
 ## Current versus target
 
+**Approval details.** Builder and Live Office share [task readiness](readiness.md) and file scope summaries. See `test_capabilities.py`, `test_shared_guidance.py` and `journey.test.mjs` for the skill opt-in, pending approval and nested file cases.
+
 **Guided workflow.** [Screens and supported actions](workflow.md) cover project-specific resume, planned handoffs, frozen access, project check registration, session task counts and review coverage. [Builder fixtures](../tests/builder-browser.mjs) exercise draft and registration changes. [Office fixtures](../tests/office-browser.mjs) exercise attention, paging, receipts and review. The [shared layout checks](../tests/browser-fixture.mjs) detect page overflow and overlapping controls in selected panels. Human accessibility and platform acceptance remain separate.
 
 **Native capabilities.** [Integrations](harness-qualification.md#metadata-only-runtime-check) separates discovery, explicit local checks and approved inference. [Shared setup](user-guide.md#reuse-local-instructions-and-skills) supports selected-file import and scoped previews. [Local delegation](local-delegation.md#connect-a-selected-local-client) prepares participant-bound stdio settings. [Claude inventory and one restricted report skill](harness-qualification.md#native-registry-and-single-skill-reports) have synthetic coverage. Live recognition, broader plugin execution, real client identity and provider access remain unqualified.

@@ -1670,7 +1670,7 @@ $("guided-resume").onclick = async () => {
     return;
   }
   if (saved.member && seat(saved.member)) { selected = saved.member; inspect(); }
-  if (["crew","hierarchy","work"].includes(saved.board)) showBoard(saved.board);
+  if (["crew","hierarchy","architecture","work"].includes(saved.board)) showBoard(saved.board);
   if (view.jobs.some(job => job.id === saved.task)) await planning.openForWork(saved.task);
   journeyState();
 };

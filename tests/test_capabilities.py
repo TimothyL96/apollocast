@@ -36,6 +36,23 @@ class CapabilityTests(unittest.TestCase):
         self.assertNotIn('private', repr(counts))
         self.assertIsNone(capabilities.acp_option_counts([options[0], options[0]])['model'])
 
+    def test_native_skill_contract_requires_explicit_opt_in(self):
+        from run_engine import native_skill
+        found = {name: installation('/fixture/' + name) for name in integration.ROUTES}
+        rows = integration.inventory(host=dict(host(True), backend='posix-process-group'), installations=found)['harnesses']
+        for enabled in (False, True):
+            with mock.patch.object(native_skill, 'enabled', return_value=enabled):
+                for row in rows:
+                    manifest = capabilities.route_manifest(row)
+                    if row['harness'] == 'claude':
+                        for state in ('check-required', 'unavailable'):
+                            route = capabilities.route_manifest(dict(row, state=state))
+                            expected = 'eligible' if enabled and state == 'check-required' else 'blocked'
+                            self.assertEqual(route['controls']['native_skill_grant']['state'], expected)
+                    else:
+                        self.assertEqual(manifest['controls']['native_skill_grant']['state'], 'unsupported')
+                    self.assertEqual(manifest['availability']['authorized']['state'], 'not-granted')
+
     def test_route_contract_is_not_native_readiness(self):
         found = {name: installation('/fixture/' + name) for name in integration.ROUTES}
         rows = integration.inventory(host=dict(host(True), backend='posix-process-group'), installations=found)['harnesses']

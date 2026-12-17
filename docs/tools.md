@@ -78,7 +78,7 @@ python -I orchestrate.py capability --project PROJECT mcp-inventory
 
 `capability --help` lists the existing catalog, shared-guidance and MCP metadata/registration actions. Actions with fields require an exact JSON request; explicit consent and revision checks are identical to HTTP. Register/author/forget/group actions can modify Apollo's local records or owned text, not native configuration. The headless command does not expose the network endpoint probe or start native executables. Use the existing separately approved diagnostic path for those operations.
 
-Job readiness distinguishes catalog pins, exact prepared or saved grants, a pending plan's exact native input, unavailable native routes, omitted seat tools and additional Apollo authority. Native connectivity, ambient capabilities and model visibility remain unknown unless separately evidenced. A prepared grant is not dispatch. Shared setup previews recheck source identities, show target observation freshness and selected-file coverage, and warn that directory links would expose unselected files. Recursive dependency discovery and verified native activation remain unavailable. Metadata rechecks close ordinary observed drift, not atomic filesystem races.
+Task readiness distinguishes catalog pins, exact prepared or saved grants, a pending plan's exact native input, unavailable native routes, omitted seat tools and additional Apollo authority. Native connectivity, ambient capabilities and model visibility remain unknown unless separately evidenced. A prepared grant is not dispatch. Shared setup previews recheck source identities, show target observation freshness and selected-file coverage, and warn that directory links would expose unselected files. Recursive dependency discovery and verified native activation remain unavailable. Metadata rechecks close ordinary observed drift, not atomic filesystem races.
 
 Live Office distinguishes reported permitted activity from a receipt linked at the current replay cursor. A duplicate permitted observation for a single-use grant is unclassified and partial; a settled attempt with an unmatched receipt remains partial rather than verified native use. See the existing [native qualification gates](harness-qualification.md#shared-guidance-and-native-extension-qualification).
 
@@ -92,7 +92,7 @@ In **Tool receipt**, **Native MCP call** identifies the completed call for that 
 
 In the documented trial, the first request supplied two booking IDs and the server refused it. The next request used the three approved IDs. The receipt shows all three under `observed` and none under `missing`, `unexpected`, or `duplicates`. Apollo Cast matched the server audit with the completed Codex event. [Recorded trial](harness-qualification.md#codex-native-mcp-trial)
 
-**Permitted tools** shows what a seat may use. **Job readiness** shows which prerequisites Apollo Cast could verify before launch. For evidence that a harness actually called a tool through MCP, look for the call on the attempt’s receipt. A scheduled **Tool check** can also produce a passing receipt.
+**Permitted tools** shows what a seat may use. **Task readiness** shows which prerequisites Apollo Cast could verify before launch. For evidence that a harness actually called a tool through MCP, look for the call on the attempt’s receipt. A scheduled **Tool check** can also produce a passing receipt.
 
 ## Decide when to enable a tool
 

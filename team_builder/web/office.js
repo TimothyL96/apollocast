@@ -3200,7 +3200,8 @@ function planPreview(result) {
       ["Permissions", job.permissions.join("\n")],
       ["Deterministic merge",job.merge ? "Exact local reconstruction, no native dispatch · "+job.merge.id:null],
       ["Merge target tree",job.merge?.target], ["Recovery origin",job.merge?.recovery?.current], ["Recovery comparison",job.merge?.recovery?.comparison], ["Merge parent checkpoints",job.merge?.parents.map(item=>item.checkpoint).join("\n")],
-      ["Approved files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file]).filter(Boolean).map(file => file.path))],
+      ...ApolloReadiness.accessFacts(job),
+      ["Approved files", ApolloReadiness.pathLines(ApolloReadiness.inputFiles(job))],
       ["Approved replacements", ApolloReadiness.pathLines(job.write_paths)], ["Approved new files", ApolloReadiness.pathLines(job.new_paths)],
     ]));
     if (job.native_skill) item.append(ApolloReadiness.nativeSkill(job.native_skill));

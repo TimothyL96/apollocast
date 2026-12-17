@@ -338,6 +338,17 @@ class SharedGuidanceTests(unittest.TestCase):
             self.addCleanup(active.stop)
             plan = planner.make_plan(self.project, ticket['id'], spec)
             job = plan['jobs'][0]
+            from run_engine import capabilities
+            for ready, expected in ((True, 'exact-input-pending-plan-approval'), (False, 'blocked')):
+                manifest = capabilities.job_manifest(job, node, dict(ready=ready))
+                control = manifest['controls']['native_skill']
+                self.assertEqual(control['state'], expected)
+                self.assertEqual(control['sha256'], job['native_skill']['sha256'])
+                self.assertNotIn('Compare outputs.', json.dumps(manifest))
+            plain = dict(job)
+            del plain['native_skill']
+            self.assertEqual(capabilities.job_manifest(plain, node, dict(ready=True))
+                             ['controls']['native_skill']['state'], 'not-granted')
             self.assertIn('Compare outputs.', json.dumps(runs.plan_view(plan, full_text=True)))
             self.assertNotIn('Compare outputs.', json.dumps(runs.plan_view(plan)))
             with store.database(self.project, read_only=True) as db:

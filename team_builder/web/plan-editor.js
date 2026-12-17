@@ -1772,8 +1772,8 @@ window.ApolloPlanning = (() => {
             ["Permission profile", job.acceptance_profile],
             ["Approved acceptance fields", ApolloReadiness.acceptanceFields(job.acceptance), "readiness-paths"],
             ["Requested read paths", ApolloReadiness.pathLines(job.paths), "readiness-paths"],
-            ["Approved input files", ApolloReadiness.pathLines((job.files || [job.input_file, job.observed_file])
-              .filter(Boolean).map(file => file.path)), "readiness-paths"],
+            ...ApolloReadiness.accessFacts(job),
+            ["Approved input files", ApolloReadiness.pathLines(ApolloReadiness.inputFiles(job)), "readiness-paths"],
             ["Approved replacements", ApolloReadiness.pathLines(job.write_paths), "readiness-paths"],
             ["Approved new files", ApolloReadiness.pathLines(job.new_paths), "readiness-paths"],
             ["Permissions", job.permissions.join("\n")],

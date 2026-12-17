@@ -3,6 +3,12 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Approval details and saved boards
+
+Review of `a8e3f8b` and `82210b4` found that the capability summary omitted native skill selection, the preview omitted nested CSV reads and project check scope, and guided resume skipped Architecture. Corrected the projections and added regression cases. The new opt-in test initially assumed the host route was available. It now exercises both held and eligible routes.
+
+Seven focused compile-first Python suites passed 94 tests with four POSIX-only skips. Four Node suites passed 37 tests. Both Chromium journeys passed, including saved Architecture navigation and the large Office rosters. These checks used fixtures. Live provider qualification and the full hosted matrix for this change remain separate.
+
 ## 2026-12-17 | Guided work and evidence review
 
 Base `a8e3f8b`. The [guided workflow](../workflow.md) uses sanitized browser fixtures. Builder and Office passed with Chromium Headless Shell including saved navigation, edited registration preview invalidation, exact check registration, task paging, review and evidence links. The layout checks cover selected controls and page overflow at the captured widths. Builder initially failed on the old Find job selector and later on the old readiness wording. The updated assertions passed on rerun, including navigation from review back to the task editor and goal. Profile summaries respect team, role and member settings in order. Both previews now share native skill details.

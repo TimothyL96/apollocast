@@ -8,6 +8,21 @@ const sandbox = {window:{}};
 vm.runInNewContext(source, sandbox);
 const {choices,recommend,starter,dependencies,hasCycle} = sandbox.window.ApolloJourney;
 const plain = value => JSON.parse(JSON.stringify(value));
+test("approval includes nested native reads and separates candidate scope from file counts", () => {
+  const context = {window:{}};
+  vm.runInNewContext(fs.readFileSync(new URL("../team_builder/web/readiness.js", import.meta.url), "utf8"), context);
+  const {inputFiles, accessFacts} = context.window.ApolloReadiness;
+  const job = {files:[{path:"notes"}], mcp:{tool:"csv", observed_file:{path:"data.csv"}, input_sha256:"abc"}};
+  assert.deepEqual(plain(inputFiles(job)), ["notes","data.csv"]);
+  assert.equal(accessFacts(job)[1][1], "abc");
+  job.files.push({path:"data.csv"});
+  assert.deepEqual(plain(inputFiles(job)), ["notes","data.csv"]);
+  const local = {check:{script:{path:"verify.py"}, commit:"base", paths:["src/","a.txt"]}};
+  assert.deepEqual(plain(inputFiles(local)), ["verify.py"]);
+  assert.equal(Object.fromEntries(accessFacts(local))["Candidate paths"], "src/\na.txt");
+  assert.deepEqual(plain(inputFiles({})), []);
+});
+
 const profiles = [
   {name:"Delivery",built_in:true,seats:4}, {name:"Checks only",built_in:true,seats:0},
   {name:"Custom",built_in:true,seats:1}, {name:"My solo",built_in:false,seats:1},
