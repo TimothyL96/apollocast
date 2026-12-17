@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-17 | Code intelligence enters the implementation sequence
+
+Planning update from `6006049`. Seven open 2E items bring the implementation total to 24. The 17 P11 entries retain their order and five optional research entries remain. No runtime, dependency or qualification change.
+
 ## 2026-12-17 | Semantic navigation research scope
 
 Documentation only against `cc12dc6`. Recorded [two proposed delivery modes](../architecture.md#semantic-code-intelligence-proposal), [backend and licensing constraints and a candidate comparison](../scientific-research.md#semantic-navigation-experiment). Both documentation tests passed. No vendor trial, index build, installation or runtime change. The implementation backlog remains at 17 items with five optional research entries.

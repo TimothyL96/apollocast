@@ -73,11 +73,11 @@ Prefer native inventory and native execution together: the harness owns server a
 
 ### Semantic navigation in Setup
 
-**Proposal under R03.** Offer code intelligence as a standard category in Setup. A Java project could show a compatible local IntelliJ MCP server as a suggested source for finding callers, alongside a saved semantic index, a language server or the existing lexical search. Let the operator choose a source or stay with lexical search. No IDE installation is required.
+**Planned in [Batch 2E](../TODO.md#batch-2e-code-intelligence-and-semantic-mcp).** Offer code intelligence as a standard category in Setup. A Java project could show a compatible local IntelliJ MCP server as a suggested source for finding callers, alongside a saved semantic index, a language server or the existing lexical search. Let the operator choose a source or stay with lexical search. No IDE installation is required.
 
 Show what is known separately for each operation. A configured endpoint may be unreachable, an advertised tool may lack permission, and a reachable index may cover another revision. Display the project, freshness, supported operations and what will be sent to each agent. Explain when coverage is unknown or results are incomplete. Keep an explicit off choice.
 
-Default visibility never authorizes probing an endpoint, importing a build, starting a process, changing client settings or making a tool call. Suggest read-only navigation for investigators and implementers. Preserve source-blind review even when another team member can query the same index. See the [proposed execution boundary](architecture.md#semantic-code-intelligence-proposal).
+Default visibility never authorizes probing an endpoint, importing a build, starting a process, changing client settings or making a tool call. Suggest read-only navigation for investigators and implementers. Preserve source-blind review even when another team member can query the same index. See the [planned execution boundary](architecture.md#semantic-code-intelligence-proposal).
 
 ### Capability-first integration and fallback
 

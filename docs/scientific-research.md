@@ -277,7 +277,7 @@ For example, use blind discovery of a defect and then targeted context sharing f
 3. Measure protected test success, precision and recall, missed references, tokens, elapsed time, build and refresh costs and cost per successful task. Retain blocked imports, stale indexes and partial results. Test disclosure with an excluded file and a source-blind reviewer. Any unauthorized disclosure disqualifies the route.
 4. Predeclare the minimum useful saving and acceptable correctness bounds before execution. Report paired differences and uncertainty. Add direct IntelliJ MCP only after qualification. To measure delivery mode separately, compare direct and managed queries against the same engine and snapshot.
 
-Use [P11.1 and P11.2](../TODO.md#post-g11-closure-sequence) for manifest and measurement design. Existing Research Lab views could eventually compare results. Consider routing recommendations only after replicated evidence. No adapter or experiment is required for the current roadmap.
+Use [P11.1 and P11.2](../TODO.md#post-g11-closure-sequence) for manifest and measurement design. Existing Research Lab views could eventually compare results. Consider routing recommendations only after replicated evidence. [Batch 2E](../TODO.md#batch-2e-code-intelligence-and-semantic-mcp) includes the local IntelliJ MCP and SCIP-Java integrations. The comparison remains optional and has no recorded Apollo results.
 
 ### 7.1 Memory subsystem
 

@@ -43,11 +43,13 @@ Research Lab uses the project registry and the same approved run and review reco
 
 The current runtime and delegation mechanisms keep admission separate from model reasoning. Final metadata rechecks and dispatch-bound process evidence reduce ordinary drift and ambiguous recovery, but are not an atomic executable or OS sandbox guarantee. External credentials authorize scoped requests, not arbitrary native capability; rotation is not cancellation of an already approved run. Scoped memory and candidate recovery use retained evidence and fresh approved plans rather than claiming to restore hidden native state. [Platform foundation](platform-support.md#g01-reconciliation) · [Delegation](local-delegation.md) · [Cognitive foundation](cognitive-foundation.md).
 
-## Semantic code intelligence proposal
+<a id="semantic-code-intelligence-proposal"></a>
+
+## Semantic code intelligence
 
 **Current boundary.** [Scoped retrieval](../run_engine/retrieval.py) searches approved text. [Structural hints](../run_engine/foundation.py) use Python syntax. The [MCP endpoint check](../team_builder/mcp_check.py) can initialize a server and list tools with consent. [External inventory](../run_engine/capabilities.py) confers no execution grant. Apollo's own MCP servers and its exact native CSV grant do not give agents general access to an IDE.
 
-**Candidate R03 extension.** Reuse plan admission, scheduling, context policy and receipts. Start with definitions, references, implementations and callers. Require a qualified route for each operation. An IDE may see unsaved buffers, dependencies and other projects beyond the approved snapshot.
+**Planned in [Batch 2E](../TODO.md#batch-2e-code-intelligence-and-semantic-mcp).** Reuse plan admission, scheduling, context policy and receipts. Start with definitions, references, implementations and callers. Require a qualified route for each operation. An IDE may see unsaved buffers, dependencies and other projects beyond the approved snapshot.
 
 | Proposed delivery | Enforcement and evidence |
 | --- | --- |

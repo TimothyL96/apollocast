@@ -6,7 +6,7 @@ Apollo Cast should make simple AI-assisted engineering effortless and complex co
 
 The [implementation sequence](#post-g11-closure-sequence) tracks concrete deliverables. Original IDs remain stable for reference. The G01–G11 checkpoints describe earlier work.
 
-**17 implementation items remain.** The count excludes parent summaries, manual checks and five optional research ideas. [Human verification](docs/human-verification.md) stays separate from engineering progress.
+**24 implementation items remain.** Seven belong to [Batch 2E](#batch-2e-code-intelligence-and-semantic-mcp) and 17 to Batch 4. The count excludes parent summaries, manual checks and five optional research ideas. [Human verification](docs/human-verification.md) stays separate from engineering progress.
 
 | Earlier checkpoint | Outcome | Original scope |
 | --- | --- | --- |
@@ -26,20 +26,21 @@ The [implementation sequence](#post-g11-closure-sequence) tracks concrete delive
 
 ### Post-G11 closure sequence
 
-Batches 1–3 are implemented for the supported routes. Next is **4A · P11.1a–c**. Checked items describe implementation. See [human verification](docs/human-verification.md#native-routes-after-batch-2) for live acceptance.
+Batches 1, 2A–2D and 3 are implemented for the supported routes. **Next is 2E → 4A → 4B → 4C → 4D → 5** (human release review). Checked items describe implementation. See [human verification](docs/human-verification.md#native-routes-after-batch-2) for live acceptance.
 
 | Batch | Implementation scope | Open | Deliverable |
 | --- | --- | ---: | --- |
 | 1. Execution completeness | P09 and P10 | 0 | [Execution controls and supported boundaries](docs/feature-map.md#execution-controls) |
-| 2. Native capabilities | P01.1–4, P02.2–6, P03.1–7, P08.1–3 | 0 | [Native inventory and restricted skill adapter](docs/harness-qualification.md#native-registry-and-single-skill-reports) |
+| 2A–2D. Native capabilities | P01.1–4, P02.2–6, P03.1–7, P08.1–3 | 0 | [Native inventory and restricted skill adapter](docs/harness-qualification.md#native-registry-and-single-skill-reports) |
 | 3. Product experience | P04.1–4, P05.1–3, P06.1 and P06.3–5 | 0 | [Guided workflow, Office, review and examples](docs/workflow.md) |
+| 2E. Code intelligence and semantic MCP | 2E.1–2E.7 | 7 | [Shared navigation, optional backends and scoped delivery](#batch-2e-code-intelligence-and-semantic-mcp) |
 | 4. Strategy and Research Lab | P11.1a–c, P11.2a–d, P11.3a–c, P11.4a–g | 17 | Experiments, measurements, recommendations and rollback |
 | 5. Release review | Human decision | 0 | [Manual release guidance](docs/human-verification.md#p124) |
-| **Total** | Each implementation item counted once | **17** | |
+| **Total** | Each implementation item counted once | **24** | |
 
 **Dependencies and authority.** Use the existing scheduler, admission policy, journal and evidence path. Keep unsupported capabilities blocked. P01–P03 own platform and native prerequisites. Real native requests, paid trials, permanent setup and external actions require appropriate consent. Missing environments do not block independent implementation. Human reviewers own P07 and the final release decision.
 
-**Optional R03 research · semantic code intelligence.** Consider [offering code navigation by default](docs/design-research.md#semantic-navigation-in-setup) with explicit grants for each supported route. The [candidate comparison](docs/scientific-research.md#semantic-navigation-experiment) can use 4A manifests and 4B measurement methods. No adapter, external trial or vendor subscription is a prerequisite for 4A–4D. The 17 implementation items and their order are unchanged.
+**Planning change.** The core integration work moved from R03 into 2E after Batch 3. Apollo must support semantic navigation. Users can skip it and continue with lexical retrieval. A JetBrains installation or subscription remains optional.
 
 #### Closure 1 internal packets: execution completeness
 
@@ -102,6 +103,20 @@ P09.2a–d cover the retained journal. See `test_run_trace` for causal replay, l
 | 3C | P06.1, P06.3–5 | [Landing page](README.md), [walkthroughs](examples/README.md), [architecture decisions](docs/architecture.md#why-the-boundaries-matter) and [capture procedure](docs/contributing.md#refresh-the-illustrated-workflow). |
 
 **Evidence.** The [audit ledger](docs/project-history/apollo-audit-ledger.md) records focused suites and rendered checks. Older G04 and G06 entries below describe earlier builds. Human usability, real hardware and native account acceptance belong in [human verification](docs/human-verification.md).
+
+#### Batch 2E: Code intelligence and semantic MCP
+
+Build actual harness integrations through the [existing execution boundary](docs/architecture.md#semantic-code-intelligence-proposal). [Setup](docs/design-research.md#semantic-navigation-in-setup) should offer navigation by default. Discovery, access and execution are separate decisions.
+
+- [ ] **2E.1 · Provider-neutral interface.** Define operations for definitions, references, implementations and callers. Bind requests to project, tree, task and limits. Return source locations, backend identity, coverage and explicit unsupported, ambiguous or stale results.
+- [ ] **2E.2 · Discovery and setup.** Show compatible local IDE connections and indexes, versions, freshness, permission needs and an off choice. Explain lexical fallback. Keep probes, imports, configuration changes and launches behind consent.
+- [ ] **2E.3 · Read-only IntelliJ MCP adapter.** Implement an allowlisted route for supported semantic queries. Verify the selected project, snapshot and advertised tool schema. Reject unbounded results, mismatched buffers, writes, builds, terminal, database and debugger access.
+- [ ] **2E.4 · SCIP-Java integration.** Read a pinned index and resolve symbols and references across modules. Bind the artifact digest to source, build inputs and generator version. Report missing coverage and reject stale indexes. Treat generation as a separately approved build.
+- [ ] **2E.5 · Managed evidence and index reuse.** Supply bounded, attributed results to agents without interactive MCP. Reuse compatible indexes while independently enforcing each task's file and disclosure limits. Prevent cross-project and source-blind leaks.
+- [ ] **2E.6 · Authority and receipts.** Extend the existing plan, admission and journal contracts for both delivery modes. Freeze the operation, input scope, backend and budget. Recheck before dispatch and disclosure. Record denials, delivered evidence, omissions and observed costs. Keep unknown usage explicit.
+- [ ] **2E.7 · Agent controls.** Let operators preview and enable eligible operations by team, member and task. Show the effective route and evidence in Builder and Live Office. Preserve overrides and require fresh approval for changed access. Never expose an unrestricted server.
+
+**Build order.** Start with 2E.1. Develop 2E.2, the two adapters and 2E.6 in parallel against that contract. Integrate 2E.5 with 2E.4 and 2E.6, then finish 2E.7 across both routes. Keep adapters unavailable for real calls until enforcement is in place. The [paired benchmark](docs/scientific-research.md#semantic-navigation-experiment) remains optional research using 4A and 4B.
 
 #### Closure 4 internal packets: intelligence acceptance
 
@@ -492,7 +507,7 @@ These residual explorations are not prerequisites for the agreed full end goal b
 
 - [x] **R01 · Research agent-team and verification practices.** Applicable lessons and primary verification-skill/feature-map sources are recorded in [agent-team workshop research](docs/design-research.md#agent-team-workshop-and-runtime-verification). Likely workshop and Instagram references are recorded as candidates; the original screenshot match and exact recording attribution are unconfirmed, not presented as verified. The actionable work is owned by P03.6, P06.5 and P07.1/P07.4; no separate research or implementation track is needed.
 - [ ] **R02 · Planning intelligence (O13).** Assess guided task templates and optional reviewable AI-proposed plans. Preserve human-visible ownership, prerequisites, tool/file access and approval. Do not treat a coordinator role as proof of dynamic delegation or silently introduce autonomous scheduling decisions. Bounded strategy contracts, configurable execution and recommendations are P09.1/P04/P10.6/P11.4 respectively; R02 retains exploratory planning methods beyond that minimum.
-- [ ] **R03 · Expand only proven capability gaps (O15-O18).** Evaluate worktrees, broader source context, safe edit operations, additional harnesses/providers beyond the core families, issue/PR integrations, usage visibility, artifact/browser feedback and MCP transport coverage based on practical delivery scenarios. A standalone task/Kanban board is deferred; the compact Work dependencies view and visual office/run selector are P04/P05, not separate systems. Extra office themes/stations and simulation beyond readable room modules remain optional. Prefer removing demonstrated friction over adding unused features or rewriting the architecture. Record separately any remaining source-size, path, permission or compatibility limits. Optional CLI convenience wrapper and open-specific-office shortcut may compose existing `orchestrate.py` profile/assignment/plan/run/ui commands only if useful. No duplicate runtime, daemon or automatic approval. Minimum scoped repository map/retrieval, observable usage and candidate isolation are P09.2/P09.5/P10.2; broader expansions remain optional and qualification-gated.
+- [ ] **R03 · Expand only proven capability gaps (O15-O18).** Beyond [2E](#batch-2e-code-intelligence-and-semantic-mcp), consider remote IDE backends, JetBrains IDE CLI, Eclipse JDT LS and semantic refactoring only when justified. Evaluate worktrees, broader source context, safe edit operations, additional harnesses/providers beyond the core families, issue/PR integrations, usage visibility, artifact/browser feedback and MCP transport coverage based on practical delivery scenarios. A standalone task/Kanban board is deferred; the compact Work dependencies view and visual office/run selector are P04/P05, not separate systems. Extra office themes/stations and simulation beyond readable room modules remain optional. Prefer removing demonstrated friction over adding unused features or rewriting the architecture. Record separately any remaining source-size, path, permission or compatibility limits. Optional CLI convenience wrapper and open-specific-office shortcut may compose existing `orchestrate.py` profile/assignment/plan/run/ui commands only if useful. No duplicate runtime, daemon or automatic approval. Minimum scoped repository map/retrieval, observable usage and candidate isolation are P09.2/P09.5/P10.2; broader expansions remain optional and qualification-gated.
 - [ ] **R04 · Optional manual provider settings (O12).** Prefer native setup and secure retrieval (including Copilot key-command support); expose a URL/key form only for a qualified native route with safe storage/redaction and no silent billing/provider fallback. No separate direct inference engine or generic gateway. Provider-group selection and native metadata are core P02/P03 inventory; this optional form must not own or synchronize another set of gateway credentials.
 - [ ] **R05 · Optional broader native setup apply (O19, O05).** Build on P03.7's reviewed plan and first qualified reference/link route; extend only to targets with qualified native references/commands or narrowly scoped links. Support explicit apply of selected instruction/skill references or MCP registrations, exact preconditions, no unmanaged overwrite/credential copy, idempotence, conflict refusal and recoverable rollback of Apollo-owned changes. No mass sync, automatic sign-in, secrets in backups or background drift reconciliation. Test fake HOME and platform link restrictions before modifying real config. Prefer native shortcuts over fragile writes.
 - [ ] **R06 · Optional external session/subagent observation (O14).** Consume managed-session child events when readily available; qualify opt-in native hooks/events separately for outside sessions. Reuse existing Office; no transcript scraping, mandatory hooks or control over unowned processes. No release gate.
