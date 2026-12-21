@@ -4,6 +4,8 @@
 
 These four complementary documents explain the complete intended Apollo product, the research behind it and the proposed architecture. They are deliberately separated so evidence, architectural decisions and product concepts are not mistaken for implementation status. This index is limited to the new design and research collection; it is not a general documentation catalogue.
 
+[Harness² and contrastive refinement](scientific-research.md#contrastive-harness-refinement) informs Batch 4. [SpannerCG and cross-repository discovery](scientific-research.md#shared-graph-discovery-with-spannercg) is an optional R03 investigation. Both entries distinguish upstream evidence from proposed Apollo experiments.
+
 ## 1. The four documents
 
 | Document | Owns | Read for |

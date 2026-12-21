@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## Harness² and SpannerCG source review
+
+Apollo base `d482191`. Reviewed [Harness²](../scientific-research.md#contrastive-harness-refinement) at `6868817` and [SpannerCG](../scientific-research.md#shared-graph-discovery-with-spannercg) at `b4f3013`. Clarified P11.2b–c, P11.4e–f and optional R03. The 24 implementation packets and five optional entries retain their status and sequence. No upstream code, indexing, installations or benchmark runs.
+
 ## 2026-12-17 | Paperclip follow-up and scope reconciliation
 
 Base `fe3e409`. Two source reviews traced [claims](../../run_engine/scheduler.py), [recovery](../../run_engine/recovery.py), [contracts](../../run_engine/contracts.py), [Builder](../../tests/builder-browser.mjs) and [Office](../../tests/office-browser.mjs). The existing 390 px Office issue preview does not establish a narrow-screen handoff and review journey. Four 2F and three 3D packets bring the [implementation count](../../TODO.md#post-g11-closure-sequence) to 24. The 17 P11 and five optional research entries are unchanged. Documentation only. No new runtime or live qualification evidence.

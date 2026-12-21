@@ -4,6 +4,8 @@
 
 Research Lab is optional for ordinary engineering work. It compares actual approved run evidence and records scientific limitations. It is not a model trainer, a second scheduler, a native subscription manager, or a source of fabricated performance results.
 
+The proposed [harness refinement comparison](scientific-research.md#proposed-engineering-comparison) asks whether changing a configuration beats retrying it at equal cost. It describes a future experiment and adds no runtime mode.
+
 ## Current routes and authority
 
 Open **Research Lab** from Setup or Live Office. Expose every intended project explicitly when starting the editor (`python orchestrate.py ui --project <registry-project> --include-project <trial-project>`; repeat the include option). The selected project owns the immutable registry. Other project roots are authorized only through that editor instance. Use distinct non-nested prepared projects and distinct approved runs for every cell, including repeats. A separate project directory is not proof of statistical independence or native memory isolation.

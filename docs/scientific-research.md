@@ -258,6 +258,16 @@ For example, use blind discovery of a defect and then targeted context sharing f
 
 **Candidate only, 2026-12-17.** Does semantic evidence reduce the total cost of a correct change, especially when several agents share an index? The [Netflix case study](https://blog.jetbrains.com/ai/2026/10/how-netflix-made-ai-coding-agents-more-efficient/) reports typical efficiency gains of 20–30% across two JVM codebases using a headless engine and a custom daemon. Its headline 65% concerned navigation in one configuration. A [Python and TypeScript pilot](https://arxiv.org/abs/2608.13568) found higher reference precision with similar recall and greater token use for that task. Neither study establishes an Apollo result or a universal backend ranking.
 
+#### Shared graph discovery with SpannerCG
+
+**Optional R03 study.** Can an engineer identify an affected service without cloning every repository? The [router](https://github.com/cloudspannerecosystem/spannercg/blob/b4f30132ff1c80596efc96154861bfd3c344b17d/src/mcp/repo-router.ts#L10-L54) selects a published repository and the [source provider](https://github.com/cloudspannerecosystem/spannercg/blob/b4f30132ff1c80596efc96154861bfd3c344b17d/src/mcp/source-provider.ts#L138-L170) can return stored source. This requires someone to index the repositories first. Querying several graphs does not prove a service-to-service link. [Google’s savings](https://cloud.google.com/blog/products/databases/cut-ai-coding-agent-token-costs-with-code-graphs-on-spanner) compare with file search. Apollo already has [pinned SCIP and reviewed IntelliJ lookups](code-intelligence.md).
+
+The [Java resolver](https://github.com/cloudspannerecosystem/spannercg/blob/b4f30132ff1c80596efc96154861bfd3c344b17d/src/resolution/frameworks/java.ts) handles some Spring configuration references. The [event synthesizer](https://github.com/cloudspannerecosystem/spannercg/blob/b4f30132ff1c80596efc96154861bfd3c344b17d/src/resolution/callback-synthesizer.ts#L2895-L2999) connects recognizable Java publication sites and listeners by type name. Treat these as leads. Include two unrelated events with the same simple name, publication through a variable and a Kafka topic configured at runtime. Broker routing and active bean selection remain unverified.
+
+For any future adapter, require an exact approved repository ID and independent access checks for listing, querying and returning source. The [example deployment](https://github.com/cloudspannerecosystem/spannercg/blob/b4f30132ff1c80596efc96154861bfd3c344b17d/terraform/README.md) grants instance-level reader access. Test that forbidden names and bodies stay hidden even on ambiguous requests. Record the indexed and requested commits per repository. A last-indexed main snapshot cannot establish a PR head or uncommitted edit. Keep stale or unknown results out of current-revision evidence.
+
+Compare file search, SCIP, SCIP plus IntelliJ and SCIP plus the graph on three synthetic repositories. Score four questions each on Java references, Spring wiring, events, cross-repository use, ambiguous broker links and revision drift. Separate equal-source comparisons from checkout-free discovery. Score correct answers, unsupported confident claims, missed links and appropriate abstentions first. Reject any unauthorized disclosure. Then compare elapsed time, tokens, calls and amortized indexing cost.
+
 #### Candidate sources and rights
 
 | Source | What to evaluate | Availability and limits |
@@ -316,6 +326,25 @@ The logical memory interface should be clean enough to serve other qualified har
 | APEC evaluated execution-time reduction | 9.6% |
 
 The study's APEC mechanism prepares fine-grained indexed summaries progressively off the critical path and preserves stable prefix reuse; the authors report improved evaluated task quality as well as resource reduction. This motivates proactive context preservation, not a guarantee of equivalent gains for Apollo's external handoffs. Separate cache effects, latency, summarization expenditure, semantic loss and actual continuation quality. [CI-14](collective-inference.md#ci-14) and [ACON](https://arxiv.org/abs/2510.00615) provide related memory/compression research; [MemGPT](https://arxiv.org/abs/2310.08560) and [ReCAP](https://www.microsoft.com/en-us/research/publication/persistent-context-graphs-for-efficient-memory-compaction-in-llm-agents/) motivate tiered memory and context relationships. Measure cold restart, native compaction, structured restore and proactive preparation separately. A simpler fresh session is a strong baseline, not a straw man.
+
+### Contrastive harness refinement
+
+**Research candidate for Batch 4.** When a task stalls, does changing the instructions or tool guidance help more than giving the original configuration another attempt? [Google Research’s Harness²](https://github.com/google-research/harness2/blob/6868817518876de8fd170c6a8354daca273b6191/README.md) keeps model weights fixed. Its [parallel implementation](https://github.com/google-research/harness2/blob/6868817518876de8fd170c6a8354daca273b6191/harness2/core/recursion.py#L354-L460) runs a reference, probes a general change and a domain-specific change on the same task, then runs a composed configuration. Even one parallel step normally takes four task executions plus improvement work. Sequential mode carries changes through successive rounds. [Reflection](https://github.com/google-research/harness2/blob/6868817518876de8fd170c6a8354daca273b6191/harness2/core/selection.py#L402-L470) records lessons from the adopted result. Adoption alone cannot establish correctness.
+
+The [paper, Tables 1–3](https://arxiv.org/pdf/2610.14224#page=8) reports maximum one-step gains of 11.5 WorkBuddy-Bench points, 4.5 JobBench points and 11.8 percentage points of LAB partial criterion pass rate. Removing the library or the general/domain split lowered scores in the reported ablation. The study used a separate editor and additional inference. These results do not establish better mergeable patches or lower total cost in Apollo. The [release guide](https://github.com/google-research/harness2/blob/6868817518876de8fd170c6a8354daca273b6191/docs/EXPERIMENTS.md#web-access) reports a validation rollout retrieving a public grading rubric. Keep grading data outside every execution and improvement path.
+
+#### Proposed engineering comparison
+
+Use 30 disposable tasks balanced across repairs, refactors, multi-module edits, regression-sensitive changes and ambiguous requests. Split by project before collecting lessons. Compare a strong native agent, fixed Apollo guidance, retrieval only, one refinement round without history, and refinement with earlier development lessons. Include a repeat of the unchanged configuration under the same total budget. Match executor, inputs, tools and mandatory checks. Randomize paired order and isolate each arm’s state. Freeze the library before held-out evaluation.
+
+| Packet | What to capture if this study is selected |
+| --- | --- |
+| P11.1a–c | Pin parent and child configuration versions, editor, task order, library snapshot, grants and total budget. Preserve failed probes and exact diffs for inspection. |
+| P11.2b–d | Compare hidden-check success, regressions, incorrect confident approvals and reviewer effort before elapsed time and total cost. Count proposals, probes, selection and reflection. Remove retrieval, separate scopes and composition one at a time. |
+| P11.3a–b | Preview the maximum work before approval. Show what changed, which behavior differed and whether the selected patch passed independent checks. |
+| P11.4a, P11.4d–g | Allow staying with the simpler route. Bound edits to eligible versioned configuration fields. Keep general and domain lessons separate with counterexamples. Require held-out evidence, human promotion and rollback. |
+
+For example, compare a general instruction to verify every affected caller with a Java-specific instruction to consult an already authorized index. A composed variant may reuse both. It cannot add a tool grant, change an evaluator, weaken a required check, install scripts or modify a live run. The existing [optimization engine](../run_engine/optimization.py) and [Research Lab](research-lab.md) are the starting points. No recursive editor is claimed as shipped.
 
 ## 8. Computer-science and optimization mechanisms
 
