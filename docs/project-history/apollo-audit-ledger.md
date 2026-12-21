@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## Orchestration reassessment
+
+At `d8ecff6`, traced guided starter jobs, CLI and assignment fallbacks, issue intake and structured report restart. Updated the [comparison protocol](../research-lab.md#comparing-orchestration-with-a-strong-solo-agent) and acceptance criteria within 2F, 3D and 4A–4D. All 24 implementation and five optional entries retain their order and status. No runtime defaults changed or benchmark results produced.
+
 ## Harness² and SpannerCG source review
 
 Apollo base `d482191`. Reviewed [Harness²](../scientific-research.md#contrastive-harness-refinement) at `6868817` and [SpannerCG](../scientific-research.md#shared-graph-discovery-with-spannercg) at `b4f3013`. Clarified P11.2b–c, P11.4e–f and optional R03. The 24 implementation packets and five optional entries retain their status and sequence. No upstream code, indexing, installations or benchmark runs.

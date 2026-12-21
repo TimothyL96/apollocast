@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## One owner by default
+
+[Planned orchestration](../architecture.md#planned-task-ownership-and-execution-modes) keeps one capable agent responsible through delivery. Add scoped help when dependencies, complexity, model capability and quota justify it. Automatic selection uses four modes within the existing scheduler. Keep explicit teams and required independent checks. Align entry points in 3D.1 and evaluate dynamic choices in Batch 4.
+
 ## 2026-12-17 | Agent operations and everyday use before strategy validation
 
 The [source comparison](../design-research.md#agent-operations-across-runs) identified gaps between individual runs and between planning and review screens. Add [2F and 3D](../../TODO.md#post-g11-closure-sequence) ahead of 4A. They give recommendations a clear place in ordinary planning and make ownership and resource use explicit across runs. Keep the established scheduler, isometric Office and all P11 deliverables. No upstream code, new dependency or unattended execution was authorized by this planning change.

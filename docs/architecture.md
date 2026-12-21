@@ -74,6 +74,25 @@ An index build or language-server import may execute project code or fetch depen
 
 The [design rationale](design-research.md) and [collective execution model](collective-inference.md) describe alternatives. The [feature map](feature-map.md) records the current boundary.
 
+## Planned task ownership and execution modes
+
+**Roadmap target.** One capable agent owns an ordinary engineering task from investigation through delivery. The owner keeps the goal, decisions, unresolved questions and evidence across attempts. A helper returns scoped findings or a candidate to that owner. A transfer of responsibility is an explicit, recorded exception. No planner, implementer or reviewer handoff is required by default. Required independent checks, separation of duties and human approval still apply.
+
+Ownership survives a fresh conversation. Continue the same session when supported and useful. If progress stalls, preserve the task record and consider a structured restart before adding workers. The existing [report restart](../run_engine/continuation.py) has a narrower scope and cannot resume arbitrary native sessions.
+
+| Execution mode | When to choose it | What the owner does |
+| --- | --- | --- |
+| Single agent | Work is sequential, changes share state, or extra help has no demonstrated benefit. | Investigate, implement and run applicable checks. |
+| Selective delegation | A specific uncertainty or independent check can be isolated. | Ask a bounded question, assess the returned evidence and integrate it. |
+| Parallel independent tasks | Work can proceed concurrently with stable interfaces and disjoint writes. | Define boundaries and reconcile outputs with integration checks. |
+| Competitive solution generation | Several plausible fixes exist and a meaningful check can distinguish them. | Isolate alternatives for the same problem, compare evidence and select one or reject all. |
+
+**Automatic selection** chooses among these four modes. It is a policy, so the same scheduler, journal and admission rules apply. Check route eligibility first. Weigh dependency structure, task complexity, demonstrated model capability with the available tools, and remaining quota after reserving verification capacity. Unknown provider quota must stay visible. With weak evidence prefer an eligible solo route. If none is eligible, explain the constraint and request a decision. Retain explicit profile choices, custom graphs and checks-only workflows.
+
+Reassess at a material change such as a new dependency, an inconclusive check or depleted quota. Record the reason and incremental cost. Only preapproved actions within the current plan and resource envelope may proceed. Changes beyond it require a revised preview and approval. Preserve mandatory checks even if discretionary work must stop.
+
+**Current discrepancy.** [Guided Quick task](../team_builder/web/journey.js#L6) filters for one seat for agent work. Recommended patch planning prefers Delivery, yet the starter creates one owned job. The [CLI](../team_builder/app.py#L240) and [assignment store](../team_builder/store.py#L226) fall back, absent an explicit selection or project default, to the [four-seat Delivery profile](../team_builder/model.py#L135), and [issue intake](../issue_intake/cli.py#L70) names it directly. Seats do not imply four executions. [3D.1](../TODO.md#batch-3d-everyday-workflow) will align these entry points without rewriting saved profiles or approved plans.
+
 ## Read the implementation
 
 | Source | Responsibility |
