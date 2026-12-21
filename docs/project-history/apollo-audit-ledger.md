@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## NOCA execution assurance review
+
+Compared Apollo `0ecda38` with [NOCA source and paper](../scientific-research.md#noca-and-execution-assurance). Clarified 2F.1–4, 3D.2–3 and optional R03. The single-owner default, existing approval gates and packet order remain unchanged. Static review only. No controller, sandbox or benchmark was run.
+
 ## Orchestration reassessment
 
 At `d8ecff6`, traced guided starter jobs, CLI and assignment fallbacks, issue intake and structured report restart. Updated the [comparison protocol](../research-lab.md#comparing-orchestration-with-a-strong-solo-agent) and acceptance criteria within 2F, 3D and 4A–4D. All 24 implementation and five optional entries retain their order and status. No runtime defaults changed or benchmark results produced.

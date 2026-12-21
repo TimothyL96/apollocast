@@ -93,6 +93,14 @@ Reassess at a material change such as a new dependency, an inconclusive check or
 
 **Current discrepancy.** [Guided Quick task](../team_builder/web/journey.js#L6) filters for one seat for agent work. Recommended patch planning prefers Delivery, yet the starter creates one owned job. The [CLI](../team_builder/app.py#L240) and [assignment store](../team_builder/store.py#L226) fall back, absent an explicit selection or project default, to the [four-seat Delivery profile](../team_builder/model.py#L135), and [issue intake](../issue_intake/cli.py#L70) names it directly. Seats do not imply four executions. [3D.1](../TODO.md#batch-3d-everyday-workflow) will align these entry points without rewriting saved profiles or approved plans.
 
+### Planned action reconciliation
+
+[Batch 2F](../TODO.md#batch-2f-agent-operations) extends the existing journal. [Recovery](../run_engine/recovery.py#L52) checks scheduler ownership and process exit. A stopped process cannot tell us whether a remote submission succeeded. A single owner remains responsible for resolving that question, including when a helper initiated the action.
+
+Before a consequential dispatch, persist the action identity and its exact approved scope. If the response is lost, block replay and check the target using an authorized read. A confirmed effect settles once. Confirmed absence permits reconsideration only after the usual authority, freshness and capacity checks. If neither outcome can be established, preserve uncertainty and ask for human resolution. A cancellation request, new owner or recurring wakeup cannot clear the uncertainty. A target or argument change requires fresh approval.
+
+[Batch 3D](../TODO.md#batch-3d-everyday-workflow) will expose the reasoning behind each [review criterion](../run_engine/review.py#L615). For example, a submission receipt can establish that a request was accepted. It cannot establish that the requested change took effect. Keep the requirement open until relevant evidence supports it and all required independent checks and human approvals pass. A separate reviewer agent remains optional.
+
 ## Read the implementation
 
 | Source | Responsibility |
