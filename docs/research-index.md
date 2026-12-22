@@ -6,6 +6,8 @@ These four complementary documents explain the complete intended Apollo product,
 
 [Harness² and contrastive refinement](scientific-research.md#contrastive-harness-refinement) informs Batch 4. [SpannerCG and cross-repository discovery](scientific-research.md#shared-graph-discovery-with-spannercg) is an optional R03 investigation. Both entries distinguish upstream evidence from proposed Apollo experiments.
 
+[Competitive threats and startup assessment, 23 December 2026](competition-threats-2026-12-23.md) covers swarm managers, developer complaints, licensing, distribution and proposed adoption measures.
+
 ## 1. The four documents
 
 | Document | Owns | Read for |

@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-23 | Cast management and compatibility
+
+[Competitive assessment](../competition-threats-2026-12-23.md). Baseline `9260179`. Reviewed the Codex readiness gate, integration discovery, fixture coverage, saved screens and public repository metadata. One new implementation item brings the total to 25. Five optional entries remain. Added the [project license](../../LICENSE) from the MITNC-1.0 template at `the-shop/mitnc@c60939f` with the repository owner’s copyright line. No runtime or live qualification changes.
+
 ## NOCA execution assurance review
 
 Compared Apollo `0ecda38` with [NOCA source and paper](../scientific-research.md#noca-and-execution-assurance). Clarified 2F.1–4, 3D.2–3 and optional R03. The single-owner default, existing approval gates and packet order remain unchanged. Static review only. No controller, sandbox or benchmark was run.

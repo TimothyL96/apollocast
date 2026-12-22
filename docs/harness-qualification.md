@@ -9,6 +9,8 @@ Built-in deterministic checks use Git and Python. [Project-owned Python checks](
 | GitHub Copilot | Discovery, startup diagnostic and [experimental opt-in managed ACP reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) on trusted POSIX or Windows Job Object lifecycle. Native configured account or BYOK. | Synthetic full scheduler report and protocol failure/cancellation fixtures on Linux; actual vendor flags, auth, provider, permissions and inference unverified. Disabled by default. |
 | Cline CLI / OpenCode | Discovery, startup diagnostic and [experimental opt-in managed reports](platform-support.md#g02-c-additional-native-reports-experimental-opt-in). Native configured provider and optional supported model settings. | Local profile/protocol fixtures; vendor flags, permission policy, startup, auth and inference unverified. OpenChamber not paired. |
 
+**Planned compatibility work.** [2F.0](../TODO.md#batch-2f-agent-operations) will separate adapter compatibility from the exact binary and version approved for a run. Today the restricted Codex route still requires 0.166.0. Offline fixtures do not require that installation.
+
 ## Single Codex report
 
 The [restricted fresh restart comparison](cognitive-foundation.md#structured-restart) and [two-seat handoff](project-history/apollo-audit-ledger.md) used four Codex CLI 0.166.0 reports on synthetic inputs. The local path check and answer comparison were separate.

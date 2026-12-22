@@ -2,7 +2,9 @@
 
 Plan software work in a local Git project, assign tasks to coding agents, and review the evidence before exporting a patch. Start with a CSV check that needs no AI account.
 
-[Quick start](#quick-start) · [Screen-by-screen guide](docs/workflow.md) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Roadmap](TODO.md)
+[Quick start](#quick-start) · [Screen-by-screen guide](docs/workflow.md) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Roadmap](TODO.md) · [License](LICENSE)
+
+Apollo Cast is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). It excludes Anthropic and other parties defined in Section 2. Independent users may choose their tools subject to the license terms. Redistributors must preserve the notices and exclusion.
 
 ![Live Office with four team members, one active attempt and Vega waiting for a prerequisite](docs/assets/workflow/apollo-cast-office-durable.png)
 
