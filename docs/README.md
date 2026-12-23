@@ -16,6 +16,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
 | Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
+| Compare optional code graphs and linked decision notes | [Code graphs and durable memory](code-graphs-and-memory.md) |
 | Find symbol references or caller files in a JVM project | [Code intelligence](code-intelligence.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
 | Request a bounded Apollo review from a local external session | [Local MCP delegation](local-delegation.md) |
