@@ -45,6 +45,12 @@ Research Lab uses the project registry and the same approved run and review reco
 
 The current runtime and delegation mechanisms keep admission separate from model reasoning. Final metadata rechecks and dispatch-bound process evidence reduce ordinary drift and ambiguous recovery, but are not an atomic executable or OS sandbox guarantee. External credentials authorize scoped requests, not arbitrary native capability; rotation is not cancellation of an already approved run. Scoped memory and candidate recovery use retained evidence and fresh approved plans rather than claiming to restore hidden native state. [Platform foundation](platform-support.md#g01-reconciliation) · [Delegation](local-delegation.md) · [Cognitive foundation](cognitive-foundation.md).
 
+## Planned project memory
+
+[Project continuity](code-graphs-and-memory.md) belongs to Apollo across provider changes. The journal records actions. Versioned decisions cite those actions and source snapshots. The repository map and scoped navigation supply code relationships. A short, recipient-specific brief selects from these sources at resume. Recheck access, freshness and independent review boundaries before freezing it with the plan. Switching models changes how the task runs and calls for rechecking eligibility and approval. It cannot transfer implicit authority or hidden session state.
+
+Helpers publish separate findings. The owner reconciles them into a proposed decision without erasing alternatives. Keep the time a decision applied separate from the time it was recorded. Linked Markdown is an exchange format. Imported text and background summaries remain proposals until reviewed. Neither a graph provider nor a scheduled model call is required to resume.
+
 <a id="semantic-code-intelligence-proposal"></a>
 
 ## Semantic code intelligence

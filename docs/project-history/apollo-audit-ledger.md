@@ -3,6 +3,10 @@
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 
+## 2026-12-23 | Portable project memory
+
+Updated [product direction](../code-graphs-and-memory.md) at baseline `a6b5591` using Anthropic’s published examples and the five upstream reviews. Refined 2F.2, 3D.1, 3D.3, P11.4f and optional R03 without changing order or status. Documentation only.
+
 ## 2026-12-23 | Code graphs and memory
 
 [Source and license review](../code-graphs-and-memory.md) against `6317bb8`. Inspected navigation, repository mapping, memory and fixture definitions. The comparison protocol is proposed. No provider installation, external indexing or runtime qualification.

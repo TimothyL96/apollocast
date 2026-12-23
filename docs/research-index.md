@@ -6,7 +6,7 @@ These four complementary documents explain the complete intended Apollo product,
 
 [Harness² and contrastive refinement](scientific-research.md#contrastive-harness-refinement) informs Batch 4. [SpannerCG and cross-repository discovery](scientific-research.md#shared-graph-discovery-with-spannercg) is an optional R03 investigation. Both entries distinguish upstream evidence from proposed Apollo experiments.
 
-[Code graphs and durable project memory](code-graphs-and-memory.md) compares five approaches with scoped navigation and cited evidence under optional R03.
+[Project memory across sessions and models](code-graphs-and-memory.md) connects the developer experience to Anthropic’s memory research and five approaches to code discovery and durable knowledge. Additional providers remain optional.
 
 [Competitive threats and startup assessment, 23 December 2026](competition-threats-2026-12-23.md) covers swarm managers, developer complaints, licensing, distribution and proposed adoption measures.
 

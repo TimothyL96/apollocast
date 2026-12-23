@@ -1,8 +1,51 @@
-# Code graphs and durable project memory
+# Project memory across sessions and models
 
-**Reviewed 2026-12-23** · Apollo baseline `6317bb8` · Static source review · Optional [R03](../TODO.md) research
+**Product direction · 23 December 2026** · [Implementation sequence](../TODO.md) · Source review at `a6b5591`
 
-**Recommendation.** First find out whether a task owner misses affected code or spends too much context rediscovering it. For missed dependencies, try Codebase Memory MCP on a public fixture. For oversized reads, first try shorter excerpts using existing evidence. For lost decisions, try a reviewed Markdown note. Each solves a different problem. No provider, background indexing, vault import or new batch is approved here.
+Apollo Cast should let a developer close the laptop, change models tomorrow and pick up the same engineering decision. The project keeps the reasoning, the evidence and the unfinished work. One owner stays responsible even when the developer asks other agents to investigate.
+
+## Coming back to work
+
+Imagine you paused a change to an event producer. On Monday you reopen the task and select a different eligible model. The planned **Resume** view starts with this brief.
+
+> **Keep older consumers working**
+>
+> The producer now writes both formats. We kept the old field because the billing consumer still reads it. See the migration decision and the reader at Friday’s revision.
+>
+> **Changed since Friday** · The consumer has moved to a new revision. Its compatibility is unknown.
+>
+> **Next** · Inspect the new reader before removing the old field. No changes have been sent.
+
+Open the decision to see who made it, the affected revision, the exact source lines and the dissenting finding. If the consumer moved outside your allowed scope, Apollo withholds its details and flags the gap. You can keep the same owner, ask for an independent investigation or switch the execution route. Before approval, see exactly what each recipient will receive and remove an irrelevant note. A new model gets the authorized brief and can follow its citations. It needs no access to the former model's private session.
+
+## What the cast remembers
+
+| Layer | What persists | What the developer controls |
+| --- | --- | --- |
+| Task history | Goal, constraints, attempts, actions, receipts, open questions and uncertain effects | Inspect the timeline, resume or transfer ownership. A missing receipt stays unresolved until reconciled. |
+| Project decisions | Rationale, alternatives, supporting and opposing evidence, applicable revisions and responsible owner | Pin, correct, supersede, retire or export a decision. A correction creates a new version with a link to the earlier one. |
+| Code relationships | Cited definitions, references, likely dependents and tests tied to a snapshot | Follow a link from a decision to code. See where a trace becomes inference, where coverage ends and what changed. |
+| Agent experience | Role-specific observations and proposed ways of working, with conditions and counterexamples | Keep a finding scoped, share it with selected members or approve a reusable procedure. Roll back a bad recommendation. |
+| Next session | A short selection of currently relevant, permitted material | See why each item was selected, who will see it and what it costs in context. Exclude it once or retire it from reuse. |
+
+**Sharing is deliberate.** Helpers contribute separately attributed findings. The owner proposes a synthesis and keeps disagreements visible. Concurrent edits to the same decision require reconciliation. An independent reviewer gets a separate view that withholds proposed answers. Project switches, access changes and redactions invalidate affected selections. Editing a summary cannot rewrite a receipt or grant an agent permission.
+
+**Learning has a visible outcome.** After several migrations, Apollo might suggest “Check old readers before removing a field” and show the runs that motivated it. The developer can edit its applicability, accept it for this project or dismiss it. Consolidation can prepare suggestions within an enabled schedule and budget. Ordinary resume works without background model calls.
+
+## Product choices
+
+Build **portable project memory, scoped retrieval and a readable handoff** into Apollo. Keep evidence in the existing journal and memory lifecycle. Use a compact brief by default, then reveal signatures, source excerpts, callers and tests on demand. Let developers exchange selected decisions as linked Markdown. A full graph viewer, a wiki server and a particular model are unnecessary for this workflow.
+
+| Influence | Product choice |
+| --- | --- |
+| Codebase Memory MCP | Optional local provider for broader impact discovery alongside SCIP and reviewed IntelliJ results. Keep provenance visible. |
+| GitNexus | Design reference for showing each cross-service hop and ambiguous endpoint. |
+| jCodeMunch | Design reference for progressive reading and explicit excerpt boundaries. |
+| Obsidian | Support the plain Markdown folder convention. The app, sync and plugins remain optional. |
+| CodeGraph | Adopt the distinction between when a decision applied and when it was recorded. Keep storage replaceable. |
+| Anthropic | Keep searchable evidence beneath summaries. Curate the small portion loaded on resume and give each contribution a clear owner. |
+
+The [roadmap](../TODO.md) places continuity in 2F.2, resume and memory controls in 3D.1 and 3D.3, and reusable lessons in P11.4f. R03 covers optional provider expansion. These are end-product decisions. The following section describes what works today.
 
 ## What Apollo already knows
 
@@ -48,7 +91,9 @@ Here CodeGraph means [codegraph-ai/CodeGraph](https://github.com/codegraph-ai/Co
 
 **Reuse the distinction.** A decision recorded today may apply only to an earlier release. Show both dates and the exact source revision. Preserve competing explanations until evidence resolves them. Defer a graph database, embedding service and autonomous promotion of learned rules.
 
-## Reported results and limits
+## What the research adds
+
+Anthropic’s [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory) describes organizing past sessions into notes, linked knowledge and selected context. In one evaluation, search plus a curated wiki reached 61% of graded criteria, search alone 53% and the wiki alone at best 48%. In a separate contract exercise, agents overwrote shared facts. Giving each contract its own page and preserving exact terms together improved coverage from 72% to 100%. Those changes were combined, so the result cannot isolate ownership alone. The practical lesson for Apollo is to keep the original evidence reachable and protect separate contributions. Generating a large wiki in the background carries a cost and showed uneven value across tasks.
 
 [jCodeMunch reports](https://github.com/jgravelle/jcodemunch-mcp/blob/ed147c25333f15a7660440ca92cf78ecc8d275e0/README.md) **96.3% fewer tokens per lookup on average** across 15 lookups on Express, FastAPI and Gin versus grep and read. This excludes Apollo's existing navigation advantage and says little about end-to-end correctness, indexing cost or missed callers. GitNexus describes fixture assertions. Resolver targets and feature lists supply no comparable outcome measure. No head-to-head result against Apollo was established.
 
@@ -58,11 +103,6 @@ For a change to an event producer, let the owner ask which consumers may break. 
 
 Keep source relationships, reviewed decisions, working context and execution history distinct. Attach repository, revision or approved candidate digest, provider version, query, permitted audience, locations, coverage and observation time to each derived result. Recheck visibility and source identity at retrieval and before reuse. Invalidate affected excerpts and cached summaries on drift, revocation or redaction. Preserve a contradiction as such. A suggestion may influence a plan only through existing review and approval. Keep hidden evaluation data and competing candidates isolated.
 
-## Small comparison before adoption
+## When an optional provider earns its place
 
-1. **Freeze six public or synthetic cases.** Use an overloaded JVM method, conditional Spring binding, changed caller after indexing, two services sharing a route with different HTTP methods, an ambiguous event subscription and a superseded decision. Include an out-of-scope decoy and a revoked note. Independently label required and forbidden evidence, acceptable uncertainty and expected decisions before running.
-2. **Pair each case twice in reversed order.** Use one strong owner with fresh sessions, identical model, budget, allowed sources and acceptance checks. Start from the current scoped map, cited memory and pinned SCIP where applicable. Record reviewed IntelliJ separately when available and hold it constant within each pair. Mark unavailable routes explicitly. Change one factor per pair. Compare local graph hints on structural cases, excerpt ordering on lookup cases and equivalent linked Markdown on the decision case. Keep the same evidence available on both sides. Use hand-prepared examples for interface trials and report these separately from real provider runs.
-3. **Score blind.** Count correct task decisions, required links found, false links, justified abstentions and unsupported claims presented as certain. Score stale answers separately. Reject any unauthorized disclosure, approval bypass or stale evidence presented as current. A confident new error blocks adoption pending investigation.
-4. **Measure cost second.** Record cold build and incremental refresh separately from warm queries, then total time, tool calls, input and output tokens, retries and reviewer corrections. Include failed runs. Advance only a variant with repeated gains in coverage or effort and no observed quality regression to a larger held-out comparison. Six cases can expose failures but cannot establish general superiority.
-
-This fits optional R03 and the existing [matched solo protocol](research-lab.md#comparing-orchestration-with-a-strong-solo-agent). Keep [shared remote discovery](scientific-research.md#shared-graph-discovery-with-spannercg) separate. No change to the implementation sequence or human qualification gates.
+Prefer the existing map, cited memory and scoped navigation wherever they answer the question. A provider should uncover a missed dependency or reduce reading while preserving accuracy, access boundaries and revision freshness. Count confident mistakes and stale results before token savings. [Shared remote discovery](scientific-research.md#shared-graph-discovery-with-spannercg) remains a separate option.
