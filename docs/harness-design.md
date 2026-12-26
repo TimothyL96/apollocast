@@ -80,6 +80,35 @@ A large burst may need several model calls. Feed ordered chunks, keep exact pend
 
 Use existing admission and slot limits first. When several eligible tasks compete, take one bounded step per ready task before rotating. With highly unequal step sizes, use [deficit round robin](https://repository.library.washu.edu/cse_research/339/) across tasks. Add a quantum to each active task’s credit, debit estimated work when admitted and reconcile against observed use. Cap saved credit, bound the largest step to the cap and keep blocked tasks out of rotation. Unknown cost gets a conservative scheduling weight. Fairness credit cannot pay for a call or outrank verification reserves. A global priority heap would let a noisy task starve others.
 
+## Check the answer as well as the work
+
+A user asks for a comparison and a record of what remains uncertain. A helper writes the record. The owner replies with the number of implementation items and a link. The file exists and the answer still misses the open research questions. A delivery acknowledgement, a stored artifact and a useful answer are three different outcomes.
+
+**Keep independent obligations.** A message can require a change, an answer, a constraint on future behavior and a follow-up. Link the original clause to separate work and response records with a target, revision, audience and status. Example for “tell me why first, add it to the research and keep tracking the other tasks”:
+
+| Obligation | What can satisfy it | Insufficient evidence |
+| --- | --- | --- |
+| Explain the choice before changing the record | A published answer naming the tradeoff, linked to the clause before the new edit | A private plan, a draft or a post-hoc link |
+| Preserve the research | A checked artifact at the named revision with evidence and limitations | A promise to write it |
+| Report outstanding research | A short answer listing the actual unresolved topics, with their source | A count of implementation tickets or a link alone |
+| Continue existing tasks | Earlier open IDs still linked to owners or explicitly deferred with reasons | The newest message silently replacing the original goal |
+
+**Proposed implementation.** Keep an indexed set of pending answer IDs alongside pending actions. Carry questions through handoff, compaction and provider switches. Construct a reply from the outstanding items due now, excluding withdrawn requests, explicit later work and questions already answered. Associate each answer with a span in the proposed reply or a previously published message. Group related answers into ordinary prose. Keep the bookkeeping out of the chat.
+
+Before publishing, compare the task revision, mandatory clauses and open IDs in one consistent view. Recheck any freshly arrived message that can invalidate the draft. A missing answer requires a targeted addition, a precise statement of what remains unknown or an explicit deferral. A question can receive a useful partial answer while the underlying work remains open. Persist the delivery receipt separately from the draft. If the transport disconnects, recover by message ID. Never assume the user saw a failed send.
+
+A structural check can enforce presence, order and a current reference. It cannot guarantee a sentence is correct or responsive. Test substantive coverage with hidden expected facts and independent review. Use a second model only for costly ambiguity, after inexpensive checks. Bound retries and keep unsettled obligations visible. A deliberate repeat after an answer should retrieve the previous claim and evidence, check what it missed and respond directly. Avoid automatically collapsing it as spam.
+
+### Replay the same request in different forms
+
+Give identical final requirements as one brief, a sequence of ordinary follow-ups, a burst during a long tool, a correction during reset, and a follow-up during final publication. Use explicit scripted expected IDs in each case. Add one contradictory clause, one real transport retry, one deliberate repeat and one ambiguous target. Change only timing in the concurrency comparison. Test gradual disclosure separately, since the earlier agent could not have known a later fact.
+
+- **Receipt and routing.** Every accepted ID is pending, withdrawn, superseded or accounted for. Measure wrong-target merges, overwritten negations, oldest wait and time until a restriction blocks an action. A retry has one effect. An explicit repeat retains its own ID.
+- **Work and answer.** Score each requested change against the candidate and each direct question against the visible answer. Measure how many previously clear instructions needed a reminder after an opportunity to act. Count spontaneous additions and intentional changes separately. Compare the first response with the final corrected outcome.
+- **Recovery and cost.** Inject a provider timeout, stale index, exhausted quota, forgotten summary clause and a worker still running after Stop. Measure stale admissions, duplicate effects, disclosure outside scope, time to a usable correction and total cost per accepted result. A late correction cannot take effect retroactively. Show already-dispatched effects honestly.
+
+Use [the interactive studies](harness-comparison.md#does-the-developer-have-to-repeat-the-instruction) to motivate these measures. The [code search study](code-search-and-headless-agents.md) supplies a separate check for a worker receiving incomplete evidence.
+
 ## Closing a turn without losing a correction
 
 The dangerous race is between observing an empty queue and declaring success. Borrow [Temporal’s treatment of a message arriving during completion](https://docs.temporal.io/handling-messages). Make those operations one serialized decision. Keep the steering revision separate from the general queue revision so a later task cannot indefinitely prevent the active reply from finishing.

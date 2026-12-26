@@ -1,5 +1,11 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Code search, headless agents and repeated corrections
+
+Baseline `aed5b41`. The [research index](../research-index.md#open-harness-questions) retains eight existing topics and adds three on user corrections, index selection and graph discovery. [The reproducible map exercise](../code-search-and-headless-agents.md#what-the-current-call-limit-hides) used committed source and synthetic scopes. Eight inputs produced seven nonempty call lists. The current 256-record selection covered three files and 73 distinct callee strings. Round robin covered seven and 109, dropping 30 earlier names. Reserving up to 32 exact matches before distributing remaining slots kept at least one hit for each of 249 known names. Three needed more pages. The published Python block reproduced these counts. No measured effect on model performance follows from the exercise.
+
+Windows, Python 3.12.7. The compile-first runner `python -I -B tests/verify.py --pattern` passed `test_navigation.py` (10), `test_intellij.py` (7), `test_memory_lifecycle.py` (7), `test_documentation.py` (2) and `test_verification.py` (7). These focused tests use local fixtures. No runtime or TODO change, full-suite result, live IDE, cloud graph, vendor-account comparison or model run.
+
 ## 2026-12-26 | Direct subscriptions, context and agent-managed teams
 
 Research at `73c4211`. Added [control and performance evidence](../harness-control-and-performance.md), [team and cache design](../agent-callable-teams.md) and an [index of remaining questions](../research-index.md#open-harness-questions). Implementation scope and roadmap counts are unchanged. No provider account, native run, browser, runtime change or model comparison was involved.

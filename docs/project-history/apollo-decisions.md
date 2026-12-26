@@ -5,6 +5,10 @@
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
 
+## 2026-12-26 | Research on retrieval and repeated corrections
+
+The [navigation comparison](../code-search-and-headless-agents.md) recommends reserving space for exact matches before broader discovery. [Interaction research](../harness-comparison.md#does-the-developer-have-to-repeat-the-instruction) suggests measuring answer coverage and repeated corrections alongside accepted changes. These are research proposals. Existing navigation restrictions, the scheduler and the implementation backlog are unchanged.
+
 ## 2026-12-26 | Research on plan access and teams
 
 An [eligible plan connection](../harness-control-and-performance.md) can support an application-owned model loop. Preserve the distinction between loop ownership, permission to spend and actual capacity. The public distribution path remains unresolved. [Agent-managed teams](../agent-callable-teams.md) explore bounded delegation, selective reuse and revising an assignment in flight. The [open questions](../research-index.md#open-harness-questions) distinguish proposed mechanisms from prior art. No new runtime, credential or execution scope was approved.

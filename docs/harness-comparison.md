@@ -45,6 +45,21 @@ Keep four fields visible in preview and receipts — **runtime**, **model and en
 | Delivered but omitted on reset | Context manifest lacks a required message version | Rebuild from originals and block affected actions. |
 | Included but ignored | Input evidence exists, resolution or check is absent | Reopen the requirement. Verify the candidate or request a decision. |
 
+## Does the developer have to repeat the instruction?
+
+**Count a correction that the developer had to repeat after the agent had a fair opportunity to act.** Keep that separate from new information, a changed preference, a clarification the agent needed, an intentional repeat action or a question about progress. A very chatty user can be collaborating successfully. Counting all their messages as failures would reward an agent for ignoring them.
+
+| Evidence | What it supports | Limit |
+| --- | --- | --- |
+| [SWE-Together, table 2](https://arxiv.org/html/2606.29957v1) | Seven models in OpenCode, 109 reconstructed tasks, two trials per task. Opus 4.8 scored 1.38 on weighted user correction and 63% pass@1. GPT-5.5 scored 1.59 and 58%. A correction counted as one and a nudge as 0.2. Model choice can affect the need for steering even with a common harness. | Simulated feedback and rubric judgments. The result cannot rank native Claude Code against native Codex, establish significance of this pair or guarantee either model will retain an instruction. |
+| [SWE-Interact, table 1 and section 4](https://arxiv.org/html/2606.30573v1) | On the same underlying tasks, Opus 4.8 went from 50.7% with a complete brief to 26.7% with progressive requirements. GPT-5.5 went from 48.0% to 24.7%. Forgetting and implementation errors each accounted for about a third of assigned semantic failure labels. | The study changed how information was revealed. One baseline run and two interactive simulations per task. These are overlapping labels, not percentages of all tasks. It did not isolate concurrent typing or transport failure. |
+| [Developer-agent misalignment](https://arxiv.org/html/2605.29442v1) | Across 20,574 sessions, researchers studied failures exposed by pushback. Of the episodes with a visible resolution, 91.49% required explicit developer correction. Score the work imposed on the user as well as technical success. | Only 9.33% of observed breakdowns had visible resolutions. Neither percentage is the chance of an arbitrary user prompt failing. |
+| [Compaction study](https://arxiv.org/abs/2610.31778) | In the SWE-chat analysis, instructions about process and prohibitions were omitted around six times as often as specifications of the deliverable. Pin the former outside free-form summaries. | A summary omission is distinct from an input that never arrived or an answer that omitted something the agent knew. |
+| [REVISE](https://arxiv.org/abs/2609.00643) | Selective recovery on the studied LangGraph and LLMCompiler workloads used 40.6–56.0% fewer model calls than restarting. Preserve validated steps when the brief changes. | Structured dependencies and a specific model. No corresponding savings established for unstructured coding sessions. |
+| [Stop Means Stop](https://arxiv.org/abs/2607.14166) | The authors found examples where one branch stopped for approval and another still acted. Check the whole affected team at action time. | The pause scope must be explicit. A local control cannot retract an already dispatched external effect. |
+
+**A useful distinction for native comparisons.** Compare the same tasks inside both products to measure the experience people buy. Compare two models in one harness to study the model. Compare the same model with two input policies to study the harness. Record the actual prompt mode, model, version, tool boundaries, usage and visibility. Where the app hides delivery evidence, classify the cause as unknown. The [four-cell model study](harness-control-and-performance.md#a-fair-luna-and-astra-comparison) separates those effects.
+
 ## Queue designs worth copying
 
 | Source | Mechanism | Decision for Apollo |

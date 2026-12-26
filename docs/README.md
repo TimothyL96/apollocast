@@ -17,6 +17,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
 | Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
 | Understand who controls the model loop, context resets and account usage | [Direct connections and installed agents](harness-comparison.md) · [Plan limits, compaction and model performance](harness-control-and-performance.md) |
+| Compare code search, IDE indexes, headless agents and graph tools | [Source comparison and local experiment](code-search-and-headless-agents.md) · [What to borrow](research-index.md#what-to-copy-and-where-to-differentiate) |
 | See how a calling agent could ask for a team and revise its work | [Agent-managed teams and evidence reuse](agent-callable-teams.md) · [Open research questions](research-index.md#open-harness-questions) |
 | Follow corrections, bursts and context resets through a task | [Planned harness behavior](harness-design.md) |
 | See how a task should resume across models | [Project memory and developer controls](code-graphs-and-memory.md) (planned) |
