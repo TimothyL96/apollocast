@@ -1,14 +1,29 @@
 # Apollo Cast: research and design index
 
-**Reading map | 2026-11-29**
+**Reading map · 26 December 2026**
 
-These four complementary documents explain the complete intended Apollo product, the research behind it and the proposed architecture. They are deliberately separated so evidence, architectural decisions and product concepts are not mistaken for implementation status. This index is limited to the new design and research collection; it is not a general documentation catalogue.
+The four core documents cover product design, architecture and research foundations. The focused studies below compare working systems and show how the product could use their ideas. Only the [roadmap](../TODO.md) sets implementation commitments.
 
 [Harness² and contrastive refinement](scientific-research.md#contrastive-harness-refinement) informs Batch 4. [SpannerCG and cross-repository discovery](scientific-research.md#shared-graph-discovery-with-spannercg) is an optional R03 investigation. Both entries distinguish upstream evidence from proposed Apollo experiments.
 
 [Project memory across sessions and models](code-graphs-and-memory.md) connects the developer experience to Anthropic’s memory research and five approaches to code discovery and durable knowledge. Additional providers remain optional.
 
 [Coding harness comparison](harness-comparison.md) connects Claude, Codex and neighboring products to the [message, tool and context design](harness-design.md). The [earlier market assessment](competition-threats-2026-12-23.md) covers swarm managers, developer complaints, licensing and distribution.
+
+## Open harness questions
+
+The [comparison](harness-comparison.md) covers product behavior and the [runtime design](harness-design.md) describes how the parts fit. The remaining questions below identify evidence still missing. The last column points to related work, without approving new scope.
+
+| Topic | Finding and remaining question | Roadmap area |
+| --- | --- | --- |
+| [Installed agents and direct subscriptions](harness-control-and-performance.md#can-a-direct-loop-use-a-subscription) | An eligible ChatGPT plan can fund a direct loop. Confirm the distribution route for this license, user grants, models and permitted background or caller-initiated work. Native Claude usage and third-party direct API rules differ. | 2F.0, .6, .8 |
+| [Shared quotas](harness-control-and-performance.md#when-five-workers-share-one-allowance) | One account can fund several workers. Which limits and reset signals are observable when another client is spending too? How much capacity should stay available for steering and verification? | 2F.3, .4, P11.4b |
+| [Single messages, bursts and interruptions](harness-design.md#how-to-combine-a-burst) | Keep all accepted inputs and combine related work before dispatch. Measure lost clauses, incorrect merges, time to correction and starvation across single sends, sustained bursts, disconnects and Stop. | 2F.1, .5, .9, 3D.1–3 |
+| [Reset, memory and branches](harness-control-and-performance.md#who-decides-to-reset) | The loop owner controls the next working view within provider limits. Determine which resets and receipts each adapter exposes, which facts survive compaction and how to transfer a task without leaking old context. | 2F.2, .7, .8 |
+| [Agent-managed teams](agent-callable-teams.md#proposed-call-and-return) | Saved requests and reviewed fan-out exist. Which caller-proposed roles or teams are worth admitting, and when does the extra worker solve an independent problem? | 2F.1, 3D.2, P11.4a, .4d |
+| [Five mechanisms and competitors](agent-callable-teams.md#five-mechanisms-and-their-nearest-precedents) | Test the combined flow on a changing assignment. Can the caller see which decisions reopened, what survived and which instruction still needs evidence? | 2F.7, .9, 3D.3, P11.2c |
+| [Evidence and cache reuse](agent-callable-teams.md#cache-the-evidence-behind-a-decision) | A hand-specified example shows why missing dependencies matter. Measure unsafe reuse on real traces, the cost of rechecking rejected options, sibling launch delay and prefix savings by route. | 2F.7, P11.4b–f |
+| [Model and harness comparisons](harness-control-and-performance.md#a-fair-luna-and-astra-comparison) | Published results depend on model, task and budget. Establish where a smaller model meets the same acceptance standard, including failed attempts, escalation and team cost. | 4A–4D |
 
 ## 1. The four documents
 

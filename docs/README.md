@@ -16,7 +16,8 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
 | Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
-| Understand who controls the model loop and what an account pays for | [Wrapper and direct connection comparison](harness-comparison.md) |
+| Understand who controls the model loop, context resets and account usage | [Direct connections and installed agents](harness-comparison.md) · [Plan limits, compaction and model performance](harness-control-and-performance.md) |
+| See how a calling agent could ask for a team and revise its work | [Agent-managed teams and evidence reuse](agent-callable-teams.md) · [Open research questions](research-index.md#open-harness-questions) |
 | Follow corrections, bursts and context resets through a task | [Planned harness behavior](harness-design.md) |
 | See how a task should resume across models | [Project memory and developer controls](code-graphs-and-memory.md) (planned) |
 | Find symbol references or caller files in a JVM project | [Code intelligence](code-intelligence.md) |
@@ -54,7 +55,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 
 ## 🧠 End-goal design and scientific research
 
-New contributor or curious about the complete product? Start with the [product overview](../README.md#meet-apollo), then use the focused [research and design index](research-index.md). It links only the four core design/research documents and maps specific topics to their sections. For the work sequence, use the [authoritative roadmap](../TODO.md).
+New contributor or curious about the complete product? Start with the [product overview](../README.md#meet-apollo), then use the [research and design index](research-index.md) for the four core documents and focused studies. For the work sequence, use the [authoritative roadmap](../TODO.md).
 
 | Reference | Why read it? |
 | --- | --- |

@@ -1,6 +1,6 @@
 # What to borrow from coding harnesses
 
-**2027 product direction · Sources checked 26 December 2026 · Apollo baseline `d859f5b`**
+**2027 product direction · Sources checked 26 December 2026 · Apollo baseline `73c4211`**
 
 [Delivery order](../TODO.md) · [Runtime design](harness-design.md) · [Earlier market and licensing review](competition-threats-2026-12-23.md) · [Memory and code discovery](code-graphs-and-memory.md)
 
@@ -19,7 +19,8 @@ A model predicts a response or requests a tool. A coding harness decides what to
 | Installed Codex | Codex | The [Codex client](https://developers.openai.com/codex/auth/) supports eligible ChatGPT sign-in and separately metered API access. Programmatic use has its own guidance. | The [restricted adapter](../run_engine/adapters.py) pins `0.166.0`, `chatgpt` and ephemeral execution. It excludes inherited API keys. Historical live evidence is narrow. |
 | Installed Claude Code | Claude Code | The [native product](https://code.claude.com/docs/en/authentication) has several access paths. Product integration and direct API credentials have different rules. | Apollo passes a Console API key to a restricted report job. No subscription login route. The scheduler evidence is synthetic. This is already a wrapper using an API key. |
 | Copilot, Cline, OpenCode | Native agent | Depends on the selected agent, configured account, model and deployment. | [Experimental opt-in reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) with limited evidence. Discovery does not establish permission. |
-| Direct model connection | Apollo | Use an authorized API or supported deployment credential. Provider request and token limits still apply. Local inference could use local capacity under a separate adapter. | Planned. A credential field alone cannot implement a tool loop. |
+| Direct API key | Apollo | The API organization and model set limits. Eligible linked credits can pay for some API use. Local inference would use its own capacity. | Planned. The client must run the tool loop. |
+| Direct connection using a native plan | Apollo | [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart) allows eligible apps and users to authorize Responses calls against an existing plan. [Access conditions and limits](harness-control-and-performance.md#can-a-direct-loop-use-a-subscription) differ from API key billing. | Research only. No Apollo integration or confirmed distribution eligibility. |
 | Local checks | Apollo runs the pinned tool | No model account needed. | Available for supported checks. |
 
 Keep four fields visible in preview and receipts — **runtime**, **model and endpoint**, **credential source and payer**, **observed limits and reset**. Never infer a subscription from a CLI name, free use from local installation, or unlimited use from a key. [ChatGPT and API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) are managed separately. Honor [OpenAI](https://developers.openai.com/api/docs/guides/rate-limits) and [Anthropic](https://platform.claude.com/docs/en/api/rate-limits) retry signals. A temporary throttle can wait. An exhausted plan or revoked credential needs an explicit decision. Switching routes cannot erase prior usage.
@@ -103,6 +104,8 @@ Keep four fields visible in preview and receipts — **runtime**, **model and en
 | [The Complexity Trap](https://arxiv.org/abs/2508.21433) found that masking older observations competed with model summaries on the tested coding tasks. [Benchmarks Are Surprisingly Compaction-Friendly](https://arxiv.org/abs/2610.31778) reports that summaries can lose constraints even when a benchmark score survives. | Shorten recoverable tool outputs first. Preserve prohibitions and non-file instructions verbatim. Check that a late “no new dependency” survives several resets. |
 | [LongMemEval](https://arxiv.org/abs/2410.10813) covers temporal reasoning, updates and abstention. [Harness the Memory](https://arxiv.org/abs/2608.15008) reports different winners across tasks and harmful over-retrieval in some settings. | Prefer scoped exact lookup and a small ranked set. Keep effective time, supersession, source and uncertainty. Withhold stale facts even if text similarity is high. |
 | [Effective harnesses](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents) uses work artifacts to orient fresh sessions. [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) warns that rigid guidance can outlive its benefit. | Keep a durable task brief and externally enforced checks. Start with one capable owner. Add a helper for a specific question, independent check or isolated workstream. |
+
+See [agent-managed teams](agent-callable-teams.md) for competitors that already let an agent delegate across tools, and [model and harness evidence](harness-control-and-performance.md#how-far-can-a-better-harness-lift-a-model) for when extra orchestration pays off.
 
 ## Which adapters to build first
 

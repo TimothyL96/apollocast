@@ -1,5 +1,11 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Direct subscriptions, context and agent-managed teams
+
+Research at `73c4211`. Added [control and performance evidence](../harness-control-and-performance.md), [team and cache design](../agent-callable-teams.md) and an [index of remaining questions](../research-index.md#open-harness-questions). Implementation scope and roadmap counts are unchanged. No provider account, native run, browser, runtime change or model comparison was involved.
+
+On Windows with Python 3.12.7, `python -I -B tests/verify.py --pattern` passed for `test_documentation.py` (2 tests) and `test_verification.py` (7 tests). A separate in-memory truth table covered six Boolean inputs and four claims, giving 256 decisions. Complete alternative supports captured all 21 valid reuses. Requiring every alternative lost six. Omitting the fixture dependency admitted 21 invalid reuses. This illustrates sensitivity to missing edges in a constructed example. It says nothing about real extraction accuracy.
+
 ## 2026-12-26 | Coding harness roadmap and message handling
 
 Baseline `d859f5b`. [Product comparison](../harness-comparison.md) and [runtime design](../harness-design.md) inform the [backlog](../../TODO.md). Preserved all 25 implementation IDs and five optional IDs. Added 2F.5–9 for intake, direct turns, context, interactive adapters and routing. Thirty implementation items remain. Human qualification stays separate.
