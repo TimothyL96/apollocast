@@ -62,7 +62,7 @@ The first check needs no AI account. Before running an installed agent, [check i
 
 ## 📚 Explore further
 
-[Documentation index](docs/README.md) · [Research index](docs/research-index.md)
+[Documentation index](docs/README.md) · [Research index](docs/research-index.md) · [Proposed experience for running a team](docs/swarm-ux.md)
 
 <br>
 

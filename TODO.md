@@ -1,6 +1,6 @@
 # Apollo Cast · Open work
 
-**Goal** — Build a local coding harness that finishes a changing task without making the developer repeat instructions. One owner tracks the work and the answers owed across direct model calls, installed agents, resets and handoffs. Let that owner use a team when it helps. Use measured outcomes to recommend better strategies while preserving manual control and independent checks.
+**Goal** — Build a local coding harness that finishes a changing task without making the developer repeat instructions. One owner tracks the work and the answers owed across direct model calls, installed agents, resets and handoffs. Let the owner manage a team and surface only decisions that need the developer. Use measured outcomes to recommend better strategies while preserving manual control and independent checks.
 
 <a id="working-order-implementation-batches"></a>
 <a id="recommended-continuation-after-research-reconciliation-2026-12-12"></a>
@@ -25,11 +25,11 @@
 
 ## Batch 3D: Everyday workflow
 
-Build .1 and .2 on the corresponding 2F records in CLI, Builder and Office. Follow the [interaction and accessibility criteria](docs/design-research.md#minimal-interface-for-everyday-work).
+Build .1 and .2 on the corresponding 2F records across CLI, Builder and Office. Use one [visual and accessibility standard](docs/swarm-ux.md#visual-language).
 
-- [ ] **3D.1 · Start, steer and resume.** Align entry points around one owner. Show [what each message will do](docs/harness-design.md#what-the-developer-sees), context, payer and pending work.
-- [ ] **3D.2 · Decisions and blockers.** Group helpers under the owner. Show the next safe action and preserve filters across views.
-- [ ] **3D.3 · Review and memory.** After .1 and .2, connect requests to answers, changes, checks and decisions. Support [memory controls](docs/code-graphs-and-memory.md#what-the-cast-remembers) and cited navigation.
+- [ ] **3D.1 · Start, steer and resume.** Start with [one goal](docs/swarm-ux.md#first-use-and-visual-design). Restore the owner, draft and pending work. Explain [send mode](docs/harness-design.md#what-the-developer-sees), context and cost.
+- [ ] **3D.2 · Decisions and blockers.** Show [one decision per shared blocker](docs/swarm-ux.md#how-to-count-decisions). Preview recipients, preserve filters and keep grants separate.
+- [ ] **3D.3 · Review and memory.** After .1 and .2, [trace feedback](docs/swarm-ux.md#from-goal-to-review) to answers, changed lines, valid checks and decisions. Support [memory controls](docs/code-graphs-and-memory.md#what-the-cast-remembers) and cited navigation.
 
 ## Batch 4 · Strategy and Research Lab
 

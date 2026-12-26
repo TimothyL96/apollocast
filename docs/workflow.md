@@ -30,7 +30,7 @@ Read the file and task counts, then open each task to check its exact inputs and
 
 ## 4. Live Office
 
-In **Offices**, choose a work session. The session cards count task states. A task needing attention is failed, blocked, interrupted or awaiting process reconciliation. Refresh the list for other sessions. The studio shows up to four members at a time. The capacity bar shows concurrent attempts across the run, project and workspace.
+In **Offices**, choose a session. If Vega is waiting for Rook, follow Rook to see who can act. The [session counts](live-office.md#follow-active-work) include failed, blocked, interrupted and uncertain work. Some waits resolve when another member finishes.
 
 ![Live Office showing Vega waiting for Rook with the dependency and recent receipt in the activity panel](assets/workflow/apollo-cast-office-durable.png)
 
@@ -40,7 +40,7 @@ For a local check, open the receipt. Compare the expected rows with the missing,
 
 ## Review or request changes
 
-Check the proposed files, receipt-backed criteria, report-only claims and blockers. **Execution evidence and cost coverage** links to attempts and observed context for the selected session. A provider estimate covers only reporting attempts. Missing prices remain unknown. Review the actual patch before accepting a change. Record findings and request rework if required. A reviewed successor has its own approval and evidence.
+A completed run can still have [changes requested](run-review.md#inspect-and-decide). Check the proposed files, receipt-backed criteria, report-only claims and blockers. **Execution evidence and cost coverage** links to attempts and observed context for the selected session. A provider estimate covers only reporting attempts. Missing prices remain unknown. Review the actual patch before accepting a change. Record findings and request rework if required. A reviewed successor has its own approval and evidence.
 
 ![Review handoff showing criterion coverage, evidence links and the human decision form](assets/workflow/office-review-evidence.png)
 

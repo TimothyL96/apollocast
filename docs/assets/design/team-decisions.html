@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Apollo Cast · Two decisions</title>
+<style>
+  :root {font:100%/1.5 system-ui,sans-serif;color:#282430;background:#f8f7f4;--plum:#5e3776;--line:#e5e1e6;--muted:#655f69}
+  * {box-sizing:border-box}
+  [hidden] {display:none!important}
+  body,h1,h2,h3,p {margin:0}
+  button,summary,select,input {font:inherit;color:inherit;cursor:pointer}
+  button,select {border:1px solid #867e8b;border-radius:8px;background:white;font-size:.875rem;font-weight:600;min-height:44px;padding:8px 16px}
+  button:hover,summary:hover {background:#f2edf7}
+  button.primary {color:white;background:var(--plum);border-color:var(--plum)}
+  button.primary:hover {background:#482459}
+  button.quiet {border-color:transparent;background:transparent;color:var(--plum)}
+  button.quiet:hover {text-decoration:underline}
+  :focus-visible {outline:3px solid #215ab4;outline-offset:3px;box-shadow:0 0 0 3px white}
+  header {border-bottom:1px solid var(--line);background:white}
+  nav,main,footer {width:min(100% - 32px,840px);margin:auto}
+  nav,.row,.actions,.brand {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  nav,.row {justify-content:space-between}
+  nav {min-height:72px;padding:12px 0}
+  .brand {font-size:1.0625rem;font-weight:700;letter-spacing:-.03em}
+  .brand span {font-size:.875rem;font-weight:450;letter-spacing:0;padding-left:14px;border-left:1px solid var(--line)}
+  .switch {gap:4px}
+  .switch button {border-color:transparent;padding:8px 12px}
+  button[aria-pressed=true] {background:#f2edf7;color:var(--plum)}
+  main {padding-top:clamp(24px,5vw,52px);overflow-wrap:anywhere}
+  h1 {font-size:1.75rem;line-height:2.25rem;font-weight:650;letter-spacing:-.035em}
+  h2 {font-size:1.25rem;line-height:1.75rem;font-weight:600;letter-spacing:-.02em}
+  h3 {font-size:1rem;line-height:1.5rem;font-weight:600}
+  p,.brand span,footer {color:var(--muted)}
+  p {margin-top:6px;font-size:.9375rem}
+  .section {margin:28px 0 12px}
+  .sheet {background:white;border:1px solid var(--line);border-radius:14px}
+  article,.pad {padding:22px 24px}
+  article+article,article+details,details+details {border-top:1px solid var(--line)}
+  .row>div:first-child {flex:1 1 260px;min-width:0}
+  .counter {display:inline-block;border-radius:6px;padding:2px 9px;background:#fff0d7;color:#724000;font-size:.875rem;line-height:1.375rem;vertical-align:2px;margin-left:5px;font-variant-numeric:tabular-nums}
+  .quiet,summary {color:var(--plum);font-weight:600;font-size:.875rem}
+  summary {padding:14px 0;min-height:48px}
+  details {padding:0 24px}
+  details[open] {padding-bottom:18px}
+  .pick {margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+  label {display:block;font-weight:600;font-size:.875rem}
+  .pick label {display:flex;align-items:center;gap:10px;min-height:44px;font-weight:450;font-size:1rem;cursor:pointer}
+  input {accent-color:var(--plum);width:18px;height:18px}
+  .pick .actions,.pad .actions {margin-top:16px}
+  button.quiet.danger {color:#a22c36}
+  .compose {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .compose input {font:inherit;min-width:0;flex:1 1 235px;width:auto;height:44px;border:1px solid #867e8b;border-radius:8px;padding:8px 12px;cursor:text}
+  .compose select {padding:8px 10px}
+  .compose+ol {margin:0;padding-left:22px;font-size:.875rem}
+  .compose+ol li {margin-top:12px}
+  .compose+ol button {min-height:44px;padding:4px 8px}
+  article.resolved {background:#f8f7f4;border-radius:12px}
+  article.resolved h3 {color:#146447}
+  .sheet .row>button {min-width:146px}
+  textarea {font:inherit;display:block;width:100%;margin:8px 0;resize:vertical;border:1px solid #867e8b;border-radius:8px;padding:12px}
+  footer {font-size:.8125rem;padding:20px 0 32px;line-height:1.4}
+  footer button.quiet {padding:4px 0}
+  .notice {padding:12px 16px;border-left:3px solid var(--plum);background:#f2edf7;color:#282430;margin-top:16px}
+  .notice:empty {display:none}
+  .inline {padding:0}
+  .inline summary {display:inline-block;text-decoration:underline;text-underline-offset:4px}
+  .small {font-size:.875rem}
+  @media(max-width:600px) {
+    h1 {font-size:1.5rem;line-height:2rem}
+    .brand {gap:8px}.brand span {padding-left:10px}
+    nav {gap:8px}.switch button {padding:6px 10px}
+    article,.pad {padding:16px}details {padding:0 16px}
+    .section {margin-top:20px}
+    article>.row>button {width:100%}
+    .actions {gap:8px}
+    .section button.quiet {padding:6px 0}
+  }
+</style>
+<header>
+  <nav aria-label="Design examples">
+    <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="#5e3776"/>
+      <path d="M16 6v20M6 16h20M9 9l14 14M9 23 23 9" stroke="#ffcdad" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="16" cy="16" r="3" fill="white"/>
+    </svg>Apollo Cast <span>Billing exports</span></div>
+    <div class="actions switch">
+      <button id="new" aria-pressed="false">New task</button>
+      <button id="busy" aria-pressed="true">Team task</button>
+    </div>
+  </nav>
+</header>
+<main>
+  <section id="draft" hidden>
+    <h1>What do you want to get done?</h1>
+    <p>Try a local check with a sample export. No account needed.</p>
+    <div class="sheet pad section">
+      <label for="goal">Goal</label>
+      <textarea id="goal" rows="3">Check that the member export includes m01, m02 and m03 exactly once.</textarea>
+      <p class="small">Try editing the goal. The preview always uses the same sample check.</p>
+      <div class="actions"><button class="primary" id="plan">Plan tasks</button></div>
+    </div>
+    <div class="sheet pad" id="preview" hidden>
+      <h2>Check three member IDs</h2>
+      <p>Read members.csv at revision 4. Compare the ID column with the three expected values. No edits, uploads or paid calls.</p>
+      <details class="inline"><summary>Why this check?</summary>
+        The project already has a local CSV check. It can report missing, repeated and unexpected IDs without an AI agent.
+      </details>
+      <div class="actions"><button class="primary" id="approve">Approve plan</button>
+        <button class="primary" id="start" hidden>Start local check</button>
+        <button id="back" class="quiet">Back to goal</button></div>
+      <p role="status" id="planStatus"></p>
+    </div>
+  </section>
+  <section id="team">
+    <h1>Repair CSV import</h1>
+    <p id="state">Atlas leads 12 helpers · 3 working · 9 waiting</p>
+    <div class="row section"><h2><span id="needs">Needs you</span> <span class="counter" id="count">2</span></h2>
+      <button id="stop" class="quiet danger">Stop task</button></div>
+    <div class="sheet">
+      <article>
+        <div class="row">
+          <div>
+            <h3 id="exampleTitle">Which example defines empty fields?</h3>
+            <p id="exampleText">8 helpers need the same answer. Both examples are approved.</p>
+          </div>
+          <button id="choose" class="primary" aria-expanded="false" aria-controls="examples">Choose example</button>
+        </div>
+        <div id="examples" class="pick" hidden>
+          <label><input name="file" type="radio" checked>Members · Keep empty cells</label>
+          <label><input name="file" type="radio">Orders · Use a dash</label>
+          <details class="inline"><summary>See the 8 recipients</summary>
+            Parsers 1–5, import checks 1–2 and the installed code reviewer. The schema checker and three unrelated helpers receive nothing.
+          </details>
+          <div class="actions"><button class="primary" id="reply">Send one answer</button><button id="closeExample">Back</button></div>
+        </div>
+      </article>
+      <article>
+        <div class="row">
+          <div><h3 id="accessTitle">Let the checker read schema.csv once?</h3>
+            <p id="accessText">The checker needs the column names. Only this job is blocked by access.</p></div>
+          <button id="review" aria-expanded="false" aria-controls="grant">Review access</button>
+        </div>
+        <div id="grant" class="pick" hidden>
+          <h3>One local read · Revision 4</h3>
+          <p>Only the schema checker can read schema.csv. No edits, external calls or paid usage. Permission expires after this read or a revision change.</p>
+          <div class="actions"><button class="primary" id="allow">Allow one read</button><button id="deny">Decline</button><button id="closeGrant" class="quiet">Back</button></div>
+        </div>
+      </article>
+    </div>
+    <p class="notice" tabindex="-1" role="status" id="notice"></p>
+    <div class="section" id="composer">
+      <label for="message">Message Atlas</label>
+      <div class="compose">
+        <input id="message" placeholder="Keep the existing column names" maxlength="500" autocomplete="off">
+        <select aria-label="When to send" id="mode">
+          <option>Steer now</option><option>Queue next</option>
+        </select>
+        <button id="send">Send</button>
+      </div>
+      <ol id="messages" aria-label="Pending messages" aria-live="polite"></ol>
+    </div>
+    <h2 class="section">Team progress</h2>
+    <div class="sheet">
+      <details><summary>Which checks are independent?</summary>
+        <p>The timeout, file size and build are independent of this choice. These three checks use only the approved sample. The choice about empty cells changes the parser tests.</p>
+      </details>
+      <details><summary>Activity and receipts</summary>
+        <p>Atlas reproduced the timeout. The build started with a local fixture.</p>
+        <p id="delivery">No answer sent yet.</p><p id="effect">The one-time read is waiting for you.</p>
+      </details>
+    </div>
+  </section>
+</main>
+<footer class="row"><span>Offline design study · Fictional data · No work is launched</span><button class="quiet" id="reset">Reset example</button></footer>
+<script>
+  const el = id => document.getElementById(id)
+  const show = (id, visible) => { el(id).hidden = !visible }
+  const say = (id, text) => { el(id).textContent = text }
+  const action = (id, handle) => { el(id).onclick = handle }
+  const focus = id => el(id).focus()
+  action('reset', () => location.reload())
+  for (const id of ['new','busy']) {
+    action(id, () => {
+      show('draft', id === 'new')
+      show('team', id === 'busy')
+      for (const view of ['new','busy']) el(view).setAttribute('aria-pressed', view === id)
+    })
+  }
+  action('plan', () => {
+    show('preview', true)
+    show('plan', false)
+    el('goal').readOnly = true
+    focus('approve')
+  })
+  action('approve', () => {
+    say('planStatus','Plan approved. The check has not started.')
+    show('approve', false)
+    show('start', true)
+    focus('start')
+  })
+  action('start', () => {
+    say('planStatus','Sample result · Passed. Each ID appeared once. No missing or extra members.')
+    show('start', false)
+    focus('back')
+  })
+  action('back', () => {
+    show('preview', false)
+    show('start', false)
+    show('approve', true)
+    show('plan', true)
+    say('planStatus','')
+    el('goal').readOnly = false
+    focus('goal')
+  })
+  function expand(button, panel, open) {
+    el(button).setAttribute('aria-expanded', open)
+    show(panel, open)
+  }
+  for (const [button, panel, close] of [['choose','examples','closeExample'],['review','grant','closeGrant']]) {
+    action(button, () => expand(button, panel, el(panel).hidden))
+    action(close, () => { expand(button, panel, false); focus(button) })
+  }
+  action('send', () => {
+    const text = el('message').value.trim()
+    if (!text) { focus('message'); return }
+    const item = document.createElement('li')
+    const queued = el('mode').selectedIndex === 1
+    const status = document.createElement('strong')
+    status.textContent = queued ? 'Queued for the next turn · ' : 'Saved for Atlas’s next step · '
+    item.append(status, text)
+    if (queued) {
+      const remove = document.createElement('button')
+      remove.textContent = 'Withdraw'
+      remove.className = 'quiet'
+      remove.onclick = () => { item.remove(); focus('message') }
+      item.append(' ', remove)
+    }
+    el('messages').append(item)
+    el('message').value = ''
+    focus('message')
+  })
+  el('message').onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) el('send').click()
+  }
+  let answered = false, reviewed = false
+  function finish(button, panel, message) {
+    expand(button, panel, false)
+    show(button, false)
+    const left = Number(!answered) + Number(!reviewed)
+    const row = el(button).closest('article')
+    row.classList.add('resolved')
+    if (left) row.parentElement.append(row)
+    if (!left) { say('needs','Decisions recorded'); show('count', false) }
+    say('count', left)
+    say('state', 'Atlas leads 12 helpers · ' + (left === 1 ? '1 decision left' : 'No open decisions'))
+    say('notice', message)
+    focus('notice')
+  }
+  action('reply', () => {
+    answered = true
+    const choice = document.querySelector('input[name=file]').checked ? 'Keep empty cells' : 'Use a dash'
+    say('exampleTitle',choice + ' · Answer saved')
+    say('exampleText','5 included · 2 finishing tools · 1 needs a new attempt')
+    say('delivery', choice + '. Five parsers received the example in their input. Two checks are waiting for a safe step. Atlas held the old review.')
+    finish('choose','examples','Atlas will reuse your answer. The installed reviewer cannot take new input. Its old result is held for a fresh review.')
+  })
+  for (const id of ['allow','deny']) {
+    action(id, () => {
+      reviewed = true
+      const allowed = id === 'allow'
+      say('accessTitle',allowed ? 'One read approved' : 'Access declined')
+      say('accessText',allowed ? 'Only the schema checker may read revision 4 once.' : 'Atlas will leave schema verification open.')
+      const message = allowed ? 'Permission recorded. No read has been confirmed yet.' : 'No access granted. Schema verification remains incomplete.'
+      say('effect',message)
+      finish('review','grant',message)
+    })
+  }
+  action('stop', () => {
+    for (const id of ['choose','examples','review','grant','stop']) show(id, false)
+    say('state','Stop requested · Waiting for active tools')
+    say('notice','New work is blocked. Unanswered decisions are parked. Active effects still need confirmation.')
+    if (!answered || !reviewed) say('needs','Parked decisions')
+    for (const id of ['message','mode','send']) el(id).disabled = true
+    for (const entry of el('messages').querySelectorAll('strong')) entry.textContent = 'Parked · '
+    focus('notice')
+  })
+</script>
+</html>

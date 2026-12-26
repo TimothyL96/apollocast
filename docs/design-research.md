@@ -304,24 +304,9 @@ The organization, dashboard and issue guides follow the documentation project’
 
 #### Minimal interface for everyday work
 
-**Design for a developer returning after an interruption.** The task should answer three questions without opening an agent transcript. What changed? Which action is waiting? Can I continue safely? Lead with the affected diff or decision, one owner and the next available action. Explain an uncertain result before offering recovery. Show whether permission expires with the action. Keep the cast, full graph and provider controls one level deeper. The [comparison with Xum, Multica and Emdash](competition-threats-2026-12-23.md#what-earns-the-switch) explains why an agent list alone is insufficient.
+[The swarm UX guide](swarm-ux.md) owns 3D interaction, visual and accessibility criteria. See the [comparison with Xum, Multica and Emdash](competition-threats-2026-12-23.md#what-earns-the-switch) and [Paperclip’s newer decision workflow](swarm-ux.md#what-to-copy).
 
 Paperclip puts [New Task and Inbox](https://github.com/paperclipai/paperclip/blob/b9b267de3fae6db664fde47b8bb00156bc5ac7ee/ui/src/components/Sidebar.production.tsx#L124-L155) in direct reach. Its [task dialog](https://github.com/paperclipai/paperclip/blob/b9b267de3fae6db664fde47b8bb00156bc5ac7ee/ui/src/components/NewIssueDialog.tsx#L1509-L1578) leads with a description. Its [empty dashboard](https://github.com/paperclipai/paperclip/blob/b9b267de3fae6db664fde47b8bb00156bc5ac7ee/ui/src/pages/Dashboard.tsx#L455-L472) links straight to agent creation. The [issue component screenshot](https://github.com/paperclipai/paperclip/blob/b9b267de3fae6db664fde47b8bb00156bc5ac7ee/docs/pr-screenshots/pr-6384/inbox-rows-desktop.png) shows compact rows, contextual filters and a separate properties panel. This is a fixture illustration. First-run usability has not been measured.
-
-[Batch 3D](../TODO.md#batch-3d-everyday-workflow) applies these patterns to Apollo’s [guided journey](#6-product-interaction-guided-not-menu-driven). The existing [Builder](../team_builder/web/index.html) and [Office](../team_builder/web/office.html) already offer goal entry and empty-state actions. The gap is preserving task context across these screens, including the new cross-run decisions. Keep the existing isometric room and provide the same actions through the accessible list.
-
-1. **Start with the task.** Show the selected repository, one goal field and **Plan tasks**. Reuse the last valid team visibly. Offer one action to fix a missing prerequisite and preserve the draft when the user returns.
-2. **Make the next decision obvious.** In Live Office, lead with work needing attention. A row such as “API checks · Waiting for schema · View blocker” should open the relevant evidence directly. Keep the visual room and list synchronized.
-3. **Keep approval explicit.** Show the revision, affected files, permissions, limits and unresolved checks before approval. Let users expand graph details, tool settings and raw events when needed. Never infer consent from saved preferences.
-4. **Use space deliberately.** Give the task title the widest column. Align owner and status, use restrained dividers and pair color with text. On narrow screens move secondary fields into details, preserve the primary action and let long paths wrap. Avoid nested cards and repeated summaries.
-
-**Acceptance for the everyday workflow.** Align [current entry points](architecture.md#planned-task-ownership-and-execution-modes), including CLI and issue intake. Preserve project defaults, explicit teams, Custom graph, checks-only work and the CSV demo. Show the runtime, payer and [composer controls](harness-design.md#what-the-developer-sees). Allow regrouping of waiting input, context exclusions and team changes before approval. Preview each recipient's context, selection reasons and size. Restore focus, draft, last decision and pending work on return. Handle invalid profiles and project switches.
-
-Derive progress from events. Surface the target, latest observation, quota risk, duplicate work or missed occurrence in actionable rows. Preserve filters and selection across Office, list and evidence, including empty, stale and replay states. Never offer a blind retry of an uncertain effect.
-
-Connect each request to its answer, candidate diff, revision, applicable checks, counterevidence and reproducible decision. Show permission lifetime and warnings. Block stale approvals, missing or irrelevant evidence and unresolved effects. Include cited navigation, selected Markdown export and reviewed import. Update [illustrations](workflow.md) and browser coverage with each change. Cover keyboard, reduced motion, desktop and 390 px layouts without clipped controls or horizontal page scroll.
-
-For a first-use comparison, observe whether a maintainer can start a draft, find a blocker and explain an approval without prompting. Record time, wrong turns and missed warnings. A faster approval that hides a risk is a failure.
 
 #### Where Apollo could earn repeat use
 
@@ -345,16 +330,16 @@ Make a single agent reliable first, then coordinate agents only where a distinct
 
 ## 6. Product interaction: guided, not menu-driven
 
-The main work screen has a persistent top stepper, with one focused active step. Integrations and project settings are reachable in context, but are not an extra mandatory menu journey.
+Begin with the [project and goal](swarm-ux.md#first-use-and-visual-design). Keep progress beside the task, with one focused step and a compact label on phones. Open setup in context when a prerequisite is missing.
 
 The [proposed screen concepts](#proposed-screen-concepts) illustrate the sequence and supporting controls. The table is the behavior-level contract, not a new navigation system.
 
 | Step | Primary interaction | Technical state underneath |
 | --- | --- | --- |
 | 1. Goal | Pick a local project, describe work and success; optionally use a template. | Assignment and source context. |
-| 2. Team & work | Existing Crew Portrait; pick/add characters, assign each responsibility, harness and task; reveal only relevant model/tools and selected shared instructions/skills. | Seats, profiles, jobs, inputs and dependencies. |
-| 3. Review & start | Plain-language summary of who will do what, scope, selected providers/tools/instructions and any blockers; resolve issues in place. One explicit start. | Readiness, exact plan and grants, frozen approval. |
-| 4. Live Office | Existing animated office and hierarchy; click a character, see current work and evidence, respond to blockers, review/export results. | Run, attempts, trace, receipts, review and delivery. |
+| 2. Team & work | Show the proposed work and checks. Open Crew Portrait to change responsibilities, agents, paths and shared guidance. | Seats, profiles, jobs, inputs and dependencies. |
+| 3. Review & start | Show scope, cost, checks and blockers. Approve the current plan, then Start separately. | Readiness, exact plan and grants, frozen approval. |
+| 4. Live Office | Show the next decision and supporting evidence. Inspect the room or list, respond, review and export. | Run, attempts, trace, receipts, review and delivery. |
 
 A completed step can be revisited before launch; approval must be invalidated if its bound inputs change. Persist the current draft. Do not combine all editors on the first screen, require manual copying of IDs or bury the start action. Keep stable context (project, goal, progress) and Back/Next actions. Returning users can reuse their teams; a simple task does not require creating several characters or an LLM planning call.
 
@@ -405,11 +390,9 @@ Use a **visual graph canvas plus a contextual inspector and equivalent accessibl
 
 Retain Canvas 2D, isometric office, character identity, hierarchy and reduced-motion alternatives. Improve visual hierarchy, whitespace, readable status labels, keyboard navigation, accessible contrast and responsive behavior across the workflow. Use consistent character/avatar identities in the team builder, approvals, status and results. Motion must reflect real observed events (working, waiting, requesting input, handoff, complete, failed); unknown state should not appear busy. Do not animate fictitious conversations or estimated progress as facts.
 
-Use the existing inspector for the agent's current task, harness/model, tool activity and next action. Surface human intervention where the character is, plus a compact global "Needs attention" indicator; do not require a new inbox application. Clickable tools/stations are a promising later refinement when they link to actual observed or authorized tools. Existing trace, replay and review are useful advanced views, not the default first-run interface. A compact, separate Work dependencies view is useful inside Team & work and Live Office; retain a list fallback. Reuse the existing plan graph. A standalone Kanban board is still deferred.
+Use the inspector for the member’s task, runtime and recent tools. Link a character and the global [Needs you count](swarm-ux.md#how-to-count-decisions) to the same decision. Show only observed or authorized tools at stations. Keep trace, replay and the plan’s dependency list within reach. Defer a separate Kanban board.
 
 A user-provided Codex subagent UI reference suggests an optional conversation-style activity feed alongside the office: ordered handoffs, directions and returned outputs, visibly attributed to the actual sender and recipient when the event establishes them. This is a presentation of recorded work, not a claim that agents chatted autonomously. Reuse the current trace and receipt references rather than store a second transcript or invent messages. [ACP v1 prompt-turn updates](https://agentclientprotocol.com/protocol/v1/prompt-turn#session-directed-messages) describe optional session-directed messages when subagents are negotiated; the restricted Apollo diagnostic deliberately does not advertise or accept that capability. Native child-session observation is still optional (O14/R06), and content capture must be explicit and scoped. Default to sanitized event summaries, never raw reasoning or unrelated native transcripts.
-
-Use the [proposed screen concepts](#proposed-screen-concepts) for design direction. Historical product captures have been retired; capture current synthetic or sanitized examples from the supported UI when completing P06.5. The concepts are not runtime evidence.
 
 ### Building and room views for concurrent work sessions
 
@@ -437,9 +420,7 @@ Research Lab is a separate optional destination for people comparing architectur
 
 ### Proposed screen concepts
 
-The seven original interaction concepts below are retained. The six prior advanced concepts and four new architecture/experiment concepts are linked in [collective inference](collective-inference.md); the new HQ concept is shown below. All concepts are illustrative. The mode choice in the older Goal concept is historical and should be read with the updated Quick/Recommended/Custom direction.
-
-These editable SVG wireframes preserve the interaction direction. They are illustrative designs, not screenshots, runnable UI, verified capability indicators or a requirement to copy pixel dimensions. The existing procedural cast and isometric office remain the artwork foundation; the simplified avatars illustrate identity continuity only. Example names, connection states, paths and outcomes are fictional. Review actual screenshots and accessibility when the screens are implemented.
+[Open the interactive concept](assets/design/team-decisions.html) locally for a first task and a busy team. The [design guide](swarm-ux.md) supersedes the older wireframes’ navigation, styling and upfront configuration. The editable SVGs below and [advanced concepts](collective-inference.md) illustrate controls and cast identity. Keep the existing portraits and isometric room. Use the [rendered workflow](workflow.md) for current behavior.
 
 ![Four numbered screens with persistent stepper: Goal, Team and work, Review and start, and Live Office](assets/design/guided-journey.svg)
 

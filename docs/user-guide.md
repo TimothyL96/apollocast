@@ -1,6 +1,6 @@
 # Prepare a project and build its team
 
-A prepared project is where Apollo Cast saves assignments and run evidence. Start with the checkout from the [quick start](../README.md#quick-start) or choose the Git project you want to work on.
+For a first run, [try the local example](../examples/README.md#run-your-first-check). You can use the built-in check without configuring a team or an agent. To use your own project, prepare the Git checkout where Apollo Cast will save the work and its evidence.
 
 ## Set up a project
 
@@ -60,7 +60,9 @@ Use **Switch** in the header to choose the active project. **Enter** opens the s
 
 ## Guided goal and work journey
 
-Choose **Start guided goal** (empty project) or **Guided goal**. Select the project in the header first. Enter a goal, success criteria and an outcome: report, local CSV check, or reviewed patch. Quick starts with a single agent or a checks-only configuration; Recommended uses simple outcome and seat-count rules, not an inference request or verified native readiness. Custom allows a supported starting team and manual editing. You can override the suggested profile. The selected starting profile shows its member and slot counts and a bounded cast summary, not a readiness or entitlement claim. Native access is not inferred from a profile.
+Check the project in the header. Choose **Start guided goal** on an empty project or **Guided goal** on an existing one. Describe the result and how you will check it. Choose a report for findings, a local CSV check for member IDs or a reviewed patch for code changes.
+
+Use **Quick task** for one agent or local checks. **Recommended** suggests a profile using the outcome and team size without calling a model. **Custom** lets you edit a supported team. You can override any suggestion. The profile shows members and slots. Apollo checks access and readiness separately.
 
 1. **Goal:** save the assignment and a small starting task. For a no-paid path in the Apollo checkout, choose Local CSV check, use **Fill Apollo sample inputs**, and keep the checks-only profile. The selected checkout must contain the committed example. For your own project, enter the committed CSV path, identity column and expected unique IDs. A report starts with no source access; a patch starts without read or write paths and cannot be previewed until its edit scope is valid.
 2. **Team & work:** edit the saved team, select an agent to inspect or add its tasks, choose paths, runtime, guidance and check pins, and configure independent checks and review for delivery. The **Work dependencies** view separates task ordering from reporting hierarchy and shows expansion of legacy seat-wide prerequisites. Save drafts before preview. The existing plan editor and advanced import remain available.

@@ -86,6 +86,8 @@ The [design rationale](design-research.md) and [collective execution model](coll
 
 **Roadmap target.** One capable agent owns an ordinary engineering task from investigation through delivery. The owner keeps the goal, decisions, unresolved questions and evidence across attempts. A helper returns scoped findings or a candidate to that owner. A transfer of responsibility is an explicit, recorded exception. No planner, implementer or reviewer handoff is required by default. Required independent checks, separation of duties and human approval still apply.
 
+The [human decision view](swarm-ux.md#how-to-count-decisions) reads task, wait and effect records under the viewer’s permissions. It cannot grant authority or dispatch work on its own.
+
 Ownership survives a fresh conversation. Continue the same session when supported and useful. If progress stalls, preserve the task record and consider a structured restart before adding workers. The existing [report restart](../run_engine/continuation.py) has a narrower scope and cannot resume arbitrary native sessions.
 
 | Execution mode | When to choose it | What the owner does |

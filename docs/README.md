@@ -23,7 +23,7 @@ Start with the [quick start](../README.md#quick-start), [first check](../example
 | Save or replace an Anthropic Console API key for one project | [Provider access](harness-qualification.md#provider-access) |
 | Watch the office, inspect a run's trace, or replay a handoff | [Live Office](live-office.md) · [Run trace](live-office.md#read-a-run-trace) |
 | Register benchmark tasks, compare approved runs or reuse an experimental configuration | [Research Lab](research-lab.md) |
-| Understand the competitive overlap and proposed everyday workflow | [Paperclip comparison](design-research.md#paperclip-and-live-office) and [interface direction](design-research.md#minimal-interface-for-everyday-work) |
+| Explore the proposed first run, visual design and swarm controls | [Interaction guide](swarm-ux.md) · [Paperclip and other precedents](swarm-ux.md#what-to-copy) |
 | Review the exact candidate, return jobs, or amend approved inputs | [Review a run](run-review.md) |
 | Download a reviewed summary or patch and verify it in a second checkout | [Export an approved handoff](issue-intake.md#export-an-approved-handoff) |
 

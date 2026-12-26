@@ -2,6 +2,8 @@
 
 ## Inspect and decide
 
+**Completed** describes execution. **Changes requested** means the reviewer still needs a revision. Read the latest decision before rerunning anything.
+
 Add a review checkpoint when you plan work. It binds saved acceptance criteria to evidence jobs and identifies the authored candidate. A reviewer seat can collect observations. A human reviewer records the final decision against the verified handoff and its exact digest.
 
 1. In Live Office, choose **Open review handoff**. Inspect any verification issues, the candidate files or combined patch, and the evidence linked to each criterion. Open a receipt to inspect the exact check version and inputs. A `passed` criterion has passing tool evidence. A `reported` criterion has a verified report for the reviewer to assess.

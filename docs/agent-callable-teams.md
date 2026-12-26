@@ -2,7 +2,7 @@
 
 **Research proposal · 26 December 2026** · [Current delegation](local-delegation.md) · [Collective execution](collective-execution.md) · [Context and quota](harness-control-and-performance.md) · [Research index](research-index.md)
 
-A developer asks an agent to repair a data importer. The agent wants someone to reproduce a timeout, someone to check the format contract and an independent review of the fix. Let it ask Apollo for **one reviewed outcome**. It can suggest a team, ask Apollo to choose one or nominate a lead that can request more help within a bound. The developer stays in the original chat. One task remains accountable for every correction and result.
+A developer asks an agent to repair a data importer. The agent wants someone to reproduce a timeout, someone to check the format contract and an independent review of the fix. Let it ask Apollo for **one reviewed outcome**. It can suggest a team, ask Apollo to choose one or nominate a lead that can request more help within a bound. The developer stays in the original chat and sees [decisions that require a person](swarm-ux.md#how-to-count-decisions). One task remains accountable for every correction and result.
 
 Worker creation, branching, memory and caching all have close precedents. A useful product distinction to demonstrate is what happens when the developer changes the brief halfway through a mixed team. Can the caller see which instructions landed, which results survived, why a decision reopened and how much work was avoided? No evidence here establishes market exclusivity.
 

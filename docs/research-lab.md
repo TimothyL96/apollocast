@@ -84,7 +84,7 @@ Link message outcomes to actual reviewer exposure, incorrect approvals, interven
 
 ## Comparison controls
 
-[4C](../TODO.md#4c-research-lab) extends P10.6c and the [headless contract](#headless-parity). Preview saved configurations, models, contexts, roles, edges, observers, repeats, participation and cumulative limits under the [registry workflow](#registry-and-experiment-workflow). Trace each task and mechanism verdict through messages, exposure, room, decisions, artifacts and replay. Show uncertainty, marginal cost, missing data and subset scope. Distinguish synthetic trials. Support authorized drill-down, accessible filters, pagination, narrow screens and CLI parity. Allow saving even an inconclusive variant without promoting a default.
+[4C](../TODO.md#4c-research-lab) extends P10.6c and the [headless contract](#headless-parity). Use the [shared visual language](swarm-ux.md#visual-language). Lead with the comparison question, proposed difference and total exposure. Preview saved configurations, models, contexts, roles, edges, observers, repeats, participation and cumulative limits under the [registry workflow](#registry-and-experiment-workflow). Trace each task and mechanism verdict through messages, exposure, room, decisions, artifacts and replay. Show uncertainty, marginal cost, missing data and subset scope. Distinguish synthetic trials. Support authorized drill-down, accessible filters, pagination, narrow screens and CLI parity. Allow saving even an inconclusive variant without promoting a default.
 
 ## Strategy selection and promotion
 

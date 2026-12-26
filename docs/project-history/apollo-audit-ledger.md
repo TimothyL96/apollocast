@@ -1,5 +1,13 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Everyday workflow and visual design
+
+Base `4e6fc4b`. [Eight observations](../swarm-ux.md#what-the-current-screens-show) come from fictional Builder and Office projects on Windows with Python 3.12.7 and Node 24.24.0. Edge did not reach application assertions. With Chromium Headless Shell, `node tests/builder-browser.mjs` and `node tests/office-browser.mjs` both exited 0. The roster paths cover 100 and 500 seats, without concurrent inference at that scale.
+
+The [offline concept](../assets/design/team-decisions.html) uses fixed examples. Chromium 159.0.8154.6 exercised both choices, keyboard opening and focus return, approval before Start, steering, queue withdrawal and Stop at 1440, 390, 320 and 305 CSS px with reduced motion. No horizontal page overflow in the tested states. Calculated secondary text on the selected surface is 5.37 to 1 and the control edge is 3.39 to 1. Neither measurements nor the small synthetic grouping example establish real user performance.
+
+`python -I -B tests/verify.py --pattern` passed `test_documentation.py` (2) and `test_verification.py` (7). The four [Node suites](../verification/SKILL.md#2-targeted-and-full-regression) passed 37 with no skips. Thirty implementation IDs and five optional IDs retain their order. The research index adds one human workflow question to the existing eleven. Documentation and design artifacts only. No native qualification, full runtime regression, assistive technology session or human trial.
+
 ## 2026-12-26 | Active roadmap and reference cleanup
 
 Base `76ee234`. Removed completed rows from the active backlog. Original checkpoints remain here for [execution](#closure-1-internal-packets-execution-completeness), [native capabilities](#closure-2-internal-packets-native-capability-completeness), [code intelligence](#batch-2e-code-intelligence-and-semantic-mcp) and [product experience](#closure-3-internal-packets-product-experience-and-engineering).

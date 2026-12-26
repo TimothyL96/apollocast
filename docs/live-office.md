@@ -1,6 +1,6 @@
 # Live Office
 
-Open Live Office from your [plan preview](user-guide.md#plan-jobs-in-crew-portrait), or choose **Plan a run** in Live Office and select a saved assignment with a plan draft. Select a run to see what each seat is doing and inspect the evidence behind its status. Admitted work continues after the browser tab closes.
+Open Live Office from your [plan preview](user-guide.md#plan-jobs-in-crew-portrait), or choose **Plan a run** in Live Office and select a saved assignment with a plan draft. Select a run. When a member is waiting, follow the named dependency to find the next step. If work has finished, check the [review decision](run-review.md#inspect-and-decide) before treating the result as accepted. Admitted work continues after the browser tab closes.
 
 The office follows the selected run’s local scheduler journal. **Live journal** follows active work, **Current snapshot** shows the latest recorded state, and **Last observed state** preserves the last successful update if the connection drops. **Recorded replay** shows an earlier point you selected. Check the timestamp to tell when the displayed state was observed.
 

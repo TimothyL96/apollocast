@@ -10,6 +10,14 @@ Once available, follow the [parser correction and restart](harness-design.md#one
 
 Once available, follow a recurring task from its next due time through a paused owner, a reviewed handoff and an approval decision. Check that the visible owner, budget period, missing cost and reason for waiting agree with the records. Try the same decision by keyboard in the list and from the room. Record any lost draft, ambiguous status, duplicate work or inaccessible warning. Distinguish a queued occurrence from a started attempt.
 
+For the [everyday workflow](swarm-ux.md), compare the current screens with the proposed flow using matched fictional tasks. Alternate which version people try first. Separate newcomers from repeat users.
+
+1. Without coaching, start a draft, recover a missing prerequisite and explain what would run, who pays and which files it can change. Check that switching project and returning restores the right draft.
+2. Try a solo task, eight helpers waiting on a shared answer and a searchable 500-seat roster. Mix in an independent grant, a similarly named task, one stale target and a wait owned by another worker. Find the blocker and answer once. Check who received it, which work continued and what still needs permission.
+3. Return after an interruption. Distinguish a finished attempt from an accepted result. Request changes on a diff, then identify which evidence needs refreshing. Repeat by keyboard and screen reader, in reduced motion, on desktop and at 390 and 320 CSS px. Check focus and the composer with a phone keyboard open.
+
+Record unassisted completion, time to the first correct action, wrong turns, prompts, interruptions, repeated instructions, missed warnings and wrong recipients. Compare against the known decisions in each trace. Reject any version that hides a material risk, loses a request or lets a stale or wrong-scope action through, even if it is faster. Keep simulated counts separate from human results.
+
 ## Everyday recommendations after Batch 4
 
 Once available, try a small change and a change with conflicting evidence. From the task plan, identify the suggested route, extra cost, unknowns and available alternatives. Edit or decline the suggestion and check that no work starts until explicit approval. Inspect a blocker and the deciding evidence on both wide and narrow screens. Record any hidden warning, clipped action or lost draft. Keep experimental strategy results distinct from acceptance of a particular patch.

@@ -6,7 +6,7 @@ A developer sends “fix the parser”, adds four constraints while tests run an
 
 ## What the developer sees
 
-Use one composer. While busy, show the current default beside Send. Default to **Steer** for a correction to this task. Let the developer choose **Queue next** as their default and switch for a single send. Persist the choice independently of a particular session. Keep Stop separate and reachable by keyboard.
+Use one composer for the [task and its team](swarm-ux.md#which-actions-belong-together). While busy, show the current default beside Send. Default to **Steer** for a correction to this task. Let the developer choose **Queue next** as their default and switch for a single send. Persist the choice independently of a particular session. Keep Stop separate and reachable by keyboard.
 
 | Intent | During a long tool call | After the boundary |
 | --- | --- | --- |

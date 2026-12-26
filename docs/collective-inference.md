@@ -104,7 +104,7 @@ Failure-to-control mapping: specification drift -> protected contract and instru
 
 ## 3. Product experience and progressive specifications
 
-Keep the four-step journey: **Goal → Team & work → Review & start → Live Office**. A direct CLI or future local MCP entry point uses the same engine and approval rules; the office is optional for headless work. Preserve Crew Portrait, natural studio layouts, actual recorded motion and accessible list/trace views. The diagrams are proposed interaction concepts, not screenshots of functioning features.
+Keep **Goal → Team & work → Review & start → Live Office**. Follow the [first-use and team decision design](swarm-ux.md) for defaults, feedback and visual hierarchy. CLI and local MCP use the same engine and approval rules. The office is optional for headless work. Preserve Crew Portrait, recorded motion and accessible list and trace views. The diagrams illustrate proposals.
 
 ![Earlier strategy advisor concept for Quick, Recommended and Custom configuration](assets/design/strategy-advisor.svg)
 

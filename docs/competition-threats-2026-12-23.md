@@ -9,7 +9,7 @@
 | Evidence | Public release records, source, product documentation, community discussions and Apollo’s saved screens. No comparative installations, timed usability study, customer interviews or reproduced benchmarks. |
 | Implementation owner | [Canonical roadmap](../TODO.md#post-g11-closure-sequence). This review records findings and hypotheses. |
 
-**Updated direction.** The [harness comparison](harness-comparison.md) supersedes the earlier recommendation about who controls model turns. Keep wrappers and add a direct path for corrections, tools and context management.
+**Updated direction.** The [harness comparison](harness-comparison.md) supersedes the earlier recommendation about who controls model turns. Keep wrappers and add a direct path for corrections, tools and context management. See the [later decision inbox comparison](swarm-ux.md#what-to-copy) for Paperclip, Linear and coding agents.
 
 ## What Apollo Cast should do
 
