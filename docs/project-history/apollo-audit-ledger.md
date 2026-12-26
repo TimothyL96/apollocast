@@ -1,5 +1,13 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Retry and portability checks
+
+[CI on 1afb88c](https://github.com/TimothyL96/apollocast/actions/runs/51913945696) failed seven jobs. The [retry checks](../../tests/test_run_api.py) reproduced a changed handoff before scheduler admission. A queued retry must preserve the review and verdict while blocking competing changes. A new attempt must produce a new handoff.
+
+The [quota fixture](../../tests/test_direct.py) now holds both calls in one minute. [Window rollover](../../tests/test_usage_limits.py) has separate coverage. The native fixtures use Python 3.8-compatible context managers. [Builder](../../tests/builder-browser.mjs) selects Quick task and Custom by keyboard without relying on platform-specific End behavior.
+
+On Windows with Python 3.12.7, 96 focused cases passed across the run API, direct calls, quotas, native sessions, compatibility and task modules. The extended pending-retry case passed again. Documentation and verification passed 9/9 and Node passed 38/38. Local Chromium had intermittent navigation timeouts before a diagnostic run completed. Use the hosted matrix for platform results.
+
 ## 2026-12-26 | Task ownership and delivery
 
 The [incoming scope](https://github.com/TimothyL96/apollocast/blob/ab736495bcc7769e49f91cce3f6f41cf6b7dc5d7/TODO.md) records the original IDs. See the [implementation map](../feature-map.md#agent-operations-and-everyday-use) and [release criteria](../human-verification.md). All experiments here use disposable fixtures. Live vendor support, matched-cost coding gains, lesson transfer and human acceptance remain unestablished.

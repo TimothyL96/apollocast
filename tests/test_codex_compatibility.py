@@ -108,8 +108,10 @@ class CodexCompatibilityTests(unittest.TestCase):
         legacy = runs.perform(self.project, "plan", args)
         home = self.workspace / "disposable-home"
         home.mkdir()
-        with (patch.object(integration, "discover", side_effect=discover), patch.object(adapters, "_probe", side_effect=probe),
-              patch.object(adapters, "CODEX_FAMILIES", reviewed), patched_environment({"CODEX_HOME": str(home)})):
+        with patch.object(integration, "discover", side_effect=discover), \
+                patch.object(adapters, "_probe", side_effect=probe), \
+                patch.object(adapters, "CODEX_FAMILIES", reviewed), \
+                patched_environment({"CODEX_HOME": str(home)}):
             selected = integration.overview()["harnesses"][0]
             observed = integration.preflight(self.project, "codex", selected["preflight_stamp"], True)
             self.assertEqual(observed["operations"]["mcp"]["status"], "unqualified")

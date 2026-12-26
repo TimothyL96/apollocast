@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from orchestrate import RUNS
-from run_engine import journal, planner, recovery, registration, scheduler
+from run_engine import journal, planner, recovery, registration, scheduler, tasks
 from team_builder import run_launch
 from team_builder.app import Handler
 from team_builder.projects import Projects
@@ -789,6 +789,8 @@ class RunApiTests(unittest.TestCase):
         retry = dict(id=run, action="retry", revision=failed["revision"], job="check")
         queued = self.post("control", retry)
         self.assertTrue(queued["launch_pending"])
+        task = tasks.get_task(self.project, failed["task"]["approval"]["id"])
+        self.assertEqual(task["blocker"], journal.PENDING_DISPATCH)
         self.assertEqual(self.post("review", {"id": run}), report)
 
         competing = self.post("control", dict(retry, revision=queued["revision"]))
@@ -809,6 +811,7 @@ class RunApiTests(unittest.TestCase):
         retried = self.wait_for(lambda: self.post("status", {"id": run}),
                                 lambda data: data["state"] == "failed" and len(data["jobs"]["check"]["attempts"]) == 2)
         self.assertFalse(retried["launch_pending"])
+        self.assertNotEqual(self.post("review", {"id": run})["handoff_id"], report["handoff_id"])
         self.assertEqual(sum(event["kind"] == "run-started" for event in retried["events"]), 2)
         with journal.connection(journal.location(self.project)) as db:
             self.assertEqual(recovery.retry_counts(db, run)["check"], 1)

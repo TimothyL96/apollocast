@@ -201,7 +201,7 @@ def run_reference(db, run):
     return has_link_column(db) and db.execute("SELECT task_link FROM execution WHERE id=?", (run,)).fetchone()[0]
 
 
-def unsettled(db, row):
+def unsettled(db, row, *, reviewing=False):
     run = row["active_run"]
     if run is None:
         return None
@@ -212,7 +212,8 @@ def unsettled(db, row):
             db.execute("SELECT 1 FROM attempts WHERE run=? AND state IN ('running','lease-unconfirmed')",
                        (run,)).fetchone()):
         return "Wait for the active run or reconcile its scheduler and attempts"
-    if journal.dispatch_intent(db, run, current["state"], journal.revision(db, run)):
+    # A queued retry blocks mutations but does not change the evidence until admission.
+    if not reviewing and journal.dispatch_intent(db, run, current["state"], journal.revision(db, run)):
         return journal.PENDING_DISPATCH
     if db.execute("SELECT 1 FROM task_actions WHERE run=? AND effect='external' "
                   "AND phase IN ('intent','uncertain')", (run,)).fetchone():
@@ -317,7 +318,7 @@ def dispatch_problem(db, run, plan=None, *, settling=False, reviewing=False):
                   (run,)).fetchone():
         return "The dispatched action has an unresolved external effect"
     if reviewing:
-        return (unsettled(db, row) or agents.blocker(db, run, plan, pin) or
+        return (unsettled(db, row, reviewing=True) or agents.blocker(db, run, plan, pin) or
                 task_inbox.input_problem(db, row, plan, reviewing=True))
     if not settling:
         try:

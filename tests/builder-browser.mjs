@@ -1798,9 +1798,12 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   assert.equal(await js("document.querySelector('#guided-team').open"),true);
   assert.deepEqual(await js("(" + layoutIssues.toString() + ")()"), []);
   await selectMode("#guided-mode", "quick");
+  // Leave the select between searches so the next key starts a new
+  // type-ahead sequence. End does not select the last option on macOS.
+  await js("document.querySelector('#guided-profile').focus()");
+  assert.equal(await js("document.activeElement.id"), "guided-profile");
   assert.equal(await js("document.querySelector('#guided-profile').value"), "Graph / Focused solo");
-  await key("End", 35);
-  assert.equal(await js("document.querySelector('#guided-mode').value"), "custom");
+  await selectMode("#guided-mode", "custom");
   assert.equal(await js("Array.from(document.querySelector('#guided-profile').options).some(option => option.value === 'Delivery')"), true);
   await pointerClick("#guided-team-label");
   await js(`(() => {

@@ -182,7 +182,10 @@ class DirectExecutionTests(unittest.TestCase):
         def request(*_args, **_options):
             yield from complete(1, tool(1, "read_lines", dict(path="source.txt", start=1, end=1)))
 
-        with self.config(), mock.patch.object(responses, "request", side_effect=request) as provider:
+        # Both requests must land in the same quota window, even across a real minute boundary.
+        with self.config(), mock.patch.object(usage_limits, "time") as clock, \
+                mock.patch.object(responses, "request", side_effect=request) as provider:
+            clock.time.return_value = 100
             run = self.approve(ticket, {"jobs": [job]})
             status = scheduler.execute(self.project, run)
         self.assertEqual(provider.call_count, 1)

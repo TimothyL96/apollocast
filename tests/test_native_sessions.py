@@ -104,11 +104,12 @@ class NativeSessionTests(unittest.TestCase):
             self.assertNotIn(private["cwd"], json.dumps(status))
             return dict(run=identifier, attempt=attempt["id"], receipt=attempt["result"]["native_session"]), status
 
-        with (patched_environment({"APOLLO_COPILOT_ACP_VERSION": version}),
-              mock.patch.object(integration, "discover", return_value={"executable": exe}),
-              mock.patch.object(adapters, "_executable", return_value=exe),
-              mock.patch.object(adapters, "native_command", return_value=[exe, "-I", "-B", str(fixture)]),
-              mock.patch.object(adapters, "_probe", return_value=subprocess.CompletedProcess([], 0, "copilot " + version, ""))):
+        probe = subprocess.CompletedProcess([], 0, "copilot " + version, "")
+        with patched_environment({"APOLLO_COPILOT_ACP_VERSION": version}), \
+                mock.patch.object(integration, "discover", return_value={"executable": exe}), \
+                mock.patch.object(adapters, "_executable", return_value=exe), \
+                mock.patch.object(adapters, "native_command", return_value=[exe, "-I", "-B", str(fixture)]), \
+                mock.patch.object(adapters, "_probe", return_value=probe):
             with self.assertRaisesRegex(ValueError, "no reviewed profile"):
                 plan({"steer": "Answer the revised limit."})
             with mock.patch.object(native_sessions, "REVIEWED", profile):
