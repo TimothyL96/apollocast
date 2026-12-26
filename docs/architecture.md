@@ -105,6 +105,8 @@ Reassess at a material change such as a new dependency, an inconclusive check or
 
 ### Planned action reconciliation
 
+When the project revision changes during recovery, keep the task identity and reconcile the original attempt against its approved revision. Require a fresh plan and approval before acting on the new revision. [Native session recovery](competition-threats-2026-12-23.md#when-the-reply-disappears) supplies context only.
+
 [Batch 2F](../TODO.md#batch-2f-agent-operations) extends the existing journal. [Recovery](../run_engine/recovery.py#L52) checks scheduler ownership and process exit. A stopped process cannot tell us whether a remote submission succeeded. A single owner remains responsible for resolving that question, including when a helper initiated the action.
 
 Before a consequential dispatch, persist the action identity and its exact approved scope. If the response is lost, block replay and check the target using an authorized read. A confirmed effect settles once. Confirmed absence permits reconsideration only after the usual authority, freshness and capacity checks. If neither outcome can be established, preserve uncertainty and ask for human resolution. A cancellation request, new owner or recurring wakeup cannot clear the uncertainty. A target or argument change requires fresh approval.
