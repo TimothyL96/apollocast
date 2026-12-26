@@ -1,6 +1,6 @@
 # Typed collective execution (G08 checkpoint)
 
-This guide describes the implemented manually configured collective path and bounded follow-up mechanisms. The [complete architecture target](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [Custom builder design](design-research.md#custom-architecture-builder) are broader. [TODO](../TODO.md) retains their acceptance gates. No additional model, paid service or intelligent picker is required to configure these primitives. Native dispatch still needs its existing qualified account, executable, source and tool permissions; a group is not an OS sandbox.
+This guide describes the implemented manually configured collective path and bounded follow-up mechanisms. The [complete architecture target](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [Custom builder design](design-research.md#custom-architecture-builder) are broader. See the [acceptance criteria](project-history/apollo-audit-ledger.md#dependency-ordered-delivery-packets). No additional model, paid service or intelligent picker is required to configure these primitives. Native dispatch still needs its existing qualified account, executable, source and tool permissions; a group is not an OS sandbox.
 
 ## Directional handoffs and fallback
 

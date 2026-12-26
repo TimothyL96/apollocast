@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run_engine import adapters, context, graph, journal, planner, process, scheduler, trace
 from team_builder.store import perform
 from tests import patched_environment, test_run_engine
+from tests.codex_fixture import script_help
 from tests.test_collective_graph import team
 
 
@@ -42,7 +43,7 @@ class CollectiveRuns(TestCase):
         ticket["team"]["nodes"][2]["context"] = dict(version=1, mode="standard", inputs=[])
         ticket = perform(self.project, "update", ticket)
         cli = self.workspace / "codex"
-        cli.write_text(f"#!{sys.executable}\n" + '''import sys
+        cli.write_text(script_help(f"#!{sys.executable}\n" + '''import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -69,7 +70,7 @@ else:
  else:
   assert 'PLANTED_REPLY' in text and 'PLANTED_PRIVATE' not in text, text
   out.write_text('Verified reply')
-''', encoding="utf-8")
+'''), encoding="utf-8")
         cli.chmod(0o700)
         home = self.workspace / "codex-home"
         home.mkdir()

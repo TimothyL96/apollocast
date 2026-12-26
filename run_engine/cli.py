@@ -15,6 +15,8 @@ from .limits import MAX_SLOTS
 def configure(parser, command):
     if command == "plan":
         parser.add_argument("assignment", help="saved assignment ID")
+        parser.add_argument("--task", help="bind the current task owner to this plan")
+        parser.add_argument("--occurrence", help="the exact scheduled occurrence for the selected task")
         inputs = parser.add_mutually_exclusive_group()
         inputs.add_argument("--file", help="execution specification JSON or - for stdin (default: saved plan draft)")
         inputs.add_argument("--workflow", metavar="FILE", help="generate editable starter specification from workflow options JSON; no approval or save")
@@ -128,7 +130,7 @@ def execute(args, project):
         if args.workflow is not None:
             from . import workflows
             from team_builder.store import database, get_ticket
-            if any(x is not None for x in (args.approve, args.prepare_job, args.apply_grant, args.grant, args.workspace, args.workspace_slots, args.project_slots)):
+            if any(x is not None for x in (args.approve, args.prepare_job, args.apply_grant, args.grant, args.workspace, args.workspace_slots, args.project_slots, args.task, args.occurrence)):
                 raise ValueError("Workflow generation is a read-only operation; save or import the returned spec separately")
             with database(project, read_only=True) as db:
                 revision = get_ticket(db, args.assignment)["revision"]
@@ -142,7 +144,7 @@ def execute(args, project):
         spec = saved["spec"] if saved else read_document(args.file)
         plan = planner.make_plan(project, args.assignment, spec, workspace=args.workspace,
                                  workspace_slots=args.workspace_slots, project_slots=args.project_slots,
-                                 allow_unready=True)
+                                 allow_unready=True, task=args.task, occurrence=args.occurrence)
         if saved and plan["assignment"]["revision"] != saved["assignment_revision"]:
             raise Conflict("The assignment changed. Reload it before continuing.")
         key = digest(plan)
@@ -157,6 +159,8 @@ def execute(args, project):
         result = dict(id=key, approved=args.approve is not None, draft_revision=draft_revision, plan=plan,
                       readiness=planner.readiness(plan, project),
                       workspace_registry=str(registration.registry_path()))
+        from . import advice
+        result["advice"] = advice.describe(project, plan, result["readiness"])
         if prepared is not None:
             result["preparation"] = prepared
     elif args.action_proposal is not None:

@@ -248,6 +248,9 @@ function eventMessage(event) {
   if (event.kind === "attempt-progress") {
     return [id + " · " + (harnessStages[info.stage] || "Harness progress") + (info.provisional ? " (provisional)" : "") + ".", info.advice].filter(Boolean).join(" ");
   }
+  if (event.kind === "native-child-observed" && info.coverage === "reported-only") {
+    return id + " · Native child " + info.child_ref.slice(0, 8) + " reported " + info.status.replaceAll("_", " ") + ".";
+  }
   const fixed = {
     "plan-approved": "Approved the frozen plan.",
     "run-started": "Scheduler admitted the run.",
@@ -451,7 +454,7 @@ function runSummary(run, verdict) {
     focus: problem && jobOwner(problem.spec, run)};
 }
 
-function renderOverview(run, summary) {
+function renderOverview(run, summary, toolsOpen) {
   const section = element("div", null, "overview");
   const heading = element("h2", summary.title);
   heading.tabIndex = -1;
@@ -464,6 +467,7 @@ function renderOverview(run, summary) {
   if (summary.detail) section.append(element("p", summary.detail));
   if (summary.guidance) section.append(element("p", summary.guidance));
   const controls = element("div", null, "job-actions");
+  const secondary = element("div", null, "job-actions");
   if (summary.receipt) controls.append(evidenceButton(run, summary.receipt, "failure-receipt", "Open failed receipt"));
   if (summary.focus) controls.append(button((summary.focusLabel || "Inspect " + summary.focus.name) + " →",
     item => selectSeat(summary.focus.id, item), "follow", "text-button"));
@@ -474,20 +478,22 @@ function renderOverview(run, summary) {
     if (summary.review) controls.append(button(summary.review + " ↗", item => openReview(run.id, item, run.launch_pending),
       "review", summary.retry || summary.successor || run.launch_pending ? "text-button" : "primary"));
     if (run.plan.collective && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Managed request inbox",trigger=>openManagedInbox(run.id,trigger),"managed-inbox"));
-    if (run.plan.collective && reviewStates.has(run.state) && run.plan.jobs.some(job=>job.kind==="harness")) controls.append(button("Prepare fresh action",trigger=>openFreshAction(run,trigger),"fresh-action"));
-    if (run.plan.retry_policy) controls.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
+    if (run.plan.collective && reviewStates.has(run.state) && run.plan.jobs.some(job=>job.kind==="harness")) secondary.append(button("Prepare fresh action",trigger=>openFreshAction(run,trigger),"fresh-action"));
+    if (run.plan.retry_policy) secondary.append(button("Inspect bounded retry policy", trigger=>openRetryPolicy(run.id, trigger), "retry-policy"));
     if (!run.plan.collective && run.plan.jobs.some(job => job.kind === "harness")) {
-      controls.append(button("Inspect task inputs", trigger => openExecutionGraph(run.id, trigger), "execution-graph"));
+      secondary.append(button("Inspect task inputs", trigger => openExecutionGraph(run.id, trigger), "execution-graph"));
     }
-    if (run.plan.work_contract) controls.append(button("Inspect attempts and usage", trigger=>openResourceEnvelope(run.id, trigger), "resource-envelope"));
+    if (run.plan.work_contract) secondary.append(button("Inspect attempts and usage", trigger=>openResourceEnvelope(run.id, trigger), "resource-envelope"));
     if (run.plan.review && run.plan.jobs.some(job=>job.candidate && job.kind==="tool")) {
-      controls.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
-      controls.append(button("Candidate checkpoints", trigger=>openCandidateLifecycle(run.id,trigger),"candidate-checkpoints"));
+      secondary.append(button("Compare reviewed candidates", trigger=>openCandidateComparison(run.id,trigger),"compare-candidate"));
+      secondary.append(button("Candidate checkpoints", trigger=>openCandidateLifecycle(run.id,trigger),"candidate-checkpoints"));
     }
   }
   if (controls.childElementCount) section.append(controls);
   if (run.plan.collective) {
-    const topology = element("details");topology.append(element("summary","Planned collective architecture"));
+    const topology = element("details");
+    topology.id = "run-topology";
+    topology.append(element("summary","Planned collective architecture"));
     const channels = element("ul");
     for (const edge of run.plan.collective.channels) channels.append(element("li",edge.source+" → "+edge.target+" · "+edge.kind+" · "+edge.pass_on));
     topology.append(element("p","Configured routes only. Actual prepared and dispatched exchanges appear in Trace."),channels);
@@ -497,7 +503,14 @@ function renderOverview(run, summary) {
       if (state.replay === null) topology.append(button("Inspect observer "+observer.seat, trigger=>openObserver(run.id,observer.seat,trigger), "observer-"+observer.seat));
       else topology.append(element("p",observer.seat+" · "+observer.mode+" · "+observer.cadence+" (live inspection not available in replay)"));
     }
-    section.append(topology);
+    secondary.append(topology);
+  }
+  if (secondary.childElementCount) {
+    const tools = element("details",null,"office-disclosure");
+    tools.id = "run-tools";
+    tools.open = toolsOpen;
+    tools.append(element("summary","Run tools and evidence"),secondary);
+    section.append(tools);
   }
   return section;
 }
@@ -585,7 +598,7 @@ function renderSeat(seat, run) {
 }
 
 function meaningful(event) {
-  return !["attempt-dispatched", "control-stale", "control-rejected"].includes(event.kind) &&
+  return !["attempt-dispatched", "control-stale", "control-rejected", "direct-stream"].includes(event.kind) &&
     event.details.stage !== "tool-observations";
 }
 
@@ -602,11 +615,32 @@ function buildInspector(run, events, verdict) {
   const catchingUp = state.replay === null && state.catchingUp;
   const key = JSON.stringify([run.id, state.replay !== null, run.state, seat?.id, jobKey,
     catchingUp, visible.map(event => event.id), events.length, state.retryJobs]);
-  replaceView($("inspector"), key, () => {
-    const section = seat ? renderSeat(seat, run) : renderOverview(run, summary);
+  const inspector = $("inspector");
+  const same = inspector.dataset.run === run.id;
+  const toolsOpen = same && inspector.querySelector("#run-tools")?.open;
+  const topologyOpen = same && inspector.querySelector("#run-topology")?.open;
+  const activityOpen = same && inspector.querySelector("#recent-activity")?.open;
+  inspector.dataset.run = run.id;
+  replaceView(inspector, key, () => {
+    const section = seat ? renderSeat(seat, run) : renderOverview(run, summary, toolsOpen);
+    const topology = section.querySelector("#run-topology");
+    if (topology) topology.open = topologyOpen;
     if (catchingUp) return section;
-    const activity = element("section", null, "activity");
-    activity.append(element("h3", seat ? "Work and handoffs" : "Activity"), activityRows(visible, run));
+    const provisional = events.filter(event => event.kind === "direct-stream" && event.details.stage === "text" &&
+      (!seat || specById(event.job, run)?.seat === seat.id) &&
+      run.jobs[event.job]?.attempts.some(attempt => attempt.id === event.attempt && attempt.state === "running"));
+    const current = provisional.at(-1);
+    if (current) {
+      const source = provisional.filter(event => event.details.call === current.details.call);
+      const streaming = element("section", null, "activity");
+      streaming.append(element("h3", "Provisional response"),
+        element("p", source.map(event => event.details.text || "").join("").slice(-2048)));
+      section.append(streaming);
+    }
+    const activity = element("details", null, "activity office-disclosure");
+    activity.id = "recent-activity";
+    activity.open = activityOpen;
+    activity.append(element("summary", seat ? "Work and handoffs" : "Recent activity"), activityRows(visible, run));
     if (thread.length > visible.length || events.some(event => !visible.includes(event))) {
       activity.append(button("Open event history ↗", trigger => openHistory(run, thread, events, trigger),
         "event-history", "text-button"));
@@ -769,6 +803,7 @@ function runDetails(run) {
 
 function officeJourney() {
   const planning = $("plan-dialog").open;
+  $("office-steps").hidden = Boolean(state.run);
   const current = planning || state.run?.state === "approved" && !state.run.launch_pending ? 3 : state.run ? 4 : state.assignments.length ? 3 : 1;
   const assignment = (planning ? $("assignment-select").value : state.run?.plan.assignment.id) || planLink.get("assignment");
   const key = current + ":" + assignment;
@@ -786,7 +821,7 @@ function renderOfficeCards() {
   if (state.run && !entries.some(entry => entry.id === state.run.id)) entries.push({id:state.run.id,title:state.run.plan.assignment.title,state:state.run.state,current:true});
   const filter = $("office-filter").value;
   const shown = entries.filter(entry => ApolloJourney.sessionFilter(entry,filter));
-  setText($("office-filter-summary"), `${shown.length} of ${entries.length} listed sessions. ${filter === "attention" ? "Includes completed review workflows and recorded exceptions; review decision may already be recorded." : "States are last listed, not live cross-run monitoring."}`);
+  setText($("office-filter-summary"), `${shown.length} of ${entries.length} sessions · last listed states`);
   for (const entry of shown) {
     if (entry.current && state.run?.jobs) {
       entry.task_counts = {};
@@ -800,7 +835,7 @@ function renderOfficeCards() {
     const group = document.createDocumentFragment();
     if (!shown.length) group.append(element("p", "No listed sessions match this filter."));
     for (const entry of shown) {
-      const card = button(entry.title, () => { if (entry.id !== state.id) { notice(); chooseRun(entry.id); } }, "office-" + entry.id);
+      const card = button(entry.title, () => { if (entry.id !== state.id) chooseSession(entry.id); }, "office-" + entry.id);
       card.dataset.run = entry.id;
       card.setAttribute("aria-pressed", String(entry.id === state.id));
       card.append(element("small", describe(entry.state) + (entry.review ? " · Review workflow" : "") + " · " + entry.id.slice(0,8)));
@@ -853,6 +888,59 @@ function renderDependencies(run) {
   }, () => $("view-dependencies"));
 }
 
+function renderDecisions(run, online) {
+  const panel = $("decision-panel"), rows = $("decision-items");
+  const decisions = (run?.decisions || []).filter(item => ["task","inspect"].includes(item.action));
+  panel.hidden = !decisions.length;
+  rows.inert = !online;
+  if (!decisions.length) {
+    rows.replaceChildren();
+    rows.renderedKey = null;
+    panel.dataset.run = "";
+    panel.open = false;
+    return;
+  }
+  if (panel.dataset.run !== run.id) {
+    panel.dataset.run = run.id;
+    panel.open = true;
+  }
+  const labels = {task:"Review task hold",inspect:"Inspect blocker"};
+  setText($("decision-heading"), (online ? "Needs you" : "Last known decisions") + " · " +
+    decisions.length + " · " + labels[decisions[0].action]);
+  replaceView(rows,JSON.stringify(decisions),() => {
+    const content = document.createDocumentFragment();
+    for (const item of decisions) {
+      const row = element("div",null,"decision-row");
+      const act = item.action;
+      const open = button(labels[act] + (act === "inspect" ? " · " + item.target : ""),trigger => {
+        if (!controlsReady() || state.catchingUp || state.replay || state.run?.id !== run.id ||
+            !state.run.decisions?.some(d => d.id === item.id)) return;
+        if (act === "inspect") {
+          const seat = planIndex(run.plan).jobs.get(item.target)?.seat;
+          if (seat && seatById(seat,run)) selectSeat(seat,trigger);
+          else $("inspector").querySelector("h2").focus();
+        } else if (!$("live-inbox").hidden) {
+          $("live-inbox").open = true;
+          $("inbox-heading").focus();
+        } else {
+          const setup = new URL(ApolloProjects.url("/"), location.origin);
+          setup.searchParams.set("inspect_task", run.task.current.id);
+          location.assign(setup);
+        }
+      },item.id);
+      row.append(open);
+      if (item.jobs.length) {
+        const recipients = element("details");
+        recipients.append(element("summary",item.jobs.length + (item.jobs.length === 1 ? " affected job" : " affected jobs")),
+          element("p",item.jobs.join(", ")));
+        row.append(recipients);
+      }
+      content.append(row);
+    }
+    return content;
+  },() => $("decision-heading"));
+}
+
 function render() {
   if (!state.run) return;
   const isReplay = state.replay !== null;
@@ -862,6 +950,19 @@ function render() {
   $("run").hidden = false;
   $("empty").hidden = true;
   const status = run.launch_pending ? "launch" : run.state;
+  setText($("work-title"), run.plan.assignment.title);
+  const interactive = state.online && !state.catchingUp && !state.busy;
+  renderDecisions(isReplay ? null : run,interactive);
+  const ownerSeat = seatById(run.task?.current.agent, run);
+  ApolloInbox.render(isReplay ? null : run,interactive,verdict,
+    {api,openReview,recipient:ownerSeat?.display_name || ownerSeat?.name});
+  if (typeof TaskContinuity !== "undefined") TaskContinuity.render(isReplay ? null : run,interactive);
+  const review = $("run-decision");
+  const decision = run.superseded_by ? null : verdict?.verdict;
+  review.hidden = !["approved", "changes-requested"].includes(decision);
+  review.dataset.review = decision || "";
+  setText(review, review.hidden ? "" : decision === "approved" ? "Candidate accepted" :
+    "Changes requested" + (returnedJobs.size ? " · " + returnedJobs.size + (returnedJobs.size === 1 ? " job returned" : " jobs returned") : ""));
   $("run-state").dataset.state = status;
   setText($("run-state"), describe(status));
   const runOption = [...$("run-select").options].find(item => item.value === run.id);
@@ -871,8 +972,12 @@ function render() {
   const live = !isReplay && state.online && !state.catchingUp && runningStates.has(run.state);
   $("stage-mode").classList.toggle("is-live", live);
   setText($("stage-mode"), isReplay ? "Recorded replay" : !state.online ? "Last observed state" : live ?
-    "Live journal" : "Current snapshot");
-  setText($("connection"), isReplay ? "" : !state.online ? "Connection lost" : state.catchingUp ? "Reading recorded history…" : "");
+    "Live journal" : "");
+  $("stage-mode").hidden = !$("stage-mode").textContent;
+  setText($("connection"), isReplay ? "" : !state.online ? "Connection lost. Refresh runs to reconnect." :
+    state.catchingUp ? "Reading recorded history…" : "");
+  setText($("control-hold"), isReplay ? "" : state.busy ? "Waiting for the current action…" :
+    run.recovery_blocker || run.task_blocker || "");
   const asOf = isReplay ? events.at(-1)?.at : run.captured_at;
   $("stage-time").dateTime = asOf || "";
   $("stage-time").title = clock(asOf, false);
@@ -895,9 +1000,13 @@ function render() {
       group.append(item);
     }
     return group;
-  }, () => $("run-select"));
+  }, () => $("work-title"));
   for (const item of $("run-controls").querySelectorAll("[data-mutation]")) {
-    item.setAttribute("aria-disabled", String(!controlsReady() || (state.catchingUp && item.dataset.control === "launch")));
+    const disabled = !controlsReady() || (state.catchingUp && item.dataset.control === "launch");
+    const reason = disabled && (!state.online || state.catchingUp) ? "connection" : "control-hold";
+    item.setAttribute("aria-disabled", String(disabled));
+    if ($(reason).textContent) item.setAttribute("aria-describedby", reason);
+    else item.removeAttribute("aria-describedby");
   }
   $("notice").hidden = isReplay;
   $("plan-open").setAttribute("aria-disabled", isReplay);
@@ -920,7 +1029,7 @@ function render() {
   const all = seats(run);
   renderRoomGroups(run, tracing || state.view === "dependencies");
   const search = searchRoster(run);
-  $("seat-finder").hidden = tracing || !all.length;
+  $("roster-filters").hidden = tracing || state.view === "dependencies" || !all.length;
   setText($("seat-matches"), search.matches ? `${search.matches.size} of ${all.length} team members match` : "");
   if (state.view === "team") hierarchy(run, returnedJobs, search);
   if (state.view === "dependencies") renderDependencies(run);
@@ -1208,6 +1317,8 @@ async function chooseRun(id) {
   stopReplay();
   room?.stop();
   stopPoll();
+  ApolloInbox.render(null, false);
+  if (typeof TaskContinuity !== "undefined") TaskContinuity.render(null,false);
   Object.assign(state, {run: null, id, events: [], cursor: 0, selection: null, deskOffset: null, roomGroup: "", replay: null,
     retryJobs: [], online: false, catchingUp: false});
   $("seat-search").value = "";
@@ -1216,6 +1327,13 @@ async function chooseRun(id) {
   $("run").hidden = true;
   setEmpty("Opening the run", "Reading the approved plan and recorded events.");
   await sync(id, pollGeneration, true);
+}
+
+async function chooseSession(id) {
+  notice();
+  $("office-switcher").open = false;
+  await chooseRun(id);
+  if (state.run?.id === id && !document.querySelector("dialog[open]")) $("work-title").focus();
 }
 
 function setEmpty(title, text, setup = false, plan = false) {
@@ -1319,11 +1437,26 @@ async function openSetupHandoff() {
 async function init() {
   try {
     await ApolloProjects.init(() => state.busy ? "Wait for the current operation before switching projects." : "");
+    const filter = sessionStorage.getItem(ApolloProjects.key("office-filter"));
+    if ([...$("office-filter").options].some(option => option.value === filter)) $("office-filter").value = filter;
     await Promise.all([loadAssignments(), loadRuns()]);
     $("delegation-open").hidden = false;
     if (state.runs.length) {
       const last = planLink.get("run") || sessionStorage.getItem(ApolloProjects.key("office-run")) || state.runs[0].id;
       await chooseRun(last);
+      const target = planLink.get("inspect"), expectedTask = planLink.get("inspect_task");
+      if (target && expectedTask) {
+        if (target === "review" && state.run?.task?.current.id === expectedTask && state.run.task.active_run === last) {
+          await openReview(last, $("run-select"),!controlsReady());
+        } else {
+          const panel = target === "inbox" ? $("live-inbox") : $("task-continuity");
+          if (state.run?.task?.current.id === expectedTask && state.run.task.active_run === last && !panel.hidden) {
+            if (panel.id === "task-continuity") $("office-details").open = true;
+            panel.open = true;
+            panel.querySelector("summary")?.focus();
+          } else notice("This task changed. Refresh Tasks needing attention.");
+        }
+      }
     } else if (state.assignments.length) {
       setEmpty("The office is ready to plan.", "Choose a saved assignment and preview its jobs before approving a run.",
         false, true);
@@ -1332,6 +1465,7 @@ async function init() {
     }
     await openSetupHandoff();
     officeJourney();
+    if (history.state?.attention?.project === ApolloProjects.key("attention")) $("project-attention").open = true;
   } catch (error) {
     setEmpty("The office couldn’t open.", error.message, true);
   }
@@ -2612,7 +2746,7 @@ function confirmControl(action, job, trigger) {
     if (!controlsReady() || !inspectIsCurrent(id, selection, ticket) || state.replay) return;
     if (state.catchingUp && ["launch", "retry", "withdraw", "cancel-slot"].includes(action)) return;
     submit.setAttribute("aria-disabled", "true");
-    setText(result, "Sending to the local scheduler…");
+    setText(result, "Sending…");
     state.busy = true;
     render();
     try {
@@ -2621,7 +2755,8 @@ function confirmControl(action, job, trigger) {
       const decision = response.control;
       if (decision.outcome === "accepted") {
         $("inspect-dialog").close();
-        notice(decision.reason || label + " accepted by the journal.");
+        // A retry can finish between refreshes with the same visible run state.
+        notice(decision.reason || (action === "retry" ? "Retry accepted." : ""));
       } else {
         const reason = decision.reason || "The journal reported " + decision.outcome + ".";
         setText(result, reason);
@@ -2659,7 +2794,7 @@ async function openRelatedRun(id) {
   if ($("inspect-dialog").open) $("inspect-dialog").close();
   await chooseRun(id);
   await loadRuns();
-  if (state.id === id && state.run && !document.querySelector("dialog[open]")) $("run-select").focus();
+  if (state.id === id && state.run && !document.querySelector("dialog[open]")) $("work-title").focus();
 }
 
 function labeled(parent, name, control) {
@@ -2836,15 +2971,17 @@ function amendmentReport(plan, args, selection, ticket) {
 function reviewReport(report, id, readOnly = false) {
   const body = element("div");
   const {handoff, handoff_id: digest, verdict} = report;
-  const evidenceSeat = seatById(handoff.reviewer);
   const summary = element("section",null,"review-overview");
+  const supporting = element("details",null,"office-disclosure");
+  supporting.id = "review-evidence";
+  supporting.append(element("summary","Evidence"));
   const passed = handoff.criteria.filter(c => c.state === "passed").length;
   const reported = handoff.criteria.filter(c => c.state === "reported").length;
   const missing = handoff.criteria.length - passed - reported;
-  summary.append(element("h3",handoff.delivery ? "Proposed changes" : "Review results"),
-    element("p",handoff.delivery ? handoff.delivery.paths.join(", ") :
-      "No combined patch in this handoff. Inspect the recorded outputs below."),
-    element("p",passed + " passed with receipts · " + reported + " reported only · " + missing + " failed or unverified"));
+  if (handoff.delivery) summary.append(element("h3","Changed files"), element("p",handoff.delivery.paths.join(", ")));
+  const counts = [passed && passed + " passed with receipts", reported && reported + " reported only",
+    missing && missing + " failed or unverified"].filter(Boolean);
+  summary.append(element("p",counts.join(" · ") || "No checks recorded"));
   if (state.run?.id === id && !state.replay) {
     const attempts = Object.values(state.run.jobs).flatMap(job => job.attempts || []);
     const native = attempts.filter(attempt => attempt.harness);
@@ -2860,9 +2997,8 @@ function reviewReport(report, id, readOnly = false) {
       if (!data.attempts?.length) continue;
       coverage.append(button("Execution evidence · " + job, trigger => openAttempts(state.run,job,trigger)));
     }
-    summary.append(coverage);
+    supporting.append(coverage);
   }
-  body.append(summary);
   const reviewStatus = element("section", null, "handoff-status");
   const editable = !readOnly && !report.superseded_by;
   const decision = editable && !verdict && reviewStates.has(handoff.state) ? verdictForm(id, report) : null;
@@ -2872,13 +3008,7 @@ function reviewReport(report, id, readOnly = false) {
     const issues = element("ul");
     for (const issue of handoff.issues) issues.append(element("li", issue));
     reviewStatus.append(element("h3", "Review blocked"), issues);
-  } else if (decision) {
-    reviewStatus.append(element("h3", "Waiting for an independent human decision"));
   }
-  if (decision) reviewStatus.append(element("p", handoff.assignment.criteria));
-  if (evidenceSeat) reviewStatus.append(facts([["Evidence seat", evidenceSeat.name]]));
-  if (decision) reviewStatus.append(button(handoff.issues.length ? "Go to request changes ↓" : "Go to review decision ↓",
-    () => decision.querySelector("h3").focus(), null, "text-button"));
   if (editable && reviewStates.has(handoff.state)) {
     const result = element("div");
     result.setAttribute("role", "status");
@@ -2909,9 +3039,14 @@ function reviewReport(report, id, readOnly = false) {
         trigger.removeAttribute("aria-disabled");
       }
     }, "recheck-evidence", "text-button");
-    reviewStatus.append(recheck, result);
+    supporting.append(recheck, result);
   }
   if (reviewStatus.childElementCount) body.append(reviewStatus);
+  body.append(summary);
+  if (handoff.delivery) {
+    body.append(evidenceButton({id}, {kind:"combined",sha256:handoff.delivery.id}, null, "Open combined patch"));
+  }
+  if (decision) body.append(decision);
   const exports = !readOnly && ApolloIssueWorkflow.approvedExports(api, report, id);
   if (exports) body.append(exports);
   if (report.superseded_by) {
@@ -2921,7 +3056,7 @@ function reviewReport(report, id, readOnly = false) {
     body.append(button("Amend reviewed candidate", trigger => openAmendment(id, digest, trigger)));
   }
   if (handoff.amendment) {
-    body.append(button("Open predecessor run", () => openRelatedRun(handoff.amendment.parent)));
+    supporting.append(button("Open predecessor run", () => openRelatedRun(handoff.amendment.parent)));
     if (handoff.amendment.findings.length) {
       body.append(findingsSection(handoff.amendment.findings, verdict?.dispositions, handoff.amendment.resolutions,
         handoff.amendment.dispositions));
@@ -2935,15 +3070,13 @@ function reviewReport(report, id, readOnly = false) {
   if (handoff.delivery) {
     const candidate = handoff.delivery;
     const item = element("section", null, "candidate-item");
-    const actions = element("div", null, "job-actions");
     item.append(element("h3", "Combined candidate"), facts([
       ["Base commit", candidate.base], ["Target tree", candidate.target],
       ["Candidate digest", candidate.id], ...(!exports ? [["Changed files", candidate.paths.join(", ")]] : []),
-    ]), actions);
-    actions.append(evidenceButton({id}, {kind: "combined", sha256: candidate.id}, null, "Open combined patch"));
-    body.append(item);
+    ]));
+    supporting.append(item);
   }
-  body.append(element("h3", "Verified observations"));
+  supporting.append(element("h3", "Criterion evidence"));
   for (const criterion of handoff.criteria) {
     const item = element("div", null, "candidate-item");
     item.append(element("strong", criterion.requested), facts([
@@ -2963,15 +3096,15 @@ function reviewReport(report, id, readOnly = false) {
       if (observed?.acceptance_proof) item.append(facts([["Tool-free turn proof", observed.acceptance_proof]]));
     }
     item.append(links);
-    body.append(item);
+    supporting.append(item);
   }
   if (handoff.candidates.length) {
-    body.append(element("h3", "Committed candidate files"));
+    supporting.append(element("h3", "Committed candidate files"));
     for (const {path, sha256} of handoff.candidates) {
       const item = element("div", null, "candidate-item");
       item.append(facts([["File", path], ["Digest", sha256]]),
         evidenceButton({id}, {kind: "committed", path, sha256}, null, "Open file"));
-      body.append(item);
+      supporting.append(item);
     }
   }
   const patches = Object.entries(handoff.jobs).filter(([, job]) => job.observation?.patch);
@@ -2981,10 +3114,10 @@ function reviewReport(report, id, readOnly = false) {
       items.append(evidenceButton({id}, {kind: "patch", attempt, sha256: observation.patch.id},
         null, "Source patch for " + job + (origin ? " (carried)" : "")));
     }
-    body.append(element("h3", "Source patch receipts"), items);
+    supporting.append(element("h3", "Source patch receipts"), items);
   }
-  body.append(metadata);
-  if (decision) body.append(decision);
+  supporting.append(metadata);
+  body.append(supporting);
   return body;
 }
 
@@ -2993,13 +3126,14 @@ function verdictForm(id, {handoff, handoff_id: digest}) {
   const heading = element("h3", "Record a human decision");
   heading.tabIndex = -1;
   form.append(heading);
-  const by = labeled(form, "Reviewer name", element("input"));
+  const by = labeled(form, "Reviewer", element("input"));
   by.maxLength = 80;
   const note = labeled(form, "Decision note", element("textarea"));
   note.rows = 3;
   note.maxLength = 4000;
   const jobs = element("details");
-  jobs.append(element("summary", "Return jobs with changes (optional)"));
+  jobs.id = "review-return-jobs";
+  jobs.append(element("summary", "Return jobs with changes"));
   const boxes = Object.keys(handoff.jobs).map(idOfJob => {
     const box = element("input");
     box.type = "checkbox";
@@ -3032,6 +3166,7 @@ function verdictForm(id, {handoff, handoff_id: digest}) {
     }
     state.busy = true;
     for (const item of choices.children) item.setAttribute("aria-disabled", "true");
+    setText(result, "Saving decision…");
     const args = {id, handoff: digest, verdict, by: by.value, note: note.value};
     if (verdict === "changes-requested") args.jobs = boxes.filter(box => box.checked).map(box => box.value);
     if (findings.length) args.dispositions = Object.fromEntries(findings.filter(([, field]) => field.value.trim())
@@ -3070,6 +3205,7 @@ async function openPlan(trigger, assignment) {
   const ticket = ++planTicket;
   linkedDraftRevision = undefined;
   resetPlanFields();
+  $("plan-custom").open = false;
   dialog.trigger = trigger;
   $("plan-status").textContent = "";
   dialog.showModal();
@@ -3115,6 +3251,13 @@ function planningArgs() {
   if (linkedDraftRevision !== undefined) {
     if (specification || assignment.id !== planLink.get("assignment")) throw Error("This review is linked to a saved plan. Close it and open a new plan to change its inputs.");
     args.draft_revision = linkedDraftRevision;
+    if (planLink.has("task")) args.task = planLink.get("task");
+  }
+  if (planLink.has("occurrence")) {
+    if (assignment.id !== planLink.get("assignment") || !planLink.has("task"))
+      throw Error("The occurrence is linked to a specific task and assignment.");
+    args.task = planLink.get("task");
+    args.occurrence = planLink.get("occurrence");
   }
   try {
     if (specification) args.spec = JSON.parse(specification);
@@ -3167,6 +3310,7 @@ function planPreview(result) {
   const plan = result.plan;
   node.append(heading, ApolloReadiness.accessSummary(plan), element("p", "Review the goal, tasks, approved access and expected result. Local checks do not call a model; native account usage and charges depend on the selected route and are not estimated here."), facts([
     ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
+    ["Task owner", plan.task ? plan.task.agent + " · generation " + plan.task.generation + " · " + plan.task.id : "New task on approval"],
     ["Criteria", plan.assignment.criteria], ["Commit", plan.commit], ["Workspace", plan.workspace],
     ["Maximum concurrent attempts", maxConcurrent(plan)], ["Slot limits", formatLimits(plan)],
     ["Planned jobs", plan.jobs.length],
@@ -3177,6 +3321,7 @@ function planPreview(result) {
     ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
     ["Bounded retry policy", plan.retry_policy ? `${plan.retry_policy.mode} · ${plan.retry_policy.jobs.join(", ")} · ${plan.retry_policy.max_retries} steps · ${plan.retry_policy.cooldown_seconds}s cooldown · stop at ${plan.retry_policy.repeat_failure_limit} repeated failures` : null],
   ]));
+  ApolloReadiness.planAdvice(node,result);
   const largePlan = plan.jobs.length > 20;
   const jobDetails = largePlan ? element("details", null, "preview-details") : node;
   if (largePlan) jobDetails.append(element("summary", `Review ${plan.jobs.length} planned jobs`));
@@ -3299,7 +3444,7 @@ async function approvePlan(trigger) {
     $("run-select").value = result.id;
     await chooseRun(result.id);
     if (runSelection === selection + 1 && state.id === result.id && !document.querySelector("dialog[open]")) {
-      $("run-select").focus();
+      $("work-title").focus();
     }
   } catch (error) {
     if (active()) {
@@ -3357,7 +3502,10 @@ $("seat-finder").addEventListener("submit", event => {
   const {first} = searchRoster(state.run);
   if (first) selectSeat(first.id, $("seat-search"));
 });
-$("office-filter").addEventListener("change", renderOfficeCards);
+$("office-filter").addEventListener("change", () => {
+  sessionStorage.setItem(ApolloProjects.key("office-filter"), $("office-filter").value);
+  renderOfficeCards();
+});
 $("room-group").addEventListener("change", event => {
   if (!state.run) return;
   state.roomGroup = event.target.value;
@@ -3406,8 +3554,7 @@ $("plan-file").addEventListener("change", async event => {
   }
 });
 $("run-select").addEventListener("change", event => {
-  notice();
-  chooseRun(event.target.value);
+  chooseSession(event.target.value);
 });
 $("run-more").addEventListener("click", async () => {
   try { await loadRuns(true); } catch (error) { notice(error.message); }
@@ -3420,4 +3567,124 @@ window.addEventListener("pageshow", event => {
   if (event.persisted) restartPoll();
 });
 init();
+
+{
+  const panel = $("project-attention"), status = $("attention-status"), rows = $("attention-items");
+  let epoch = 0, next = null, loaded = false;
+  const filter = $("attention-filter");
+  function category(item) {
+    if (item.action === "inspect" && item.run_state === "approved") return "ready";
+    if (["occurrence","schedule"].includes(item.action)) return "schedule";
+    return ["inbox","review"].includes(item.action) ? item.action : "blocked";
+  }
+  function showListed() {
+    const listed = rows.querySelectorAll(".attention-row");
+    let shown = 0;
+    for (const row of listed) {
+      row.hidden = filter.value !== "all" && row.dataset.kind !== filter.value;
+      if (!row.hidden) shown++;
+    }
+    const approved = rows.querySelector("details");
+    if (approved) {
+      approved.hidden = !["all","ready"].includes(filter.value);
+      if (filter.value === "ready") approved.open = true;
+    }
+    const totals = !listed.length && next == null ? "No tasks need attention." :
+      shown ? shown + " of " + listed.length + " listed." : "No matches in the listed tasks.";
+    status.textContent = "Project snapshot · " + totals + (next != null ? " More tasks available." : "");
+  }
+  filter.oninput = () => {
+    try { sessionStorage.setItem(ApolloProjects.key("attention-filter"),filter.value); } catch {}
+    if (loaded) showListed();
+  };
+  function link(item) {
+    const setup = item.action === "task" || !item.run;
+    const url = new URL(ApolloProjects.url(setup ? "/" : "/office"), location.origin);
+    const anchor = element("a",setup ? "Review task in Setup" : "Inspect run");
+    if (setup) {
+      url.searchParams.set("inspect_task",item.task);
+      if (item.action === "occurrence") url.searchParams.set("inspect_occurrence",item.occurrence);
+      if (item.assignment) anchor.onclick = () => sessionStorage.setItem(ApolloProjects.key("builder-assignment"),item.assignment);
+    } else if (item.action === "occurrence") {
+      anchor.textContent = "Review occurrence";
+      for (const key of ["assignment","assignment_revision","task","occurrence"]) url.searchParams.set(key,item[key]);
+    } else {
+      url.searchParams.set("run", item.run);
+      if (["inbox","wait","schedule","review","reconcile"].includes(item.action)) {
+        anchor.textContent = item.action === "inbox" ? "Open messages" : item.action === "review" ? "Open review" : item.action === "reconcile" ? "Check action" : "Review continuity";
+        url.searchParams.set("inspect",item.action);
+        url.searchParams.set("inspect_task",item.task);
+      }
+    }
+    anchor.href = url.href;
+    anchor.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      history.replaceState({...history.state,attention:{project:ApolloProjects.key("attention"),
+        task:item.task,revision:item.revision,run:item.run,action:item.action,occurrence:item.occurrence}}, "");
+    });
+    return anchor;
+  }
+  async function refresh(more = false) {
+    const request = ++epoch;
+    status.textContent = "Reading project tasks…";
+    if (!more) {
+      rows.replaceChildren();
+      loaded = false;
+      try {
+        const prior = sessionStorage.getItem(ApolloProjects.key("attention-filter"));
+        if ([...filter.options].some(option => option.value === prior)) filter.value = prior;
+      } catch {}
+    }
+    const prior = history.state?.attention;
+    let restore;
+    $("attention-more").hidden = true;
+    try {
+      const {ok,data} = await ApolloProjects.request("tasks-attention",{after:more ? next : 0,limit:25});
+      if (request !== epoch || !panel.open) return;
+      if (!ok) throw Error(data.error || "Refresh project tasks.");
+      for (const item of data.items) {
+        const row = element("article",null,"attention-row");
+        row.dataset.kind = category(item);
+        const main = element("div");
+        const summary = item.owner + " · " + item.reason;
+        main.append(element("strong",item.title),element("span",summary));
+        if (item.run) main.append(element("small","Run " + item.run.slice(0,8)));
+        const action = link(item);
+        if (prior?.project === ApolloProjects.key("attention") && prior.task === item.task &&
+            prior.revision === item.revision && prior.run === item.run && prior.action === item.action &&
+            prior.occurrence === item.occurrence) restore = action;
+        action.setAttribute("aria-label", action.textContent + " · " + item.title + " · " + (item.run ? item.run.slice(0,8) : item.task.slice(-8)));
+        row.append(main,action);
+        if (item.action === "inspect" && item.run_state === "approved") {
+          let ready = rows.querySelector("details");
+          if (!ready) {
+            ready = element("details");
+            ready.append(element("summary","Approved runs"));
+            rows.append(ready);
+          }
+          ready.append(row);
+          ready.querySelector("summary").textContent = "Approved runs · " + (ready.children.length-1);
+        } else rows.insertBefore(row,rows.querySelector("details"));
+      }
+      next = data.next_after;
+      $("attention-more").hidden = next == null;
+      loaded = true;
+      showListed();
+      if (restore && !restore.closest("[hidden]")) {
+        const approved = restore.closest("#attention-items details");
+        if (approved) approved.open = true;
+        restore.focus();
+      } else if (prior && !more) {
+        status.textContent += " The previous decision is no longer in this view.";
+      }
+      if (prior && (restore || next == null)) {
+        const {attention,...rest} = history.state;
+        history.replaceState(rest, "");
+      }
+    } catch (error) { if (epoch === request) status.textContent = error.message; }
+  }
+  panel.ontoggle = () => { if (panel.open) refresh(); else epoch++; };
+  $("attention-more").onclick = () => refresh(true);
+  $("attention-refresh").onclick = () => refresh();
+}
 })();

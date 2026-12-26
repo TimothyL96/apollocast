@@ -59,6 +59,27 @@ class BuilderTests(unittest.TestCase):
     def resolved(self, draft):
         return perform(self.project, "get", {"id": draft["id"]})["team"]["nodes"][-1]
 
+    def test_assignment_starting_team_uses_single_owner_and_honors_explicit_defaults(self):
+        solo = json.loads(self.cli("assignment", "create", "--title", "Ordinary agent work"))
+        [owner] = solo["team"]["nodes"]
+        self.assertEqual(owner["id"], "specialist")
+        self.assertEqual(set(owner["custom_role"]["behaviors"]), {"report", "edit", "check"})
+        self.assertEqual((owner["settings"], owner["tools"]), ({}, []))
+        delivery = perform(self.project, "profile-pin", {"name": "Delivery"})["id"]
+        perform(self.project, "profile-default", {"version_id": delivery})
+        summary = perform(self.project, "profile-default", {"summary": True})
+        self.assertEqual((summary["default"], summary["profile"]["seats"]), (delivery, 4))
+        reviewed = perform(self.project, "create", {"title": "Use the reviewed project team", "expected_default": delivery})
+        self.assertEqual(len(reviewed["team"]["nodes"]), 4)
+        preferred = json.loads(self.cli("assignment", "create", "--title", "Use project settings"))
+        self.assertEqual(len(preferred["team"]["nodes"]), 4)
+        self.assertEqual(len(self.create("Checks only")["team"]["nodes"]), 0)
+        self.assertEqual(len(self.create("Delivery")["team"]["nodes"]), 4)
+        perform(self.project, "profile-default", {"version_id": None})
+        with self.assertRaisesRegex(ValueError, "project default changed"):
+            perform(self.project, "create", {"title": "Stale project choice", "expected_default": delivery})
+        self.assertEqual(json.loads(self.cli("assignment", "show", solo["id"])), solo)
+
     def test_profiles_inherit_settings_but_never_copy_ticket_fields(self):
         original = self.create()
         team = original["team"]

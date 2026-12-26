@@ -2,7 +2,7 @@
 
 ## Start with the current task
 
-1. Inspect Git status. Read the goal and the relevant batch in [TODO](TODO.md), then follow its acceptance links. [README](README.md) covers everyday usage.
+1. Inspect Git status. Read [open work](TODO.md) and the [harness decisions](docs/project-history/apollo-decisions.md#2026-12-26--execution-across-batches). [README](README.md) covers everyday usage.
 2. Use the relevant [feature map](docs/feature-map.md) entry to find current code, tests and boundaries. Consult [architecture](docs/architecture.md), [contributing](docs/contributing.md) and the [verification recipe](docs/verification/SKILL.md) for the change. For native work check [platform support](docs/platform-support.md) and [qualification](docs/harness-qualification.md).
 3. Look up only the relevant section in the [guides](docs/README.md) or [research index](docs/research-index.md). For prior decisions, evidence, blockers or original acceptance IDs, search the [decision log](docs/project-history/apollo-decisions.md) and [audit ledger](docs/project-history/apollo-audit-ledger.md) by topic or ID, newest match first. Skip unrelated history.
 

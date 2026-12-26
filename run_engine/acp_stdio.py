@@ -27,10 +27,13 @@ class Observation:
 class Exchange:
     """Progress the protocol only after a matching response has arrived."""
 
-    def __init__(self, *, cwd, prompt, timeout, publish, requested=None):
+    def __init__(self, *, cwd, prompt, timeout, publish, requested=None, interaction=None):
         self.cwd = cwd
         self.prompt = prompt
-        self.session = acp.ReportSession(timeout=timeout, publish=publish, requested=requested)
+        self.interaction = interaction
+        self.session = acp.ReportSession(timeout=timeout, publish=publish, requested=requested,
+                                         operations=interaction.operations if interaction else (),
+                                         steering_ack=interaction.acknowledge if interaction else lambda *_: None)
 
     def start(self):
         return self.session.initialize()
@@ -42,9 +45,24 @@ class Exchange:
         if self.session.unexpected_access and self.session.phase in ('initialized', 'ready'):
             return b''.join(replies), True
         if self.session.phase == 'initialized' and self.prompt is not None:
-            replies.append(self.session.new_session(self.cwd))
+            if self.interaction and self.interaction.session:
+                frame = self.session.resume_session(self.cwd, self.interaction.session)
+                self.interaction.require('resume')
+                replies.append(frame)
+            else:
+                if self.interaction:
+                    self.interaction.require('start')
+                replies.append(self.session.new_session(self.cwd))
         elif self.session.phase == 'ready':
+            if self.interaction:
+                self.interaction.require('prompt')
             replies.append(self.session.prompt(self.prompt))
+        elif self.session.phase == 'prompting' and self.interaction and self.session.steering_pending is None:
+            pending = self.interaction.next_steer()
+            if pending is not None:
+                frame = self.session.steer(pending['text'], pending['id'])
+                self.interaction.require('steer')
+                replies.append(frame)
         done = self.session.phase in ('completed', 'cancelled') or (
             self.session.phase == 'initialized' and self.prompt is None)
         return b''.join(replies), done
@@ -149,7 +167,7 @@ def native_handshake(harness, *, approved=False, expected_stamp=None):
 
 
 def managed_report(invocation, *, output, timeout, cancel, started, attempt, publish,
-                   observe_capabilities=lambda _: None, observe_tools=lambda _: None):
+                   observe_capabilities=lambda _: None, observe_tools=lambda _: None, interaction=None):
     """Scheduler-owned native report turn. Never use the diagnostic trial.
 
     The operator opted into a trusted native configuration; the fixed tool
@@ -172,7 +190,7 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
     if not current():
         return 'blocked', 'The native ACP executable, configuration scope or local version opt-in changed.'
     exchange = Exchange(cwd=invocation.cwd, prompt=invocation.stdin, timeout=timeout, publish=publish,
-                        requested=invocation.requested)
+                        requested=invocation.requested, interaction=interaction)
     def admit(evidence):
         return current() and started(evidence)
     try:
@@ -202,6 +220,9 @@ def managed_report(invocation, *, output, timeout, cancel, started, attempt, pub
             return 'failed', 'Native ACP returned credential material in its report'
         if cancel():
             return 'cancelled', 'Cancelled before accepting protocol output'
+        if interaction:
+            interaction.require('result')
+            interaction.complete(exchange.session.session)
         with output.open('xb') as candidate:
             candidate.write(result.report)
         observe_capabilities(capabilities.acp_session_observation(invocation, result.capabilities))

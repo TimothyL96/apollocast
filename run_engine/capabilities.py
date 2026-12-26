@@ -12,7 +12,7 @@ DIMENSIONS = ('configured', 'enabled', 'connected', 'model_visible', 'authorized
 ACP_CATEGORIES = ('model', 'mode', 'thought_level', 'model_config', 'speed')
 ACP_STARTUP_FLAGS = ('load_session', 'mcp_http', 'mcp_sse', 'auth_methods_advertised',
                      'resume_session', 'close_session', 'additional_directories',
-                     'system_prompt_append', 'system_prompt_override')
+                     'system_prompt_append', 'system_prompt_override', 'steer')
 MAX_OPTION_ENTRIES = 128
 
 
@@ -43,6 +43,13 @@ def route_manifest(row):
         from . import native_skill
         controls['native_skill_grant'] = (controls['report'].copy() if native_skill.enabled()
                                           else fact('blocked', 'native-skill-opt-in-required'))
+    if protocol == 'acp-v1':
+        from . import native_sessions
+        reviewed = native_sessions.operations(row['harness'], row.get('expected_version'))
+        for operation in ('steer', 'resume'):
+            if operation in reviewed:
+                controls[operation] = fact('eligible' if row['state'] == 'check-required' else 'blocked',
+                                           'reviewed-native-operation')
     # Neither a configured pin nor protocol support qualifies observation of a
     # model, account, session, context/cache/usage or native extension list.
     resources = {name: fact('unknown', 'not-inspected') for name in
@@ -206,7 +213,8 @@ def job_manifest(job, seat, report):
     is not a dispatch, and a native report preflight is not observed use.
     """
     native = job['kind'] != 'tool' and 'merge' not in job
-    route = ('native' if native else 'catalog' if job['kind'] == 'tool' else 'reconstruction')
+    direct = native and 'direct' in job
+    route = ('direct' if direct else 'native' if native else 'catalog' if job['kind'] == 'tool' else 'reconstruction')
     selected = []
     for pin in report.get('tools', []):
         grant = pin.get('grant')
@@ -236,12 +244,15 @@ def job_manifest(job, seat, report):
         controls['native_skill'] = fact(
             'exact-input-pending-plan-approval' if report.get('ready') else 'blocked',
             'frozen-report-skill', sha256=skill['sha256'])
+    if direct:
+        controls['scoped_local_tools'] = fact('exact-input-pending-plan-approval', 'frozen-direct-adapter',
+                                              sha256=job['direct']['tools_sha256'])
     guidance = job.get('guidance') if native else None
     return dict(schema_version=SCHEMA_VERSION, route=route, job=job['id'], seat=job['seat'],
                 harness=seat.get('effective', {}).get('harness') if native else None,
                 readiness='eligible' if report.get('ready') else 'held',
                 plan_authority='approval-required; dispatch rechecks current inputs', tools=selected,
-                controls=controls, ambient_native='unknown' if native else 'not-applicable',
+                controls=controls, ambient_native='unknown' if native and not direct else 'not-applicable',
                 omitted_seat_tools=[ref for ref in seat.get('tools', [])
                     if ref not in {pin['identity']['ref'] for pin in selected}],
                 guidance=dict(delivery=guidance['delivery'] if guidance else None,

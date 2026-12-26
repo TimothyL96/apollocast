@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from run_engine import adapters, journal, planner, process, recovery, registration, review, scheduler
 from team_builder.store import database, perform
+from tests.codex_fixture import mock_cli, mock_invocation
 from tool_catalog.checks import CSV_ROWS, SCOPE, digest
 from tool_catalog.registry import invoke, manage, publish
 
@@ -62,6 +63,7 @@ class RunReviewTests(unittest.TestCase):
         self.project = directory / "project"
         self.project.mkdir()
         self.account = directory / "account"
+        self.executable = mock_cli(self, directory)
         patch = mock.patch.object(registration, "account_state_dir", return_value=self.account)
         patch.start()
         self.addCleanup(patch.stop)
@@ -99,13 +101,14 @@ class RunReviewTests(unittest.TestCase):
         self.git("commit", "-qm", note)
 
     def cli(self, command, *args, expected=0, data=None, raw=False):
-        script = ("import sys; from pathlib import Path; root, state, *args=sys.argv[1:]; "
+        script = ("import sys; from pathlib import Path; root, state, executable, *args=sys.argv[1:]; "
                   "sys.path.insert(0,root); from run_engine import registration; "
                   "registration.account_state_dir=lambda: Path(state); "
+                  "from tests.codex_fixture import fixture_overrides; fixture=fixture_overrides(Path(executable)); "
                   "from orchestrate import main; sys.argv=['orchestrate.py', *args]; sys.exit(main())")
         # A run executes several real Git checks, each with its own timeout.
         timeout = 60 if command == "run" else 20
-        response = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(ROOT), str(self.account),
+        response = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(ROOT), str(self.account), str(self.executable),
                                    command, "--project", str(self.project), *args], capture_output=True,
                                   input=json.dumps(data).encode("utf-8") if data is not None else None, timeout=timeout)
         self.assertEqual(response.returncode, expected, response.stderr.decode("utf-8"))
@@ -388,6 +391,7 @@ class RunReviewTests(unittest.TestCase):
     def test_harness_report_digest_and_current_assignment_are_verified(self):
         ticket, specification = self.plan()
         ticket["team"]["nodes"][1]["tools"] = []
+        ticket["team"]["nodes"][1]["settings"] = dict(harness="codex")
         ticket = perform(self.project, "update", ticket)
         job = dict(id="query-scope", seat="worker-2", kind="harness", instruction="Produce a candidate report",
                    paths=["src/query.sql"])
@@ -406,7 +410,8 @@ class RunReviewTests(unittest.TestCase):
             return "passed", None
 
         with mock.patch.object(process, "available", return_value=True), mock.patch.object(adapters, "probe_seat",
-                return_value={"ready": True}), mock.patch.object(adapters, "prepare_adapter", return_value=invocation), \
+                return_value={"ready": True}), mock.patch.object(adapters, "prepare_adapter",
+                side_effect=mock_invocation(lambda *_args, **_opts: invocation)), \
                 mock.patch.object(process, "execute", side_effect=adapter_output):
             self.assertEqual(scheduler.execute(self.project, run)["state"], "completed")
         report = review.inspect(self.project, run)

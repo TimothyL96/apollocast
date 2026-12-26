@@ -1,6 +1,6 @@
 # How Apollo should run a coding task
 
-**Design for [2F](../TODO.md#batch-2f-agent-operations) and [3D](../TODO.md#batch-3d-everyday-workflow).** [Current behavior](feature-map.md#boundaries-before-2f-and-3d) · [Product and research sources](harness-comparison.md)
+[Runtime guide](run-engine.md#tasks-and-project-agents) · [Implemented scope](feature-map.md#agent-operations-and-everyday-use) · [Remaining work](../TODO.md) · [Product and research sources](harness-comparison.md)
 
 A developer sends “fix the parser”, adds four constraints while tests run and closes the app. On return, the useful answer is which constraints made it into the patch, which are still open and whether it is safe to continue. A long transcript alone cannot answer that.
 
@@ -29,7 +29,7 @@ A helper returns findings. Only a reviewed transfer can replace the owner. Incre
 
 ## Message intake and ordering
 
-Use an append-only record of what arrived, two ordered views for work and a separate stop control. All durable mutations share the [existing journal transaction](../run_engine/journal.py) and [writer serialization](../run_engine/registration.py). The task must outlive any one run. Existing run events require a run ID, so add task-scoped records to the same execution database and link run events when a run exists. Preserve the current attached-database durability checks.
+Use an append-only record of what arrived, two ordered views for work and a separate stop control. All durable mutations share the [existing journal transaction](../run_engine/journal.py) and [writer serialization](../run_engine/registration.py). The task outlives any one run. [Task-scoped records](../run_engine/tasks.py) share the execution database and link to run events when a run exists. Preserve the current attached-database durability checks.
 
 | Data | Representation and operations |
 | --- | --- |
@@ -70,6 +70,10 @@ Keep target selection separate from timing. An explicit reply that refines a que
 
 ### How to combine a burst
 
+**Current implementation.** The [grouping code](../run_engine/message_groups.py) indexes at most 64 distinct terms per message within a task. Explicit replies identify a group directly. Otherwise shared references take precedence over word overlap. A wording match requires at least two terms in common and Jaccard similarity of at least 0.6 against the first message. A tie stays separate. Comparing with the first message avoids a chain where A resembles B and B resembles C but A and C are unrelated. A possible reversal can disable bulk promotion. The rule is a prompt to review, with no authority to discard instructions.
+
+See the [current limits and controls](run-engine.md#tasks-and-project-agents). The following policies describe the design target for larger workloads.
+
 | Traffic | Policy |
 | --- | --- |
 | One message | Send at the first eligible boundary. Add no timer to the ordinary path. |
@@ -99,7 +103,7 @@ A user asks for a comparison and a record of what remains uncertain. A helper wr
 | Report outstanding research | A short answer listing the actual unresolved topics, with their source | A count of implementation tickets or a link alone |
 | Continue existing tasks | Earlier open IDs still linked to owners or explicitly deferred with reasons | The newest message silently replacing the original goal |
 
-**Proposed implementation.** Keep an indexed set of pending answer IDs alongside pending actions. Carry questions through handoff, compaction and provider switches. Construct a reply from the outstanding items due now, excluding withdrawn requests, explicit later work and questions already answered. Associate each answer with a span in the proposed reply or a previously published message. Group related answers into ordinary prose. Keep the bookkeeping out of the chat.
+[Answer tracking](../run_engine/task_routing.py) keeps pending answer IDs alongside pending actions. Carry questions through handoff, compaction and provider switches. Construct a reply from the outstanding items due now, excluding withdrawn requests, explicit later work and questions already answered. Associate each answer with a span in the proposed reply or a previously published message. Group related answers into ordinary prose. Keep the bookkeeping out of the chat.
 
 Before publishing, compare the task revision, mandatory clauses and open IDs in one consistent view. Recheck any freshly arrived message that can invalidate the draft. A missing answer requires a targeted addition, a precise statement of what remains unknown or an explicit deferral. A question can receive a useful partial answer while the underlying work remains open. Persist the delivery receipt separately from the draft. If the transport disconnects, recover by message ID. Never assume the user saw a failed send.
 
@@ -178,6 +182,10 @@ A real-time steer is an optimization. The common contract is the next safe decis
 
 Expose start, events, steering, interruption and resume independently in the [session adapter](harness-comparison.md#which-adapters-to-build-first). Bind input to the expected native turn and reconcile reconnects. Show any hidden boundary. Keep a one-shot job's new input pending for a fresh approved attempt and offer cancellation. A process handle alone proves neither delivery nor control of tools. Reject incompatible operations before launch.
 
+The managed ACP adapter has a restricted interactive path for individually reviewed executable versions. A report job can pin `native_session.steer` as exact text in its approved plan. The adapter waits for the active turn and records its acknowledgement while the task and approval are current. A late steer cannot start another turn. An approved `native_session.resume` selects a completed run, attempt and session receipt. Resume rechecks the original scope, executable, owner, selected context and neutral directory, and consumes that receipt once. The opaque session identity stays in private attempt evidence. [ACP session setup](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/docs/protocol/v1/session-setup.mdx), [ACP steering extension](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/steering.md)
+
+A disposable stdio fixture exercises these managed controls. Installed vendor routes stay on the one-shot profile until their interactive operations qualify. Task inbox corrections on those routes remain available in a fresh approved plan.
+
 ### Limits and failure recovery
 
 Reserve atomically across runs. Attribute the owner, helpers, retries, summaries, cached input and checks to their agent. Keep outstanding reservations and queued work through restarts, duplicate receipts and window changes. Show overlapping limits, alert thresholds and known resets. Refuse unenforceable spend caps or silent changes of account, model or payer.
@@ -229,6 +237,8 @@ Offer separate controls for **Compact conversation**, **Start fresh on this task
 For both direct and visible wrapper inputs, exercise repeated resets, a correction arriving during compaction, missing telemetry, revoked access, an oversized tool result and a cold cache. Compare the surviving obligations to the original messages.
 
 ## One task through a burst and a restart
+
+[Input replay](../examples/input-replay.json) checks the receipt and reset rules. The [direct lifecycle](../tests/test_direct_task_lifecycle.py) carries a mixed request through a process restart, staged repair, independent check and verdict. Both use controlled inputs. The full scenario below remains the cross-route acceptance case.
 
 | Event | Expected result |
 | --- | --- |

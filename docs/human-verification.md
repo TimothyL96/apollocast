@@ -1,16 +1,18 @@
 # Human verification guide
 
-Use this reference for manual testing and release decisions. The [implementation backlog](../TODO.md#post-g11-closure-sequence) counts code, product and documentation changes. A human records the revision, environment, result and limitations. A missing result stays unknown. Open an implementation item only when a concrete change is needed.
+Record the revision, environment, result and limitations for each manual test or release decision. Missing evidence stays unknown. Add a change to [open work](../TODO.md) only when a specific implementation gap is identified.
 
 Automated regression tests stay with the change they cover. Runtime approval, scope, protected checks and human delivery decisions still apply. See the [verification recipe](verification/SKILL.md) and [native route limits](harness-qualification.md).
 
 ## Everyday work after 2F and 3D
 
-Once available, follow the [parser correction and restart](harness-design.md#one-task-through-a-burst-and-a-restart) on the applicable direct and wrapped routes. Compare visible receipts with the original messages, the actual candidate and its checks. Record whether Stop, queued input, a cold cache, missing usage and an unavailable native operation are explained accurately. Treat each route’s evidence separately.
+Follow the [parser correction and restart](harness-design.md#one-task-through-a-burst-and-a-restart) on the applicable direct and wrapped routes. Compare visible receipts with the original messages, the actual candidate and its checks. Record whether Stop, queued input, a cold cache, missing usage and an unavailable native operation are explained accurately. Treat each route’s evidence separately.
 
-Once available, follow a recurring task from its next due time through a paused owner, a reviewed handoff and an approval decision. Check that the visible owner, budget period, missing cost and reason for waiting agree with the records. Try the same decision by keyboard in the list and from the room. Record any lost draft, ambiguous status, duplicate work or inaccessible warning. Distinguish a queued occurrence from a started attempt.
+Follow a recurring task from its next due time through a paused owner, a reviewed handoff and an approval decision. Check that the visible owner, budget period, missing cost and reason for waiting agree with the records. Try the same decision by keyboard in the list and from the room. Record any lost draft, ambiguous status, duplicate work or inaccessible warning. Distinguish a queued occurrence from a started attempt.
 
-For the [everyday workflow](swarm-ux.md), compare the current screens with the proposed flow using matched fictional tasks. Alternate which version people try first. Separate newcomers from repeat users.
+For 2F.0 and 2F.8, record the [reviewed release and operation](harness-qualification.md#compatibility-across-upgrades) for live steer, interrupt and resume. For 2F.2, lose the reply after a send. Only a receipt tied to that attempt can settle an [unconfirmed effect](architecture.md#planned-action-reconciliation). Check that an unknown result stays held across restart.
+
+For 3D.1–3, compare the [everyday workflow](swarm-ux.md) with the proposed flow using matched fictional tasks. Alternate which version people try first. Separate newcomers from repeat users.
 
 1. Without coaching, start a draft, recover a missing prerequisite and explain what would run, who pays and which files it can change. Check that switching project and returning restores the right draft.
 2. Try a solo task, eight helpers waiting on a shared answer and a searchable 500-seat roster. Mix in an independent grant, a similarly named task, one stale target and a wait owned by another worker. Find the blocker and answer once. Check who received it, which work continued and what still needs permission.
@@ -20,7 +22,7 @@ Record unassisted completion, time to the first correct action, wrong turns, pro
 
 ## Everyday recommendations after Batch 4
 
-Once available, try a small change and a change with conflicting evidence. From the task plan, identify the suggested route, extra cost, unknowns and available alternatives. Edit or decline the suggestion and check that no work starts until explicit approval. Inspect a blocker and the deciding evidence on both wide and narrow screens. Record any hidden warning, clipped action or lost draft. Keep experimental strategy results distinct from acceptance of a particular patch.
+Try a small change and a change with conflicting evidence. From the task plan, identify the suggested route, extra cost, unknowns and available alternatives. Edit or decline the suggestion and check that no work starts until explicit approval. Inspect a blocker and the deciding evidence on both wide and narrow screens. Record any hidden warning, clipped action or lost draft. Keep experimental strategy results distinct from acceptance of a particular patch.
 
 ## Code intelligence
 

@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from run_engine import adapters, candidate_lifecycle, foundation, memory, planner, process, repository_map, review, scheduler
+from tests.codex_fixture import mock_invocation
 from team_builder import runs
+from team_builder.store import perform
 from tests import test_collective_completion, test_foundation
 
 
@@ -103,6 +105,10 @@ class MemoryLifecycleTests(TestCase):
 
     def test_cited_handoff_search_withholds_other_lines_and_rechecks_visibility(self):
         ticket = self.assignment(profile="Delivery")
+        for seat in ticket["team"]["nodes"]:
+            if seat["id"] in ("worker-2", "worker-3"):
+                seat["settings"] = dict(harness="codex")
+        ticket = perform(self.project, "update", ticket)
         jobs = [dict(id="writer", seat="worker-2", kind="harness", instruction="Write evidence", paths=["source.txt"]),
                 dict(id="reader", seat="worker-3", kind="harness", instruction="Use evidence", paths=["source.txt"],
                      needs=["writer"], disclose=["writer"])]
@@ -119,7 +125,7 @@ class MemoryLifecycleTests(TestCase):
 
         ready = {job["id"]: {"ready": True} for job in jobs}
         with mock.patch.object(planner, "readiness", return_value=ready), \
-                mock.patch.object(adapters, "prepare_adapter", side_effect=adapter), \
+                mock.patch.object(adapters, "prepare_adapter", side_effect=mock_invocation(adapter)), \
                 mock.patch.object(process, "execute", side_effect=execute):
             status = scheduler.execute(self.project, run)
         self.assertEqual(status["state"], "completed", status)

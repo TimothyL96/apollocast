@@ -33,9 +33,11 @@ def status(project, *, expected_identity):
              help="Use the existing ChatGPT sign-in in Codex. Checking provider settings makes no model request."),
         dict(id="anthropic", name="Anthropic Console", route="Claude Code", credential=credential,
              manageable=saved["supported"], stored=saved["stored"], revision=saved["revision"],
+             endpoint=claude.ENDPOINT,
+             selection="Saved project key" if saved["stored"] else "Runtime environment" if env_present else "Unavailable",
              environment_present=env_present,
-             help=(f"An approved Claude Code report uses this project’s saved key first. "
-                   f"With no saved key it uses {claude.CREDENTIAL} from the runtime environment."
+             help=(f"The plan binds this project’s saved key revision when one is present. "
+                   f"Select a new preview after changing the key or switching to {claude.CREDENTIAL}."
                    if saved["supported"] else
                    f"Apollo does not store API keys on this host. The existing restricted route uses "
                    f"{claude.CREDENTIAL} from the runtime environment once execution is qualified.")),

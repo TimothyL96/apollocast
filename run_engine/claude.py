@@ -9,6 +9,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from tool_catalog.checks import digest
 
 from . import diagnostics, process, provider_keys, registration
 
@@ -16,6 +17,8 @@ from . import diagnostics, process, provider_keys, registration
 VERSION = "2.1.328"
 PROVIDER = "anthropic"
 CREDENTIAL = "ANTHROPIC_API_KEY"
+ENDPOINT = "https://api.anthropic.com"
+ENVIRONMENT_REVISION = "APOLLO_CLAUDE_ACCOUNT_REVISION"
 SAVED_CREDENTIAL = "saved-project"
 ENVIRONMENT_CREDENTIAL = "runtime-environment"
 SAVED_CREDENTIAL_UNAVAILABLE = ("The saved Anthropic API credential could not be read. "
@@ -193,6 +196,19 @@ def credential_selection(project, *, expected_identity=None):
     return None, None
 
 
+def credential_route(project, *, selected=None):
+    """Freeze the chosen payer route without reading a key or ciphertext."""
+    try:
+        source, revision = credential_selection(project) if selected is None else selected
+    except provider_keys.ProviderKeyUnavailable:
+        source, revision = "unavailable", None
+    if source == ENVIRONMENT_CREDENTIAL:
+        label = os.environ.get(ENVIRONMENT_REVISION, "")
+        revision = label if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", label) else None
+    return dict(provider=PROVIDER, endpoint=ENDPOINT, source=source,
+                revision=digest([source, revision]) if revision else None)
+
+
 def dispatch_credential(project, source, revision):
     """Read the selected Anthropic API credential for the approved report attempt."""
     if project is not None:
@@ -217,7 +233,7 @@ def environment(cwd, *, credential=None):
     env.update(dict.fromkeys(_ISOLATED_ENV, scratch))
     env.update(CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL="1",
-               CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", DISABLE_AUTOUPDATER="1")
+               CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", DISABLE_AUTOUPDATER="1", ANTHROPIC_BASE_URL=ENDPOINT)
     if credential:
         env[CREDENTIAL] = credential
     return env

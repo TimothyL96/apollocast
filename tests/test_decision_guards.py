@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from run_engine import adapters, ballots, collective, journal, planner, process, review, scheduler, selection
+from tests.codex_fixture import mock_invocation
 from team_builder.model import new_seat
 from team_builder.store import perform
 from tests import test_collective_completion
@@ -214,7 +215,7 @@ class PresentationTests(TestCase):
             return "passed", None
 
         with mock.patch.object(planner, "readiness", return_value={"vote": {"ready": True}}), \
-                mock.patch.object(adapters, "prepare_adapter", side_effect=adapter), \
+                mock.patch.object(adapters, "prepare_adapter", side_effect=mock_invocation(adapter)), \
                 mock.patch.object(process, "execute", side_effect=execute):
             status = scheduler.execute(self.project, run)
         self.assertEqual(status["state"], "completed", status)

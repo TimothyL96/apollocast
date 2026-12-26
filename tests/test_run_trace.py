@@ -61,6 +61,20 @@ class TraceTests(unittest.TestCase):
         cursor = db.execute("SELECT cursor FROM events WHERE id=?", (event,)).fetchone()[0]
         return event, cursor
 
+    def test_progress_keeps_stop_target_and_unbound_notices_are_withheld(self):
+        with journal.connection(self.workspace, write=True) as db:
+            attempt, _ = self.start(db, self.source)
+            stamp = journal.revision(db, self.run)
+            for kind in ("direct-stream", "native-child-observed"):
+                self.record(db, kind, job="reader", attempt=attempt, text="private progress")
+                self.assertEqual(journal.revision(db, self.run), stamp)
+            self.record(db, "task-steering-saved", task="unknown")
+            self.assertNotEqual(journal.revision(db, self.run), stamp)
+        view = trace.read(self.project, self.run)
+        self.assertEqual(view["summary"]["coverage"], "partial")
+        self.assertNotIn("private progress", json.dumps(view))
+        self.assertEqual([item["kind"] for item in view["events"]], ["plan-approved", "attempt-started"])
+
     def start(self, db, job, *, run=None, **time):
         attempt = journal.unique_id("a")
         db.execute("INSERT INTO attempts(id,run,job,state) VALUES (?,?,?,'running')", (attempt, run or self.run, job["id"]))

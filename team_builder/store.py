@@ -10,7 +10,7 @@ from weakref import WeakValueDictionary
 
 from orchestrate import RUNS, STATE, exists_as
 from run_engine.limits import planning_limits
-from .model import (PRESETS, LEGACY_PRESETS, SEAT_PREVIEW_FIELDS, describe, display_names, mapping, profile_template, seat_defaults,
+from .model import (DEFAULT_PROFILE, PRESETS, LEGACY_PRESETS, SEAT_PREVIEW_FIELDS, describe, display_names, mapping, profile_template, seat_defaults,
                     string, template, ticket_fields)
 
 
@@ -103,6 +103,22 @@ def profile(db, name):
     raise Missing("Unknown profile")
 
 
+def starting_team(db, selected=None, *, expected_default=None):
+    from . import configurations
+
+    if selected is not None:
+        if expected_default is not None:
+            raise ValueError("Choose a named profile or the reviewed project default")
+        return profile(db, selected)
+    default = configurations.default(db)
+    if expected_default is not None and default != expected_default:
+        raise Conflict("The project default changed. Refresh the starting profiles.")
+    if default is not None:
+        configurations.selectable(db, default)
+        return configurations.restore(db, default)[0]
+    return PRESETS[DEFAULT_PROFILE]
+
+
 def needs_extended_instructions(team):
     return any(len(seat.get("instructions", "")) > LEGACY_PROFILE_INSTRUCTIONS_LIMIT for seat in team["nodes"])
 
@@ -186,7 +202,15 @@ def perform(project, action, args):
                 return configurations.catalogue(db, after=args.get("after"), limit=args.get("limit", 50))
             if action == "profile-default":
                 if "version_id" not in args:
-                    return dict(default=configurations.default(db))
+                    default = configurations.default(db)
+                    summary = dict(default=default)
+                    if default and args.get("summary") is True:
+                        try:
+                            team = starting_team(db, expected_default=default)
+                            summary["profile"] = profile_summary("Project default", team, False)
+                        except (ValueError, KeyError, TypeError):
+                            summary["unavailable"] = True
+                    return summary
                 return configurations.set_default(db, args["version_id"])
             if action == "profile-retire":
                 return configurations.retire(db, args.get("version_id"))
@@ -216,14 +240,7 @@ def perform(project, action, args):
         if action == "create":
             db.execute("BEGIN IMMEDIATE")
             key = "t-" + uuid.uuid4().hex[:12]
-            from . import configurations
-            selected = args.get("profile")
-            if selected is None and configurations.default(db):
-                default_id = configurations.default(db)
-                configurations.selectable(db, default_id)
-                team, _ = configurations.restore(db, default_id)
-            else:
-                team = profile(db, selected if selected is not None else "Delivery")
+            team = starting_team(db, args.get("profile"), expected_default=args.get("expected_default"))
             draft = ticket_fields(dict(title=args.get("title"), criteria=args.get("criteria", ""), team=team))
             display_names(draft["team"], key)
             db.execute("INSERT INTO tickets VALUES (?, 1, ?)", (key, json.dumps(draft)))

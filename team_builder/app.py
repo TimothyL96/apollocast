@@ -28,6 +28,10 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/office-trace.js": ("office-trace.js", "text/javascript; charset=utf-8"),
          "/office.css": ("office.css", "text/css; charset=utf-8"),
          "/journey.js": ("journey.js", "text/javascript; charset=utf-8"),
+         "/task-continuity.js": ("task-continuity.js", "text/javascript; charset=utf-8"),
+         "/inbox.js": ("inbox.js", "text/javascript; charset=utf-8"),
+         "/tasks.js": ("tasks.js", "text/javascript; charset=utf-8"),
+         "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
          "/journey.css": ("journey.css", "text/css; charset=utf-8"),
          "/cast.js": ("cast.js", "text/javascript; charset=utf-8"),
          "/cast.css": ("cast.css", "text/css; charset=utf-8"),
@@ -105,6 +109,7 @@ class Handler(BaseHTTPRequestHandler):
         issue_action = action[6:] if action.startswith("issue-") else None
         run_action = action[5:] if action.startswith("runs-") else None
         research_action = action[9:] if action.startswith("research-") else None
+        task_action = action[6:] if action.startswith("tasks-") else None
         if research_action is not None:
             from run_engine import research
             if research_action not in research.ACTIONS:
@@ -114,6 +119,12 @@ class Handler(BaseHTTPRequestHandler):
             from . import runs as run_api
 
             if run_action not in run_api.ACTIONS:
+                self.respond(404, b"{}")
+                return
+        elif task_action is not None:
+            from . import inbox_routes, task_routes
+
+            if task_action not in task_routes.ACTIONS and task_action not in inbox_routes.ROUTES:
                 self.respond(404, b"{}")
                 return
         elif (action not in ACTIONS | PLAN_DRAFT_ACTIONS and catalog_action not in CATALOG_ACTIONS and
@@ -129,6 +140,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Research requests are limited to 192 KiB")
             if issue_action and length > issue_workflow.MAX_REQUEST:
                 raise ValueError("Issue JSON exceeds 512 KiB")
+            if task_action and length > inbox_routes.MAX_DOCUMENT:
+                raise ValueError("Task requests are limited to 64 KiB")
             if run_action and run_action.startswith("shared-guidance") and length > 192 * 1024:
                 raise ValueError("Shared guidance requests are limited to 192 KiB")
             if run_action and (run_action.startswith(("mcp-", "native-catalog", "delegation-")) or run_action in ("integrations", "integration-inventory", "integration-preflight", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential")) and length > 4096:
@@ -151,6 +164,9 @@ class Handler(BaseHTTPRequestHandler):
                             if research.project_id(projects.root(key)) == item["id"])
             elif run_action is not None:
                 result = run_api.perform(project, run_action, args, expected_identity=projects.selected_identity(selected))
+            elif task_action is not None:
+                surface = inbox_routes if task_action in inbox_routes.ROUTES else task_routes
+                result = surface.perform(project, task_action, args)
             elif action in PLAN_DRAFT_ACTIONS:
                 from . import plan_drafts
                 result = plan_drafts.perform(project, action, args)
@@ -237,7 +253,7 @@ def configure(parser, command):
         new = subs.add_parser("create")
         new.add_argument("--title", required=True)
         new.add_argument("--criteria", default="")
-        new.add_argument("--profile", help="named profile; otherwise use the explicit project default or Delivery")
+        new.add_argument("--profile", help="named profile; otherwise use the explicit project default or focused solo")
         subs.add_parser("show").add_argument("id")
         update = subs.add_parser("update", help="save a draft exported by assignment show")
         update.add_argument("id")

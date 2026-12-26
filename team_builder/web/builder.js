@@ -112,6 +112,8 @@ async function api(action, body = {}) {
 }
 const planning = ApolloPlanning.bind(api, () => selected, () => catalog.planning_limits,
   () => catalog.shared_guidance || []);
+const taskPanel = ApolloTasks.bind(api, () => draft, () => dirty || busy || planning.isDirty() || planning.isBusy(),
+  () => planning.leavePreview());
 const issueIntake = ApolloIssueWorkflow.bindIntake(api, {
   project: () => $("project-name").textContent || catalog.project,
   assignment: () => draft?.id,
@@ -155,8 +157,10 @@ function accept(value) {
   const changedAssignment = draft?.id !== value.id;
   draft = value; dirty = false;
   if (changedAssignment && typeof guidedMode !== "undefined") {
+    setupOptions(false);
     guidedMode = false; editingGoal = false;
     goalPanel.hidden = true;
+    $("start").hidden = true;
     $("guided-steps").hidden = !guidedMode;
   }
   $("tickets").value = draft.id;
@@ -216,16 +220,16 @@ $("form").onsubmit = async event => {
   catch (err) { $("dialog-error").textContent = err.message; }
   finally { $("confirm").disabled = $("close").disabled = false; }
 };
-function newTicket(startingProfile = "Delivery") {
+function newTicket(startingProfile = "") {
   if (!discard()) return;
   let title, criteria, profile;
   modal("New assignment", "Create assignment", area => {
     title = input(area, "Title", "", () => {}); title.required = true; title.maxLength = 180;
     criteria = input(area, "Acceptance criteria", "", () => {}, true);
-    profile = field(area, "Start from profile", select(catalog.profiles.map(p => [p,p]), startingProfile));
+    profile = field(area, "Start from profile", select([["", "Project starting team"], ...catalog.profiles.map(p => [p,p])], startingProfile));
     area.append(element("p", "The profile supplies the starting seats, context choices, runtime and tool pins.", "hint"));
   }, async () => {
-    const result = await api("create", {title:title.value, criteria:criteria.value, profile:profile.value});
+    const result = await api("create", {title:title.value, criteria:criteria.value, profile:profile.value || null});
     accept(result); await refreshCatalog(); say("");
     return $("subtitle");
   });
@@ -502,8 +506,8 @@ $("apply-profile").onclick = async () => {
   $("profile-apply").disabled = true;
   $("profile-apply").textContent = draft ? "Replace team in draft" : "Start assignment";
   $("profile-impact").textContent = draft ?
-    "Replace the team, including seat scope, context choices, runtime settings and tool pins. Save the draft to use this team for the current brief." :
-    "Start a new assignment with this team and add your own brief.";
+    "Replaces team members, scope, context, runtimes and tools in this draft. Your brief stays." :
+    "Start a new assignment with this team.";
   $("configuration-library").open = false;
   profileDialog.showModal();
   try {
@@ -809,7 +813,7 @@ function tree() {
   $("board-title").textContent = architecture ? "Custom architecture" : hierarchy ? "Reporting hierarchy" : "The cast";
   $("stage-instruction").textContent = architecture ? "Edit directed connections, roles, groups and observer subscriptions." : hierarchy ? (typedGraph() ? "Select a seat and use its inspector to change reporting." : "Select a team member to edit it. Drag it to a manager to change who it reports to.") :
     "Select a team member to edit its assignment.";
-  $("stage-instruction").hidden = !occupied && !architecture;
+  $("stage-instruction").hidden = !occupied && !architecture || Boolean(current) && !hierarchy && !architecture;
   $("reviewer-count").textContent = counted(nodes().filter(node => node.role === "reviewer").length, "reviewer");
   $("reviewer-count").hidden = !occupied || hierarchy || architecture;
   $("reporting").hidden = hierarchy || architecture || !occupied;
@@ -817,7 +821,10 @@ function tree() {
     display(current) + " reports to " + display(seat(current.parent)) :
     current ? display(current) + (typedGraph() ? " has no reporting parent." : " coordinates the team.") : "";
   $("reporting-caption").classList.toggle("has-line", Boolean(current?.parent) && nodes().length <= 4);
-  $("quick-reviewer").disabled = nodes().length >= catalog.planning_limits.seats;
+  const full = nodes().length >= catalog.planning_limits.seats;
+  $("quick-reviewer").disabled = full;
+  $("quick-reviewer").title = full ? "Remove a member before adding a reviewer." : "Add an independent reviewer to the draft";
+  if (full) $("reviewer-count").textContent += " · Team full";
   $("crew-view").setAttribute("aria-pressed", String(boardView === "crew"));
   $("work-view").setAttribute("aria-pressed", String(boardView === "work"));
   $("canvas").hidden = boardView === "work";
@@ -922,6 +929,8 @@ function renderCounts() {
     minus.setAttribute("aria-label", "Fewer " + label.toLowerCase());
     plus.setAttribute("aria-label", "More " + label.toLowerCase());
     minus.disabled = !n; plus.disabled = (!typedGraph() && !nodes().length) || nodes().length >= catalog.planning_limits.seats;
+    if (minus.disabled) minus.title = "None to remove";
+    if (plus.disabled) plus.title = !nodes().length ? "Add a coordinator first." : "Team full. Remove a member first.";
     step.append(element("span", label), minus, element("strong", n), plus); area.append(step);
   }
   const maxSlots = catalog.planning_limits.slots;
@@ -948,7 +957,7 @@ function runtimeFields(area, settings, inherited, onChange = () => {}) {
   area.dataset.runtimeFields = "true";
   const guidance = element("p", undefined, "runtime-hint");
   guidance.id = "runtime-guidance-" + (++runtimeListId);
-  const choices = () => catalog.integrations?.harnesses || [];
+  const choices = () => [...(catalog.integrations?.harnesses || []), ...(catalog.integrations?.direct_routes || [])];
   function optionsFor(key, entries) {
     if (!lists[key]) return;
     lists[key].replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
@@ -1126,7 +1135,7 @@ function updateInspectorIdentity(node) {
   $("seat-heading").textContent = name;
   const role = $("seat-label");
   role.textContent = roleLabel(node);
-  if (name !== node.id) role.append(" · Seat ID ", element("code", node.id));
+  if (name !== node.id) role.append(" · ", element("code", node.id));
 }
 const contextDialog = $("seat-context-dialog");
 const contextMode = $("seat-context-mode");
@@ -1317,6 +1326,7 @@ function updateSeatOverride(key, value) {
 }
 function contextSummary(node) {
   if (contextRoute(node) === sourceBlind) return "Source-blind acceptance only";
+  if (!node.context_override && !node.instructions_override && !node.guidance?.length) return "Using team defaults";
   const state = {add:"Added", replace:"Replaced"};
   return "Context · " + (state[node.context_override?.mode] || "Default") +
     " / Instructions · " + (state[node.instructions_override?.mode] || "Default") +
@@ -1388,7 +1398,7 @@ function inspect() {
   const availableInputs = nodes().filter(other => other.id !== node.id &&
     (!excluded.has(other.id) || node.needs.includes(other.id)));
   deps.append(element("legend", "Seat-wide prerequisites"), element("p",
-    availableInputs.length ? "Every task here waits for every task assigned to the selected team members. Prefer task-specific dependencies for new work." : "No other team members can supply an input.", "hint"), inputs);
+    availableInputs.length ? "All tasks here wait for these members to finish." : "No other team members can supply an input.", "hint"), inputs);
   for (const other of availableInputs) {
     const label = element("label", undefined, "check"), check = element("input");
     check.type = "checkbox"; check.checked = node.needs.includes(other.id);
@@ -1400,7 +1410,7 @@ function inspect() {
     };
     label.append(check, document.createTextNode(display(other))); inputs.append(label);
   }
-  area.append(deps);
+  if (availableInputs.length) area.append(deps);
   const settings = element("details", undefined, "seat-overrides");
   settings.append(element("summary", "Runtime overrides"), element("h3", "Effective runtime", "runtime-title"));
   const effective = element("dl", undefined, "seat-runtime"); effective.id = "seat-runtime";
@@ -1461,10 +1471,14 @@ function renderBrief() {
   $("hero-brief").textContent = draft.criteria;
 }
 function render() {
-  $("empty").hidden = !!draft; $("editor").hidden = $("actions").hidden = !draft;
+  $("empty").hidden = !!draft;
+  $("start").hidden = !!draft;
+  $("editor").hidden = $("actions").hidden = !draft;
+  if (!draft) restoreFirstTitle();
   document.querySelector(".assignment-bar").hidden = false;
   $("assignment-picker").hidden = $("new").hidden = !draft;
   issueIntake.sync(draft);
+  taskPanel.sync();
   if (!draft) return;
   renderBrief();
   $("title").value = draft.title; $("criteria").value = draft.criteria;
@@ -1498,6 +1512,8 @@ function journeyState() {
   const active = guidedMode && goalPanel.hidden;
   $("guided-resume").hidden = active || !hasGuidedMarker(draft.id);
   const page = $("team-page");
+  $("execution-back").textContent = active ? "Edit team" : "Back to crew";
+  $("execution-open").textContent = active ? "Return to plan" : "Plan tasks";
   if (!active) {
     delete page.dataset.journey;
     $("guided-edit-tasks").hidden = true;
@@ -1527,6 +1543,8 @@ function journeyState() {
     if (editingGoal) {
       $("brief").open = true;
       $("title").focus();
+    } else if (!$("execution-editor").hidden) {
+      $("execution-heading").focus();
     } else {
       $("team-heading").tabIndex = -1;
       $("team-heading").focus();
@@ -1542,22 +1560,35 @@ function renderGuidedChoices(reset = false) {
   const mode = $("guided-mode").value, outcome = $("guided-outcome").value;
   const previous = $("guided-profile").value;
   const available = ApolloJourney.choices(guidedProfiles, mode, outcome);
-  $("guided-profile").replaceChildren(...available.map(item => new Option(item.name + (item.built_in ? " · Built-in" : " · Saved"), item.name)));
+  $("guided-profile").replaceChildren(...available.map(item => new Option(item.name +
+    (item.project_default ? "" : item.built_in ? " · Built-in" : " · Saved"), ApolloJourney.choiceKey(item))));
   const recommendation = ApolloJourney.recommend(mode, outcome, guidedProfiles);
-  $("guided-profile").value = !reset && available.some(p => p.name === previous) ? previous : recommendation;
+  const suggested = available.find(p => ApolloJourney.choiceKey(p) === recommendation);
+  $("guided-profile").value = !reset && available.some(p => ApolloJourney.choiceKey(p) === previous) ? previous : recommendation;
   $("guided-check").hidden = outcome !== "check";
+  $("guided-check").open = outcome === "check" && !$("guided-path").value;
+  describeCsv();
   for (const id of ["guided-path", "guided-column", "guided-expected"]) $(id).required = outcome === "check";
   $("guided-reason").textContent = !available.length ? "No compatible profile. Choose another configuration or create a profile in the library." :
     outcome === "check" ? "Apollo compares the expected IDs with the committed CSV and records missing, repeated and unexpected values." :
-    mode === "recommended" ? `Starting suggestion: ${recommendation}. Based on expected outcome and team size, not model inference or verified readiness. You can override it.` :
+    mode === "recommended" && suggested ? `Starting suggestion: ${suggested.name}. You can choose another team.` :
     mode === "quick" ? "One agent (or a checks-only task). Patch delivery still requires independent checks and human review. Native access and exact plan approval still apply." : "Choose a starting team and change its supported settings in Team & work.";
   if (outcome === "patch" && available.length) $("guided-reason").textContent += " Choose exact read/write paths, add independent checks and configure review before delivery.";
+  if (goalPanel.dataset.defaultUnavailable === "true")
+    $("guided-reason").textContent += " The saved project default is unavailable. Choose another team.";
+  else if (guidedProfiles.some(p => p.project_default) && !available.some(p => p.project_default))
+    $("guided-reason").textContent += " The project default is incompatible with this task mode or outcome.";
   renderGuidedProfile();
-  $("guided-create").disabled = !available.length || busy;
 }
 function renderGuidedProfile() {
-  const profile = guidedProfiles.find(p => p.name === $("guided-profile").value);
+  const profile = guidedProfiles.find(p => ApolloJourney.choiceKey(p) === $("guided-profile").value);
+  $("guided-create").disabled = !profile || busy;
+  $("guided-create").title = !profile ? "Choose a compatible team first." : "Save the goal and prepare a draft for review.";
   const summary = $("guided-profile-summary");
+  $("guided-team-label").textContent = profile
+    ? (profile.seats ? profile.name + " · " + profile.seats + (profile.seats === 1 ? " member" : " members") : "Checks only") + " · Change team"
+    : "Choose a compatible team";
+  if (!profile) $("guided-team").open = true;
   summary.replaceChildren();
   if (!profile) return;
   if (!profile.seats) {
@@ -1565,7 +1596,8 @@ function renderGuidedProfile() {
       element("p","Review the selected file and expected IDs before starting. The result is a receipt.", "hint"));
     return;
   }
-  summary.append(element("strong", `${profile.built_in ? "Built-in" : "Saved"} · ${profile.seats} team members · ${profile.slots} planned slots`),
+  const origin = profile.project_default ? "Project default" : profile.built_in ? "Built-in" : "Saved";
+  summary.append(element("strong", `${origin} · ${profile.seats} team members · ${profile.slots} planned slots`),
     element("p", "Starting configuration only. Tasks, effective runtime, inputs, tool grants and exact approval are reviewed in the next steps.", "hint"));
   if (profile.cast?.length) {
     const list = element("ul");
@@ -1581,61 +1613,189 @@ function renderGuidedProfile() {
     if (profile.seats > profile.cast.length) summary.append(element("small", `And ${profile.seats - profile.cast.length} more team members.`));
   }
 }
+function describeCsv() {
+  const path = $("guided-path").value.trim(), column = $("guided-column").value.trim();
+  const ids = $("guided-expected").value.split(/\r?\n/).filter(value => value.trim());
+  $("guided-check-label").textContent = path && column && ids.length
+    ? path.split("/").pop() + " · " + counted(ids.length,"expected ID") + " · Edit"
+    : "CSV inputs";
+}
+function restoreFirstTitle() {
+  try {
+    const saved = sessionStorage.getItem(ApolloProjects.key("goal-title"));
+    const record = JSON.parse(sessionStorage.getItem(ApolloProjects.key("goal-draft")));
+    $("first-title").value = saved ?? (typeof record?.title === "string" ? record.title : "");
+  } catch { /* This form also works without storage. */ }
+}
+function rememberTitle() {
+  try { sessionStorage.setItem(ApolloProjects.key("goal-title"), $("first-title").value); }
+  catch { $("goal-status").textContent = "Keep this tab open to keep your draft."; }
+}
+function setupOptions(open) {
+  $("setup-more").setAttribute("aria-expanded", String(open));
+  $("setup-more").textContent = open ? "Close options" : "More options";
+  document.querySelector("main").toggleAttribute("data-options",open);
+}
+$("setup-more").onclick = () => setupOptions($("setup-more").getAttribute("aria-expanded") !== "true");
 function closeGuidedGoal() {
   ++guidedOpening;
   guidedMode = false; editingGoal = false; goalPanel.hidden = true; $("guided-steps").hidden = true;
   journeyState();
 }
-async function openGuidedGoal() {
+async function openGuidedGoal(sample = false) {
   if (!catalog || busy || planning.isBusy()) return;
   const token = ++guidedOpening;
-  guidedMode = true; editingGoal = false; delete $("team-page").dataset.journey; goalPanel.hidden = false; $("guided-steps").hidden = false;
-  ApolloJourney.drawSteps($("guided-steps"), 1);
+  const entered = $("first-title").value.trim();
+  $("first-title").setCustomValidity("");
+  if (!sample && !entered) {
+    $("first-title").setCustomValidity("Enter a goal or try the sample.");
+    $("first-title").reportValidity();
+    return;
+  }
+  setupOptions(false);
+  guidedMode = true; editingGoal = false; delete $("team-page").dataset.journey;
+  goalPanel.hidden = false; $("guided-steps").hidden = true;
+  $("guided-team").open = false;
+  $("guided-goal-title").focus();
   guidedProfiles = [];
+  delete goalPanel.dataset.defaultUnavailable;
   $("guided-profile").replaceChildren();
+  $("guided-title").value = entered;
+  $("guided-criteria").value = "";
+  $("guided-check").hidden = true;
+  $("guided-form").classList.add("loading-goal");
+  $("guided-draft").textContent = "";
   $("guided-create").disabled = true;
   $("guided-profile-summary").replaceChildren();
-  $("guided-message").textContent = "Loading starting profiles…";
-  $("guided-goal-title").focus();
+  $("guided-message").textContent = "Loading…";
   try {
-    const profiles = await api("profile-library");
+    const [profiles, starting] = await Promise.all([api("profile-library"), api("profile-default", {summary:true})]);
     if (token !== guidedOpening || goalPanel.hidden) return;
-    guidedProfiles = profiles;
-    renderGuidedChoices(true); $("guided-message").textContent = "";
-  } catch (error) { if (token === guidedOpening) $("guided-message").textContent = error.message; }
+    guidedProfiles = starting.profile ? [{...starting.profile, project_default:starting.default}, ...profiles] : profiles;
+    if (starting.unavailable) goalPanel.dataset.defaultUnavailable = "true";
+    $("guided-form").reset();
+    $("guided-draft").textContent = "";
+    restoreGoalDraft();
+    if (sample || $("guided-title").value.trim() !== entered) {
+      $("guided-form").reset();
+      $("guided-draft").textContent = "";
+      $("guided-title").value = entered;
+      $("guided-outcome").value = sample ? "check" : "report";
+      renderGuidedChoices(true);
+      if (sample) fillGoalExample();
+    }
+    $("guided-message").textContent = "";
+  } catch (error) {
+    if (token === guidedOpening) $("guided-message").textContent = error.message;
+  } finally {
+    if (token === guidedOpening) {
+      $("guided-form").classList.remove("loading-goal");
+      if (guidedProfiles.length && !$("guided-draft").textContent) saveGoalDraft();
+      $("guided-goal-title").focus();
+    }
+  }
 }
-$("guided-new").onclick = $("guided-first").onclick = openGuidedGoal;
-$("guided-cancel").onclick = closeGuidedGoal;
-$("guided-mode").onchange = $("guided-outcome").onchange = () => renderGuidedChoices(true);
+$("first-title").oninput = () => { $("first-title").setCustomValidity(""); rememberTitle(); };
+$("goal-start").onsubmit = event => { event.preventDefault(); openGuidedGoal(); };
+$("goal-sample").onclick = () => {
+  if ($("first-title").value.trim() && !confirm("Replace your goal with the local CSV example?")) return;
+  openGuidedGoal(true);
+};
+$("guided-new").onclick = () => {
+  if (busy || planning.isBusy()) return;
+  setupOptions(false);
+  $("empty").hidden = false;
+  $("goal-return").hidden = !draft;
+  restoreFirstTitle();
+  $("first-title").focus();
+};
+$("goal-return").onclick = () => {
+  $("empty").hidden = true;
+  $("guided-new").focus();
+};
+$("guided-cancel").onclick = () => {
+  if (guidedProfiles.length) $("first-title").value = $("guided-title").value;
+  rememberTitle();
+  closeGuidedGoal();
+  $("first-title").focus();
+};
+// Keep the in-progress form inside this project and browser tab. Revalidate
+// the profile instead of silently changing teams after a reload.
+const goalFields = ["title","criteria","mode","outcome","profile","path","column","expected"];
+function saveGoalDraft() {
+  if (goalPanel.hidden || $("guided-form").inert || !guidedProfiles.length) return;
+  $("first-title").value = $("guided-title").value;
+  rememberTitle();
+  describeCsv();
+  const record = Object.fromEntries(goalFields.map(key => [key, $("guided-" + key).value]));
+  try {
+    sessionStorage.setItem(ApolloProjects.key("goal-draft"), JSON.stringify(record));
+    $("guided-draft").textContent = "";
+  } catch {
+    $("guided-draft").textContent = "Draft unsaved. Keep this page open.";
+  }
+}
+function restoreGoalDraft() {
+  let record;
+  try { record = JSON.parse(sessionStorage.getItem(ApolloProjects.key("goal-draft"))); } catch {}
+  const valid = record && goalFields.every(key => typeof record[key] === "string") &&
+    ["recommended","quick","custom"].includes(record.mode) && ["report","check","patch"].includes(record.outcome);
+  if (valid) for (const key of goalFields) if (key !== "profile") $("guided-" + key).value = record[key];
+  renderGuidedChoices(true);
+  if (valid) {
+    $("guided-profile").value = record.profile;
+    renderGuidedProfile();
+    $("guided-draft").textContent = $("guided-profile").value ? "Draft restored in this tab" : "Your team changed. Select a profile.";
+  }
+}
+$("guided-form").addEventListener("input", saveGoalDraft);
+$("guided-form").addEventListener("change", saveGoalDraft);
+$("guided-mode").onchange = $("guided-outcome").onchange = () => renderGuidedChoices();
 $("guided-profile").onchange = renderGuidedProfile;
-$("guided-example").onclick = () => {
+$("guided-example").onclick = fillGoalExample;
+function fillGoalExample() {
   $("guided-title").value = "Check the member export";
   $("guided-criteria").value = "The CSV contains m01, m02 and m03 exactly once each.";
   $("guided-path").value = "examples/check-only/members.csv";
   $("guided-column").value = "id"; $("guided-expected").value = "m01\nm02\nm03";
-};
+  $("guided-check").open = false;
+  describeCsv();
+  saveGoalDraft();
+}
 $("guided-form").onsubmit = async event => {
   event.preventDefault();
   if (busy || planning.isBusy() || goalPanel.hidden) return;
   const outcome = $("guided-outcome").value, mode = $("guided-mode").value;
   const title = $("guided-title").value.trim(), criteria = $("guided-criteria").value.trim();
   const profile = $("guided-profile").value;
-  if (!title || !criteria || !ApolloJourney.choices(guidedProfiles, mode, outcome).some(p => p.name === profile)) {
+  if (!title || !criteria || !ApolloJourney.choices(guidedProfiles, mode, outcome).some(p => ApolloJourney.choiceKey(p) === profile)) {
     $("guided-message").textContent = "Enter a goal, success criteria and compatible profile."; return;
   }
   if (!discard()) return;
   const values = {outcome, mode, path:$("guided-path").value, column:$("guided-column").value,
     expected:$("guided-expected").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)};
   if (outcome === "check" && (!values.path.trim() || !values.column.trim() || !values.expected.length)) {
+    $("guided-check").open = true;
     $("guided-message").textContent = "Complete the check inputs."; return;
   }
   let created = false;
   $("guided-form").inert = true;
+  $("guided-message").textContent = "Saving the goal and preparing tasks…";
   try {
     await work(async () => {
-      const result = await api("create", {title, criteria, profile});
+      const choice = guidedProfiles.find(item => ApolloJourney.choiceKey(item) === profile);
+      const team = choice?.project_default ? {expected_default:choice.project_default} : {profile};
+      const result = await api("create", {title, criteria, ...team});
       created = true;
-      sessionStorage.setItem(ApolloProjects.key("guided:" + result.id), "1");
+      try {
+        sessionStorage.removeItem(ApolloProjects.key("goal-draft"));
+        sessionStorage.removeItem(ApolloProjects.key("goal-title"));
+        sessionStorage.setItem(ApolloProjects.key("guided:" + result.id), "1");
+      } catch {}
+      $("guided-form").reset();
+      $("first-title").value = "";
+      $("guided-team").open = false;
+      $("guided-draft").textContent = "";
       rememberNavigation("guided:" + result.id, "1");
       goalPanel.hidden = true;
       accept(result); guidedMode = true; journeyState(); await refreshCatalog();
@@ -1646,7 +1806,7 @@ $("guided-form").onsubmit = async event => {
       } catch (error) {
         throw Error("Goal saved, but starting work could not be saved. Add or repair the work draft: " + error.message);
       }
-      say("Goal and starting work saved. Review the team, runtime, inputs and any required checks before preview.");
+      say("");
     });
     if (created) await planning.openForWork();
     else $("guided-message").textContent = $("notice").textContent;
@@ -1682,9 +1842,11 @@ function renderTaskLinks() {
   const key = JSON.stringify([draft.id,selected,dirty,view.loaded,view.busy,view.jobs,nodes().map(node => [node.id,node.display_name,node.needs,node.effective_context,node.context])]);
   if (panel.renderedKey === key) return;
   panel.renderedKey = key;
-  panel.replaceChildren(element("h3", "Assigned tasks"));
+  panel.replaceChildren();
+  panel.classList.toggle("journey-card", view.loaded || dirty);
+  if (view.loaded || dirty) panel.append(element("h3", "Assigned tasks"));
   if (dirty) { panel.append(element("p", "Save the team draft to load or edit its work.", "hint")); return; }
-  if (!view.loaded) panel.append(button("Load work", () => planning.openForWork()));
+  if (!view.loaded) panel.append(button("View assigned tasks", () => planning.openForWork()));
   else {
     const tasks = ApolloJourney.taskConnections(view.jobs, nodes(), selected);
     if (!tasks.length) panel.append(element("p", "No tasks assigned in this draft.", "hint"));

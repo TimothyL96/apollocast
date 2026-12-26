@@ -1,6 +1,6 @@
 # Cognitive foundation (G07 follow-up checkpoint)
 
-This is a usable, bounded foundation on the existing assignment/profile store, frozen plan, scheduler, journal and review engine. It is not complete P09/P11 acceptance. All mechanisms below are optional; an ordinary approved plan still uses its original execution contract. No learned controller, model planner, embedding provider or separate scheduler is required. See [TODO](../TODO.md) for the complete acceptance gates and [collective inference](collective-inference.md) for the target architecture.
+This is a usable, bounded foundation on the existing assignment/profile store, frozen plan, scheduler, journal and review engine. It is not complete P09/P11 acceptance. All mechanisms below are optional; an ordinary approved plan still uses its original execution contract. No learned controller, model planner, embedding provider or separate scheduler is required. See [original requirements](project-history/apollo-audit-ledger.md#dependency-ordered-delivery-packets) for the acceptance criteria and [collective inference](collective-inference.md) for the target architecture.
 
 ## Freeze a bounded work contract
 

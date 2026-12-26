@@ -88,6 +88,8 @@ class ProviderAccessTests(unittest.TestCase):
         routes = {row["id"]: row for row in data["providers"]}
         self.assertTrue(routes["anthropic"]["environment_present"])
         self.assertEqual(routes["anthropic"]["credential"], "present")
+        self.assertEqual(routes["anthropic"]["selection"], "Runtime environment")
+        self.assertEqual(routes["anthropic"]["endpoint"], "https://api.anthropic.com")
         self.assertFalse(routes["chatgpt"]["manageable"])
         self.assertFalse(routes["copilot"]["manageable"])
         read_key.assert_not_called()

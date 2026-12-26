@@ -171,7 +171,11 @@ def main():
                             ("tool", "inspect, prepare, verify or run pinned project tools"),
                             ("plan", "preview and approve an assignment execution plan"),
                             ("run", "start, inspect or control an approved local run"),
+                            ("task", "inspect and control durable task ownership"),
                             ("amend", "preview or approve selective rework of a reviewed candidate"),
+                            ("context", "review task context and manage project notes"),
+                            ("agent", "manage project agents and their availability"),
+                            ("quota", "inspect and configure shared account usage limits"),
                             ("trial", "preview, run or replay paired no-paid local-check fixtures"),
                             ("research", "register and compare controlled research experiments"),
                             ("mcp", "serve and manage scoped external delegation proposals"),
@@ -188,6 +192,14 @@ def main():
                 from tool_catalog.cli import configure, execute
             elif name in ("plan", "run"):
                 from run_engine.cli import configure, execute
+            elif name == "task":
+                from run_engine.task_cli import configure, execute
+            elif name == "context":
+                from run_engine.task_context import configure, execute
+            elif name == "agent":
+                from run_engine.agents import configure, execute
+            elif name == "quota":
+                from run_engine.usage_limits import configure, execute
             elif name == "mcp":
                 from run_engine.delegation_mcp import configure, execute
             elif name == "trial":
@@ -229,7 +241,7 @@ def main():
             raise ValueError("the selected project must be an existing directory")
         if args.command == "assignment":
             args.command = "ticket"
-        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "trial", "research", "amend", "review", "patch-check", "intake", "mcp", "capability"):
+        if args.command in ("ticket", "profile", "ui", "tool", "plan", "run", "task", "context", "agent", "quota", "trial", "research", "amend", "review", "patch-check", "intake", "mcp", "capability"):
             return execute(args, project) or 0
         if args.command in ("integrations", "runtime-check", "integration-check", "integration-version", "integration-preflight", "integration-credential"):
             import json

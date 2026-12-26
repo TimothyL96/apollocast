@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from orchestrate import RUNS
 from run_engine import adapters, edits, journal, planner, process, registration, review, scheduler
+from tests.codex_fixture import mock_cli, mock_invocation
 from team_builder.model import ROLE_INSTRUCTIONS
 from team_builder.runs import perform as run_request
 from team_builder.store import Conflict, perform
@@ -26,6 +27,7 @@ class SourceEditTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="apollo-edits-")
         self.addCleanup(directory.cleanup)
         self.area = Path(directory.name).resolve()
+        mock_cli(self, self.area)
         self.project = self.area / "source"
         self.project.mkdir()
         (self.project / RUNS).mkdir(parents=True)
@@ -46,6 +48,8 @@ class SourceEditTests(unittest.TestCase):
         self.git("commit", "-qm", "Fixture")
         self.ticket = perform(self.project, "create", dict(title="Export", criteria="All filtered rows",
                                                            profile="Delivery"))
+        self.ticket["team"]["nodes"][1]["settings"] = dict(harness="codex")
+        self.ticket = perform(self.project, "update", self.ticket)
         self.job = dict(id="edit-export", kind="edit", seat="worker-2", instruction="Remove the page limit.",
                         paths=["src/", "context.txt"], write_paths=[self.path])
 
@@ -91,7 +95,7 @@ class SourceEditTests(unittest.TestCase):
         run = digest(plan)
         journal.save_approval(self.project, plan, run)
         with mock.patch.object(planner, "readiness", return_value={"edit-export": {"ready": True}}), \
-                mock.patch.object(adapters, "prepare_adapter", side_effect=adapter_fixture), \
+                mock.patch.object(adapters, "prepare_adapter", side_effect=mock_invocation(adapter_fixture)), \
                 mock.patch.object(process, "execute", side_effect=contained_fixture):
             status = scheduler.execute(self.project, run)
         attempt, = status["jobs"]["edit-export"]["attempts"]

@@ -47,7 +47,7 @@ Build **portable project memory, scoped retrieval and a readable handoff** into 
 | CodeGraph | Adopt the distinction between when a decision applied and when it was recorded. Keep storage replaceable. |
 | Anthropic | Keep searchable evidence beneath summaries. Curate the small portion loaded on resume and give each contribution a clear owner. |
 
-The [roadmap](../TODO.md) places continuity in 2F.2, resume and memory controls in 3D.1 and 3D.3, and reusable lessons in P11.4f. R03 covers optional provider expansion. These are end-product decisions. The following section describes what works today.
+See [task continuity](run-engine.md#task-continuity-and-recurring-work) for 2F.2, [the return path](swarm-ux.md#from-goal-to-review) for 3D.1 and 3D.3, and [reviewed lessons](research-lab.md#reusable-lessons-from-task-feedback) for P11.4f. R03 covers optional provider expansion.
 
 ## What Apollo already knows
 

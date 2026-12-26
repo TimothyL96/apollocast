@@ -122,7 +122,7 @@ class RunApiTests(unittest.TestCase):
                    "Origin": origin or url}
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=15)
         try:
-            endpoint = "/api/" + (action if action.startswith(("plan-draft", "profile-", "research-")) else "runs-" + action)
+            endpoint = "/api/" + (action if action.startswith(("plan-draft", "profile-", "research-", "tasks-")) else "runs-" + action)
             connection.request("POST", endpoint, json.dumps(document), headers)
             response = connection.getresponse()
             result = json.loads(response.read())
@@ -137,6 +137,28 @@ class RunApiTests(unittest.TestCase):
     def plan_args(self):
         return dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=self.spec,
                     workspace_slots=1)
+
+    def test_task_lifecycle_is_project_scoped_and_does_not_admit_work(self):
+        self.post("tasks-list", {}, expected=403, token="other-token")
+        self.assertEqual(self.post("tasks-list", {})["tasks"], [])
+        task = self.post("tasks-create", dict(title="Review export", assignment=self.ticket["id"], agent="local-check"))
+        args = dict(self.plan_args(), task=task["id"], workspace_slots=2)
+        first = self.post("plan", args)
+        approved = self.post("approve", dict(args, digest=first["id"]))
+        self.assertEqual(approved["task"]["approval"], first["plan"]["task"])
+        self.assertEqual(approved["jobs"]["check"]["attempts"], [])
+        current = self.post("tasks-status", dict(id=task["id"]))
+        stale = dict(action="restart", id=task["id"], revision=task["revision"])
+        self.post("tasks-change", stale, expected=409)
+        newer = self.post("tasks-change", dict(stale, revision=current["revision"]))
+        self.assertEqual(newer["id"], first["plan"]["task"]["id"])
+        self.assertEqual(newer["generation"], 2)
+        self.assertNotEqual(newer["conversation"], current["conversation"])
+        self.assertNotIn("start", self.post("status", {"id": first["id"]})["controls"])
+        self.post("approve", dict(args, digest=first["id"]), expected=409)
+        second = self.post("plan", args)
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(self.post("approve", dict(args, digest=second["id"]))["state"], "approved")
 
     def test_delegation_operator_queue_approval_and_revocation_http(self):
         from run_engine import delegation

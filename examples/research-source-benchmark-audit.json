@@ -1,0 +1,18 @@
+{
+  "kind": "source",
+  "definition": {
+    "title": "SWE-bench Verified audit for frontier coding evaluation",
+    "citation": "https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/",
+    "date": "2026-02-23",
+    "status": "reported",
+    "method": "Publisher audit of tasks that one evaluated system did not reliably solve. Engineers independently reviewed the task and tests. The publisher also probed whether evaluated models could reproduce public problem or fix details.",
+    "sample": "138 selected tasks from the 500-task SWE-bench Verified suite.",
+    "comparator": "Agreement between task requirements and test behavior, with separate evidence of prior exposure to published tasks and solutions.",
+    "route_settings": "Publisher evaluation. The related task and test data are outside this source registration.",
+    "resources": "The report describes 64 independent runs used to identify inconsistent solves. This record establishes no comparable spend or deployment cost.",
+    "findings": "The publisher reported test or task design problems in 59.4% of the selected audit cases and found signs of prior exposure among the evaluated models.",
+    "limitations": "The audit selected difficult cases. Its defect rate cannot be treated as a random estimate for all benchmark tasks. No independent replication was conducted here.",
+    "applicability": "Use as motivation to check grader validity and training contamination. Do not use as performance evidence about Apollo or as held-out test authorization.",
+    "license": "Public citation metadata only. No benchmark tasks, solutions, grader files or repository materials included."
+  }
+}

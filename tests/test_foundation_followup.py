@@ -16,6 +16,7 @@ from team_builder import runs
 from team_builder.store import perform
 from tool_catalog.checks import digest
 from tests import patched_environment, test_run_engine
+from tests.codex_fixture import script_help
 
 
 class FollowupContracts(TestCase):
@@ -209,7 +210,7 @@ class FollowupRuns(TestCase):
         self.git(self.project,"add","source.txt")
         self.git(self.project,"commit","-qm","targeted source")
         cli = self.workspace / "codex"
-        cli.write_text(f"#!{sys.executable}\n" + '''import sys
+        cli.write_text(script_help(f"#!{sys.executable}\n" + '''import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -233,7 +234,7 @@ else:
    sys.exit(9)
   assert 'fresh-activation-not-native-resume' in text and 'failed' in text
   out.write_text('verified structured handoff')
-''', encoding="utf-8")
+'''), encoding="utf-8")
         cli.chmod(0o700)
         home = self.workspace / "codex-home"
         home.mkdir()

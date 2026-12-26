@@ -374,24 +374,53 @@ window.ApolloPlanning = (() => {
       }
     }
 
+    const options = $("plan-options");
+    function showOptions(show) {
+      options.setAttribute("aria-expanded", String(show));
+    }
+    options.onclick = () => showOptions(options.getAttribute("aria-expanded") !== "true");
+    function taskSummary(jobs) {
+      if (jobs.length !== 1) return jobs.length + " tasks";
+      const job = jobs[0];
+      if (job.kind === "tool" && job.tool === "csv-rows@1.0.0") return "Local CSV check";
+      return (job.kind === "edit" ? "Patch" : job.kind === "harness" ? "Report" : "Check") + " · " + seatName(job.seat);
+    }
     function controls() {
       const stale = basedOn && basedOn !== assignment.revision;
       $("execution-state").textContent = teamDirty ? "Save the assignment to plan from its latest revision." :
         stale ? "Review and save this plan against assignment revision " + assignment.revision + "." :
         dirty ? "Unsaved plan draft" : revision ? "Plan draft · revision " + revision :
         spec ? "No saved plan draft" : "";
-      $("execution-guidance").textContent = teamDirty || stale || !spec ? "" :
-        !spec.jobs.length ? "Add a task or import a specification to begin." :
-        dirty ? "Save your plan to review task inputs and permissions." :
-        "Preview the saved plan against committed files and check job readiness.";
+      const ready = !teamDirty && !stale && !dirty && revision && spec?.jobs.length;
+      $("execution-heading").textContent = ready ? taskSummary(spec.jobs) : "Plan tasks";
+      const job = ready && spec.jobs.length === 1 && spec.jobs[0];
+      if ($("team-page").dataset.journey && job?.tool === "csv-rows@1.0.0" && job.input?.path) $("execution-state").textContent = job.input.path;
+      const guidance = teamDirty || stale || !spec ? "" :
+        !spec.jobs.length ? "Add a task or import a specification to preview." :
+        dirty ? "Save the plan draft to preview your changes." : "";
+      $("execution-guidance").textContent = guidance;
       $("execution-team-save").hidden = !teamDirty;
       $("execution-fields").inert = !editable();
+      if (spec && (!spec.jobs.length || stale)) showOptions(true);
       $("execution-reload").disabled = Boolean(teamDirty || busy);
       $("execution-save").disabled = !editable() || (!dirty && !stale);
+      $("execution-save").hidden = !dirty && !stale;
+      $("execution-save").title = teamDirty ? "Save the team first." : "Save these tasks without running them.";
+      $("execution-reload").title = teamDirty ? "Save the team first." : "Load the latest saved tasks.";
       $("execution-save").classList.toggle("primary", !teamDirty && Boolean(dirty || stale));
       $("execution-preview").classList.toggle("primary", !teamDirty && !dirty && !stale && Boolean(revision));
       $("execution-preview").disabled = !editable() || !revision || !spec.jobs.length || dirty || Boolean(stale);
-      $("execution-add").disabled = !editable() || spec.jobs.length >= planningLimits().jobs;
+      const beforePreview = teamDirty || stale ? $("execution-state").textContent : guidance;
+      $("execution-preview").title = busy ? "Wait for the current operation." :
+        beforePreview || (!spec ? "Load the saved tasks first." : "Check files and permissions without starting work.");
+      $("execution-preview").setAttribute("aria-describedby",
+        (teamDirty || stale ? "execution-state" : "execution-guidance") + " execution-message");
+      const full = Boolean(spec && spec.jobs.length >= planningLimits().jobs);
+      $("execution-add").disabled = !editable() || full;
+      $("execution-limit").hidden = !full;
+      $("execution-limit").textContent = full ? "Task limit reached. Remove a task to add another." : "";
+      $("execution-add").title = full ? $("execution-limit").textContent :
+        teamDirty ? "Save the team first." : "Add a task to this draft.";
       document.dispatchEvent(new Event("apollo-plan-change"));
     }
     function clearPreview() {
@@ -430,6 +459,7 @@ window.ApolloPlanning = (() => {
       spec = revision = basedOn = head = reviewKinds = active = busy = undefined;
       dirty = false;
       panel.hidden = true;
+      showOptions(false);
       open.setAttribute("aria-expanded", "false");
       $("execution-import").value = "";
       jobFilter.value = "";
@@ -504,6 +534,7 @@ window.ApolloPlanning = (() => {
       const save = $("execution-save");
       const moveFocus = document.activeElement === save;
       await request(async current => {
+        message("Saving plan draft…");
         const saved = await api("plan-draft-save", {...getArgs(), spec});
         if (!current()) return;
         revision = saved.revision;
@@ -778,6 +809,19 @@ window.ApolloPlanning = (() => {
             if (!nativeEligible)
               parent.append(element("p", "Remove this tool call or include approved native tool calls in the owning seat’s context.", "hint"));
           }
+        }
+        if (job.observe_native_children === true || (!job.merge && !job.acceptance && owner?.effective?.harness === "codex")) {
+          const label = element("label", null, "execution-flag");
+          const observe = element("input");
+          observe.type = "checkbox";
+          observe.checked = job.observe_native_children === true;
+          observe.onchange = () => {
+            if (observe.checked) job.observe_native_children = true;
+            else delete job.observe_native_children;
+            changed();
+          };
+          label.append(observe, " Show reported native child activity");
+          parent.append(label);
         }
         const timeout = textField(parent, "Timeout in seconds (optional)", job.timeout_seconds, value => {
           if (value) job.timeout_seconds = Number(value);
@@ -1409,8 +1453,14 @@ window.ApolloPlanning = (() => {
           (exchange.rules ??= []).push({when:"initial", member:members[0],kind:exchange.kinds[0],message:""});
           changed(true);
         });
-        add.disabled = !members.length || !exchange.kinds.length || exchange.rules?.length >= 64;
+        const reason = !members.length ? "Choose a responder first." : !exchange.kinds.length ?
+          "Select a question type first." : exchange.rules?.length >= 64 ? "The limit is 64 questions." : "";
+        add.disabled = Boolean(reason);
         area.append(add);
+        if (reason) {
+          add.title = reason;
+          area.append(element("p",reason,"hint"));
+        }
       }
       parent.append(area);
     }
@@ -1645,8 +1695,10 @@ window.ApolloPlanning = (() => {
           }
         }));
       }
-      if (spec.jobs.length && !authorJobs.length) {
-        parent.append(element("p", "Assign an author job to a non-reviewer seat to bind a criterion.", "hint"));
+      if (add.disabled) {
+        add.title = !authorJobs.length ? "Give a task to a non-reviewer to bind a criterion." :
+          !choices.length ? "Save a criterion of up to 4,000 characters." : "The limit is 128 criteria.";
+        parent.append(element("p", add.title, "hint"));
       }
       if (!spec.review) return;
       const review = spec.review;
@@ -1739,13 +1791,24 @@ window.ApolloPlanning = (() => {
         const args = getArgs();
         clearPreview();
         message("Resolving the saved plan against committed files…");
+        const task = ApolloTasks.selection(assignment.id);
+        const occurrence = ApolloTasks.occurrence(assignment.id);
+        if (task) args.task = task;
+        if (occurrence) args.occurrence = occurrence;
         const result = await api("runs-plan", args);
+        if (task !== ApolloTasks.selection(assignment?.id) || occurrence !== ApolloTasks.occurrence(assignment?.id)) return;
         if (!current() || teamDirty || assignment.revision !== args.revision) return;
         const updateSummary = renderPreview(result);
         const readiness = $("execution-readiness");
         if (window.ApolloReadiness) {
           readiness.hidden = false;
-          ApolloReadiness.render(readiness, result, {
+          const checks = element("details",null,"plan-identity");
+          checks.open = Object.values(result.readiness).some(report => !report.ready || report.approval_blocked);
+          checks.append(element("summary","Readiness and permissions"));
+          const body = element("div");
+          checks.append(body);
+          readiness.replaceChildren(checks);
+          ApolloReadiness.render(body, result, {
             prepare: values => api("runs-prepare-job", {...args, ...values, plan_id:result.id}),
             refresh: preview,
             changed: updateSummary,
@@ -1764,10 +1827,12 @@ window.ApolloPlanning = (() => {
       const status = element("p");
       status.setAttribute("role", "status");
       const guided = !$("guided-steps").hidden;
-      const office = element("a", guided ? "Review & start in Live Office" : "Open Live Office", "primary execution-office");
+      const office = element("a", guided ? "Review plan in Live Office" : "Open Live Office", "primary execution-office");
       const url = new URL(ApolloProjects.url("/office"), location.origin);
       url.searchParams.set("assignment", result.plan.assignment.id);
       url.searchParams.set("assignment_revision", result.plan.assignment.revision);
+      if (result.plan.task) url.searchParams.set("task", result.plan.task.id);
+      if (result.plan.occurrence) url.searchParams.set("occurrence", result.plan.occurrence.id);
       if (guided) url.searchParams.set("journey", "review");
       if (result.draft_revision != null) url.searchParams.set("draft_revision", result.draft_revision);
       office.href = url;
@@ -1776,6 +1841,8 @@ window.ApolloPlanning = (() => {
           .find(article => result.readiness[article.dataset.job]?.approval_blocked);
         const heading = job?.querySelector("h4");
         if (heading) {
+          const checks = heading.closest("details.plan-identity");
+          if (checks) checks.open = true;
           heading.tabIndex = -1;
           heading.focus();
         }
@@ -1790,7 +1857,7 @@ window.ApolloPlanning = (() => {
         const held = reports.filter(report => !report.ready).length;
         status.textContent = blocked ? blocked + (blocked === 1 ? " task blocks" : " tasks block") + " approval. Review the task readiness details." :
           (held ? held + (held === 1 ? " task is" : " tasks are") + " held at preview. " : "All tasks are ready at preview. ") +
-          "Live Office checks this assignment again before run approval.";
+          "Approval comes next.";
         office.hidden = Boolean(blocked);
         review.hidden = !blocked;
         edit.hidden = !blocked;
@@ -1810,7 +1877,9 @@ window.ApolloPlanning = (() => {
         const count = plan.jobs.filter(job => job.kind === kind).length;
         return count ? [`${count} ${label.toLowerCase()}${count === 1 ? "" : "s"}`] : [];
       }).join(" · ");
-      const overview = element("p", `${plan.jobs.length} planned task${plan.jobs.length === 1 ? "" : "s"} · ${counts}. ${plan.review ? "Independent acceptance review configured." : "No separate acceptance review configured."} Approve the exact plan before starting. Cost is not estimated here.`, "hint");
+      const paid = plan.jobs.some(job => job.kind !== "tool" && !job.merge);
+      const overview = element("p", [counts, plan.review ? "Independent review" : "No independent review",
+        paid ? "Account charges may apply. Cost unknown." : "Local only"].join(" · "), "hint");
       const identity = element("details",null,"plan-identity");
       identity.append(element("summary","Plan identity and execution limits"), facts([
         ["Assignment", plan.assignment.title + " · revision " + plan.assignment.revision],
@@ -1844,12 +1913,14 @@ window.ApolloPlanning = (() => {
         ["Subtree resource limits", plan.work_contract?.group_limits ? Object.entries(plan.work_contract.group_limits).map(([id, g]) => id + ": " + (g.max_activations ?? "root") + " claims / " + (g.max_parallel ?? "root") + " concurrent · " + g.jobs.join(", ")).join("\n") : null],
         ["Protected managed descendants", plan.work_contract?.managed_child_limit !== undefined ? plan.work_contract.managed_child_limit + " approvals reserved · depth " + (plan.work_contract.managed_child_max_depth ?? 1) + (plan.work_contract.managed_child_max_parallel ? " · " + plan.work_contract.managed_child_max_parallel + " concurrent descendants" : "") : null],
       ]));
-      parent.append(title, overview, ApolloReadiness.accessSummary(plan), summary, identity);
+      parent.append(title, overview, ApolloReadiness.accessSummary(plan), summary);
+      ApolloReadiness.planAdvice(parent,result,id => { clearPreview(); controls(); openForWork(id); });
+      parent.append(identity);
       for (const job of plan.jobs) {
         const owner = plan.assignment.seats.find(seat => seat.id === job.seat);
         const guidance = key => !job.acceptance && (!job.context || job.context.effective.includes(key));
         const card = element("details", null, "execution-preview-job");
-        card.open = job.id === active;
+        card.open = Boolean(result.readiness?.[job.id]?.approval_blocked);
         card.append(element("summary", job.id + " · " + (owner?.name || job.seat)),
           facts([
             ["Task type", job.merge ? (job.merge.kind === "unverified-exact-recheck-preview" ? "Exact candidate recheck" : "Deterministic checked merge") : kinds[job.kind]], ["Task instruction", job.instruction],
@@ -1915,8 +1986,8 @@ window.ApolloPlanning = (() => {
       }
       const review = plan.review_checkpoint;
       if (review) {
-        const card = element("div", null, "execution-criterion");
-        card.append(element("h4", "Criterion observations"),
+        const card = element("details", null, "execution-criterion");
+        card.append(element("summary", "Criterion observations"),
           facts([["Review", review.reviewer ? seatName(review.reviewer) : "Independent human reviewer"],
             ["Author jobs", review.authors.map(author => author.job).join(", ")]]));
         for (const item of review.criteria) card.append(facts([
@@ -1937,6 +2008,7 @@ window.ApolloPlanning = (() => {
       togglePanel(true);
       if (!spec) await load();
       if (!spec || !editable() || assignment?.id !== assignmentId || (add && selectedSeat() !== owner)) return;
+      if (add || jobId) showOptions(true);
       if (add) $("execution-add").click();
       else if (jobId && spec.jobs.some(job => job.id === jobId)) {
         active = jobId;

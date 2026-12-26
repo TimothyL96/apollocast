@@ -193,6 +193,7 @@ GRAPH_PRESETS = {
         observers=[dict(seat="watch", mode="advisory", cadence="final", events=["attempt-failed", "job-blocked"], limit=25)]),
 }
 PRESETS = dict(LEGACY_PRESETS, **GRAPH_PRESETS)
+DEFAULT_PROFILE = "Graph / Focused solo"
 
 
 def integer(value, label, upper):

@@ -16,6 +16,8 @@ from .limits import MAX_SLOTS
 
 
 MAX_ATTEMPTS = 3
+# Transient text and observed child milestones cannot change an operator's control target.
+NON_REVISION_EVENTS = ("control-stale", "control-rejected", "attempt-progress", "direct-stream", "native-child-observed")
 DISPATCH_STATES = {
     "start": ("approved",),
     "resume": ("paused",),
@@ -36,11 +38,25 @@ def base_plan(plan):
     return {key: value for key, value in plan.items() if key != "amendment"}
 
 
-def same_execution_inputs(previous, following, before, after):
+def approved_task_owner(db, run):
+    from . import tasks
+
+    link = tasks.linked(db, run)
+    return (json.loads(link["pin"]) if link is not None and tasks.run_reference(db, run) == link["task"] else None)
+
+
+def same_execution_inputs(previous, following, before, after, *, prior_owner=None):
     """Carry only exact approval context and identical job inputs."""
+    from . import task_context, task_continuity, task_inbox
+
     fields = ("schema", "workspace", "project", "commit", "workspace_slots", "project_slots",
               "run_slots", "assignment")
     return (before == after and all(previous[field] == following[field] for field in fields)
+            and (previous.get("task") == following.get("task") or
+                 "task" not in previous and following.get("task") == prior_owner)
+            and task_context.recipient(previous, before) == task_context.recipient(following, after)
+            and task_inbox.owner_input(previous, before) == task_inbox.owner_input(following, after)
+            and task_continuity.render(previous, before) == task_continuity.render(following, after)
             and (before["id"] in previous["satisfaction"]) == (after["id"] in following["satisfaction"])
             and (before["kind"] != "edit" or previous["delivery"]["scope_sha256"] ==
                  following["delivery"]["scope_sha256"]))
@@ -63,7 +79,8 @@ def job_attempt(db, run, plan, job):
         raise ValueError("Original attempt is missing or changed for " + job["id"])
     original = json.loads(origin_row["plan"])
     prior_job = next((candidate for candidate in original["jobs"] if candidate["id"] == job["id"]), None)
-    if (digest(original) != origin or not same_execution_inputs(original, plan, prior_job, job)
+    if (digest(original) != origin or not same_execution_inputs(
+            original, plan, prior_job, job, prior_owner=approved_task_owner(db, origin))
             or job.get("candidate") or "acceptance" in job):
         raise ValueError("Original attempt inputs changed for " + job["id"])
     return row, original, provenance
@@ -269,7 +286,7 @@ def matching_events(db, run, *, attempt=None, kind=None):
 
 def revision(db, run):
     for row in db.execute("SELECT id,document FROM events WHERE run=? ORDER BY cursor DESC", (run,)):
-        if json.loads(row[1])["kind"] not in ("control-stale", "control-rejected", "attempt-progress"):
+        if json.loads(row[1])["kind"] not in NON_REVISION_EVENTS:
             return row[0]
     return None
 
@@ -342,8 +359,36 @@ def attempt_metrics(state, events, result, captured_at):
     return dict(elapsed_ms=elapsed(started, end), progress=progress, usage=usage)
 
 
+@contextmanager
+def approval_connection(workspace, limit):
+    """Prepare the ordinary workspace ledger and serialize its initial writers."""
+    with registration.approve(workspace) as admissions, connection(workspace, write=True) as db:
+        if admissions:
+            registration.verify_journal(db, workspace, admissions)
+        initialize(db)
+        db.execute("INSERT OR IGNORE INTO policy VALUES (1,?)", (limit,))
+        if db.execute("SELECT slots FROM policy WHERE id=1").fetchone()[0] != limit:
+            raise ValueError("The workspace limit changed. Preview the plan again.")
+        yield db
+
+
+def bind_project(project, workspace, cap, *, db=None):
+    if db is None:
+        with database(project) as project_db:
+            project_db.execute("BEGIN IMMEDIATE")
+            bind_project(project, workspace, cap, db=project_db)
+        return
+    db.execute("CREATE TABLE IF NOT EXISTS execution_binding (id INTEGER PRIMARY KEY "
+               "CHECK(id=1), workspace TEXT NOT NULL, slots INTEGER NOT NULL)")
+    current = db.execute("SELECT workspace,slots FROM execution_binding WHERE id=1").fetchone()
+    policy = (str(workspace), cap)
+    if current and current != policy:
+        raise ValueError("This project was bound to a different execution policy")
+    db.execute("INSERT OR IGNORE INTO execution_binding VALUES (1,?,?)", policy)
+
+
 def save_approval(project, plan, expected, *, draft_revision=None):
-    from . import candidate_lifecycle, contracts, delegation, fresh_actions, managed_replies, policy, preparation
+    from . import candidate_lifecycle, contracts, delegation, fresh_actions, managed_replies, policy, preparation, tasks
 
     policy.require(plan)
     validate(HASH, expected, "plan digest")
@@ -362,13 +407,8 @@ def save_approval(project, plan, expected, *, draft_revision=None):
         preparation.require_approval(project_db, plan, expected, project=project)
         delegation.require_approval(project_db, plan, project=project)
         managed_replies.require_current(project, plan, project_db=project_db)
-    with registration.approve(workspace) as admissions, connection(workspace, write=True) as db:
-        if admissions:
-            registration.verify_journal(db, workspace, admissions)
-        initialize(db)
-        db.execute("INSERT OR IGNORE INTO policy VALUES (1,?)", (plan["workspace_slots"],))
-        if db.execute("SELECT slots FROM policy WHERE id=1").fetchone()[0] != plan["workspace_slots"]:
-            raise ValueError("The workspace limit changed. Preview the plan again.")
+    preparation.require_native_compatibility(plan, project=project)
+    with approval_connection(workspace, plan["workspace_slots"]) as db:
         # No other write path holds the project DB while acquiring the workspace DB.
         # A crash after binding but before approval commits can repeat this approval.
         with database(project) as project_db:
@@ -379,22 +419,19 @@ def save_approval(project, plan, expected, *, draft_revision=None):
             managed_replies.require_current(project, plan, db=db, project_db=project_db)
             fresh_actions.require_current(project, plan, db=db)
             preparation.require_head(project, plan)
-            project_db.execute("CREATE TABLE IF NOT EXISTS execution_binding (id INTEGER PRIMARY KEY "
-                               "CHECK(id=1), workspace TEXT NOT NULL, slots INTEGER NOT NULL)")
-            current = project_db.execute("SELECT workspace,slots FROM execution_binding WHERE id=1").fetchone()
-            policy = (str(workspace), plan["project_slots"])
-            if current and current != policy:
-                raise ValueError("This project was bound to a different execution policy")
-            project_db.execute("INSERT OR IGNORE INTO execution_binding VALUES (1,?,?)", policy)
+            bind_project(project, workspace, plan["project_slots"], db=project_db)
         contracts.require_child_allowance(db, plan, expected)
-        row = db.execute("SELECT plan FROM execution WHERE id=?", (expected,)).fetchone()
+        row = db.execute("SELECT plan,owner FROM execution WHERE id=?", (expected,)).fetchone()
         if row is not None:
             if json.loads(row["plan"]) != plan:
                 raise ValueError("Plan digest collision or journal changed")
+            if row["owner"] is None or tasks.linked(db, expected) is not None or "task" in plan:
+                tasks.bind_approval(db, plan, expected)
             delegation.record_admission(db, plan, expected)
             return
         db.execute("INSERT INTO execution(id,project,plan,state,owner) VALUES (?,?,?,'approved',NULL)",
                    (expected, plan["project"], encoded(plan)))
+        tasks.bind_approval(db, plan, expected)
         db.executemany("INSERT INTO jobs(run,id,state) VALUES (?,?,'pending')",
                        ((expected, job["id"]) for job in plan["jobs"]))
         delegation.record_admission(db, plan, expected)
@@ -426,6 +463,8 @@ def location(project):
 
 
 def status_snapshot(db, project, workspace, run, after):
+    from . import decisions, tasks
+
     captured_at = timestamp()
     row = get_run(db, project, workspace, run)
     plan = json.loads(row["plan"])
@@ -450,9 +489,14 @@ def status_snapshot(db, project, workspace, run, after):
         "SELECT cursor,document FROM events WHERE run=? AND cursor>? ORDER BY cursor", (run, after))]
     revision_id = revision(db, run)
     successor = superseded_by(db, run)
+    task = tasks.run_view(db, run)
+    blocker = tasks.dispatch_problem(db, run, plan) if task else None
+    pending = successor is None and dispatch_intent(db, run, row["state"], revision_id) is not None
     return dict(id=run, state=row["state"], reason=row["reason"] if "reason" in row.keys() else None,
                 revision=revision_id, plan=plan, jobs=jobs, events=events, superseded_by=successor,
-                launch_pending=successor is None and dispatch_intent(db, run, row["state"], revision_id) is not None)
+                task=task, task_blocker=blocker, launch_pending=pending,
+                decisions=decisions.project(db, run, plan, row["state"], revision_id, jobs, task, blocker,
+                                            pending, successor))
 
 
 def status(project, run, *, after=0):

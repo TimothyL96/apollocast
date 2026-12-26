@@ -83,7 +83,7 @@ textarea { resize: vertical; }
 #execution-job { display: grid; align-content: start; gap: 12px; padding: 16px 20px; }
 #execution-job > button, .execution-criterion > button { justify-self: start; }
 .execution-pair, .execution-inputs { display: grid; gap: 12px; }
-.execution-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.execution-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items:end; }
 #execution-editor label.field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -272,7 +272,7 @@ h2 { margin: 0; font-size: 22px; font-weight: 740; letter-spacing: -.045em; }
 .assignment-bar { flex-wrap: wrap; margin-bottom: 12px; }
 .assignment-library { margin-left: auto; flex-wrap: wrap; }
 .picker { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 650; }
-.picker select { max-width: min(36vw,360px); }
+.picker select { max-width: min(36vw,360px); text-overflow:ellipsis; }
 .empty,.seat-inspector,dialog { background: var(--panel); border-radius: 14px; }
 .empty { padding: 50px 24px; text-align: center; }
 .empty p { color: var(--muted); }
@@ -857,7 +857,8 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 }
 @media (max-width:760px) {
   .app-header { gap: 6px 12px; padding-inline: 14px; }
-  .picker select { max-width: min(53vw,245px); }
+  #assignment-picker {flex:1 0 100%;min-width:0}
+  #assignment-picker select {width:100%;max-width:100%;min-width:0}
   main { padding: 10px 13px 28px; }
   .setup-nav { margin-bottom: 17px; }
   .canvas[data-view=hierarchy] { max-height: none; }
@@ -1003,6 +1004,17 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 .integration-support-grid h3 { margin: 0; font-size: 16px; }
 .integration-support-grid p { margin: 0; color: var(--muted); font-size: 13px; }
 .integration-support-grid button, .integration-support-grid .integration-status { margin-top: auto; }
+.integration-card-header > div, #inventory-source .inventory-source-head > div { min-width: 0; overflow-wrap: anywhere; }
+.integration-host p:empty { display: none; }
+.integration-technical > .integration-details { margin-inline-start: 10px; }
+#project-grid { grid-template-columns: minmax(0, 780px); }
+#project-page #setup-open-integrations { margin-block-start: 12px; }
+#setup-files li > * { min-width: 0; overflow-wrap: anywhere; }
+#inventory-source .inventory-server-body { grid-template-columns: minmax(0, 1fr); }
+#inventory-source .inventory-observation { border: 0; }
+#inventory-source .inventory-server-config { margin-inline: 12px; }
+:is(#integrations-page,#project-page,#inventory-page,#provider-page) .heading > div { min-width: 0; overflow-wrap: anywhere; }
+:is(#integrations-page,#inventory-page,#provider-page) .integration-details :is(select,pre,code) { max-width: 100%; overflow-wrap: anywhere; }
 .runtime-hint { margin: 5px 0; font-size: 12px; color: var(--muted); }
 
 /* G03-A: evidence stays expandable, without increasing default card density. */
@@ -1010,3 +1022,78 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; o
 .capability-details button { margin-top: 12px; }
 .mcp-effective { margin: 0; padding: 10px 12px; }
 .inventory-server > .inventory-meta { padding: 0 12px; }
+
+/* Ask for the goal before showing assignment or team controls. */
+#setup-more {display:block;margin:0 0 8px auto;min-height:40px;background:transparent;border:0;color:var(--accent)}
+main:has(#team-page[hidden]) #setup-more,
+main:has(#guided-goal:not([hidden])) #setup-more,
+main:not([data-options]):has(#team-page:not([hidden])) .setup-nav,
+main:not([data-options]) :is(#new,#start,.assignment-library,#reload),
+#team-page:has(#empty:not([hidden])) > :is(.heading,#editor,#guided-steps),
+#team-page:has(#empty:not([hidden])) .assignment-bar > :is(#assignment-picker,#guided-new,#guided-resume,#issue-source,#new),
+main:not([data-options]) #team-page:has(#empty:not([hidden])) .assignment-bar,
+#guided-form.loading-goal > :not(#guided-message,.journey-actions),
+#guided-form.loading-goal #guided-create {display:none}
+#team-page:has(#empty:not([hidden])) .assignment-bar {justify-content:center}
+#team-page .empty {background:transparent;padding:clamp(32px,13vh,152px) 0;margin:0 auto;max-width:650px}
+#goal-question {font:650 clamp(1.65rem,4vw,2.4rem)/1.15 system-ui,sans-serif;letter-spacing:-.045em;margin:0 0 24px}
+.goal-entry {display:flex;align-items:center;gap:10px;padding:8px;background:var(--panel);border:1px solid var(--control-edge);border-radius:16px;box-shadow:0 5px 16px #34233c08}
+.goal-entry:focus-within {border-color:var(--focus)}
+#first-title {flex:1 1 0;min-width:0;font:400 1.0625rem/1.5 system-ui,sans-serif;background:transparent;color:var(--ink);border:0;padding:12px;border-radius:8px}
+#first-title::placeholder {color:var(--muted)}
+#guided-first {border:0;border-radius:10px;font-size:1rem;min-height:48px;padding-inline:24px}
+.goal-shortcuts {display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:10px}
+.goal-shortcuts button {min-height:44px;color:var(--accent);background:none;border:0}
+#goal-status:empty {display:none}
+#team-page #guided-goal {max-width:640px;margin:clamp(18px,6vh,64px) auto}
+#team-page #guided-form {grid-template-columns:minmax(0,1fr);gap:12px}
+#team-page #guided-check {padding:0 14px}
+#team-page #guided-check summary {font-size:.9375rem;line-height:1.5;padding-block:12px;font-weight:600;overflow-wrap:anywhere}
+#team-page #guided-check[open] {padding-bottom:16px}
+#team-page #guided-check[open] > :not(summary) {margin-top:10px}
+#team-page #guided-form .journey-actions {border-top:0;padding-top:4px}
+#guided-draft {overflow-wrap:anywhere}
+#team-page .heading h1 {font-size:clamp(1.5rem,3.2vw,2.25rem);letter-spacing:-.04em;line-height:1.15}
+#team-page .heading #hero-brief {margin-top:6px;font-size:.9375rem}
+#team-page .assignment-bar {gap:10px;align-items:center}
+#team-page .assignment-library {margin-inline-start:0}
+#team-page:not([data-journey="2"]) #plan-options,
+main:not([data-options]) #team-page[data-journey="2"]:has(#execution-editor:not([hidden])) .assignment-bar,
+#team-page[data-journey="2"]:has(#execution-editor:not([hidden])) :is(#execution-open,.team-bar,.layout,.team-settings),
+#team-page[data-journey="2"]:has(#execution-editor:not([hidden])) #actions:has(#save[hidden]) #status,
+#team-page[data-journey="2"] #execution-editor:has(#plan-options[aria-expanded="false"]) :is(#execution-fields,#execution-reload,#execution-save:disabled) {display:none}
+#team-page :is(#execution-guidance,#execution-state,#execution-heading,#execution-message,.field,summary,.hint,.task-row button) {overflow-wrap:anywhere}
+#team-page :is(.execution-header > div,.execution-pair > *,.journey-grid > *,.execution-choices,label.field) {min-width:0;max-width:100%}
+#team-page .execution-actions {justify-content:flex-start;gap:8px}
+#team-page :is(.execution-actions,.journey-actions) button {min-height:44px}
+#team-page .journey-grid {align-items:end}
+main:not([data-options]) #team-page[data-journey="2"]:has(#execution-editor:not([hidden])) #actions:has(#save[hidden]) {display:none}
+#team-page #hero-brief {line-height:1.5}
+#execution-limit:not([hidden]) {padding-top:8px;overflow-wrap:anywhere}
+#execution-message:empty {display:none}
+#team-page #selected-work:not(.journey-card) {padding:0}
+#team-page #selected-work:not(.journey-card) button {text-align:center}
+#team-page #seat-inspector .seat-context-control {display:grid;justify-items:stretch}
+#team-page #seat-inspector #seat-context-summary {overflow-wrap:anywhere}
+#team-page #execution-editor :is(select,input,textarea) {max-width:100%}
+#team-page #execution-editor select {text-overflow:ellipsis}
+#execution-result > .hint {font-size:.9375rem}
+#execution-result .plan-access {font-size:.9375rem;font-weight:500;gap:4px 18px;padding-block:6px}
+#execution-result .execution-handoff {margin-block:16px}
+#execution-result > details {margin-block:8px}
+#execution-result > details summary {min-height:40px;padding-block:10px;overflow-wrap:anywhere}
+#execution-result > details:not([open]) {background:var(--panel);border-color:var(--edge)}
+@media(max-width:520px) {
+  #team-page .empty {padding-top:clamp(12px,8vh,70px)}
+  .goal-entry {flex-direction:column;align-items:stretch}
+  #first-title {flex:auto;width:100%}
+  #goal-question {font-size:1.6rem;margin-bottom:18px}
+  #team-page #guided-goal {padding:16px;margin-top:14px}
+  #team-page #guided-form .journey-actions button {width:auto;flex:1}
+  #team-page .execution-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  #team-page .execution-actions .primary {grid-column:1/-1}
+  #team-page .execution-actions button {min-width:0;white-space:normal;overflow-wrap:anywhere}
+  #team-page #execution-editor {margin-top:14px}
+  #team-page .journey-steps:not([hidden]) {gap:6px}
+  #team-page .journey-steps > button {flex:auto}
+}

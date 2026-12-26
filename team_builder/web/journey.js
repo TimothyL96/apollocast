@@ -4,6 +4,7 @@
 window.ApolloJourney = (() => {
   const steps = ["Goal", "Team & work", "Review & start", "Live Office"];
   const byName = (a, b) => a.name.localeCompare(b.name);
+  const choiceKey = profile => profile.project_default ? "@project-default-profile/" + profile.project_default : profile.name;
   function choices(profiles, mode, outcome) {
     return profiles.filter(p => outcome === "check" ? p.seats === 0 :
       (mode === "quick" ? p.seats === 1 : p.seats > 0) &&
@@ -12,8 +13,10 @@ window.ApolloJourney = (() => {
   }
   function recommend(mode, outcome, profiles) {
     const available = choices(profiles, mode, outcome);
-    const preferred = outcome === "check" ? "Checks only" : outcome === "patch" ? "Delivery" : "Custom";
-    return available.find(p => p.name === preferred)?.name || available[0]?.name || "";
+    const preferred = outcome === "check" ? "Checks only" : "Graph / Focused solo";
+    const selected = available.find(p => p.project_default) || available.find(p => p.name === preferred && p.built_in) ||
+      available.find(p => p.seats === (outcome === "check" ? 0 : 1));
+    return selected ? choiceKey(selected) : "";
   }
   function starter({assignment, outcome, mode, commit, path, column, expected}) {
     const seats = assignment.team.nodes;
@@ -116,5 +119,5 @@ window.ApolloJourney = (() => {
       container.append(item);
     }
   }
-  return {choices,recommend,starter,dependencies,taskConnections,hasCycle,drawSteps,resumeId,groupMembers,sessionFilter};
+  return {choices,choiceKey,recommend,starter,dependencies,taskConnections,hasCycle,drawSteps,resumeId,groupMembers,sessionFilter};
 })();

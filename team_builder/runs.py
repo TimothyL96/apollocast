@@ -10,7 +10,7 @@ from pathlib import Path
 
 from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
 from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
-from run_engine import acceptance, amendment, context, contracts, graph, review, scheduler, quorum, trace
+from run_engine import acceptance, amendment, context, contracts, graph, review, scheduler, quorum, tasks, trace
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
 
@@ -125,7 +125,7 @@ def run_list(project, args):
     return dict(runs=runs[:limit], next_before=runs[limit - 1]["cursor"] if len(runs) > limit else None)
 
 
-PLAN_OPTIONS = ("spec", "draft_revision", "workspace", "workspace_slots", "project_slots")
+PLAN_OPTIONS = ("spec", "draft_revision", "workspace", "workspace_slots", "project_slots", "task", "occurrence")
 
 
 def resolved_plan(project, args):
@@ -148,7 +148,7 @@ def resolved_plan(project, args):
             raise Conflict("The assignment changed. Reload it before continuing.")
     plan = planner.make_plan(project, args["assignment"], spec, workspace=workspace,
                              workspace_slots=args.get("workspace_slots"), project_slots=args.get("project_slots"),
-                             allow_unready=True)
+                             allow_unready=True, task=args.get("task"), occurrence=args.get("occurrence"))
     if plan["assignment"]["revision"] != required_revision:
         raise Conflict("The assignment changed. Reload it before previewing or approving the run.")
     return plan, draft_revision
@@ -165,8 +165,18 @@ def plan_inputs(project, args, approving):
         return read_status(project, key)
     readiness = {key: readiness_text({k: v for k, v in info.items() if k != "executable"})
                  for key, info in planner.readiness(plan, project).items()}
+    preview = dict(plan_view(plan, full_text=True), review_checkpoint=review_checkpoint(plan))
+    if "task_context" in plan:
+        from run_engine import task_context
+        with journal.connection(journal.location(project)) as db:
+            db.execute("BEGIN")
+            row = tasks.read(db, plan["project"], plan["task"]["id"])
+            if task_context.problem(db, row, plan):
+                raise Conflict("Review the changed task context")
+            preview["selected_notes"] = task_context.material(db, row, plan["task_context"])["notes"]
+    from run_engine import advice
     return dict(id=key, approved=False, draft_revision=draft_revision,
-                plan=dict(plan_view(plan, full_text=True), review_checkpoint=review_checkpoint(plan)),
+                plan=preview, advice=advice.describe(project, plan, readiness),
                 readiness=readiness)
 
 
@@ -261,9 +271,15 @@ def plan_view(plan, *, full_text=False):
             item["acceptance_instructions"] = acceptance.instructions(job)
         for field in ("tool", "tool_sha256", "input_sha256", "input_file", "observed_file", "files", "paths",
                       "write_paths", "write_files", "new_paths", "timeout_seconds", "candidate", "check",
-                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "graph_routes", "observer_input", "observer_trigger", "adaptive_gate", "merge", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"):
+                      "acceptance", "acceptance_profile", "acceptance_protocol", "context", "native_profile", "credential_route", "direct", "graph_routes", "observer_input", "observer_trigger", "adaptive_gate", "merge", "fresh_action", "quorum", "request_gate", "request_payload", "max_requests"):
             if field in job:
                 item[field] = job[field]
+        if "native_session" in job:
+            session = job["native_session"]
+            item["native_session"] = {key: (dict(value, text=instruction_text(value["text"])) if key == "steer" else value)
+                                      for key, value in session.items()}
+        if job.get("observe_native_children"):
+            item["observe_native_children"] = True
         if "managed_reply" in job:
             item["managed_reply"] = {key: value for key, value in job["managed_reply"].items() if full_text or key != "selection"}
         if "navigation" in job:
@@ -284,15 +300,26 @@ def plan_view(plan, *, full_text=False):
     delegation_view = plan.get("delegation")
     if delegation_view and "question" in delegation_view and not full_text:
         delegation_view = dict(delegation_view, question={key: value for key, value in delegation_view["question"].items() if key != "text"})
+    task_inputs = plan.get("task_inputs")
+    if task_inputs is not None:
+        task_inputs = dict(task_inputs, messages=[
+            {**{key: value for key, value in item.items() if key != "text"},
+             **({"text": instruction_text(item["text"])} if full_text else {})}
+            for item in task_inputs["messages"]])
     return dict(commit=plan["commit"], project=plan["project"], workspace=plan["workspace"],
                 limits={kind: plan[kind + "_slots"] for kind in ("run", "project", "workspace")},
                 assignment=dict(id=assignment["id"], revision=assignment["revision"], title=display(assignment["title"]),
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
-                **{name: plan[name] for name in ("preservation", "exchange", "series") if name in plan},
+                **{name: plan[name] for name in ("preservation", "exchange", "series", "task", "task_context", "occurrence") if name in plan},
+                **({"task_decisions": [dict(id=entry["id"], version=entry["version"], commit=entry["commit"],
+                                            **({key: instruction_text(entry[key]) for key in ("summary", "rationale")}
+                                               if full_text else {}))
+                                        for entry in plan["task_decisions"]]} if "task_decisions" in plan else {}),
                 **({"work_contract": plan["work_contract"]} if "work_contract" in plan else {}),
                 **({"retry_policy": plan["retry_policy"]} if "retry_policy" in plan else {}),
+                **({"task_inputs": task_inputs} if task_inputs is not None else {}),
                 **({"delegation": delegation_view} if delegation_view is not None else {}),
                 **({"collective": graph.projection(team)} if "architecture" in team else {}))
 
@@ -325,6 +352,17 @@ def session_options(details):
 
 def clean_event(event, proofs):
     details = event["details"]
+    if event["kind"] == "native-child-observed":
+        collector = diagnostics.NativeChildren
+        safe = (isinstance(details.get("child_ref"), str) and re.fullmatch(r"[0-9a-f]{64}", details["child_ref"]) and
+                details.get("operation") in collector.OPERATIONS and details.get("status") in collector.STATES)
+        return {**event, "details": {key: details[key] for key in ("child_ref", "operation", "status", "coverage")}
+                if safe and details.get("coverage") == "reported-only" else {}}
+    if event["kind"] == "direct-stream":
+        fields = {key: details[key] for key in ("call", "stage", "sequence", "provisional") if key in details}
+        if details.get("stage") == "text" and isinstance(details.get("text"), str):
+            fields["text"] = preview(details["text"], limit=512)["text"]
+        return {**event, "details": fields}
     if event["kind"] == "attempt-progress":
         progress = diagnostics.safe_progress(details) or {}
         progress["advice"] = diagnostics.REASONS.get(progress.pop("reason", None))
@@ -403,6 +441,7 @@ def attempt_view(item, events, captured_at, job):
                 harness=display(execution.get("harness")), version=display(execution.get("version")),
                 requested=settings(execution.get("requested")), confirmed=settings(execution.get("confirmed")),
                 evidence=evidence, inputs=inputs(handoff.get("details", {})),
+                **({"native_session": result["native_session"]} if "native_session" in result and item["state"] == "passed" else {}),
                 **session_options(finish.get("details", {})),
                 **({"navigation": nav} if nav else {}),
                 **({"context_proof": proof} if proof else {}),
@@ -544,11 +583,18 @@ def status_snapshot(db, project, workspace, run, after, limit):
             except (ValueError, KeyError, TypeError, OSError):
                 pass
         events.append(visible)
+    from run_engine import decisions
+    task = tasks.run_view(db, run)
+    task_problem = tasks.dispatch_problem(db, run, plan)
+    available = [action for action in controls(state) if not task_problem or action not in recovery.DISPATCH]
     return dict(id=run, state=state, reason=display(row["reason"]) if "reason" in row.keys() else None,
                 launch_pending=launch_pending,
                 captured_at=captured_at, started_at=started, ended_at=ended,
                 elapsed_ms=journal.elapsed(started, captured_at if state in ("running", "pausing", "cancelling") else ended),
-                revision=revision, controls=[] if successor else controls(state), plan=plan_view(plan), jobs=jobs,
+                revision=revision, controls=[] if successor else available, plan=plan_view(plan), jobs=jobs,
+                task=task, task_blocker=task_problem,
+                decisions=decisions.project(db, run, plan, state, revision, jobs, task, task_problem,
+                                            launch_pending, successor),
                 parent=lineage.get("parent"), superseded_by=successor, capacity=slots,
                 events=events[:limit], cursor=events[min(len(events), limit) - 1]["cursor"] if events else after,
                 has_more=len(events) > limit)
@@ -864,7 +910,7 @@ def perform(project, action, args, *, expected_identity=None):
         if type(include) is not bool:
             raise ValueError("Choose whether to include previously inspected model declarations.")
         result = integration.runtime_preview(args["settings"], args.get("job_kind", "harness"))
-        if include:
+        if include and result["harness"] != "direct":
             result["model_declarations"] = native_catalog.model_candidates(project, result["harness"], expected_identity=expected_identity)
         return result
     if action == "integration-credential":

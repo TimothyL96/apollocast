@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/readiness.css">
   <link rel="stylesheet" href="/issue-workflow.css">
   <link rel="stylesheet" href="/journey.css">
+  <link rel="stylesheet" href="/workspace.css">
   <script src="/journey.js" defer></script>
   <script src="/cast.js" defer></script>
   <script src="/projects.js" defer></script>
@@ -17,11 +18,13 @@
   <script src="/office-trace.js" defer></script>
   <script src="/readiness.js" defer></script>
   <script src="/issue-workflow.js" defer></script>
+  <script src="/inbox.js" defer></script>
+  <script src="/task-continuity.js" defer></script>
   <script src="/office.js" defer></script>
 </head>
 <body>
   <header class="app-header">
-    <a href="/" class="logo"><span aria-hidden="true">◒</span> Apollo Cast</a>
+    <a href="/" class="brand"><i aria-hidden="true">✳</i> Apollo Cast</a>
     <nav aria-label="Workspace"><a href="/">Setup</a><a href="/office" aria-current="page">Live Office</a><a href="/research">Research Lab</a></nav>
     <div class="project-control office-project-control" id="project-control" hidden>
       <span>Project</span><span id="project-name"></span>
@@ -45,12 +48,40 @@
     </div>
     <nav id="office-steps" class="journey-steps" aria-label="Work journey"></nav>
     <p id="notice" role="status"></p>
-    <section id="run-picker" class="run-picker" aria-label="Choose a run" hidden>
+    <div class="office-navigation">
+    <details id="project-attention" class="task-panel">
+      <summary>Tasks needing attention</summary>
+      <label class="field">Show
+        <select id="attention-filter">
+          <option value="all">All listed tasks</option>
+          <option value="blocked">Blockers and recovery</option>
+          <option value="inbox">Messages</option>
+          <option value="review">Review</option>
+          <option value="schedule">Scheduled work</option>
+          <option value="ready">Approved runs</option>
+        </select>
+      </label>
+      <p id="attention-status" role="status"></p>
+      <div id="attention-items"></div>
+      <div class="task-row">
+        <button type="button" id="attention-refresh">Refresh tasks</button>
+        <button type="button" id="attention-more" hidden>More tasks</button>
+      </div>
+    </details>
+    <details id="office-switcher" class="task-panel" hidden>
+      <summary>Saved sessions</summary>
+      <div class="session-tools">
+        <section id="run-picker" class="run-picker" aria-label="Choose a run" hidden>
       <label class="field compact">Run <select id="run-select"></select></label>
       <button id="run-more" type="button" hidden>Older runs</button>
       <button id="run-refresh" class="text-button" type="button">Refresh runs</button>
     </section>
-    <details id="office-switcher" hidden><summary>Offices · saved work sessions</summary><label class="field compact">Show sessions <select id="office-filter"><option value="all">All listed</option><option value="active">Approved / in progress</option><option value="attention">Review workflows / exceptions</option></select></label><p id="office-filter-summary" role="status"></p><div id="office-cards" aria-label="Work sessions"></div><p class="field-help">Select a session to inspect it; switching does not start or stop work. Other sessions show their last listed state; use Refresh runs for updates. Review workflow is not a pending-review count.</p></details>
+        <label class="field compact">Show sessions <select id="office-filter"><option value="all">All listed</option><option value="active">Approved / in progress</option><option value="attention">Review workflows / exceptions</option></select></label>
+      </div>
+      <p id="office-filter-summary" role="status"></p>
+      <div id="office-cards" aria-label="Work sessions"></div>
+    </details>
+    </div>
     <section id="empty" class="empty" aria-labelledby="empty-title">
       <div class="empty-room room-surface"><canvas class="floor" id="empty-floor" width="1100" height="664" aria-hidden="true"></canvas></div>
       <div>
@@ -63,28 +94,77 @@
     </section>
     <section id="run" aria-label="Selected run" hidden>
       <div class="run-status">
+        <h2 id="work-title" tabindex="-1"></h2>
         <div class="run-label">
           <span id="run-state" class="state-badge"></span>
-          <span id="run-elapsed" class="elapsed"></span>
           <strong id="stage-mode" class="journal-mode" aria-live="polite"></strong>
-          <time id="stage-time" class="journal-time"></time>
           <span id="connection" role="status"></span>
         </div>
         <div id="run-controls" class="controls" role="group" aria-label="Run controls"></div>
+        <p id="control-hold" role="status"></p>
       </div>
-      <section class="capacity" aria-label="Run capacity">
-        <div class="capacity-primary">
-          <span>Concurrent attempts</span>
-          <strong id="capacity-effective"></strong>
-          <small id="capacity-roster"></small>
-        </div>
-        <dl id="capacity-scopes" aria-label="Slot limits by scope">
-          <div><dt>Run</dt><dd id="capacity-run"></dd></div>
-          <div><dt>Project</dt><dd id="capacity-project"></dd></div>
-          <div><dt>Workspace</dt><dd id="capacity-workspace"></dd></div>
-        </dl>
-      </section>
+      <p id="run-decision" class="run-verdict" role="status" hidden></p>
+      <details class="task-panel" id="decision-panel" hidden>
+        <summary id="decision-heading"></summary>
+        <div id="decision-items"></div>
+      </details>
       <div class="office">
+        <div class="office-side">
+          <aside id="inspector" aria-label="Current work"></aside>
+          <details id="live-inbox" class="task-panel" hidden>
+            <summary id="inbox-heading">Message owner</summary>
+            <p id="inbox-boundary" role="status"></p>
+            <div id="inbox-controls">
+              <textarea id="inbox-draft" rows="2" maxlength="8192" placeholder="Type a follow-up…" aria-label="Message" aria-describedby="inbox-boundary inbox-hint"></textarea>
+              <div class="task-row">
+                <button type="button" id="inbox-send" aria-describedby="inbox-boundary inbox-hint" class="primary">Steer</button>
+                <button type="button" id="inbox-other" aria-describedby="inbox-boundary inbox-hint">Queue next</button>
+                <button type="button" id="inbox-stop" aria-describedby="inbox-hint">Stop task</button>
+              </div>
+              <p id="inbox-hint">Steer needs a fresh plan. Sent actions may finish after Stop.</p>
+              <label class="field compact"><span>Mode</span><select id="inbox-mode" aria-label="Send mode"><option value="steer">Steer</option><option value="queue">Queue next</option><option value="collect">Collect fragments</option></select></label>
+            </div>
+            <p id="inbox-collect-help" hidden>Each fragment joins the queue immediately. Pause briefly to finish a group, then review it before use.</p>
+            <button type="button" id="inbox-finish" hidden>Finish group now</button>
+            <p role="status" id="inbox-receipt"></p>
+            <div id="inbox-retry"></div>
+            <details id="inbox-history">
+              <summary>Messages<span id="inbox-waiting-count"></span></summary>
+              <div class="task-row">
+              <button type="button" id="inbox-view">Delivery history</button>
+              <button type="button" id="inbox-refresh">Refresh</button>
+              </div>
+              <p id="inbox-state"></p>
+              <div id="inbox-groups"></div>
+              <ol id="inbox-messages"></ol>
+              <button type="button" id="inbox-more" hidden>More messages</button>
+            </details>
+            <details id="inbox-work">
+              <summary>Requests and answers</summary>
+              <div id="inbox-requirements"></div>
+              <button type="button" id="inbox-next" hidden>More requests</button>
+            </details>
+            <details id="inbox-memory">
+              <summary>Notes and context</summary>
+              <p>Only selected notes go to eligible jobs for this owner after plan approval. Forget removes note text from local selection. Earlier recipients can retain their copies.</p>
+              <div class="task-row">
+                <label class="field">Search notes<input id="inbox-query" maxlength="400"></label>
+                <button type="button" id="inbox-search">Search</button>
+              </div>
+              <div id="inbox-notes"></div>
+              <button type="button" id="inbox-next-notes" hidden>More notes</button>
+              <label class="field">Decision and rationale<textarea id="inbox-note" rows="2" maxlength="4000"></textarea></label>
+              <div class="task-row">
+                <button type="button" id="inbox-save">Save note</button>
+                <button type="button" id="inbox-cancel-note" hidden>Cancel edit</button>
+                <button type="button" id="inbox-preview">Preview compact context</button>
+              </div>
+              <div id="inbox-preview-text"></div>
+              <button type="button" id="inbox-compact" hidden>Save context for the next plan</button>
+              <p role="status" id="inbox-memory-status"></p>
+            </details>
+          </details>
+        </div>
         <div class="room">
           <div class="room-controls">
             <div role="group" aria-label="Office view">
@@ -95,14 +175,17 @@
             </div>
             <button id="replay-toggle" type="button" class="text-button" aria-pressed="false">Replay run</button>
           </div>
-          <form id="seat-finder" class="seat-finder" role="search" aria-label="Office roster" hidden>
+          <details id="roster-filters" class="room-filters" hidden>
+            <summary>Find team members</summary>
+            <form id="seat-finder" class="seat-finder" role="search" aria-label="Office roster">
             <label class="field compact" for="seat-search">Find a member
               <input id="seat-search" type="search" placeholder="Name, role or member ID" autocomplete="off"
                 aria-controls="hierarchy" aria-describedby="seat-matches">
             </label>
-            <label id="room-group-field" class="field compact" hidden>Approved team group<select id="room-group"><option value="">All team members</option></select></label>
+            <label id="room-group-field" class="field compact" hidden><span>Team group</span><select id="room-group"><option value="">All team members</option></select></label>
             <p id="seat-matches" role="status"></p>
-          </form>
+            </form>
+          </details>
           <div id="room-surface" class="room-surface">
             <canvas class="floor" id="floor" width="1100" height="664" aria-hidden="true"></canvas>
             <div id="markers"></div>
@@ -149,14 +232,27 @@
             <button id="room-follow" type="button" aria-pressed="true">Follow activity</button>
           </div>
           <details class="run-details" id="office-details">
-            <summary>Run details</summary>
+            <summary>Run details and continuity</summary>
+            <div class="run-timing"><span id="run-elapsed" class="elapsed"></span> <time id="stage-time" class="journal-time"></time></div>
+            <details id="task-continuity" class="task-panel" hidden></details>
+            <section class="capacity" aria-label="Run capacity">
+              <div class="capacity-primary">
+                <span>Concurrent attempts</span>
+                <strong id="capacity-effective"></strong>
+                <small id="capacity-roster"></small>
+              </div>
+              <dl id="capacity-scopes" aria-label="Slot limits by scope">
+                <div><dt>Run</dt><dd id="capacity-run"></dd></div>
+                <div><dt>Project</dt><dd id="capacity-project"></dd></div>
+                <div><dt>Workspace</dt><dd id="capacity-workspace"></dd></div>
+              </dl>
+            </section>
             <div id="run-details">
               <div id="run-facts"></div>
               <div id="run-lineage" class="job-actions"></div>
             </div>
           </details>
         </div>
-        <aside id="inspector" aria-label="Office activity"></aside>
       </div>
     </section>
   </main>
@@ -167,7 +263,9 @@
       <div id="plan-fields">
         <label class="field">Saved assignment <select id="assignment-select"></select></label>
         <button type="button" id="assignment-more" hidden>Older assignments</button>
-        <p class="field-help">Use the assignment's saved plan draft from <a href="/">Crew Portrait</a>, or provide a JSON specification.</p>
+        <details id="plan-custom">
+          <summary>Use a custom specification</summary>
+          <p class="field-help">By default, Office uses the assignment’s saved draft from <a href="/">Setup</a>.</p>
         <label class="field">Import an execution specification <input id="plan-file" type="file" accept=".json,application/json"></label>
         <label class="field">Execution specification (optional JSON)
           <textarea id="plan-spec" spellcheck="false" rows="7"></textarea>
@@ -177,6 +275,7 @@
           <p>Use a <code>jobs</code> array. Each job has an <code>id</code>, a saved <code>seat</code> ID, a <code>kind</code>, and an <code>instruction</code>. Use the <code>local-check</code> seat for deterministic tools in a Checks only assignment.</p>
           <p>A <code>tool</code> job pins a tool version and supplies <code>input</code> or a committed <code>input_file</code>. A <code>harness</code> job supplies committed <code>paths</code>. An <code>edit</code> job lists exact replacements under <code>write_paths</code> and exact new files under <code>new_paths</code>. Use <code>needs</code> to list prerequisite job IDs.</p>
           <p>A source-blind reviewer supplies an <code>acceptance</code> object that maps each candidate check job ID to approved output field names. Its <code>needs</code> list names the same jobs.</p>
+        </details>
         </details>
         <details>
           <summary>Workspace and project capacity</summary>

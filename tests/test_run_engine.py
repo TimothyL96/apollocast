@@ -21,6 +21,7 @@ from team_builder import plan_drafts, runs
 from team_builder.model import new_seat, validate_team
 from team_builder.store import perform
 from tests import patched_environment
+from tests.codex_fixture import help_result, mock_cli, schema_result, script_help
 from tool_catalog.checks import SCOPE, digest
 from tool_catalog.registry import manage
 
@@ -30,12 +31,22 @@ class RunEngineTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="apollo-engine-")
         self.addCleanup(temporary.cleanup)
         self.workspace = Path(temporary.name).resolve()
+        self.codex_fixture = mock_cli(self, self.workspace)
         self.account = self.workspace / "account-state"
         patch = mock.patch.object(registration, "account_state_dir", return_value=self.account)
         patch.start()
         self.addCleanup(patch.stop)
         self.prepare(self.workspace)
         self.project = self.new_project("first")
+
+    def clear_synthetic_auth_hold(self, harness):
+        # Independent scenarios share the fixture registry. Explicitly settle
+        # the earlier sign-in failure before exercising another launch.
+        from run_engine import usage_limits
+        route = "native/" + harness
+        held = usage_limits.status(self.project)["holds"][route]
+        self.assertEqual(held["reason"], "authentication")
+        usage_limits.clear(route, held["version"])
 
     def prepare(self, project):
         subprocess.run([sys.executable, "-I", str(ROOT / "orchestrate.py"), "prepare", "--project", str(project),
@@ -77,11 +88,12 @@ class RunEngineTests(unittest.TestCase):
         return run
 
     def child(self, code, *arguments):
-        prefix = ("import sys; from pathlib import Path; root, account, project, *args=sys.argv[1:]; "
+        prefix = ("import sys; from pathlib import Path; root, account, project, executable, *args=sys.argv[1:]; "
                   "sys.path.insert(0,root); from run_engine import registration; "
-                  "registration.account_state_dir=lambda: Path(account); project=Path(project)\n")
+                  "registration.account_state_dir=lambda: Path(account); project=Path(project); "
+                  "from tests.codex_fixture import fixture_overrides; fixture=fixture_overrides(Path(executable))\n")
         return subprocess.Popen([sys.executable, "-I", "-B", "-c", prefix + code,
-                                 str(ROOT), str(self.account), str(self.project), *arguments],
+                                 str(ROOT), str(self.account), str(self.project), str(self.codex_fixture), *arguments],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def run_cli(self, run, *args, code=0):
@@ -356,7 +368,7 @@ class RunEngineTests(unittest.TestCase):
         ticket["team"]["nodes"][1]["settings"] = dict(harness="codex", provider="chatgpt")
         ticket = perform(self.project, "update", ticket)
         cli = self.workspace / "codex"
-        cli.write_text(f"#!{sys.executable}\n" +
+        cli.write_text(script_help(f"#!{sys.executable}\n" +
                        "import sys\nfrom pathlib import Path\n"
                        "if sys.argv[1:] == ['--version']:\n print('codex-cli " + adapters.CODEX_VERSION + "')\n"
                        "elif sys.argv[1:] == ['login', 'status']:\n print('Logged in using ChatGPT')\n"
@@ -364,7 +376,7 @@ class RunEngineTests(unittest.TestCase):
                        " assert '--ignore-user-config' in sys.argv and '--ephemeral' in sys.argv\n"
                        " assert 'approved source' in sys.stdin.read()\n"
                        " output = Path(sys.argv[sys.argv.index('--output-last-message') + 1])\n"
-                       " output.write_text('Synthetic report from approved source', encoding='utf-8')\n",
+                       " output.write_text('Synthetic report from approved source', encoding='utf-8')\n"),
                        encoding="utf-8")
         cli.chmod(0o700)
         codex_home = self.workspace / "codex-home"
@@ -373,7 +385,7 @@ class RunEngineTests(unittest.TestCase):
                    paths=["source.txt"], timeout_seconds=8)
         with patched_environment({"APOLLO_CODEX_EXECUTABLE": str(cli), "CODEX_HOME": str(codex_home)}):
             plan = self.preview(ticket, [job])
-            self.assertTrue(planner.readiness(plan, self.project)["report"]["ready"])
+            self.assertEqual(planner.readiness(plan, self.project)["report"]["status"], "checks-required")
             run = self.approve(plan)
             result = scheduler.execute(self.project, run)
         self.assertEqual(result["jobs"]["report"]["state"], "passed", result)
@@ -394,10 +406,10 @@ class RunEngineTests(unittest.TestCase):
         ticket = perform(self.project, "update", ticket)
         cli = self.workspace / "codex"
         marker = self.workspace / "vendor-received-input"
-        cli.write_text(f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+        cli.write_text(script_help(f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
                        "if sys.argv[1:] == ['--version']:\n print('codex-cli " + adapters.CODEX_VERSION + "')\n"
                        "elif sys.argv[1:] == ['login', 'status']:\n print('Logged in using ChatGPT')\n"
-                       f"else:\n Path({str(marker)!r}).touch()\n", encoding="utf-8")
+                       f"else:\n Path({str(marker)!r}).touch()\n"), encoding="utf-8")
         cli.chmod(0o700)
         home = self.workspace / "codex-home"
         home.mkdir()
@@ -581,7 +593,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
             self.assertEqual(invocation.kind, "claude")
             self.assertEqual(invocation.argv[0], cli)
             self.assertNotIn(str(self.project), str(invocation.cwd))
-            self.assertNotIn("ANTHROPIC_BASE_URL", invocation.env)
+            self.assertEqual(invocation.env["ANTHROPIC_BASE_URL"], claude.ENDPOINT)
             self.assertEqual(invocation.env["CLAUDE_CONFIG_DIR"], str(invocation.cwd))
             self.assertEqual(invocation.env[claude.CREDENTIAL], saved_key)
             self.assertNotIn(saved_key, repr(invocation))
@@ -649,6 +661,8 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                     self.assertEqual(result, journal.status(self.project, run))
                     job = result["jobs"][key]
                     self.assertEqual(job["state"], expected, job.get("reason"))
+                    if key == "auth":
+                        self.clear_synthetic_auth_hold("claude")
                     attempt = job["attempts"][0]
                     self.assertTrue(any(event["kind"] == "attempt-dispatched" and event["attempt"] == attempt["id"]
                                         for event in result["events"]))
@@ -682,7 +696,8 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
         ticket = perform(self.project, "update", ticket)
         report = dict(id="report", seat="worker-2", kind="harness", instruction="Review the approved source",
                       paths=["source.txt"])
-        run = self.approve(self.preview(ticket, [report]))
+        with patched_environment({"ANTHROPIC_API_KEY": "credential-canary"}):
+            run = self.approve(self.preview(ticket, [report]))
         cli = str(self.workspace / "claude.exe")
         Path(cli).write_text("synthetic native executable", encoding="utf-8")
         version = subprocess.CompletedProcess([cli, "--version"], 0, f"{claude.VERSION} (Claude Code)\n", "")
@@ -757,7 +772,13 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
 
         def codex_executable(argv, _cwd, *, env=None, trusted_posix=False):
             self.assertTrue(trusted_posix)
-            self.assertIsNone(env)
+            if "--help" in argv:
+                self.assertIsNotNone(env)
+                return help_result()
+            if "generate-json-schema" in argv:
+                self.assertIsNotNone(env)
+                return schema_result(argv)
+            self.assertEqual(env is None, "--version" not in argv)
             message = f"codex-cli {adapters.CODEX_VERSION}" if "--version" in argv else "Logged in using ChatGPT"
             return subprocess.CompletedProcess(argv, 0, message, "")
 
@@ -864,6 +885,7 @@ mode = 'success'""").replace("== 'approved fixture'", ".find('approved source') 
                             self.assertNotIn("candidate", details["result"])
                             if outcome == "failure":
                                 self.assertIn("authenticate", details["reason"])
+                                self.clear_synthetic_auth_hold(harness)
                                 self.assertEqual(details["usage"].get("reported_cost_usd"), 0 if harness == "claude" else None)
                             else:
                                 self.assertIsNone(details["usage"]["tokens"])
@@ -1304,6 +1326,7 @@ assert scheduler.execute(Path(project), run)["state"] == "completed"
                   "adapters.probe_seat=lambda *a,**k:dict(ready=True)\n"
                   "adapters.prepare_adapter=lambda *a,**k:SimpleNamespace("
                   "kind='codex',version='fixture',requested={},confirmed={},permission_profile='fixture',"
+                  "compatibility=adapters.codex_expected_profile('report',adapters.codex_executable_revision()),"
                   "argv=[sys.executable,'-I','-c',args[1],args[2],args[3]],cwd=k['cwd'],"
                   "env=dict(os.environ),stdin='',capture_stdout=True)\n"
                   "scheduler.execute(project,args[0])")

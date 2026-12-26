@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run_engine import adapters, diagnostics, process
 from tests import patched_environment
+from tests.codex_fixture import EXEC_HELP, help_result, schema_result, schemas
 
 
 class HarnessAdapterTests(unittest.TestCase):
@@ -38,8 +39,15 @@ class HarnessAdapterTests(unittest.TestCase):
         # Exercise a locally qualified Windows containment route independently
         # of the fixture runner's operating system.
         patches.enter_context(mock.patch.object(process, "available", return_value=True))
-        return patches.enter_context(mock.patch.object(adapters, "_probe", side_effect=[completed_version,
-                                                                                       completed_login]))
+        def response(argv, *_args, **_kwargs):
+            if "--version" in argv:
+                return completed_version
+            if "--help" in argv:
+                return help_result()
+            if "generate-json-schema" in argv:
+                return schema_result(argv)
+            return completed_login
+        return patches.enter_context(mock.patch.object(adapters, "_probe", side_effect=response))
 
     def test_versions_and_local_chatgpt_login_are_distinct_from_live_settings(self):
         probe = self.codex_probe()
@@ -59,10 +67,78 @@ class HarnessAdapterTests(unittest.TestCase):
         result = adapters.probe_seat(self.seat)
         self.assertFalse(result["ready"])
         self.assertIn("ChatGPT sign-in", result["reason"])
-        self.assertEqual(probe.call_count, 2)
-        probe = self.codex_probe(version="99.0.0")
-        self.assertFalse(adapters.probe_seat(self.seat)["ready"])
+        self.assertEqual(probe.call_count, 4)
+        probe = self.codex_probe(version="0.179.0")
+        newer = adapters.probe_seat(self.seat)
+        self.assertFalse(newer["ready"])
+        self.assertEqual({row["status"] for row in newer["operations"].values()}, {"unqualified"})
         self.assertEqual(probe.call_count, 1)
+
+    def test_per_operation_compatibility_uses_only_disposable_local_metadata(self):
+        probe = self.codex_probe()
+        report = adapters.probe_codex_compatibility()
+        self.assertIsNone(report["reason"])
+        self.assertEqual(set(report["operations"]), {"report", "edit", "acceptance", "mcp", "navigation-mcp"})
+        profiles = {name: adapters.codex_profile(report, name) for name in report["operations"]}
+        self.assertEqual(len({profile["sha256"] for profile in profiles.values()}), len(profiles))
+        self.assertIsNone(adapters.codex_profile_problem(profiles["report"], "report"))
+        self.assertIn("changed", adapters.codex_profile_problem(profiles["mcp"], "report"))
+        self.assertEqual(probe.call_count, 3)
+        for call in probe.call_args_list:
+            self.assertNotEqual(Path(call.kwargs["env"]["CODEX_HOME"]), self.area)
+            self.assertGreater(len(call.args[0]), 1)
+        with mock.patch.object(adapters, "_executable", return_value=None):
+            self.assertIsNotNone(adapters.codex_profile_problem(profiles["report"], "report"))
+            self.assertEqual(adapters.probe_codex_compatibility()["operations"]["edit"]["status"], "unavailable")
+        self.assertEqual(probe.call_count, 3)
+
+    def test_missing_json_events_flag_and_malformed_help_refuse_operations(self):
+        for content, state in ((EXEC_HELP.replace("--json", "--other"), "incompatible"),
+                               ("unexpected diagnostics\n", "unknown")):
+            with self.subTest(state=state):
+                probe = self.codex_probe()
+                version = subprocess.CompletedProcess([], 0, f"codex-cli {adapters.CODEX_VERSION}", "")
+                probe.side_effect = [version, subprocess.CompletedProcess([], 0, content, "")]
+                report = adapters.probe_codex_compatibility()
+                self.assertEqual({row["status"] for row in report["operations"].values()}, {state})
+
+    def test_reviewed_newer_release_rejects_only_operations_with_changed_events(self):
+        newer = "0.166.1"
+        family = {"restricted-cli-jsonl-v1": {newer: frozenset(adapters.CODEX_OPERATIONS)}}
+        probe = self.codex_probe(version=newer)
+        observed = probe.side_effect
+
+        def changed(argv, *args, **kwargs):
+            if "generate-json-schema" not in argv:
+                return observed(argv, *args, **kwargs)
+            docs = schemas()
+            docs["ItemCompletedNotification"]["definitions"]["ThreadItem"]["oneOf"].pop()
+            return schema_result(argv, docs)
+
+        with mock.patch.object(adapters, "CODEX_FAMILIES", family):
+            original = adapters.probe_codex_compatibility()
+            self.assertEqual(adapters.codex_profile(original, "report")["version"], newer)
+            probe.side_effect = changed
+            partial = adapters.probe_codex_compatibility()
+            self.assertEqual(adapters.codex_profile(partial, "report"), adapters.codex_profile(original, "report"))
+            self.assertIsNone(adapters.codex_profile(partial, "mcp"))
+            self.assertIn("mcp result schema", partial["operations"]["mcp"]["reason"])
+
+    def test_changed_permissions_in_generated_schema_block_every_operation(self):
+        probe = self.codex_probe()
+        observed = probe.side_effect
+
+        def changed(argv, *args, **kwargs):
+            if "generate-json-schema" not in argv:
+                return observed(argv, *args, **kwargs)
+            docs = schemas()
+            docs["ThreadStartResponse"]["definitions"]["AskForApproval"]["oneOf"] = [{"enum": ["on-request"]}]
+            return schema_result(argv, docs)
+
+        probe.side_effect = changed
+        report = adapters.probe_codex_compatibility()
+        self.assertEqual({row["status"] for row in report["operations"].values()}, {"incompatible"})
+        self.assertIn("read only no network policy", report["reason"])
 
     def test_version_pin_requires_the_exact_vendor_line(self):
         for stdout, stderr in ((f"codex-cli {adapters.CODEX_VERSION}\nextra diagnostic", ""),
@@ -82,17 +158,16 @@ class HarnessAdapterTests(unittest.TestCase):
         result = adapters.probe_seat(self.seat)
         self.assertFalse(result["ready"])
         self.assertIn("Global Codex instructions", result["reason"])
-        self.assertEqual(probe.call_count, 1)
+        self.assertEqual(probe.call_count, 3)
 
     def test_codex_probe_and_dispatch_revalidate_executable_and_instruction_sources(self):
         probe = self.codex_probe()
-        completed_version, completed_login = list(probe.side_effect)
+        original = probe.side_effect
         executable = self.area / "codex.exe"
         def swapped(*args, **kwargs):
-            if args[0][1] == "--version":
-                return completed_version
-            executable.write_text("replacement with different identity", encoding="utf-8")
-            return completed_login
+            if args[0][1:3] == ["login", "status"]:
+                executable.write_text("replacement with different identity", encoding="utf-8")
+            return original(*args, **kwargs)
         probe.side_effect = swapped
         report = adapters.probe_seat(self.seat)
         self.assertFalse(report["ready"])

@@ -6,7 +6,7 @@
 
 Add a review checkpoint when you plan work. It binds saved acceptance criteria to evidence jobs and identifies the authored candidate. A reviewer seat can collect observations. A human reviewer records the final decision against the verified handoff and its exact digest.
 
-1. In Live Office, choose **Open review handoff**. Inspect any verification issues, the candidate files or combined patch, and the evidence linked to each criterion. Open a receipt to inspect the exact check version and inputs. A `passed` criterion has passing tool evidence. A `reported` criterion has a verified report for the reviewer to assess.
+1. In Live Office, choose **Open review handoff**. Inspect any verification issues and the candidate files or combined patch. Expand **Evidence** to check each criterion. Open a receipt to inspect the exact check version and inputs. A `passed` criterion has passing tool evidence. A `reported` criterion has a verified report for the reviewer to assess.
 2. Enter your name and decision note. Choose **Accept this candidate** when the evidence supports it. Use **Request changes** to describe a problem and optionally return specific jobs.
 3. If jobs were returned, use **Retry returned jobs** to run the same approved inputs. If their instructions, paths, or other approved inputs need to change, [amend the reviewed candidate](#amend-a-reviewed-candidate).
 
@@ -20,6 +20,8 @@ python -I orchestrate.py review RUN_ID --project PROJECT --verdict changes-reque
 ```
 
 The reviewer name is a local declaration checked against the author seats. Repeating an identical verdict records one event. After the scheduler admits a retry, the previous decision remains in history and the requeued work needs fresh evidence. A pending or failed launch preserves the current handoff. Approval requires successful verified evidence for the current candidate. [Export an approved summary or patch](issue-intake.md#export-an-approved-handoff)
+
+For [a task with follow-ups](user-guide.md#follow-up-during-a-run), review uses the current owner, the approved order of instructions and any unconfirmed external effects. **Queue next** leaves the current review in place. A new correction in **Steer** holds approval and export. Reopen the handoff and [amend the plan](#amend-a-reviewed-candidate) or choose a fresh plan after an owner change. Recording an answer or linking an independently checked result can close a request without invalidating its evidence. Historical receipts remain available subject to retention.
 
 ## Review a combined source change
 

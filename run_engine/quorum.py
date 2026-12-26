@@ -740,7 +740,7 @@ def withdrawal_proof(project, db, run, plan, job, event):
     previous = next((row["id"] for row in db.execute(
         "SELECT id,document FROM events WHERE run=? AND cursor<? ORDER BY cursor DESC",
         (run, cursors[event["id"]])) if json.loads(row["document"])["kind"] not in
-        ("control-stale", "control-rejected", "attempt-progress")), None)
+        journal.NON_REVISION_EVENTS), None)
     if previous != control["details"].get("expected"):
         raise ValueError("Optional withdrawal revision changed")
     replay = db.execute("SELECT response FROM controls WHERE run=? AND action='withdraw' AND expected=? AND job=?",
@@ -826,7 +826,7 @@ def cancellation_proof(project, db, run, plan, job, control):
         "attempt-passed", "attempt-failed", "attempt-blocked", "attempt-cancelled", "attempt-interrupted",
         "attempt-deferred", "attempt-lease-unconfirmed")]
     previous = next((e["id"] for e in reversed(prior) if e["kind"] not in
-                     ("control-stale", "control-rejected", "attempt-progress")), None)
+                     journal.NON_REVISION_EVENTS), None)
     if (pin != expected or len(starts) != 1 or ends or previous != control["details"].get("expected") or
             any(e["job"] == job["id"] and e["kind"] == "control-accepted" and
                 e["details"].get("action") == "cancel-slot" for e in prior)):

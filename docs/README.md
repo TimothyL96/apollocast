@@ -13,7 +13,8 @@ Start with the [quick start](../README.md#quick-start), [first check](../example
 | Try the optional example crew voices | [Example crew voices](personas.md) |
 | Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
-| Explore planned harness behavior, code search, memory and agent teams | [Design and research by question](research-index.md#what-to-copy-and-where-to-differentiate) |
+| Resume a task, group pending messages or manage a schedule | [Tasks and ownership](run-engine.md#tasks-and-project-agents) · [Continuity](run-engine.md#task-continuity-and-recurring-work) |
+| Trace harness, code search, memory and team decisions to their sources | [Design and research by question](research-index.md#what-to-copy-and-where-to-differentiate) |
 | Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
 | Find symbol references or caller files in a JVM project | [Code intelligence](code-intelligence.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
@@ -39,7 +40,7 @@ Start with the [quick start](../README.md#quick-start), [first check](../example
 - [Platform and integration foundation](platform-support.md) explains current platform boundaries, local detection and the structured protocol candidate. [Native capability inventory](tools.md#inspect-native-capabilities) explains the G03-A descriptive manifests, explicit diagnostics, source freshness and profile preview boundaries.
 - [Harness support and qualification](harness-qualification.md) records supported routes and evidence from live and synthetic trials.
 - [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
-- [Open work](../TODO.md#post-g11-closure-sequence) tracks implementation. [Human verification](human-verification.md) covers qualification and release decisions.
+- [Implementation status](../TODO.md) links to the current decisions and evidence gaps. [Human verification](human-verification.md) covers qualification and release decisions.
 
 <a name="project-history"></a>
 

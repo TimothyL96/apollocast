@@ -270,6 +270,7 @@ def overview():
     from . import adapters
 
     result = inventory()
+    result['direct_routes'] = [direct_route()]
     for row in result['harnesses']:
         path = row['installation']['executable']
         stamp = executable_stamp(path) if path and row['version_check_available'] else None
@@ -293,6 +294,18 @@ def overview():
     return result
 
 
+def direct_route():
+    from . import adapters, direct
+
+    revision = direct.account_revision()
+    reason = ("The direct API runs a bounded local tool loop against the approved account route." if revision else
+              "Set the direct account revision in the launching environment before previewing an approval.")
+    return dict(harness="direct", label="Direct API", protocol=direct.PROFILE,
+                expected_version=None, version_stamp=None, job_types=["harness", "edit"],
+                state="check-required" if revision else "missing", reason=reason,
+                runtime_contract=adapters.runtime_contract("direct"))
+
+
 def next_step(row):
     """One local action. Never infer an account, entitlement or model response."""
     return {"missing": "install-guide", "invalid-location": "check-location",
@@ -307,6 +320,50 @@ def preflight_stamp(row):
         return None
     return digest({key: row.get(key) for key in ("harness", "protocol", "expected_version",
                    "version_stamp", "configuration_scope", "authentication", "job_types")})
+
+
+def codex_observation(db, stamp):
+    """Read fixed local evidence only for the currently selected installation."""
+    import json
+
+    if not stamp or not db.execute("SELECT 1 FROM sqlite_master WHERE name='codex_compatibility' "
+                                   "AND type='table'").fetchone():
+        return None
+    row = db.execute("SELECT observation FROM codex_compatibility WHERE id=1 AND executable_revision=?", (stamp,)).fetchone()
+    if row:
+        try:
+            value = json.loads(row[0])
+            operations = value.get("operations") if isinstance(value, dict) else None
+            states = {"compatible", "unqualified", "incompatible", "unavailable", "changed", "unknown"}
+            if (isinstance(operations, dict) and (value.get("version") is None or isinstance(value.get("version"), str)) and
+                    all(isinstance(item, dict) and isinstance(item.get("status"), str) and item["status"] in states and
+                        (item.get("reason") is None or isinstance(item["reason"], str)) for item in operations.values())):
+                return value
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def remember_codex_observation(project, stamp, report):
+    """Persist consented diagnostic metadata in a prepared project."""
+    import json
+    from team_builder.store import database
+    from . import adapters
+
+    operations = report.get("operations")
+    if project is None or not isinstance(operations, dict) or adapters.codex_executable_revision() != stamp:
+        return
+    # A standalone preflight can run outside any prepared project.
+    with database(project, read_only=True) as db:
+        prepared = db.execute("SELECT 1 FROM sqlite_master WHERE name='tickets' AND type='table'").fetchone()
+    if not prepared:
+        return
+    value = dict(version=report["version"], operations={name: dict(status=row["status"], reason=row["reason"])
+                                                      for name, row in operations.items()})
+    with database(project) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS codex_compatibility (id INTEGER PRIMARY KEY CHECK(id=1), "
+                   "executable_revision TEXT NOT NULL, observation TEXT NOT NULL)")
+        db.execute("INSERT OR REPLACE INTO codex_compatibility VALUES (1, ?, ?)", (stamp, json.dumps(value)))
 
 
 def preflight(project, harness, stamp, approved, *, expected_identity=None):
@@ -325,18 +382,26 @@ def preflight(project, harness, stamp, approved, *, expected_identity=None):
     report = adapters.probe_adapter(harness, cwd=project, expected_stamp=row["version_stamp"],
                                     expected_identity=expected_identity)
     current()
-    ready = report["ready"] and report.get("version") == row["expected_version"]
+    version = report.get("version")
+    matches = version == row["expected_version"]
+    if harness == "codex" and "operations" in report:
+        matches = any(adapters.codex_profile(report, operation) for operation in adapters.CODEX_OPERATIONS)
+        try:
+            remember_codex_observation(project, row["version_stamp"], report)
+        except ValueError:
+            pass  # A standalone diagnostic does not prepare a project.
+    ready = report["ready"] and matches
     account = ("local-sign-in" if ready and harness == "codex" and report.get("login") == "chatgpt"
                else "native-unverified" if native_acp(harness) else "not-verified")
-    version = report.get("version")
     return dict(harness=harness, preflight_stamp=stamp, protocol=row["protocol"],
                 version=version, version_stamp=row["version_stamp"], expected_version=row["expected_version"],
                 version_status="observed" if version else "unknown",
                 version_compatibility="unknown" if not version else
-                    "matches-pin" if version == row["expected_version"] else "mismatch",
+                    "matches-pin" if matches else "mismatch",
                 account=account, credential=report.get("credential", "not-checked"),
                 state="local-checks-passed" if ready else "blocked",
                 inference="not-verified", permissions="per-job-approval-required",
+                **({"operations": report.get("operations", {})} if harness == "codex" else {}),
                 note=report.get("reason") or ("Local checks passed. Review job access and costs before approval."
                      if ready else "Check the selected installation and version."))
 
@@ -367,7 +432,7 @@ def runtime_preview(settings, job_kind='harness'):
     requested = {key: settings[key].strip() if key in settings else None for key in fields}
     kind = requested['harness']
     problem = adapters.runtime_problem(requested, job_kind=job_kind)
-    row = next((item for item in overview()['harnesses'] if item['harness'] == kind), None)
+    row = direct_route() if kind == "direct" else next((item for item in overview()['harnesses'] if item['harness'] == kind), None)
     route_problem = None
     if row:
         if row['state'] != 'check-required':
@@ -382,9 +447,10 @@ def runtime_preview(settings, job_kind='harness'):
                 protocol=row['protocol'] if row else None, expected_version=row['expected_version'] if row else None,
                 executable_revision=row['version_stamp'] if row else None,
                 status='blocked' if problem or route_problem else 'checks-required',
-                readiness=row['readiness'] if row else None,
+                readiness=row.get('readiness') if row else None,
                 observed=dict(provider=None, model=None, reasoning=None, account=None),
-                note='Request and installation metadata only. No account, model access, native permissions or inference verified; approve and check the actual job separately.')
+                note=('Request and approved account reference metadata only. The direct API key is checked at Start.'
+                      if kind == 'direct' else 'Request and installation metadata only. No account, model access, native permissions or inference verified; approve and check the actual job separately.'))
 
 
 def credential_check(project, harness, approved, *, expected_identity=None):
@@ -503,8 +569,9 @@ def version_check(harness, stamp, approved):
     version = observed_version(harness, check)
     if expected_version(harness) != expected or route_for(harness).active_protocol != protocol:
         raise ValueError('The route changed during the check. Refresh Integrations.')
+    matches = adapters.codex_reviewed_version(version) if harness == 'codex' else version == expected
     compatibility = ('unknown' if not version else 'unqualified' if not expected else
-                     'matches-pin' if version == expected else 'mismatch')
+                     'matches-pin' if matches else 'mismatch')
     return dict(harness=harness, version_stamp=stamp, version=version,
                 expected_version=expected, protocol=protocol,
                 version_status='observed' if version else 'unknown', version_compatibility=compatibility,

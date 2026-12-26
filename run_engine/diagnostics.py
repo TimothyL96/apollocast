@@ -480,3 +480,63 @@ class Stream:
             return
         self.seen.add(stage)
         self.publish(safe_progress(progress))
+
+
+class NativeChildren:
+    """Observe typed child state from the current managed Codex JSONL stream."""
+
+    OPERATIONS = ("spawn_agent", "send_input", "wait", "close_agent")
+    STATES = ("pending_init", "running", "interrupted", "completed", "errored", "shutdown", "not_found")
+
+    def __init__(self, run, attempt, publish):
+        self.run, self.attempt, self.publish = run, attempt, publish
+        self.parent = None
+        self.activity = False
+        self.invalid = False
+        self.children = {}
+        self.transitions = 0
+
+    @staticmethod
+    def identifier(value):
+        return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value)
+
+    def observe(self, event):
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "thread.started":
+            if self.invalid:
+                return
+            key = event.get("thread_id")
+            if self.parent and self.parent != key or not self.identifier(key):
+                self.invalid = True
+            else:
+                self.parent = key
+            return
+        item = event.get("item")
+        if (kind not in ("item.started", "item.updated", "item.completed") or
+                not isinstance(item, dict) or item.get("type") != "collab_tool_call"):
+            return
+        self.activity = True
+        if self.invalid:
+            return
+        operation = item.get("tool")
+        receivers, states = item.get("receiver_thread_ids"), item.get("agents_states")
+        if (not self.parent or item.get("sender_thread_id") != self.parent or operation not in self.OPERATIONS or
+                not isinstance(receivers, list) or len(receivers) > 16 or
+                any(not self.identifier(key) or key == self.parent for key in receivers) or
+                not isinstance(states, dict) or not states.keys() <= set(receivers) or
+                any(not isinstance(value, dict) or value.get("status") not in self.STATES for value in states.values())):
+            self.invalid = True
+            return
+        for child, value in states.items():
+            ref = hashlib.sha256(json.dumps(["native-child-v1", self.run, self.attempt, child]).encode()).hexdigest()
+            status = value["status"]
+            if self.children.get(ref) == status:
+                continue
+            if self.transitions >= 128 or (len(self.children) >= 32 and ref not in self.children):
+                self.invalid = True
+                return
+            self.children[ref] = status
+            self.transitions += 1
+            self.publish(dict(child_ref=ref, operation=operation, status=status, coverage="reported-only"))

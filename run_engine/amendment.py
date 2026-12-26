@@ -107,7 +107,8 @@ def job_inputs(job):
     fields = ("kind", "seat", "instruction", "seat_instructions", "needs", "paths", "write_paths", "new_paths",
               "inputs", "tool", "tool_sha256", "timeout_seconds", "permissions", "dependencies", "candidate",
               "check", "acceptance", "acceptance_profile", "acceptance_protocol", "acceptance_instructions",
-              "context", "native_profile", "unresolved_dependencies")
+              "context", "native_profile", "credential_route", "native_session", "direct", "observe_native_children",
+              "unresolved_dependencies")
     details = {key: job[key] for key in fields if key in job}
     for field in ("input_file", "observed_file"):
         if job.get(field):
@@ -124,6 +125,9 @@ def approval_inputs(plan):
     assignment = plan["assignment"]
     checkpoint = plan["review"]
     inputs = {key: plan[key] for key in ("satisfaction", "workspace_slots", "project_slots", "run_slots")}
+    if "task_inputs" in plan:
+        inputs["task steering"] = {"revision": plan["task_inputs"]["revision"],
+                                   "inputs": [item["sha256"] for item in plan["task_inputs"]["messages"]]}
     inputs.update(assignment_title=assignment["title"], assignment_criteria=assignment["criteria"],
                   review_authors=checkpoint["authors"], review_reviewer=checkpoint["reviewer"],
                   review_candidates=[file["path"] for file in checkpoint["candidates"]])
@@ -144,6 +148,7 @@ def impact(project, db, run, previous, following, historical):
     returned = historical["verdict"] or {}
     reasons = {}
     old_evidence = {}
+    prior_owner = journal.approved_task_owner(db, run) if "task" in following else None
     for key, before in prior.items():
         old_evidence[key] = reference(project, db, previous, run, before, observed[key])
         after = revised.get(key)
@@ -153,7 +158,7 @@ def impact(project, db, run, previous, following, historical):
             reasons[key] = "Requires fresh evidence for the successor candidate"
         elif key in returned.get("jobs", []):
             reasons[key] = "Returned by the reviewer"
-        elif not journal.same_execution_inputs(previous, following, before, after):
+        elif not journal.same_execution_inputs(previous, following, before, after, prior_owner=prior_owner):
             reasons[key] = "Approved job, source revision, assignment or execution policy changed"
         elif (observed[key]["state"] != "passed" or not old_evidence[key] or
               (before["kind"] == "edit" and "scope" not in old_evidence[key]["evidence"])):
@@ -190,6 +195,8 @@ def criteria_impact(previous, following, carried):
 
 
 def preview(project, db, project_db, workspace, run, handoff, spec):
+    from . import task_inbox, tasks
+
     row = journal.get_run(db, project, workspace, run)
     prior = json.loads(row["plan"])
     if journal.superseded_by(db, run):
@@ -202,10 +209,9 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
     report = review.build_handoff(project, db, project_db, run, row)
     if report["handoff_id"] != handoff:
         raise Conflict("The review handoff changed. Inspect it before previewing an amendment.")
-    historical = report
-    if any(issue in report["handoff"]["issues"]
-           for issue in ("stale project HEAD", "stale assignment revision", "The current project inputs could not be verified")):
-        historical = review.build_handoff(project, db, project_db, run, row, historical=True)
+    # A correction can invalidate release without changing the original check receipts.
+    historical = (review.build_handoff(project, db, project_db, run, row, historical=True)
+                  if report["handoff"]["issues"] else report)
     assignment = prior["assignment"]["id"]
     draft = plan_drafts.stored_draft(project_db, assignment) if spec is None else None
     if spec is None:
@@ -213,7 +219,16 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
             raise ValueError("Save the revised plan draft in Crew Portrait or supply an execution specification")
         spec = draft["spec"]
     draft_revision = draft["revision"] if draft else None
-    proposed = planner.make_plan(project, assignment, spec, workspace=workspace, allow_unready=True)
+    target_task = prior.get("task", {}).get("id")
+    link = tasks.linked(db, run)
+    if link is not None:
+        task = tasks.read(db, link["project"], link["task"])
+        if task["active_run"] != run or tasks.ownership(task) != json.loads(link["pin"]):
+            raise Conflict("The reviewed run no longer has its original task owner. Preview a fresh task plan.")
+        if task_inbox.revisions(db, task)["steering_revision"]:
+            target_task = task["id"]
+    proposed = planner.make_plan(project, assignment, spec, workspace=workspace, allow_unready=True,
+                                 task=target_task)
     from . import memory
     memory.require_amendment(prior, proposed)
     bounded = "work_contract" in prior or "work_contract" in proposed
@@ -326,7 +341,7 @@ def verify_approval(db, run, plan):
                 superseded = True
             elif (approved and not superseded) or (previous is not None and kind in ("plan-approved", "amendment-approved")):
                 raise ValueError("Cumulative amendment parent approval order changed")
-            elif not superseded and kind not in ("control-stale", "control-rejected", "attempt-progress"):
+            elif not superseded and kind not in journal.NON_REVISION_EVENTS:
                 previous = row["id"]
             continue
         if kind == "amendment-approved":
@@ -355,6 +370,17 @@ def perform(project, run, *, handoff, spec=None, approval=None):
             return preview(project, db, project_db, workspace, run, handoff, spec)[0]
 
     validate(HASH, approval, "amendment digest")
+    with journal.connection(workspace) as read_db, database(project, read_only=True) as project_db:
+        read_db.execute("BEGIN")
+        project_db.execute("BEGIN")
+        if not journal.superseded_by(read_db, run):
+            result, candidate = preview(project, read_db, project_db, workspace, run, handoff, spec)
+            if result["digest"] != approval:
+                raise Conflict("The amendment changed. Review and approve the current preview.")
+        else:
+            candidate = None
+    if candidate is not None:
+        preparation.require_native_compatibility(candidate, project=project)
     with journal.transaction(workspace) as db, database(project, read_only=True) as project_db:
         project_db.execute("BEGIN")
         row = journal.get_run(db, project, workspace, run)
@@ -372,7 +398,7 @@ def perform(project, run, *, handoff, spec=None, approval=None):
         if any(admission.run == run for admission in admissions):
             raise Conflict("The predecessor still owns an execution admission. Refresh its status.")
         result, plan = preview(project, db, project_db, workspace, run, handoff, spec)
-        if result["digest"] != approval:
+        if result["digest"] != approval or candidate != plan:
             raise Conflict("The amendment changed. Review and approve the current preview.")
         successor = result["successor"]
         preparation.require_approval(project_db, plan, successor, project=project)
@@ -382,6 +408,11 @@ def perform(project, run, *, handoff, spec=None, approval=None):
                    "successor TEXT UNIQUE NOT NULL REFERENCES execution(id), preview TEXT NOT NULL)")
         db.execute("INSERT INTO execution(id,project,plan,state,owner) VALUES (?,?,?,'approved',NULL)",
                    (successor, plan["project"], journal.encoded(plan)))
+        from . import tasks
+
+        if tasks.linked(db, run) is None:
+            tasks.bind_approval(db, json.loads(row["plan"]), run)
+        tasks.bind_approval(db, plan, successor, predecessor=run)
         db.execute("INSERT INTO amendments VALUES (?,?,?)", (run, successor, journal.encoded(result)))
         journal.event(db, successor, "amendment-approved", parent=run, handoff=handoff, digest=approval)
         carried = plan["amendment"]["carried"]

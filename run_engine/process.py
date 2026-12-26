@@ -289,7 +289,7 @@ def _parse_posix_evidence(attempt, evidence):
 def valid_attempt_evidence(attempt, evidence):
     if not isinstance(attempt, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", attempt):
         return False
-    if evidence == "windows-job":
+    if evidence in ("windows-job", "direct-http-v1"):
         return True
     return _parse_posix_evidence(attempt, evidence) is not None
 
@@ -299,11 +299,15 @@ def evidence_pin(attempt, evidence):
     if not valid_attempt_evidence(attempt, evidence):
         raise ValueError("Invalid managed lifecycle evidence")
     data = json.dumps(["apollo-lifecycle-v1", attempt, evidence], ensure_ascii=True).encode("ascii")
-    return dict(backend="windows-job" if evidence == "windows-job" else "posix-process-group",
+    return dict(backend=evidence if evidence in ("windows-job", "direct-http-v1") else "posix-process-group",
                 sha256=hashlib.sha256(data).hexdigest())
 
 
 def attempt_stopped(attempt, evidence):
+    if evidence == "direct-http-v1":
+        # The caller has verified that the in-process scheduler is stopped.
+        # This says nothing about a provider request's remote status.
+        return True
     if evidence == "windows-job":
         return containment_empty(attempt) is True
     parsed = _parse_posix_evidence(attempt, evidence)

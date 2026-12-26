@@ -225,7 +225,19 @@ def active_admissions(db, key):
 def checkpoint(db, run):
     execution = db.execute("SELECT state,owner FROM execution WHERE id=?", (run,)).fetchone()
     attempts = db.execute("SELECT id,job,state,result,evidence FROM attempts WHERE run=? ORDER BY id", (run,))
-    return digest([tuple(execution), [tuple(row) for row in attempts]])
+    record = [tuple(execution), [tuple(row) for row in attempts]]
+    from . import task_inbox, tasks
+
+    reference = tasks.run_reference(db, run)
+    link = tasks.linked(db, run)
+    if reference or link is not None:
+        actions = db.execute("SELECT * FROM task_actions WHERE run=? ORDER BY id", (run,))
+        record.append([tuple(row) for row in db.execute("SELECT * FROM run_agents WHERE run=? ORDER BY seat", (run,))])
+        record.extend((reference, tuple(link) if link is not None else None, [tuple(row) for row in actions]))
+    deliveries = task_inbox.delivery_checkpoint(db, run)
+    if deliveries:
+        record.append(deliveries)
+    return digest(record)
 
 
 def save_checkpoint(db, admission):

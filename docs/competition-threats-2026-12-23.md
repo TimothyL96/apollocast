@@ -7,7 +7,7 @@
 | Decision | Continue with a focused product trial. Commercial demand remains unproven. |
 | Scope | Coding harnesses, swarm managers, context and memory, review, distribution and reuse rights |
 | Evidence | Public release records, source, product documentation, community discussions and Apollo’s saved screens. No comparative installations, timed usability study, customer interviews or reproduced benchmarks. |
-| Implementation owner | [Canonical roadmap](../TODO.md#post-g11-closure-sequence). This review records findings and hypotheses. |
+| Implementation owner | [Canonical roadmap](../TODO.md). This review records findings and hypotheses. |
 
 **Updated direction.** The [harness comparison](harness-comparison.md) supersedes the earlier recommendation about who controls model turns. Keep wrappers and add a direct path for corrections, tools and context management. See the [later decision inbox comparison](swarm-ux.md#what-to-copy) for Paperclip, Linear and coding agents.
 
@@ -66,13 +66,13 @@ The dashboard and inbox organize decisions. [Agent Pixels](https://github.com/gc
 
 The [feature map](feature-map.md) documents a shared scheduler, scoped inputs, editable graphs, controlled exchanges, candidate comparison, delivery receipts and replay. [Saved memory views](cognitive-foundation.md#preserve-selected-findings-and-contradictions) can retain findings and contradictions. [Strategy advice](research-lab.md#experimental-optimization-g10) currently uses constrained local-check evidence. Reliable cross-vendor routing, long-lived task ownership and sustained reviewer savings remain unproven.
 
-The [saved goal screen](assets/workflow/apollo-cast-guided-goal.png) asks for configuration, outcome, success criteria and a starting profile. The [team screen](assets/workflow/apollo-cast-team-builder.png) makes relationships memorable. The [Office](assets/workflow/apollo-cast-office-durable.png) shows who is waiting. Lead with a real repository task, retain the CSV sample as an account-free alternative and let the user open the Cast when useful. Keep the owner, helper scopes, quota, latest evidence and next decision visible through both room and list. Avoid rewarding motion or number of active agents.
+The [goal screen](assets/workflow/apollo-cast-guided-goal.png) asks for one task. [Confirmation](assets/workflow/apollo-cast-guided-details-mobile.png) collects the success criteria and result, with team choices available on demand. The [team screen](assets/workflow/apollo-cast-team-builder.png) makes relationships memorable. The [Office](assets/workflow/apollo-cast-office-durable.png) shows who is waiting. Lead with a real repository task, retain the CSV sample as an account-free alternative and let the user open the Cast when useful. Keep the owner, helper scopes, quota, latest evidence and next decision visible through both room and list. Avoid rewarding motion or number of active agents.
 
 ### Why compatibility comes first
 
 The [restricted Codex route](../run_engine/adapters.py#L274) checks for exactly `0.166.0`. [OpenAI had released 0.179.0](https://github.com/openai/codex/releases/tag/rust-v0.179.0) by this snapshot. The baseline already rejects that version before live use. Git traces the check to the [initial import](https://github.com/TimothyL96/apollocast/commit/a1aab92), which cannot identify the original designer. [Offline fixtures](../tests/test_harness_adapters.py) simulate versions. They do not require installing the pinned CLI.
 
-The useful distinction is between qualifying an adapter and freezing a particular approved run. A CLI upgrade may change permissions, hooks, structured output or authentication behavior. One equality check across all operations makes routine upgrades unnecessarily disruptive. [2F.0](../TODO.md#batch-2f-agent-operations) will let compatible installations establish support per operation while keeping each approval bound to the executable and behavior reviewed. No new version is qualified by this document.
+The useful distinction is between qualifying an adapter and freezing a particular approved run. A CLI upgrade may change permissions, hooks, structured output or authentication behavior. One equality check across all operations makes routine upgrades unnecessarily disruptive. The [operation checks](harness-qualification.md#compatibility-across-upgrades) distinguish reviewed releases from approval of a specific run. No new version is qualified by this document.
 
 ## User complaints as product hypotheses
 

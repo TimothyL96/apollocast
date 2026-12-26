@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 
 from team_builder.model import display_names, string, ticket_fields
-from team_builder.store import Conflict, Missing, database, get_ticket, profile
+from team_builder.store import Conflict, Missing, database, get_ticket, starting_team
 from tool_catalog.checks import HASH, digest, validate
 
 from . import sources
@@ -18,6 +18,7 @@ def configure(parser, _command):
     inputs.add_argument("--repository", metavar="OWNER/REPO", help="public GitHub repository")
     inputs.add_argument("--assignment", metavar="ID", help="show the saved source for a local assignment")
     parser.add_argument("--issue", metavar="NUMBER", help="issue number for --repository")
+    parser.add_argument("--profile", help="named profile for a new assignment; otherwise use the project starting team")
     parser.add_argument("--apply", metavar="PREVIEW_DIGEST", help="apply this exact preview to local assignments")
 
 
@@ -32,9 +33,12 @@ def source_record(db, identity):
     return None
 
 
-def assignment_preview(ticket):
-    return dict(id=ticket.get("id"), revision=ticket.get("revision"), title=ticket["title"],
-                has_acceptance_criteria=bool(ticket["criteria"]))
+def assignment_preview(ticket, *, include_team=False):
+    result = dict(id=ticket.get("id"), revision=ticket.get("revision"), title=ticket["title"],
+                  has_acceptance_criteria=bool(ticket["criteria"]))
+    if include_team:
+        result["seats"] = len(ticket["team"]["nodes"])
+    return result
 
 
 def saved_source(project, assignment):
@@ -53,7 +57,7 @@ def saved_source(project, assignment):
                     source_sha256=digest(source))
 
 
-def plan(db, project, source, mode, row):
+def plan(db, project, source, mode, row, profile_name=None):
     current, previous, draft = None, None, None
     same = False
     if row:
@@ -67,10 +71,10 @@ def plan(db, project, source, mode, row):
         action = "unchanged" if same else "refresh-source"
     else:
         title = " ".join(source["title"].split())[:180].rstrip()
-        draft = ticket_fields(dict(title=title, criteria="", team=profile(db, "Delivery")))
+        draft = ticket_fields(dict(title=title, criteria="", team=starting_team(db, profile_name)))
         action = "create"
     preview = dict(action=action, source=source, obtained_via=mode, previous_source=previous,
-                   assignment=assignment_preview(current if row else draft))
+                   assignment=assignment_preview(current if row else draft, include_team=True))
     preview["preview_digest"] = digest(dict(schema=1, project=str(project), proposal=preview,
                                            initial_draft=draft))
     return preview, draft
@@ -90,7 +94,7 @@ def check_approval(preview, row, approve):
         raise Conflict("The issue or local assignment changed since the preview. Preview it again before applying.")
 
 
-def intake(project, source, mode, *, approve=None):
+def intake(project, source, mode, *, approve=None, profile_name=None):
     identity = (source["provider"], source["authority"], source["id"])
     if approve is not None:
         validate(HASH, approve, "preview digest")
@@ -98,7 +102,7 @@ def intake(project, source, mode, *, approve=None):
     with database(project, read_only=True) as db:
         db.execute("BEGIN")
         row = source_record(db, identity)
-        preview, _ = plan(db, project, source, mode, row)
+        preview, _ = plan(db, project, source, mode, row, profile_name)
         if approve is None:
             return dict(preview, mode="preview")
         check_approval(preview, row, approve)
@@ -107,7 +111,7 @@ def intake(project, source, mode, *, approve=None):
     with database(project) as db:
         db.execute("BEGIN IMMEDIATE")
         row = source_record(db, identity)
-        preview, draft = plan(db, project, source, mode, row)
+        preview, draft = plan(db, project, source, mode, row, profile_name)
         check_approval(preview, row, approve)
         action = preview["action"]
         if action == "create":
@@ -118,7 +122,7 @@ def intake(project, source, mode, *, approve=None):
             current = create_assignment(db, draft)
             db.execute("INSERT INTO assignment_sources VALUES (?, ?, ?, ?, ?, ?, ?)",
                        (*identity, current["id"], json.dumps(source), mode, approve))
-            preview["assignment"] = assignment_preview(current)
+            preview["assignment"] = assignment_preview(current, include_team=True)
         elif action == "refresh-source":
             db.execute("UPDATE assignment_sources SET document=?, obtained_via=?, approval=? "
                        "WHERE provider=? AND authority=? AND issue_id=?",
@@ -128,7 +132,7 @@ def intake(project, source, mode, *, approve=None):
 
 def execute(args, project):
     if args.assignment is not None:
-        if any(value is not None for value in (args.source, args.issue, args.apply)):
+        if any(value is not None for value in (args.source, args.issue, args.apply, args.profile)):
             raise ValueError("Use --assignment on its own to read saved issue metadata")
         print(json.dumps(saved_source(project, args.assignment), indent=2))
         return
@@ -146,4 +150,4 @@ def execute(args, project):
             raise ValueError("Public issue reads require --source github, --repository OWNER/REPO and --issue NUMBER")
         source = sources.public_github(args.repository, args.issue)
         mode = "github-public-api"
-    print(json.dumps(intake(project, source, mode, approve=args.apply), indent=2))
+    print(json.dumps(intake(project, source, mode, approve=args.apply, profile_name=args.profile), indent=2))

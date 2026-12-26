@@ -34,8 +34,6 @@
 #selected-work .selected-task p { font-size:12px; }
 #configuration-library { min-height:0; overflow:auto; max-height:55vh; margin:4px 18px; }
 #configuration-library:not([open]) { padding:9px 14px; }
-#office-switcher { margin:12px 0; }
-#office-switcher > summary { font-weight:650; }
 #office-switcher, #office-dependencies, #office-steps { --edge:var(--rule); --focus:#8147ad; }
 #office-dependencies .badge, #office-dependencies .state-badge { margin-inline-start:8px; }
 #office-dependencies .journey-dependencies { max-height:68vh; overflow:auto; padding:4px; }

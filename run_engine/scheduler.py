@@ -15,7 +15,7 @@ from pathlib import Path
 from orchestrate import RUNS, exists_as
 from team_builder.store import database, matches_ticket
 from team_builder import shared_guidance
-from . import native_skill, navigation
+from . import native_skill, navigation, task_inbox, task_schedule, tasks, usage_limits
 from tool_catalog.checks import BUILTINS, CSV_ROWS, HASH, SCOPE, digest, validate
 from tool_catalog import project_checks
 from tool_catalog.registry import evaluate, initialize, lookup, publish
@@ -98,7 +98,7 @@ def fresh_trial(db, run, record, expected):
         raise ValueError("Trial requires fresh initial admission for the exact approval")
 
 
-def start_run(project, workspace, run, *, expected=None, trial=None):
+def start_run(project, workspace, run, *, expected=None, trial=None, harness_trial=False):
     with journal.connection(workspace) as db:
         record = journal.get_run(db, project, workspace, run)
         plan = json.loads(record["plan"])
@@ -115,6 +115,9 @@ def start_run(project, workspace, run, *, expected=None, trial=None):
         registration.require_tracked(admissions)
         if trial is not None:
             fresh_trial(db, run, record, expected)
+            if harness_trial:
+                from . import trials
+                trials.fresh_harness(db, run)
         allowed, intent = dispatch_ready(db, run, record["state"], expected)
         if not allowed or any(a.run == run for a in admissions):
             return plan, False
@@ -122,6 +125,16 @@ def start_run(project, workspace, run, *, expected=None, trial=None):
         if (record["owner"] is not None or db.execute(
                 "SELECT 1 FROM attempts WHERE run=? AND state IN (?,?)", (run, *ACTIVE)).fetchone()):
             raise ValueError("The interrupted run requires reconciliation before dispatch")
+        problem = tasks.dispatch_problem(db, run, plan)
+        if problem:
+            if intent:
+                journal.fail_dispatch(db, run, intent["id"], problem)
+                db.commit()
+            raise ValueError(problem)
+        if tasks.linked(db, run) is None:
+            tasks.bind_approval(db, plan, run)
+        from . import agents
+        agents.require_roles(db, run, plan)
         owner = journal.unique_id("owner")
         identity = process.process_identity(os.getpid())[1]
         # A concurrent assignment save must settle before this check or wait until admission commits.
@@ -149,6 +162,8 @@ def start_run(project, workspace, run, *, expected=None, trial=None):
                     if key_to_retry not in pending:
                         journal.set_job(db, run, key_to_retry, "pending", "Requeued by retry")
             db.execute("UPDATE execution SET state='running',owner=?,reason=NULL WHERE id=?", (owner, run))
+            task_schedule.started(db, plan, run)
+            task_inbox.open_turn(db, run, owner)
             admission = registration.reserve(db, run, key, signature, owner, identity)
             journal.event(db, run, "run-started", owner=owner, pid=os.getpid(),
                           **({"intent": intent["id"]} if intent else {}),
@@ -187,6 +202,10 @@ def claim(workspace, run, plan, job, admission, *, project=None):
             return None
         if admission.run != run or digest(plan) != run or job not in plan["jobs"]:
             raise ValueError("Claim differs from the approved run or job")
+        problem = tasks.dispatch_problem(db, run, plan)
+        if problem:
+            journal.set_job(db, run, job["id"], "blocked", problem)
+            return None
         if "work_contract" in plan:
             # A different worker may settle or lose its lease after readiness.
             # Check ownership and dependencies again inside the claim transaction.
@@ -332,6 +351,16 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
         owned_run(db, workspace, admission)
         if admission.run != run:
             raise ValueError("Attempt belongs to a different scheduler admission")
+        evidence = db.execute("SELECT evidence FROM attempts WHERE id=? AND run=?", (attempt, run)).fetchone()
+        is_direct = bool(evidence and evidence[0] == "direct-http-v1")
+        if is_direct and usage_limits.abandon_direct(db, attempt):
+            result = dict(result, harness="direct", direct_uncertain=True)
+        if (is_direct or result.get("native_session")) and state == "passed":
+            problem = tasks.dispatch_problem(db, run)
+            if problem:
+                state, reason = "blocked", problem
+                result = {key: value for key, value in result.items()
+                          if key not in ("candidate", "patch", "scope", "native_session", "direct_candidate_check")}
         slot = quorum.cancellation_request(db, run, job, attempt, reconcile=True)
         if state == "passed" and not slot:
             plan = json.loads(db.execute("SELECT plan FROM execution WHERE id=?", (run,)).fetchone()[0])
@@ -355,6 +384,10 @@ def finish(workspace, run, job, attempt, state, result, reason, admission):
         if not db.execute("UPDATE jobs SET state=?,reason=? WHERE run=? AND id=? AND state='running'",
                           ("pending" if state == "deferred" else state, reason, run, job)).rowcount:
             raise ValueError("Attempt no longer owns its running job")
+        usage_limits.finish_native(db, run, attempt, state, result)
+        tasks.settle_action(db, run, attempt, uncertain=(bool(result.get("direct_uncertain"))
+                            if result.get("harness") == "direct" else state not in ("passed", "deferred")))
+        task_inbox.settle_delivery(db, attempt, state, result)
         journal.event(db, run, "attempt-" + state, job=job, attempt=attempt, reason=reason,
                       receipt=result.get("receipt", {}).get("id"),
                       candidate=result.get("candidate", {}).get("sha256"),
@@ -379,6 +412,9 @@ def begin_work(workspace, attempt, job, admission):
         state = owned_run(db, workspace, admission)
         if state != "running":
             return state
+        problem = tasks.dispatch_problem(db, admission.run)
+        if problem:
+            raise ValueError(problem)
         # Locally registered removed-items recipes are deterministic Python. The
         # built-in verifiers may spawn Git, as do committed inputs.
         process_free = (job["kind"] == "tool" and not job.get("candidate") and job["tool"] not in BUILTINS and
@@ -386,6 +422,8 @@ def begin_work(workspace, attempt, job, admission):
         if not db.execute("UPDATE attempts SET evidence=? WHERE id=? AND run=? AND job=? AND state='running'",
                           ("process-free" if process_free else "preparing", attempt, admission.run, job["id"])).rowcount:
             raise ValueError("Work no longer belongs to the active scheduler claim")
+        if (job["kind"] == "tool" and not job.get("candidate")) or "merge" in job:
+            tasks.action_intent(db, admission.run, job["id"], attempt)
         registration.save_checkpoint(db, admission)
         return state
 
@@ -628,6 +666,13 @@ def run_tool(project, plan, run, job, attempt, *, combined=None, candidate_proje
     return receipt["disposition"] == "pass", dict(id=key, **receipt)
 
 
+def task_prompt_parts(project, plan, job, *, history_db=None):
+    from . import task_context, task_continuity
+
+    retained = (task_context.render(project, plan, job) if history_db is None else task_context.historical(history_db, plan, job))
+    return retained, task_continuity.render(plan, job), task_inbox.prompt_input(plan, job)
+
+
 def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None, observation=None, adaptive=None):
     if "acceptance" in job:
         return (acceptance.instructions(job) + "\n\n" +
@@ -766,7 +811,8 @@ def instruction(project, plan, job, seat, inputs, snapshot=None, *, restart=None
             files[entry["path"]] = data.decode("utf-8")
         supplied["source"] = files
     if job["kind"] == "edit":
-        parts.append(edits.PROTOCOL)
+        if "direct" not in job:
+            parts.append(edits.PROTOCOL)
         supplied["write_paths"] = job["write_paths"]
         supplied["new_paths"] = job.get("new_paths", [])
     if "navigation" in job:
@@ -805,6 +851,17 @@ def do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admiss
             raise delivery.DeliveryError("Source-blind acceptance requires the tool-free Codex route")
     if source_blind or not context.selected(job, "native_tool"):
         seat = dict(seat, tools=[])
+    if "native_session" in job:
+        from . import native_sessions
+        try:
+            cwd, resumed = native_sessions.working_directory(project, workspace, plan, job, seat)
+        except (OSError, ValueError) as error:
+            return "blocked", {}, str(error)
+        result = _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admission, seat,
+                             communications=communications, outer_cwd=cwd.parent, native_session=(cwd, resumed))
+        if resumed is None and result[0] != "passed":
+            shutil.rmtree(cwd.parent)
+        return result
     if context.isolated_workspace(seat, job):
         try:
             parent = context.scratch_parent(project)
@@ -837,28 +894,55 @@ def do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admiss
                        seat, communications=communications)
 
 
-def dispatch_started(workspace, run, job, attempt, admission, details, *, evidence="windows-job"):
+def dispatch_started(workspace, run, job, attempt, admission, details, *, evidence="windows-job", holds=None,
+                     direct_reserve=None):
     if not process.valid_attempt_evidence(attempt, evidence):
         raise ValueError("Invalid managed lifecycle evidence")
     with journal.transaction(workspace) as db:
         if (admission.run != run or owned_run(db, workspace, admission) != "running" or
                 quorum.cancellation_request(db, run, job["id"], attempt, reconcile=True) is not None):
             return False
+        problem = tasks.dispatch_problem(db, run)
+        if problem:
+            if holds is not None:
+                holds.append(problem)
+            return False
+        if (evidence == "direct-http-v1") != (direct_reserve is not None and details.get("harness") == "direct"):
+            raise ValueError("Direct dispatch requires a matching call reservation")
+        problem = direct_reserve(db) if direct_reserve is not None else usage_limits.native_dispatch(db, workspace, run, job, attempt)
+        if problem:
+            if holds is not None:
+                holds.append(problem)
+            registration.save_checkpoint(db, admission)
+            return False
         if db.execute("UPDATE attempts SET evidence=? WHERE id=? AND run=? AND job=? "
                       "AND state='running' AND evidence='preparing'",
                       (evidence, attempt, run, job["id"])).rowcount != 1:
             raise ValueError("Attempt is no longer preparing for dispatch")
+        action = tasks.action_intent(db, run, job["id"], attempt, native=details)
+        plan = json.loads(db.execute("SELECT plan FROM execution WHERE id=?", (run,)).fetchone()[0])
+        delivery_id = task_inbox.open_delivery(db, run, plan, job, attempt, details.get("task_prompt_sha256"))
         journal.event(db, run, "attempt-dispatched", job=job["id"], attempt=attempt, seat=job["seat"],
-                      lifecycle=process.evidence_pin(attempt, evidence), **details)
+                      lifecycle=process.evidence_pin(attempt, evidence),
+                      **({"task_input_batch": delivery_id} if delivery_id else {}),
+                      **({"task_action": action} if action else {}), **details)
         registration.save_checkpoint(db, admission)
         return True
 
 
 def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admission, seat, *,
-                communications, scratch=None, outer_cwd=None):
+                communications, scratch=None, outer_cwd=None, native_session=None):
     from . import acp_stdio, adapters, claude, diagnostics, integration, native_mcp
 
     source_blind = "acceptance" in job
+    codex = seat["effective"].get("harness") == "codex"
+    codex_operation = adapters.codex_operation(job) if codex else None
+    if seat["effective"].get("harness") == "claude" and job.get("credential_route") != claude.credential_route(project):
+        return "blocked", {}, "The selected Anthropic credential route changed. Preview and approve again."
+    if codex:
+        problem = adapters.codex_profile_problem(job.get("native_profile"), codex_operation)
+        if problem:
+            return "blocked", {}, problem
     if "guidance" in job or "native_skill" in job:
         try:
             with database(project, read_only=True) as db:
@@ -874,7 +958,8 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
     writes = edits.scope(project, plan["commit"], job) if job["kind"] == "edit" else None
     root = attempt_path(project, run, attempt, create=True)
     cwd = (outer_cwd or scratch or root) / "harness"
-    cwd.mkdir(mode=0o700)
+    if native_session is None:
+        cwd.mkdir(mode=0o700)
     snapshot = None
     if writes is None and "acceptance" not in job and context.includes(job, "source"):
         snapshot = root / "inputs"
@@ -901,6 +986,13 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         except (ValueError, OSError):
             return "blocked", {}, "The approved managed request, reply or fresh action origin changed before dispatch"
     prompt = instruction(project, plan, job, seat, deps, snapshot, restart=restart, observation=observation, adaptive=adaptive)
+    from . import task_context
+    retained_context, continuity, reviewed_input = task_prompt_parts(project, plan, job)
+    prompt += retained_context + continuity + reviewed_input
+    if job.get("direct"):
+        return run_direct(project, workspace, run, plan, job, attempt, cancel, admission, seat, prompt,
+                          reviewed_input=reviewed_input, retained_context=retained_context, writes=writes, root=root, output=output,
+                          communications=communications, deps=deps)
     dispatched = False
     profile_drift = False
     launch_problem = None
@@ -909,6 +1001,13 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
 
     def started(evidence="windows-job"):
         nonlocal dispatched, profile_drift, launch_problem, guidance_drift, reply_drift
+        try:
+            if retained_context != task_context.render(project, plan, job):
+                launch_problem = "The approved task context changed. Preview and approve again."
+                return False
+        except ValueError:
+            launch_problem = "The approved task context is unavailable. Preview and approve again."
+            return False
         if "managed_reply" in job or "fresh_action" in job or bound_origin:
             try:
                 managed_requests.require_admitted_origin(project, plan)
@@ -936,15 +1035,18 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
                     (invocation.kind == "claude" and claude.managed_policy_problem())):
                 profile_drift = True
                 return False
-        if "work_contract" in plan:
+        if "work_contract" in plan or any(item.get("attachments") for item in task_inbox.owner_input(plan, job)):
             launch_problem = revision_problem(project, plan)
             if launch_problem:
                 return False
         launch_problem = adapters.dispatch_problem(invocation, project=project if scratch else None)
         if launch_problem:
             return False
+        holds = []
         dispatched = dispatch_started(workspace, run, job, attempt, admission,
-                                      dict(details, communications=communications), evidence=evidence)
+                                      dict(details, communications=communications), evidence=evidence, holds=holds)
+        if holds:
+            launch_problem = holds[0]
         return dispatched
 
     def publish_progress(progress):
@@ -961,6 +1063,7 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             options.update(navigation.stage(root, nav))
         if scratch:
             options["project"] = project
+            options["approved_credential"] = job.get("credential_route")
         if "native_skill" in job:
             if not scratch:
                 return "blocked", {}, "Native skills require isolated Claude scratch space."
@@ -969,18 +1072,28 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
             options["source_blind"] = True
         elif outer_cwd:
             options["isolated_context"] = True
+        if job["kind"] == "edit":
+            options["job_kind"] = "edit"
         try:
             invocation = adapters.prepare_adapter(seat, prompt=prompt, cwd=cwd, output_path=output, **options)
         except adapters.AdapterUnavailable as error:
             if scratch:
                 return "blocked", {}, str(error)
+            if codex:
+                return "blocked", {}, f"Codex {codex_operation} preflight blocked. {error}"
             return "blocked", {}, "The seat's harness or permission profile no longer passes preflight"
+        if codex and getattr(invocation, "compatibility", None) != job["native_profile"]:
+            return "blocked", {}, f"Codex {codex_operation} compatibility changed. Preview and approve again."
         if integration.needs_native_profile(invocation.kind, job) and job.get("native_profile") != integration.invocation_profile(invocation):
             return "blocked", {}, "The approved native profile changed after preflight"
         if source_blind and job.get("acceptance_profile") != invocation.permission_profile:
             return "blocked", {}, "The source-blind acceptance profile changed after plan approval"
         details = dict(harness=invocation.kind, version=invocation.version, requested=invocation.requested,
                        confirmed=invocation.confirmed, permission_profile=invocation.permission_profile)
+        if reviewed_input:
+            if getattr(invocation, "stdin", None) != prompt:
+                return "blocked", {}, "The adapter changed the reviewed task input before dispatch"
+            details["task_prompt_sha256"] = hashlib.sha256(invocation.stdin.encode("utf-8")).hexdigest()
         if getattr(invocation, "protocol", "restricted-cli") == "acp-v1":
             details["protocol"] = invocation.protocol
         if job.get("native_profile"):
@@ -1012,10 +1125,27 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         delivery_observer = navigation.Delivery(nav) if direct else None
         observer = acceptance or mcp_observations or delivery_observer
         structured = getattr(invocation, "protocol", "restricted-cli") == "acp-v1"
+        if native_session and not structured:
+            return "blocked", {}, "The approved native session requires the reviewed ACP runtime."
+
+        def publish_child(state):
+            with journal.transaction(workspace) as db:
+                owned_run(db, workspace, admission)
+                journal.event(db, run, "native-child-observed", job=job["id"], attempt=attempt, **state)
+
+        children = (diagnostics.NativeChildren(run, attempt, publish_child if job.get("observe_native_children") else lambda _: None)
+                    if invocation.kind == "codex" and not structured else None)
+
+        def observe_event(event):
+            if observer:
+                observer.observe(event)
+            if children:
+                children.observe(event)
+
         # ACP publishes only redacted milestones. Do not feed raw ACP frames
         # into an unrelated native JSONL parser or imply complete tool coverage.
         stream = None if structured else diagnostics.Stream(invocation.kind, byte_limit=byte_limit, publish=publish_progress, session_scope=run,
-                                    observe_event=observer.observe if observer else None)
+                                    observe_event=observe_event if observer or children else None)
 
         acp_observations = dict(coverage="unknown", calls=[])
 
@@ -1033,11 +1163,30 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
 
         try:
             if structured:
+                interaction = None
+                if native_session:
+                    from . import native_sessions
+
+                    def guard(db=None):
+                        if db is not None:
+                            return (owned_run(db, workspace, admission) != "running" or
+                                    bool(tasks.dispatch_problem(db, run, plan)) or
+                                    quorum.cancellation_request(db, run, job["id"], attempt) is not None)
+                        if cancel() or revision_problem(project, plan):
+                            return True
+                        with journal.connection(workspace) as reader:
+                            return bool(tasks.dispatch_problem(reader, run, plan))
+
+                    interaction = native_sessions.Interaction(project, workspace, run, plan, job, attempt, seat,
+                                                              *native_session, root, guard)
+                interaction_options = {"interaction": interaction} if interaction else {}
                 state, reason = acp_stdio.managed_report(invocation, output=output, cancel=cancel,
                                                         timeout=job["timeout_seconds"], started=started,
                                                         attempt=attempt, publish=publish_progress,
                                                         observe_capabilities=lambda record: details.update(native_capabilities=record),
-                                                        observe_tools=acp_observations.update)
+                                                        observe_tools=acp_observations.update, **interaction_options)
+                if state == "passed" and interaction:
+                    details["native_session"] = interaction.receipt
             else:
                 state, reason = process.execute(invocation, output=output, stdout=stream.feed, cancel=cancel,
                                                 timeout=job["timeout_seconds"], started=started, attempt=attempt)
@@ -1089,8 +1238,18 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
         details["navigation"]["observed"] = observed
         if state == "passed" and not observed:
             state, reason = "failed", "The exact navigation MCP delivery could not be verified."
+    if children and state == "passed" and children.activity:
+        state, reason = "failed", "The restricted harness stream reported child activity outside its approved profile."
     if not scratch and state != "passed":
         output.unlink(missing_ok=True)
+    return materialize_harness_result(project, root, output, plan, run, job, attempt, seat, writes, deps, cancel,
+                                      state, details, reason, acceptance=acceptance, mcp_observations=mcp_observations)
+
+
+def materialize_harness_result(project, root, output, plan, run, job, attempt, seat, writes, deps, cancel,
+                               state, details, reason, *, acceptance=None, mcp_observations=None):
+    from . import native_mcp
+
     if state == "passed":
         if writes is not None:
             if cancel():
@@ -1143,6 +1302,173 @@ def _do_harness(project, workspace, run, plan, job, attempt, deps, cancel, admis
                 if details["receipt"]["disposition"] != "pass":
                     return "failed", details, "The native MCP check returned fail"
     return state, details, reason
+
+
+def run_direct(project, workspace, run, plan, job, attempt, cancel, admission, seat, prompt, *,
+               reviewed_input, retained_context, writes, root, output, communications, deps):
+    from team_builder.run_evidence import preview
+    from . import diagnostics, direct, task_context
+
+    settings = job["direct"]["requested"]
+    details = dict(harness="direct", protocol=direct.PROFILE, permission_profile=direct.PROFILE,
+                   requested={**settings, "harness": "direct"}, confirmed={"harness": "direct", "provider": None,
+                   "model": None, "reasoning": None})
+    if "context" in job:
+        details["context_proof"] = context.proof(run, job, attempt, hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+
+    def boundary():
+        if cancel():
+            return "The direct attempt was cancelled before the next action."
+        problem = direct.problem(job, seat["effective"]) or revision_problem(project, plan)
+        if problem:
+            return problem
+        try:
+            if retained_context != task_context.render(project, plan, job):
+                return "The approved task context changed. Preview and approve again."
+            with database(project, read_only=True) as db:
+                shared_guidance.require_current(db, plan, job, seat)
+            if "navigation" in job:
+                navigation.require_current(project, plan, job)
+        except ValueError as error:
+            return str(error)
+        with journal.connection(workspace) as db:
+            row = journal.get_run(db, project, workspace, run)
+            if row["state"] != "running":
+                return "The run is " + row["state"] + ". Review pending input before continuing."
+            return tasks.dispatch_problem(db, run, plan)
+
+    def begin(index, request_sha256, output_tokens, context_evidence):
+        call = digest([attempt, direct.PROFILE, index])
+        reservation = dict(route=direct.ROUTE, call=call, request_sha256=request_sha256, index=index,
+                           context=context_evidence)
+
+        def reserve(db):
+            earlier = db.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='usage_calls'").fetchone()
+            if earlier and db.execute("SELECT 1 FROM main.usage_calls WHERE project=? AND run=? AND job=? "
+                                      "AND route=? AND state!='settled' LIMIT 1",
+                                      (usage_limits.project_id(project), run, job["id"], direct.ROUTE)).fetchone():
+                return "A prior request has no settled provider receipt. Reconcile it before dispatch."
+            link = tasks.linked(db, run)
+            agent = (db.execute("SELECT agent FROM run_agents WHERE run=? AND seat=?", (run, job["seat"])).fetchone()[0]
+                     if link else None)
+            purpose = "helper" if link and json.loads(link["pin"])["agent"] != job["seat"] else "primary"
+            from . import resource_history
+            member = next(s for s in plan["assignment"]["team"]["nodes"] if s["id"] == job["seat"])
+            denial = usage_limits.reserve(db, call_id=call, route=direct.ROUTE, project=project,
+                                         model=settings["model"], run=run, job=job["id"], seat=job["seat"], attempt=attempt,
+                                         bounds={"output_tokens": output_tokens}, agent=agent, purpose=purpose,
+                                         feature=resource_history.feature(member, job, purpose, continuation=index > 0),
+                                         retry=journal.chargeable_attempts(db, run, job["id"]) > 1,
+                                         work=digest([plan["commit"], job["instruction"], job["files"], job["kind"]]))
+            if denial is None:
+                journal.event(db, run, "direct-call-intent", job=job["id"], attempt=attempt, **reservation)
+            return denial
+
+        if index == 0:
+            holds = []
+            if reviewed_input:
+                details["task_prompt_sha256"] = request_sha256
+            admitted = dispatch_started(workspace, run, job, attempt, admission,
+                                          dict(details, communications=communications), evidence=direct.LIFECYCLE,
+                                          holds=holds, direct_reserve=reserve)
+            return call, None if admitted else (holds[0] if holds else "The direct attempt no longer owns dispatch.")
+        with journal.transaction(workspace) as db:
+            if owned_run(db, workspace, admission) != "running" or quorum.cancellation_request(db, run, job["id"], attempt):
+                return call, "The direct attempt no longer owns dispatch."
+            problem = tasks.dispatch_problem(db, run, plan)
+            if problem:
+                return call, problem
+            denial = reserve(db)
+            registration.save_checkpoint(db, admission)
+            return call, denial
+
+    def settle(call, turn, *, error=None):
+        with journal.transaction(workspace) as db:
+            owned_run(db, workspace, admission)
+            usage = turn.usage if turn else diagnostics.safe_usage(None)
+            usage_limits.settle(db, call, usage, uncertain=bool(error and error.uncertain))
+            if error and error.uncertain and not error.hold:
+                usage_limits.hold(db, direct.ROUTE, "unknown")
+            if error and error.hold:
+                due = None
+                if error.retry_after is not None and error.hold in ("rate-limit", "overload"):
+                    now = int(time.time())
+                    due = usage_limits.retry_at(now, 1, now + job["timeout_seconds"], retry_after=error.retry_after)
+                usage_limits.hold(db, direct.ROUTE, error.hold, until=due)
+            fields = dict(response_id=turn.response_id, request_id=turn.request_id) if turn else {}
+            if turn:
+                tokens = usage.get("tokens") or {}
+                total, cached = tokens.get("input_tokens"), tokens.get("cached_input_tokens")
+                fields.update(fresh_input_tokens=total - cached if total is not None and cached is not None and cached <= total else None,
+                              first_text_ms=turn.first_text_ms, elapsed_ms=turn.elapsed_ms)
+            settlement = journal.event(db, run, "direct-call-settled", job=job["id"], attempt=attempt, call=call,
+                                       uncertain=bool(error and error.uncertain), usage=usage, **fields)
+            if turn and reviewed_input and call == digest([attempt, direct.PROFILE, 0]):
+                task_inbox.settle_delivery(db, attempt, "passed", details, proof_event=settlement)
+            registration.save_checkpoint(db, admission)
+
+    def admit_tool(call, item):
+        with journal.transaction(workspace) as db:
+            if owned_run(db, workspace, admission) != "running" or quorum.cancellation_request(db, run, job["id"], attempt):
+                return "The run stopped admitting direct tools."
+            problem = tasks.dispatch_problem(db, run, plan)
+            if problem:
+                return problem
+            journal.event(db, run, "direct-tool-intent", job=job["id"], attempt=attempt, call=call,
+                          tool_call=item["call_id"], tool=digest(item.get("name")), arguments=digest(item.get("arguments")))
+            registration.save_checkpoint(db, admission)
+        return None
+
+    published_text = 0
+
+    def publish(call, stage, sequence, **data):
+        nonlocal published_text
+        if stage == "text":
+            if published_text >= 256:
+                return
+            data["text"] = preview(data["text"], limit=512)["text"]
+            published_text += 1
+        with journal.transaction(workspace) as db:
+            owned_run(db, workspace, admission)
+            journal.event(db, run, "direct-stream", job=job["id"], attempt=attempt, call=call,
+                          stage=stage, sequence=sequence, provisional=True, **data)
+
+    def tool_receipt(call, item, outcome, result, *, cached=False):
+        with journal.transaction(workspace) as db:
+            owned_run(db, workspace, admission)
+            journal.event(db, run, "direct-tool", job=job["id"], attempt=attempt, call=call,
+                          tool_call=item["call_id"], tool=digest(item.get("name")), arguments=digest(item.get("arguments")),
+                          outcome=outcome, result=digest(result), candidate=result.get("candidate"), check=result.get("state"),
+                          cache_hit=cached)
+
+    authority = digest([usage_limits.project_id(project), plan.get("task"), plan.get("task_inputs"),
+                        plan["assignment"]["id"], plan["assignment"]["revision"], seat["id"], job["id"],
+                        plan["commit"], job.get("context"), job["files"]])
+    state, data, usage, reason, uncertain = direct.run(project, plan["commit"], job, writes, prompt, scope=authority, begin=begin,
+        settle=settle, boundary=boundary, publish=publish, admit_tool=admit_tool, tool_receipt=tool_receipt, cancelled=cancel)
+    details["direct_uncertain"] = uncertain
+    details["usage"] = diagnostics.safe_usage(dict(tokens={key: sum(row["tokens"][key] for row in usage)
+        for key in diagnostics.TOKEN_FIELDS if usage and all(row.get("tokens") and key in row["tokens"] for row in usage)}))
+    checked = None
+    if state == "passed":
+        data, checked = data
+        problem = boundary()
+        if problem:
+            return "blocked", details, problem
+        if len(data) > process.OUTPUT_LIMIT:
+            return "failed", details, "The direct candidate exceeded its byte limit."
+        with output.open("xb") as file:
+            file.write(data)
+        details["confirmed"]["provider"] = settings["provider"]
+    state, result, reason = materialize_harness_result(project, root, output, plan, run, job, attempt, seat, writes, deps,
+                                                      cancel, state, details, reason)
+    if checked and state == "passed":
+        if checked["patch_sha256"] != result["patch"]["sha256"]:
+            result.pop("patch", None)
+            result.pop("scope", None)
+            return "failed", result, "The materialized patch differs from the checked candidate bytes."
+        result["direct_candidate_check"] = checked
+    return state, result, reason
 
 
 def worker(project, workspace, run, plan, job, attempt, stopping, admission):
@@ -1255,6 +1581,8 @@ def close_run(workspace, run, state, admission, *, reason=None, candidate=None):
         if admission.run != run:
             raise ValueError("Cannot close a different scheduler admission")
         active = db.execute("SELECT 1 FROM attempts WHERE run=? AND state IN (?,?)", (run, *ACTIVE)).fetchone()
+        task_problem = (tasks.dispatch_problem(db, run, settling=True)
+                        if not active and current == "running" and state in ("completed", "satisfied") else None)
         if active:
             state, reason = "interrupted", "Process-tree reconciliation required"
         if current == "cancelling" and not active:
@@ -1264,6 +1592,9 @@ def close_run(workspace, run, state, admission, *, reason=None, candidate=None):
             pending_state = None
         elif current == "pausing":
             state, reason = "paused", "Paused after in-flight attempts settled"
+            pending_state = None
+        elif task_problem:
+            state, reason = "paused", task_problem
             pending_state = None
         elif state == "satisfied":
             pending_state = "skipped"
@@ -1287,6 +1618,7 @@ def close_run(workspace, run, state, admission, *, reason=None, candidate=None):
             delivery.seal(db, run, candidate)
         terminal = journal.event(db, run, "run-" + state, reason=reason)
         if owner is None:
+            task_inbox.close_turn(db, run, admission.owner, state)
             registration.release(db, admission)
         else:
             registration.save_checkpoint(db, admission)
@@ -1333,7 +1665,8 @@ def eligible(workspace, run, jobs, spec, active_seats, readiness, *, plan=None):
             dependency_state, reason = quorum.state(job, jobs)
         if dependency_state == "blocked":
             pass
-        elif "observer_trigger" not in job and "adaptive_gate" not in job and key in readiness and not readiness[key]["ready"]:
+        elif ("observer_trigger" not in job and "adaptive_gate" not in job and key in readiness and
+              not readiness[key]["ready"] and readiness[key].get("status") != "checks-required"):
             reason = readiness[key]["reason"]
         elif (job["seat"] not in active_seats and dependency_state == "ready" and
               (plan is None or (not quorum.parallel_wait(plan, jobs, key) and
@@ -1473,9 +1806,10 @@ def run_loop(project, workspace, run, plan, pool, stopping, admission):
         time.sleep(0.05)
 
 
-def _execute_once(project, run, *, expected=None, trial=None):
+def _execute_once(project, run, *, expected=None, trial=None, harness_trial=False):
     workspace = journal.location(project)
-    plan, admission = start_run(project, workspace, run, expected=expected, trial=trial)
+    plan, admission = start_run(project, workspace, run, expected=expected, trial=trial,
+                                **({"harness_trial": True} if harness_trial else {}))
     if not admission:
         return journal.status(project, run), None, plan
     stopping = threading.Event()
@@ -1524,14 +1858,15 @@ def execute(project, run, *, expected=None):
         expected = step["event"]
 
 
-def execute_initial_trial(project, run, *, expected, trial):
+def execute_initial_trial(project, run, *, expected, trial, harness_trial=False):
     """Strict initial-only dispatch over the existing scheduler, not a new route.
 
     Ordinary Start is deliberately idempotent. Trials must not interpret that
     idempotent return (or an automatic retry) as an independent observation.
     """
     validate(HASH, trial, "trial dispatch reference")
-    result, settlement, _ = _execute_once(project, run, expected=expected, trial=trial)
+    result, settlement, _ = _execute_once(project, run, expected=expected, trial=trial,
+                                          **({"harness_trial": True} if harness_trial else {}))
     starts = [e for e in result["events"] if e["kind"] == "run-started"]
     if (not settlement or result["revision"] != settlement or len(starts) != 1 or
             starts[0]["details"].get("trial_dispatch") != trial):

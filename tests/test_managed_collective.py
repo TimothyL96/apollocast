@@ -13,6 +13,7 @@ from team_builder import plan_drafts
 from team_builder.model import new_seat
 from team_builder.store import Conflict, database, perform
 from tests import patched_environment, test_run_engine
+from tests.codex_fixture import mock_invocation, script_help
 from tool_catalog.checks import digest
 
 
@@ -38,7 +39,7 @@ class ManagedRequestsTests(TestCase):
         ticket = perform(self.project, "update", ticket)
         request = dict(version=1, kind="task", correlation="ask-1", assignment=ticket["id"], target="target", recipient="origin", job="respond")
         exe = self.workspace / "codex"
-        exe.write_text(f"#!{sys.executable}\n" + '''import sys
+        exe.write_text(script_help(f"#!{sys.executable}\n" + '''import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -53,7 +54,7 @@ else:
   assert 'PRIVATE_CHILD' not in text and 'source' not in supplied and 'dependencies' not in supplied, supplied
  content= ''' + repr(json.dumps(request)) + ''' if 'REQUEST-FIXTURE' in text else ('Continuation complete' if 'CONTINUE-FIXTURE' in text else 'Reviewed response\\nPRIVATE_CHILD')
  Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(content, encoding='utf-8')
-''', encoding="utf-8")
+'''), encoding="utf-8")
         exe.chmod(0o700)
         home = self.workspace / "codex-home"
         home.mkdir()
@@ -287,7 +288,7 @@ else:
             return managed_requests.collect(self.project,grant,approval=collected['id'])['id']
         with mock.patch.object(planner,'readiness',side_effect=lambda plan,project:ready(project,plan)), \
                 mock.patch('run_engine.preparation.readiness',side_effect=ready), \
-                mock.patch.object(adapters,'prepare_adapter',side_effect=adapter), \
+                mock.patch.object(adapters,'prepare_adapter',side_effect=mock_invocation(adapter)), \
                 mock.patch.object(process,'execute',side_effect=execute):
             root_spec=spec(job('request-first','origin'),job('request-extra','origin'),job('request-over','origin'))
             root_spec['work_contract']=dict(max_activations=6,max_attempts_per_job=1,managed_child_limit=3,managed_child_max_depth=2,managed_child_max_parallel=1)
@@ -467,7 +468,7 @@ class ReportBallotTests(TestCase):
         spec = dict(jobs=jobs, work_contract=dict(max_activations=3, max_attempts_per_job=1),
                     review=dict(authors=[j["id"] for j in jobs], criteria=[dict(id="ballot-"+str(i), requested="Inspect ballot JSON", evidence=[j["id"]]) for i,j in enumerate(jobs)]))
         exe = self.area / "codex"
-        exe.write_text(f"#!{sys.executable}\n" + '''import sys,json
+        exe.write_text(script_help(f"#!{sys.executable}\n" + '''import sys,json
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -480,7 +481,7 @@ else:
  ranking=ids if supplied['seat']!='judge-c' else list(reversed(ids))
  value=dict(version=1,kind='candidate-ballot',pool=manifest['pool'],ranking=ranking,veto=[])
  Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(json.dumps(value, indent=2 if supplied['seat']=='judge-b' else None), encoding='utf-8')
-''', encoding="utf-8")
+'''), encoding="utf-8")
         exe.chmod(0o700)
         home = self.area / "codex-home"
         home.mkdir()

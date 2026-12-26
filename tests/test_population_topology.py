@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from run_engine import adapters, collective, foundation, planner, process, review, scheduler, trace
+from tests.codex_fixture import mock_invocation
 from team_builder import configurations
 from team_builder.store import database, perform
 from tests import test_adaptive_workflows
@@ -92,7 +93,7 @@ class PopulationTopologyTests(TestCase):
         run = self.approve(plan)
         with mock.patch.object(planner, 'readiness', return_value=ready), \
              mock.patch('run_engine.preparation.readiness', return_value=ready), \
-             mock.patch.object(adapters, 'prepare_adapter', side_effect=adapter), \
+             mock.patch.object(adapters, 'prepare_adapter', side_effect=mock_invocation(adapter)), \
              mock.patch.object(process, 'execute', side_effect=execute):
             result = scheduler.execute(self.project, run)
         self.assertEqual(result['state'], 'completed', result)

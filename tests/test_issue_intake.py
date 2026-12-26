@@ -71,6 +71,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(preview["mode"], "preview")
         self.assertEqual(preview["action"], "create")
         self.assertIsNone(preview["assignment"]["id"])
+        self.assertEqual(preview["assignment"]["seats"], 1)
         self.assertFalse(self.saved.exists())
 
         self.file("issue.json", github_issue(body="Changed upstream."))
@@ -86,8 +87,25 @@ class IntakeTests(unittest.TestCase):
         draft = self.cli("assignment", "show", assignment)
         self.assertEqual(draft["revision"], 1)
         self.assertEqual(draft["criteria"], "")
-        self.assertEqual(len(draft["team"]["nodes"]), 4)
+        self.assertEqual([seat["id"] for seat in draft["team"]["nodes"]], ["specialist"])
         self.assertEqual(self.cli("assignment", "list"), [{"id": assignment, "title": "Export all filtered rows"}])
+
+    def test_project_default_and_explicit_delivery_are_bound_into_initial_preview(self):
+        from team_builder.store import perform
+
+        filename = self.file("issue.json", github_issue())
+        args = ("--source", "github", "--file", filename)
+        original = self.cli("intake", *args)
+        pinned = perform(self.project, "profile-pin", {"name": "Checks only"})
+        perform(self.project, "profile-default", {"version_id": pinned["id"]})
+        selected = self.cli("intake", *args)
+        self.assertEqual(selected["assignment"]["seats"], 0)
+        self.assertIn("changed since the preview", self.cli("intake", *args, "--apply", original["preview_digest"], expected=1))
+        explicit = self.cli("intake", *args, "--profile", "Delivery")
+        self.assertEqual(explicit["assignment"]["seats"], 4)
+        result = self.cli("intake", *args, "--profile", "Delivery", "--apply", explicit["preview_digest"])
+        self.assertEqual(result["assignment"]["seats"], 4)
+        self.assertEqual(self.cli("intake", *args)["assignment"]["seats"], 4)
 
     def test_save_draft_and_refresh_source_independently(self):
         imported = self.import_fixture("github", github_issue())

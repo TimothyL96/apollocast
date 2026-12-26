@@ -18,7 +18,7 @@ RETURNABLE_STATES = ("passed", "failed", "blocked", "interrupted")
 VERDICTS = ("approved", "changes-requested")
 CHECKPOINT_JOB_KINDS = ("harness", "tool")
 AUTHOR_JOB_KINDS = (*CHECKPOINT_JOB_KINDS, "edit")
-NON_EVIDENCE_EVENTS = ("review-verdict", "control-stale", "control-rejected", "control-unknown", "attempt-progress",
+NON_EVIDENCE_EVENTS = (*journal.NON_REVISION_EVENTS, "review-verdict", "control-unknown",
                        "run-superseded", "run-launch-failed")
 MAX_INLINE_OBSERVATION = 48 * 1024
 
@@ -258,11 +258,11 @@ def evidence_events(db, run):
     return latest, kinds, returned
 
 
-def context_observation(project, db, plan, run, job, attempt, combined):
-    return context_measurement(project, db, plan, run, job, attempt, combined)[0]
+def context_observation(project, db, plan, run, job, attempt, combined, *, historical=False):
+    return context_measurement(project, db, plan, run, job, attempt, combined, historical=historical)[0]
 
 
-def context_measurement(project, db, plan, run, job, attempt, combined):
+def context_measurement(project, db, plan, run, job, attempt, combined, *, historical=False):
     seat = next(seat for seat in plan["assignment"]["team"]["nodes"] if seat["id"] == job["seat"])
     context.require_manifest(seat, job)
     if job.get("quorum", {}).get("reply_format") == "status-v1":
@@ -295,6 +295,7 @@ def context_measurement(project, db, plan, run, job, attempt, combined):
         if dispatched["details"].get("managed_question") != digest(plan["delegation"]["question"]):
             raise ValueError("Dispatched managed question changed")
     prompt = scheduler.instruction(project, plan, job, seat, deps, restart=restart, observation=observation, adaptive=adaptive)
+    prompt += "".join(scheduler.task_prompt_parts(project, plan, job, history_db=db if historical else None))
     encoded = prompt.encode("utf-8")
     return context.proof(run, job, attempt, hashlib.sha256(encoded).hexdigest()), len(encoded)
 
@@ -304,7 +305,7 @@ def closed_for_review(db, run, row):
         "SELECT 1 FROM attempts WHERE run=? AND state IN (?,?)", (run, *scheduler.ACTIVE)).fetchone())
 
 
-def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=None):
+def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=None, historical=False):
     revision, events, returned = evidence_events(db, run)
     states = {item["id"]: item["state"] for item in db.execute("SELECT id,state FROM jobs WHERE run=?", (run,))}
     observations, references = {}, {}
@@ -528,7 +529,8 @@ def job_evidence(project, db, project_db, run, row, plan, issues, *, combined=No
         elif "context" in job:
             dispatched = lifecycle["attempt-dispatched"].get(attempt["id"], [])
             try:
-                proof = context_observation(project, db, origin_plan, origin_run, job, attempt["id"], combined)
+                proof = context_observation(project, db, origin_plan, origin_run, job, attempt["id"], combined,
+                                            historical=historical)
                 dispatch, = dispatched
                 if (dispatch["job"] != key or dispatch["details"].get("seat") != job["seat"]
                         or dispatch["details"].get("context_proof") != proof
@@ -675,6 +677,13 @@ def build_handoff(project, db, project_db, run, row, *, historical=False):
         issues.append("The run has not closed for review")
     successor = journal.superseded_by(db, run)
     if not (historical or successor):
+        from . import tasks
+        try:
+            problem = tasks.dispatch_problem(db, run, plan, reviewing=True)
+        except (ValueError, KeyError, TypeError):
+            problem = "The current task owner or instructions could not be verified"
+        if problem:
+            issues.append(problem)
         try:
             if source.head(project) != plan["commit"]:
                 issues.append("stale project HEAD")
@@ -701,7 +710,8 @@ def build_handoff(project, db, project_db, run, row, *, historical=False):
                 combined = candidate
         except (OSError, ValueError) as error:
             issues.append(str(error) if isinstance(error, delivery.DeliveryError) else "Combined candidate is invalid")
-    revision, observations, join = job_evidence(project, db, project_db, run, row, plan, issues, combined=combined)
+    revision, observations, join = job_evidence(project, db, project_db, run, row, plan, issues, combined=combined,
+                                                historical=historical or bool(successor))
     criteria = []
     for criterion in review["criteria"]:
         state = criterion_status([observations[key] for key in criterion["evidence"]])

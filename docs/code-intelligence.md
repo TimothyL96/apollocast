@@ -11,7 +11,7 @@ Use this when a report needs evidence about JVM symbols across files. Ordinary r
 | Where are symbols with this name? | IntelliJ MCP | Name candidates with file and line |
 | Which files call this method? | IntelliJ MCP | File-only candidates from the incoming hierarchy. Requires separate project-wide inspection consent. |
 
-**Setup → Integrations → Code intelligence → Check local sources** reads local bindings for the selected commit. A launcher on PATH is a hint. A binding means the operator selected a source. Neither proves that an endpoint is reachable or its schema compatible. Server version and schema identity can only be observed during a consented query.
+**Setup → More options → Integrations → Code intelligence → Check local sources** reads local bindings for the selected commit. A launcher on PATH is a hint. A binding means the operator selected a source. Neither proves that an endpoint is reachable or its schema compatible. Server version and schema identity can only be observed during a consented query.
 
 1. In **Plan tasks**, choose **Harness response** and set the committed read paths. Expand **Code intelligence**. Select a source on the task or select **Use** to inherit the member or team source. Member settings override team defaults. Explicit task choices take precedence. Defaults never attach queries to other tasks.
 2. Choose an operation and a file within the read paths. Enter the one-based line and UTF-16 column. For IntelliJ, enter an identifier or a fully qualified method name. The position anchors the approved source. IntelliJ searches by the supplied name.

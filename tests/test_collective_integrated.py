@@ -12,6 +12,7 @@ from unittest import TestCase, mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run_engine import (adapters, candidate_lifecycle as life, delegation, journal, managed_requests,
                         planner, policy, process, review, scheduler, selection, trace)
+from tests.codex_fixture import mock_invocation
 from team_builder import configurations, model, plan_drafts, runs
 from team_builder.store import perform, database
 from tests import test_run_engine, test_collective_completion, test_collective_followup, test_adaptive_workflows
@@ -74,7 +75,7 @@ class AddressedManagedTests(TestCase):
             return dict(jobs=[dict(id=key,seat=seat,kind='harness',paths=[],instruction=instruction)],
                         review=dict(authors=[key],criteria=[dict(id='result',requested='Review answer',evidence=[key])]))
         def ready(plan, project):return {job['id']:dict(ready=True) for job in plan['jobs']}
-        with mock.patch.object(planner,'readiness',side_effect=ready), mock.patch('run_engine.preparation.readiness',side_effect=lambda project,plan,**kw:ready(plan,project)), mock.patch.object(adapters,'prepare_adapter',side_effect=adapter), mock.patch.object(process,'execute',side_effect=execute):
+        with mock.patch.object(planner,'readiness',side_effect=ready), mock.patch('run_engine.preparation.readiness',side_effect=lambda project,plan,**kw:ready(plan,project)), mock.patch.object(adapters,'prepare_adapter',side_effect=mock_invocation(adapter)), mock.patch.object(process,'execute',side_effect=execute):
             root_spec=spec('ask','origin','Ask');root_spec['work_contract']=dict(max_activations=2,max_attempts_per_job=1,managed_child_limit=1)
             root=self.approve(planner.make_plan(self.project,ticket['id'],root_spec,allow_unready=True))
             plan_drafts.save(self.project,ticket['id'],ticket['revision'],0,spec('answer','target','Answer the permitted fixture question'))
@@ -127,7 +128,7 @@ class AddressedManagedTests(TestCase):
             return dict(jobs=[dict(id=key,seat=seat,kind='harness',paths=[],instruction=instruction)],
                         review=dict(authors=[key],criteria=[dict(id='result',requested='Review answer',evidence=[key])]))
         def ready(plan,project):return {job['id']:dict(ready=True) for job in plan['jobs']}
-        with mock.patch.object(planner,'readiness',side_effect=ready),mock.patch('run_engine.preparation.readiness',side_effect=lambda project,plan,**kw:ready(plan,project)),mock.patch.object(adapters,'prepare_adapter',side_effect=adapter),mock.patch.object(process,'execute',side_effect=execute):
+        with mock.patch.object(planner,'readiness',side_effect=ready),mock.patch('run_engine.preparation.readiness',side_effect=lambda project,plan,**kw:ready(plan,project)),mock.patch.object(adapters,'prepare_adapter',side_effect=mock_invocation(adapter)),mock.patch.object(process,'execute',side_effect=execute):
             root_spec=spec('ask','origin','Ask');root_spec['work_contract']=dict(max_activations=3,max_attempts_per_job=1,managed_child_limit=2,managed_child_max_parallel=1,
                 claim_before="2099-01-01T00:00:00Z")
             root=self.approve(planner.make_plan(self.project,ticket['id'],root_spec,allow_unready=True))

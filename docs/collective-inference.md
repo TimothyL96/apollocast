@@ -1,6 +1,6 @@
 # Apollo Cast: collective inference and adaptive harness architecture
 
-**Research and design record | 2026-11-29 | Roadmap reconciled; proposed capabilities are not shipped functionality**
+**Research and design record · 29 November 2026** · [Current implementation and limits](feature-map.md#agent-operations-and-everyday-use)
 
 [Scientific foundations and research atlas](scientific-research.md) · [Advanced collective-intelligence research](advanced-collective-research.md) · [Product and integration design](design-research.md) · [Current architecture](architecture.md) · [Native qualification](harness-qualification.md) · [Execution and review](run-engine.md) · [Authoritative backlog](../TODO.md)
 
@@ -8,11 +8,11 @@ This document consolidates the discussions that followed the G01/G02 checkpoints
 
 ## 1. Executive direction
 
-**Apollo Cast is a scientifically engineered, local-first, spec-driven AI harness, evolving toward adaptive collective inference.** The research objective is intelligence amplification through the computational architecture around existing models, not a claim that Apollo already outperforms them.
+**Apollo Cast is a local coding harness.** A developer should be able to change the brief while work continues, return after a reset and see which answers and checks are still due. Start with one owner. Bring in a team when it can supply missing evidence or an independent check. Measure the result against the same task with a capable solo owner.
 
 The original concept coordinated native coding agents and displayed their work. The next opportunity is to improve the *engineering computation itself*: determine what information agents receive, which roles and models execute, when to use fresh context, when to widen or narrow exploration, how competing candidates are evaluated, and when work is sufficiently verified to deliver.
 
-The design supports the same task through a qualified native agent or a [direct model connection](harness-comparison.md#wrapper-harness-and-billing). The planned direct adapter owns model turns and tool execution inside the existing scheduler. Native wrappers retain their own loops. The shared [message and context contract](harness-design.md) gives the owner a way to handle corrections, recover from stale work and carry evidence across routes. No model training or inference proxy is required.
+The design supports the same task through a qualified native agent or a [direct model connection](harness-comparison.md#wrapper-harness-and-billing). The [direct adapter](run-engine.md#direct-api-execution) owns model turns and tool execution inside the existing scheduler. Native wrappers retain their own loops. The shared [message and context contract](harness-design.md) gives the owner a way to handle corrections, recover from stale work and carry evidence across routes. No model training or inference proxy is required.
 
 The differentiation hypothesis is **managed intelligence across sessions and agents**, not the size of a virtual office. Native products already provide goals, delegation, subagents, context management, model selection and parallel candidates. Many open-source orchestration systems provide durable workers and workflow graphs. Apollo must earn its advantage by making these mechanisms useful together, with stronger control of context, independence, evidence and resource allocation. This is a testable product thesis, not a uniqueness or performance claim.
 
@@ -485,7 +485,7 @@ The advanced research companion expands the design of experiments: paired tasks 
 
 ## 11. Implementation path and decisions still open
 
-Use the [active roadmap](../TODO.md) for implementation order, the [dependency archive](project-history/apollo-audit-ledger.md#dependency-ordered-delivery-packets) for original requirements and [P12](human-verification.md#p121) for release acceptance. The [feature map](feature-map.md) identifies what is implemented.
+Use the [dependency archive](project-history/apollo-audit-ledger.md#dependency-ordered-delivery-packets) for original requirements and [P12](human-verification.md#p121) for release acceptance. The [feature map](feature-map.md) identifies what is implemented.
 
 Open design choices: exact minimal contracts and native lifecycle/usage support; physical worktree/visibility enforcement; comparison of current native alternatives and memory helpers; unknown-usage reservations; first fixtures and sample sizes; safe bounded policy action set; optional standalone memory package extraction after interfaces prove stable. No public launch/licensing or provider capacity claim. The design may evolve with new evidence but must not reorder or bypass user-approved scope silently.
 
@@ -493,7 +493,7 @@ Open design choices: exact minimal contracts and native lifecycle/usage support;
 
 The [December research reconciliation](advanced-collective-research.md#27a-december-2026-update-model-directed-harnesses-and-runtime-assurance) strengthens the distinction between **intelligence choices** and **authority**. A minimal solo route should remain a first-class, user-selectable option alongside guided solo and collective profiles. Optional workflow guidance, context strategy and coordination are comparable factors; protected work contracts, hard resource bounds, disclosure policy and independent acceptance are not optional factors to remove for a performance comparison. A model may choose how to work within the admitted capability envelope, not create new capabilities. Its derived working context cannot alter the retained original evidence.
 
-Where supported, bind independent authorization to actual principal/agent/run/task/target/action/policy/validity; attenuate downstream grants, use mediated scoped permits, and keep credentials outside model context. Reconcile revocation intent with real downstream enforcement and residual exposure. Preserve existing local grants/admission and fail closed on unqualified routes. Native ACP candidates and external authorization providers are optional; no second authority or dependency on a vendor service. The 35-control Agent Baseline crosswalk belongs to the existing final security qualification, with applicable negative gates applied when each route is implemented. Use the [current work order](../TODO.md).
+Where supported, bind independent authorization to actual principal/agent/run/task/target/action/policy/validity; attenuate downstream grants, use mediated scoped permits, and keep credentials outside model context. Reconcile revocation intent with real downstream enforcement and residual exposure. Preserve existing local grants/admission and fail closed on unqualified routes. Native ACP candidates and external authorization providers are optional; no second authority or dependency on a vendor service. The 35-control Agent Baseline crosswalk belongs to the existing final security qualification, with applicable negative gates applied when each route is implemented. See [current qualification](harness-qualification.md).
 
 ## 12. Research and implementation references
 

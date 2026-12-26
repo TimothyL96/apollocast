@@ -129,7 +129,7 @@ def acceptance_evidence(raw, seat):
 
 
 def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None, project_slots=None,
-              allow_unready=False):
+              allow_unready=False, task=None, occurrence=None):
     validate(KEY, assignment, "assignment ID")
     known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version",
                                   "retry_policy", "preservation", "exchange", "series", "navigation"), "execution specification")
@@ -185,7 +185,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 if raw["kind"] == "harness":
                     optional += ("mcp", "restart_context", "retrieval_query", "navigation")
                 edit_fields = ("write_paths", "new_paths", "merge") if raw["kind"] == "edit" else ()
-                known_fields(raw, common + ("paths",), optional + ("timeout_seconds",) + edit_fields, raw["kind"] + " job")
+                known_fields(raw, common + ("paths",), optional + ("timeout_seconds", "direct", "native_session",
+                            "observe_native_children") + edit_fields, raw["kind"] + " job")
             job_id = raw["id"]
             validate(KEY, job_id, "job ID")
             if job_id in specs:
@@ -336,6 +337,22 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 fresh_actions.require_job(seats[seat], job)
                 job["fresh_action"] = fresh_actions.snapshot(project, workspace, ticket, rev, job, raw["fresh_action"])
                 job["permissions"].append("receive settled origin metadata only; separate approval and budget")
+            if job["kind"] != "tool" and "merge" not in job and seats[seat]["effective"].get("harness") == "direct":
+                from . import direct
+                job["direct"] = direct.freeze(job, raw.get("direct", {}), seats[seat]["effective"])
+                job["permissions"].append("send bounded model calls to the pinned direct API and use only the approved local tool contract")
+            elif "direct" in raw:
+                raise ValueError("Direct execution limits require an ordinary direct report or edit seat")
+            if "native_session" in raw:
+                from . import native_sessions
+                job["native_session"] = native_sessions.freeze(job, raw["native_session"], harness, job.get("native_profile"))
+                job["permissions"].append("use the exact approved native session operations and retain an owned local session receipt")
+            if "observe_native_children" in raw:
+                if (raw["observe_native_children"] is not True or harness != "codex" or
+                        "merge" in job or "acceptance" in job):
+                    raise ValueError("Native child observation needs an ordinary managed Codex report or edit")
+                job["observe_native_children"] = True
+                job["permissions"].append("record redacted status from reported native child events; no additional native authority")
             if typed:
                 graph.require_behavior(seats.get(seat, {}), job)
                 route_choices[job_id] = raw.get("routes", {})
@@ -401,6 +418,26 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
     plan = dict(schema=1, workspace=str(workspace), project=journal.project_key(project, workspace),
                 workspace_slots=workspace_slots, project_slots=project_slots, run_slots=ticket["team"]["slots"],
                 assignment=ticket, commit=rev, satisfaction=satisfied, jobs=list(specs.values()))
+    if task is not None:
+        from . import task_continuity, task_inbox, task_schedule, tasks
+
+        plan["task"] = tasks.plan_pin(project, workspace, task, plan)
+        if occurrence is not None:
+            plan["occurrence"] = task_schedule.plan_binding(project, workspace, plan["task"], occurrence)
+        task_inputs = task_inbox.plan_inputs(project, workspace, plan["task"], plan)
+        if task_inputs is not None:
+            plan["task_inputs"] = task_inputs
+        decisions = task_continuity.plan_material(project, workspace, plan["task"], rev)
+        if decisions:
+            plan["task_decisions"] = decisions
+        from . import task_context
+        with journal.connection(workspace) as context_db:
+            context_db.execute("BEGIN")
+            selected = task_context.freeze(context_db, tasks.read(context_db, plan["project"], task))
+            if selected:
+                plan["task_context"] = selected
+    elif occurrence is not None:
+        raise ValueError("A scheduled occurrence requires its durable task")
     if "navigation" in spec:
         plan["navigation"] = spec["navigation"]
     if combined:
@@ -426,6 +463,23 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
                 specs[stage["continuation"]]["wait_for_requests"] = True
     if "series" in spec:
         plan["series"] = series
+    codex_jobs = [job for job in plan["jobs"] if job["kind"] != "tool" and "merge" not in job and
+                  seats[job["seat"]]["effective"].get("harness") == "codex"]
+    if codex_jobs:
+        executable_revision = adapters.codex_executable_revision()
+        with database(project, read_only=True) as db:
+            observation = integration.codex_observation(db, executable_revision)
+        version = observation.get("version") if observation else adapters.CODEX_VERSION
+        for job in codex_jobs:
+            operation = adapters.codex_operation(job)
+            job["native_profile"] = adapters.codex_expected_profile(operation, executable_revision, version)
+    claude_jobs = [job for job in plan["jobs"] if job["kind"] == "harness" and
+                   seats[job["seat"]]["effective"].get("harness") == "claude"]
+    if claude_jobs:
+        from . import claude
+        route = claude.credential_route(project)
+        for job in claude_jobs:
+            job["credential_route"] = route
     if "work_contract" in spec:
         plan["work_contract"] = contracts.freeze(plan, spec["work_contract"])
     elif typed:
@@ -438,6 +492,8 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
         plan["preservation"] = memory.preservation_policy(plan, spec["preservation"])
     from . import candidate_lifecycle
     candidate_lifecycle.require_plan(plan)
+    from . import direct
+    direct.require_plan(plan)
     from . import fresh_actions, managed_replies
     managed_replies.require_plan(plan)
     fresh_actions.require_plan(plan)

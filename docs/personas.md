@@ -22,4 +22,4 @@ Choose **Example crew** under **Start from profile** when creating an assignment
 
 Talia's seat is set to **Source-blind acceptance only**. It receives assignment intent, job instruction, and approved check observations through a source-blind acceptance job at a human review checkpoint. [Source-blind review](run-review.md#review-a-combined-source-change)
 
-The example uses the currently supported runtime roles. Reusable custom role definitions and richer configurable behaviors are planned in [TODO](../TODO.md), not implied by the sample names or instructions. Existing imported profiles are saved independently; importing this example does not overwrite them.
+Sample names and instructions describe the role. The [saved profile](feature-map.md) determines its settings. Importing this example leaves existing profiles intact.

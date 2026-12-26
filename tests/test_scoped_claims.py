@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest import TestCase, mock
 
 from run_engine import review, adapters, foundation, journal, memory, planner, process, repository_map, scheduler
+from tests.codex_fixture import mock_invocation
 from team_builder import runs
 from team_builder.store import perform
 from tests import test_foundation
@@ -74,7 +75,7 @@ class ScopedClaimTests(TestCase):
 
         ready = {job["id"]: {"ready": True} for job in jobs}
         with mock.patch.object(planner, "readiness", return_value=ready), \
-                mock.patch.object(adapters, "prepare_adapter", side_effect=adapter), \
+                mock.patch.object(adapters, "prepare_adapter", side_effect=mock_invocation(adapter)), \
                 mock.patch.object(process, "execute", side_effect=execute):
             status = scheduler.execute(self.project, run)
         self.assertEqual(status["state"], "completed", status)

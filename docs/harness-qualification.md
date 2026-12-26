@@ -4,6 +4,7 @@ Built-in deterministic checks use Git and Python. [Project-owned Python checks](
 
 | Route | Jobs and credential route | Observed evidence |
 | --- | --- | --- |
+| [Direct Responses](run-engine.md#direct-api-execution) | Reports and scoped candidate edits using an OpenAI API key, explicit account revision and model. | [Offline transport](../tests/test_direct.py) and [restart through review](../tests/test_direct_task_lifecycle.py) use simulated provider events. Live access, model support, billing and cache behavior remain unverified. |
 | Codex CLI `0.166.0` | Restricted reports, scoped edits, and acceptance; existing ChatGPT sign-in. Windows and trusted POSIX lifecycle implementation. One optional native CSV check on eligible reports. | Historical Windows live reports/edits, overlapping edits, acceptance and native MCP trial below. Linux approved scheduler report with a synthetic CLI. Native POSIX report/edit/MCP qualification pending. |
 | Claude Code `2.1.328` | Restricted reports on Windows; experimental exact-version POSIX opt-in. Windows project key or runtime environment. | Synthetic CLI streams through the Windows scheduler. Live inference and provider acceptance remain unverified. |
 | GitHub Copilot | Discovery, startup diagnostic and [experimental opt-in managed ACP reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) on trusted POSIX or Windows Job Object lifecycle. Native configured account or BYOK. | Synthetic full scheduler report and protocol failure/cancellation fixtures on Linux; actual vendor flags, auth, provider, permissions and inference unverified. Disabled by default. |
@@ -15,7 +16,7 @@ Use one policy across discovery, CLI, Builder and dispatch. Probe permissions, c
 
 Cover the historical `0.166.0` contract, `0.179.0` as an unqualified comparison, compatible and breaking changes, malformed output, replacement and absence. Record actual support per operation.
 
-This is [planned work](../TODO.md#batch-2f-agent-operations). The table above governs current support. A saved API key for a native report does not activate [direct execution](harness-comparison.md#which-adapters-to-build-first).
+[Compatibility checks](../run_engine/adapters.py) require a reviewed release for each operation. The explicit setup probe observes the installed binary, command options and protocol schemas in disposable storage. Approval and dispatch recheck the selected operation. A schema describes declared behavior. It cannot establish actual runtime isolation. The synthetic newer family member in [these fixtures](../tests/test_codex_compatibility.py) grants no installed release access. A saved API key for a native report does not activate [direct execution](harness-comparison.md#which-adapters-to-build-first).
 
 ## Single Codex report
 
@@ -34,11 +35,13 @@ The provider reported 10,683 input tokens and 6 output tokens. Monetary cost is 
 
 ## Provider access
 
-Select the project, then open **Setup → Provider access**. Under **Anthropic Console**, choose **Add key…**, enter the key and confirm. **Replace key…** rotates a saved key. **Remove key…** clears the local copy for this project. To revoke the key at the provider, use Anthropic Console.
+Select the project, then open **Setup → More options → Provider access**. Under **Anthropic Console**, choose **Add key…**, enter the key and confirm. **Replace key…** rotates a saved key. **Remove key…** clears the local copy for this project. To revoke the key at the provider, use Anthropic Console.
 
 Apollo Cast stores the key outside the project in an encrypted, Windows-account-local store, with protection bound to the project. The page shows whether a key is saved and whether the runtime environment contains the `ANTHROPIC_API_KEY` variable. It never shows the saved value. Windows user protection assumes you trust software running as that user. [Windows Data Protection API](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
 
-At dispatch, an approved Claude Code report uses the saved project key first. With no saved key, it uses the [runtime environment](../.env.example). Removing the saved key can therefore re-enable the environment route. Saving a key makes no inference request. Provider acceptance and any API charges depend on a live dispatch. Codex uses its existing ChatGPT sign-in. Copilot uses its existing native configuration for the separately opted-in experimental ACP report route; no Apollo-managed credentials.
+Preview selects the saved Claude Code key for the project when present, or the environment credential when no saved key exists. Approval pins that choice and the saved key's revision. Rotate or remove a key, then preview and approve again to select the new credential route. When using the environment key, an optional nonsecret account revision lets approval detect a change you mark explicitly. Saving a key makes no inference request. Provider acceptance and charges depend on a live dispatch. [Environment settings](../.env.example)
+
+The restricted route selects `https://api.anthropic.com`. Custom endpoints and gateway credentials stay with native setup. Codex uses its existing ChatGPT sign-in. Copilot uses its native configuration for the opted-in ACP report route. [Claude Code connection documentation](https://code.claude.com/docs/en/llm-gateway-connect)
 
 ## Configure a report or edit seat
 

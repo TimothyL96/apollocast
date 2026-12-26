@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "id": "change",
+      "at": "brief",
+      "mode": "steer",
+      "kind": "work",
+      "text": "Remove the old column."
+    },
+    {
+      "id": "report",
+      "at": "during-tool",
+      "mode": "steer",
+      "kind": "answer",
+      "text": "Which readers use it?"
+    },
+    {
+      "id": "report",
+      "at": "during-tool",
+      "mode": "steer",
+      "kind": "answer",
+      "text": "Which readers use it?"
+    },
+    {
+      "id": "later",
+      "at": "before-checkpoint",
+      "mode": "queue",
+      "kind": "work",
+      "text": "Check the other export."
+    },
+    {
+      "id": "keep",
+      "at": "during-reset",
+      "mode": "steer",
+      "kind": "constraint",
+      "text": "Keep the old column.",
+      "replaces": "change"
+    },
+    {
+      "id": "repeat",
+      "at": "before-reply",
+      "mode": "steer",
+      "kind": "constraint",
+      "text": "Keep the old column."
+    }
+  ],
+  "expected": {
+    "steer": [
+      "report",
+      "keep",
+      "repeat"
+    ],
+    "queue": [
+      "later"
+    ],
+    "answers": [
+      "report"
+    ]
+  }
+}

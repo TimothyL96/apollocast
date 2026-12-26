@@ -7,7 +7,7 @@ from contextlib import ExitStack
 
 from team_builder.store import database
 from tool_catalog.checks import HASH, KEY, digest, validate
-from . import claude, contracts, journal, process, quorum, registration, scheduler
+from . import claude, contracts, journal, process, quorum, registration, scheduler, tasks
 
 
 ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover", "withdraw", "cancel-slot")
@@ -41,6 +41,8 @@ def proven_stopped(attempt, dispatches):
             return False
         details = dispatches[0]["details"]
         if "lifecycle" in details and details["lifecycle"] != process.evidence_pin(attempt["id"], evidence):
+            return False
+        if evidence == "direct-http-v1" and (details.get("harness") != "direct" or "lifecycle" not in details):
             return False
     elif process.valid_attempt_evidence(attempt["id"], evidence):
         return False  # lifecycle and dispatch are written in the same transaction
@@ -102,6 +104,11 @@ def reconcile(db, project, run, row, admission):
         reason = "Scheduler exited before publishing a verified result"
         db.execute("UPDATE attempts SET state=?,result=? WHERE id=?",
                    (outcome, journal.encoded({"reason": reason}), attempt["id"]))
+        from . import usage_limits
+        usage_limits.finish_native(db, run, attempt["id"], outcome, {})
+        if attempt["evidence"] == "direct-http-v1":
+            usage_limits.abandon_direct(db, attempt["id"])
+        tasks.settle_action(db, run, attempt["id"], uncertain=True)
         journal.set_job(db, run, attempt["job"], outcome, reason)
         journal.event(db, run, "attempt-" + outcome, job=attempt["job"], attempt=attempt["id"], reason=reason,
                       **({"slot_cancellation": slot["event"]} if slot else {}))
@@ -110,6 +117,9 @@ def reconcile(db, project, run, row, admission):
     next_state = "cancelled" if cancelled else "paused"
     reason = "Scheduler exit and recorded attempt lifecycle reconciled"
     change_state(db, run, next_state, reason=reason, release_owner=True)
+    from . import task_inbox
+
+    task_inbox.close_turn(db, run, admission.owner, next_state)
     registration.release(db, admission)
     journal.event(db, run, "run-" + next_state, reason=reason)
     return "accepted", reason, {"attempts": [attempt["id"] for attempt in attempts]}
@@ -373,8 +383,11 @@ def record_control(project, workspace, run, action, expected, job, *, allow_atte
         stale = current != expected
         if allow_attempt_progress:
             stale = row["state"] != "running" or (stale and not only_attempt_progress_since(db, run, expected))
+        task_problem = tasks.dispatch_problem(db, run, json.loads(row["plan"])) if action in DISPATCH else None
         if stale:
             outcome, reason, details = "rejected", "Stale run revision. Refresh run status and try again.", {}
+        elif task_problem:
+            outcome, reason, details = "rejected", task_problem, {}
         elif action in DISPATCH and journal.dispatch_intent(db, run, row["state"], current):
             outcome, reason, details = "rejected", journal.PENDING_DISPATCH, {}
         elif action in DISPATCH and any(item.checkpoint is None for item in admissions):

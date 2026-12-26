@@ -14,11 +14,11 @@ from random import Random
 from team_builder import configurations
 from team_builder.store import database
 from tool_catalog.checks import HASH, KEY, digest, validate
-from . import contracts, journal, planner, registration, research_candidates, research_metrics, scheduler, trials, trace
+from . import contracts, journal, planner, registration, research_calibration, research_candidates, research_metrics, research_modes, research_procedures, scheduler, trials, trace
 
 VERSION = 1
 MAX_CELLS = 32
-MAX_PROJECTS = 40
+MAX_PROJECTS = 64
 MAX_DOCUMENT = 192 * 1024
 MAX_RECORDS = 2048
 TABLE = 'research_versions'
@@ -26,11 +26,11 @@ STARTS = 'research_execution_intents'
 LAUNCHES = 'research_dispatch_receipts'
 # G10 records use this same immutable project registry.
 KINDS = ('source', 'task', 'suite', 'experiment', 'strategy-policy', 'policy-evaluation',
-         'policy-transition', 'procedure-candidate', 'procedure-review')
+         'policy-transition', 'search-comparison', 'procedure-candidate', 'procedure-review', research_calibration.KIND)
 TIERS = ('smoke', 'representative', 'focused', 'full', 'held-out')
-ACTIONS = {'catalogue', 'get', 'put', 'preview', 'register', 'execute', 'inspect', 'export', 'reuse', 'subset',
+ACTIONS = {'blueprint', 'replay-input', 'catalogue', 'get', 'put', 'preview', 'register', 'execute', 'inspect', 'export', 'reuse', 'subset',
            'recommend', 'policy-fit', 'policy-evaluate', 'policy-status', 'policy-promote', 'policy-rollback',
-           'strategy-search', 'information-value', 'procedure-preview', 'procedure-register', 'procedure-review'}
+           'strategy-search', 'strategy-comparison', 'policy-replay', 'information-value', 'procedure-preview', 'procedure-register', 'procedure-review'} | research_calibration.ACTIONS | research_procedures.ACTIONS
 CONTRASTS = (
     ('local-check', 'Controlled built-in check fixtures', 'eligible'),
     ('retained-candidate', 'Existing protected engineering candidates', 'read-only-observational'),
@@ -122,6 +122,17 @@ def store(db, kind, definition):
     return dict(id=key, **doc)
 
 
+def source_successors(db, key):
+    if not configurations.exists(db, TABLE):
+        return []
+    successors = []
+    for (identifier,) in db.execute('SELECT id FROM ' + TABLE):
+        doc = get(db, identifier)
+        if doc['kind'] == 'source' and doc['definition'].get('supersedes') == key:
+            successors.append(identifier)
+    return sorted(successors)
+
+
 def catalogue(db, *, after=None, limit=50):
     if after is not None:
         validate(HASH, after, 'research page cursor')
@@ -182,20 +193,36 @@ def task_signature(item):
 
 
 def task_definition(db, projects, raw):
-    fields(raw, ('title', 'reference', 'split', 'domain', 'difficulty', 'horizon', 'coupling', 'risk', 'tools'), label='benchmark task')
+    fields(raw, ('title', 'reference', 'split', 'domain', 'difficulty', 'horizon', 'coupling', 'risk', 'tools'),
+           ('task_family', 'source_version', 'data_rights'), label='benchmark task')
     for key in ('title', 'domain', 'difficulty', 'horizon', 'coupling', 'risk', 'tools'):
         text(raw[key], key, 160)
     choice(raw['split'], ('development', 'held-out'), 'benchmark split')
+    if 'task_family' in raw:
+        validate(KEY, raw['task_family'], 'benchmark task family')
+    if 'source_version' in raw:
+        source = body(db, raw['source_version'], 'source')
+        if source['status'] in ('withdrawn', 'contradicted', 'superseded') or source_successors(db, raw['source_version']):
+            raise ValueError('A benchmark cannot claim authorization through an ineligible source')
+        if 'data_rights' not in raw:
+            raise ValueError('Pin the authorization scope for sourced benchmark data')
+    if 'data_rights' in raw:
+        text(raw['data_rights'], 'benchmark data rights and allowed purpose', 600)
     frozen = pin(projects, raw['reference'], current=False)
     signature = task_signature(frozen)
     # Prevent the same benchmark identity appearing in both splits under a new name.
     if configurations.exists(db, TABLE):
         for (key,) in db.execute('SELECT id FROM ' + TABLE):
             doc = get(db, key)
-            if doc['kind'] == 'task' and doc['definition']['signature'] == signature:
-                if doc['definition']['split'] != raw['split']:
-                    raise ValueError('The same task/evaluator is already registered in another split')
-                if any(doc['definition'].get(k) != raw[k] for k in ('domain','difficulty','horizon','coupling','risk','tools')):
+            if doc['kind'] != 'task':
+                continue
+            old = doc['definition']
+            same_display_independent_task = all(old['signature'][k] == signature[k] for k in ('revision','goal_sha256'))
+            same_family = 'task_family' in raw and old.get('task_family') == raw['task_family']
+            if (same_display_independent_task or same_family) and old['split'] != raw['split']:
+                raise ValueError('The same task/evaluator or declared task family is already registered in another split')
+            if old['signature'] == signature:
+                if any(old.get(k) != raw[k] for k in ('domain','difficulty','horizon','coupling','risk','tools')):
                     raise ValueError('The same task already has different stratification metadata')
     return dict(raw, signature=signature, analysis_task=digest(signature), route=frozen['route'], data='operator-selected-local-fixture' if frozen['route']=='local-catalog' else 'operator-selected-retained-candidate')
 
@@ -249,7 +276,7 @@ def design_definition(raw):
     if not isinstance(variants, list) or len(variants) not in ({'paired': (2,), 'multi-arm': (3,4), 'factorial-2x2': (4,)}[kind]):
         raise ValueError('Design needs two paired, three or four multi-arm, or four factorial variants')
     for item in variants:
-        fields(item, ('id','label'), ('levels',) if kind=='factorial-2x2' else (), 'variant')
+        fields(item, ('id','label'), ('levels',) if kind=='factorial-2x2' else ('mode',) if kind=='multi-arm' else (), 'variant')
         validate(KEY, item['id'], 'variant ID')
         text(item['label'], 'variant label', 160)
         if kind=='factorial-2x2' and (not isinstance(item.get('levels'), list) or len(item['levels'])!=2 or
@@ -257,6 +284,7 @@ def design_definition(raw):
             raise ValueError('Factorial variants need two binary levels')
     if len({v['id'] for v in variants})!=len(variants):
         raise ValueError('Variant IDs must be distinct')
+    research_modes.design(variants, kind)
     if kind=='factorial-2x2':
         if (not isinstance(raw.get('factors'), list) or len(raw['factors'])!=2 or
                 len({text(f,'factor name',80) for f in raw['factors']})!=2 or
@@ -270,13 +298,16 @@ def design_definition(raw):
 
 
 def freeze(root, projects, spec):
-    fields(spec, ('version','title','question','suite','design','cells','max_activations'), ('contrast','comparison_basis','screening_suite','source_versions'), 'experiment')
+    fields(spec, ('version','title','question','suite','design','cells','max_activations'),
+           ('contrast','comparison_basis','screening_suite','source_versions','measure_mechanisms'), 'experiment')
     integer(spec['version'],'experiment version',1,1)
     text(spec['title'],'experiment title',160)
     text(spec['question'],'experiment question')
     if spec.get('contrast','local-check') not in ('local-check','retained-candidate'):
         raise ValueError('Selected scientific contrast has no eligible execution route; see the contrast catalogue')
     design = design_definition(spec['design'])
+    if 'measure_mechanisms' in spec and type(spec['measure_mechanisms']) is not bool:
+        raise ValueError('measure_mechanisms must be true or false')
     with database(root, read_only=True) as db:
         suite = body(db,spec['suite'],'suite')
         tasks = {key:body(db,key,'task') for key in suite['tasks']}
@@ -307,7 +338,7 @@ def freeze(root, projects, spec):
         raise ValueError('Every task/repeat/variant cell is required; maximum 32 cells')
     rows, seen, paths, identities, runs = {}, set(), [], set(), set()
     for raw in spec['cells']:
-        fields(raw,('task','repeat','variant','reference'),label='experiment cell')
+        fields(raw,('task','repeat','variant','reference'),('decision',),label='experiment cell')
         validate(HASH,raw['task'],'task version'); validate(KEY,raw['variant'],'variant ID')
         integer(raw['repeat'],'repeat',1,8)
         key=(raw['task'],raw['repeat'],raw['variant'])
@@ -325,14 +356,33 @@ def freeze(root, projects, spec):
         task=tasks[raw['task']]
         if task_signature(item)!=task['signature']:
             raise ValueError('Trial differs from the pinned task/source/goal/evaluator')
-        rows[key]=dict(task=raw['task'], repeat=raw['repeat'], variant=raw['variant'], **item)
+        variant = next(candidate for candidate in design['variants'] if candidate['id'] == raw['variant'])
+        mode = variant.get('mode')
+        if 'decision' in raw:
+            if not observational or mode not in (None, 'competing-solutions') or basis != 'descriptive':
+                raise ValueError('A saved choice requires a descriptive retained-candidate comparison')
+            item['choice'] = research_modes.retained_choice(path, item, raw['decision'])
+            for member in item['choice']['members'][1:]:
+                if member['run'] in runs:
+                    raise ValueError('A candidate cannot participate in more than one cell')
+                runs.add(member['run'])
+        elif mode == 'competing-solutions' and observational:
+            raise ValueError('Choose a saved candidate decision for the retained competing arm')
+        rows[key]=dict(task=raw['task'], repeat=raw['repeat'], variant=raw['variant'], **item,
+                       **({'mode_evidence':research_modes.plan_evidence(path,item,mode)} if mode else {}),
+                       **({'harness_pin':trials.harness_pin(path,item['run'])}
+                          if not observational and (mode or spec.get('measure_mechanisms')) else {}))
+    if 'mode' in design['variants'][0]:
+        research_modes.check_matching(rows.values())
     # Repeats of a named variant must not silently change its frozen job policy
     # within a task. Plan job IDs/seat settings are included in the spec hash.
     for task in tasks:
         for v in design['variants']:
             group=[rows[(task,r,v['id'])] for r in range(1,design['repeats']+1)]
             if len({digest(dict(job=x['job_spec_sha256'], contract=x['work_contract'], runtime=x['runtime'],
-                                profile=x['configuration_lineage'])) for x in group})!=1:
+                                profile=x['configuration_lineage'],
+                                competition=([x['choice']['method'], [p['policy'] for p in x['choice']['members']]]
+                                             if 'choice' in x else None))) for x in group})!=1:
                 raise ValueError('A variant changes its frozen execution policy between repeats')
     ordered=[]
     rng=Random(design['seed'])
@@ -349,8 +399,12 @@ def freeze(root, projects, spec):
             for repeat in range(1,design['repeats']+1):
                 if len({rows[(task,repeat,v['id'])]['work_contract']['max_activations'] for v in design['variants']})!=1:
                     raise ValueError('Matched activation allowance requires equal frozen caps within every block')
-    full_reserved=sum(x['work_contract']['max_activations'] for x in ordered)
-    reserved=sum(x['work_contract']['max_activations'] for x in ordered if screening is None or x['task'] in screening)
+    def allowance(cell):
+        if 'choice' in cell:
+            return sum(member['cap'] for member in cell['choice']['members'])
+        return cell['work_contract']['max_activations']
+    full_reserved=sum(allowance(x) for x in ordered)
+    reserved=sum(allowance(x) for x in ordered if screening is None or x['task'] in screening)
     integer(spec['max_activations'],'experiment activation allowance',reserved,MAX_CELLS*contracts.MAX_ACTIVATIONS)
     return dict(version=VERSION,title=spec['title'],question=spec['question'],suite=spec['suite'],
                 tier=suite['tier'],split=suite['split'],design=design,contrast=spec.get('contrast','local-check'),cells=ordered,
@@ -364,6 +418,7 @@ def freeze(root, projects, spec):
                 order_evidence='display-order-only; past execution not randomized' if observational else 'declared sequential dispatch order',
                 environment=dict(system=platform.system(),python=list(sys.version_info[:3])),
                 compute_matching='activation allowance only; equal compute not established',
+                **({'measure_mechanisms':True} if spec.get('measure_mechanisms') or 'mode' in design['variants'][0] else {}),
                 **({'comparison_basis':basis} if 'comparison_basis' in spec else {}),
                 **({'screening':dict(suite=spec['screening_suite'],tasks=sorted(screening),full_matrix_activations=full_reserved,
                                      policy='manual-one-shot-complete-blocks; no automatic elimination or continuation')} if screening is not None else {}),
@@ -391,9 +446,17 @@ def manifest_for(root,key):
 
 def checked_cell(projects,item,*,current):
     ref={k:item[k] for k in ('project','run','evaluator','route')}
-    if pin(projects,ref,current=current)!={k:v for k,v in item.items() if k not in ('task','repeat','variant')}:
+    if pin(projects,ref,current=current)!={k:v for k,v in item.items()
+                                          if k not in ('task','repeat','variant','mode_evidence','harness_pin','choice')}:
         raise ValueError('Retained research cell pin changed')
-    return project_for(projects,item['project'])
+    path=project_for(projects,item['project'])
+    if 'choice' in item and research_modes.retained_choice(path, item, item['choice']['decision']) != item['choice']:
+        raise ValueError('Retained choice changed')
+    if 'mode_evidence' in item and research_modes.plan_evidence(path, item, item['mode_evidence']['mode'])!=item['mode_evidence']:
+        raise ValueError('Retained execution-mode pin changed')
+    if 'harness_pin' in item and trials.harness_pin(path,item['run'])!=item['harness_pin']:
+        raise ValueError('Retained harness comparison pin changed')
+    return path
 
 
 def selected_for_dispatch(manifest,item):
@@ -410,6 +473,10 @@ def inspect(root,projects,key):
     for item in manifest['cells']:
         path=checked_cell(projects,item,current=False)
         row=research_candidates.observation(path,item) if item['route']==research_candidates.ROUTE else trials.observation(path,item,extended=True)
+        if 'choice' in item:
+            row = research_modes.choice_row(path, item, row, manifest.get('measure_mechanisms'))
+        elif manifest.get('measure_mechanisms'):
+            row['mechanism_observation'] = research_modes.observation(path, item, row)
         selected=selected_for_dispatch(manifest,item)
         rows.append(dict(task=item['task'],project=item['project'],**row,
                          **({'screening_selected':selected} if 'screening' in manifest else {})))
@@ -434,20 +501,23 @@ def inspect(root,projects,key):
                             raise ValueError('Invalid dispatch journal event')
                 launches.append(dict(ordinal=ordinal,**receipt))
         source_status=[]
-        source_pins=manifest.get('source_versions',[])
+        source_pins={pin['id']:pin['status'] for pin in manifest.get('source_versions',[])}
+        for task_id in sorted({cell['task'] for cell in manifest['cells']}):
+            task_source=body(db,task_id,'task').get('source_version')
+            if task_source and task_source not in source_pins:
+                source_pins[task_source]=body(db,task_source,'source')['status']
         successors_by_source={}
         if source_pins:
-            pinned_ids={item['id'] for item in source_pins}
             for (source_key,) in db.execute('SELECT id FROM '+TABLE):
                 doc=get(db,source_key)
-                if doc['kind']=='source' and doc['definition'].get('supersedes') in pinned_ids:
+                if doc['kind']=='source' and doc['definition'].get('supersedes') in source_pins:
                     successors_by_source.setdefault(doc['definition']['supersedes'],[]).append(source_key)
-        for source_pin in source_pins:
-            source_doc=body(db,source_pin['id'],'source')
-            if source_doc['status']!=source_pin['status']:
+        for source_id, status in source_pins.items():
+            source_doc=body(db,source_id,'source')
+            if source_doc['status']!=status:
                 raise ValueError('Pinned source status changed')
-            successors=sorted(successors_by_source.get(source_pin['id'],[]))
-            source_status.append(dict(source_pin,superseded=bool(successors),successors=successors,
+            successors=sorted(successors_by_source.get(source_id,[]))
+            source_status.append(dict(id=source_id,status=status,superseded=bool(successors),successors=successors,
                                       origin='operator-entered; not independently verified'))
     dispatched={r['ordinal'] for r in launches if r['status']=='scheduler-returned'}
     if manifest['execution_mode']=='approved-local-check':
@@ -462,6 +532,8 @@ def inspect(root,projects,key):
                 row['retained_outcome']=dict(task=row['task_outcome'],mechanism=row['mechanism_outcome'])
                 row['task_outcome']=row['mechanism_outcome']='unknown'
                 row['failure_class']='unattributed-dispatch'
+                if 'mechanism_observation' in row:
+                    row['retained_mechanism_observation'] = row.pop('mechanism_observation')
     verified=sum(row.get('dispatch_evidence')=='verified-initial-dispatch' for row in rows)
     result=dict(id=key,manifest=manifest,execution_requested=requested,launches=launches,rows=rows,
                 dispatch_coverage=dict(selected=sum(selected_for_dispatch(manifest,x) for x in manifest['cells']),
@@ -494,6 +566,8 @@ def execute_experiment(root,projects,key,approval):
             db.execute('BEGIN')
             row=journal.get_run(db,path,journal.location(path),item['run'])
             scheduler.fresh_trial(db,item['run'],row,item['initial_approval'])
+            if 'harness_pin' in item:
+                trials.fresh_harness(db,item['run'])
     # Explicit, durable one-shot intent. A crash leaves inspectable partial rows;
     # no automatic resume or silent rerun can spend the experiment again.
     with database(root) as db:
@@ -513,7 +587,8 @@ def execute_experiment(root,projects,key,approval):
         try:
             path=checked_cell(projects,item,current=True)
             binding=scheduler.execute_initial_trial(path,item['run'],expected=item['initial_approval'],
-                                                    trial=trials.dispatch_key(key,ordinal,item['run']))
+                                                    trial=trials.dispatch_key(key,ordinal,item['run']),
+                                                    **({'harness_trial':True} if 'harness_pin' in item else {}))
             receipt(ordinal,item,'scheduler-returned',**binding)
             with journal.connection(journal.location(path)) as db:
                 state=journal.get_run(db,path,journal.location(path),item['run'])['state']
@@ -560,7 +635,8 @@ def export(root,projects,key):
     # Deliberately omit titles, questions, paths, instructions, profile contents,
     # raw output and provider identifiers. Retain only digest/metric evidence.
     return dict(version=VERSION,id=key,suite=manifest['suite'],tier=manifest['tier'],split=manifest['split'],
-                design=dict(kind=manifest['design']['kind'],variants=[dict(id=v['id'],**({'levels':v['levels']} if 'levels' in v else {})) for v in manifest['design']['variants']],
+                design=dict(kind=manifest['design']['kind'],variants=[{key:v[key] for key in ('id','levels','mode') if key in v}
+                                                                     for v in manifest['design']['variants']],
                             repeats=manifest['design']['repeats'],seed=manifest['design']['seed'],order=manifest['design']['order'],
                             smallest_effect=manifest['design']['smallest_effect'],
                             **({'selected_variant':manifest['design']['selected_variant']} if 'selected_variant' in manifest['design'] else {})),
@@ -575,7 +651,8 @@ def export(root,projects,key):
                 rows=[{k:row[k] for k in ('task','repeat','variant','run','state','task_outcome','mechanism_outcome','mechanism_criteria',
                       'evaluator_receipt','checkpoint','claimed','outstanding','coverage','through','run_revision','claim_duration_ms','failure_class',
                       'protected_checks','required_check_count','handoff','candidate_tree','human_verdict','false_approval',
-                      'admission_time','resource_observation','screening_selected','dispatch_evidence','retained_outcome','initial_dispatch') if k in row} for row in record['rows']],
+                      'admission_time','resource_observation','screening_selected','dispatch_evidence','retained_outcome','initial_dispatch',
+                      'mechanism_observation','retained_mechanism_observation','choice_result') if k in row} for row in record['rows']],
                 data=manifest['data'],sanitized='no free text, paths, prompts, raw reports or credentials; stable local evidence identifiers retained')
 
 
@@ -616,6 +693,8 @@ def reuse(root,projects,key,run,approval=None):
     for cell in manifest['cells']:
         project_for(projects,cell['project'])
     item=next((cell for cell in manifest['cells'] if cell['run']==run),None)
+    if item and 'choice' in item:
+        raise ValueError('A candidate pool has no single reusable profile. Choose an individual run in a separate comparison.')
     if not item or not item['configuration_lineage']:
         raise ValueError('Select an exact experiment cell with a saved configuration lineage')
     path=checked_cell(projects,item,current=False)
@@ -673,9 +752,33 @@ def discovery(root,projects,args):
     return result
 
 
+def blueprint(root, projects, key):
+    """Restore the question and design without replaying an approval or reusing trials."""
+    manifest = manifest_for(root, key)
+    for cell in manifest['cells']:
+        project_for(projects, cell['project'])
+    fields = ('version','title','question','suite','design','contrast','comparison_basis','max_activations','measure_mechanisms')
+    draft = {name:manifest[name] for name in fields if name in manifest}
+    if 'source_versions' in manifest:
+        draft['source_versions'] = [item['id'] for item in manifest['source_versions']]
+    if 'screening' in manifest:
+        draft['screening_suite'] = manifest['screening']['suite']
+    draft['cells'] = [{name:cell[name] for name in ('task','variant','repeat')} for cell in manifest['cells']]
+    return dict(parent=key, design_sha256=digest(draft), draft=draft, approved=False,
+                required='Choose distinct eligible runs, preview, register and approve separately')
+
+
 def perform(root,projects,action,args):
     if not isinstance(args,dict) or len(json.dumps(args,allow_nan=False).encode('utf-8'))>MAX_DOCUMENT:
         raise ValueError('Research requires a bounded JSON object')
+    if action=='blueprint':
+        fields(args,('id',))
+        return blueprint(root,projects,args['id'])
+    if action=='replay-input':
+        from . import input_replay
+        return input_replay.compare(args)
+    if action in research_calibration.ACTIONS:
+        return research_calibration.perform(root, projects, action, args)
     if action=='catalogue':
         fields(args,(),('after','limit','project','before')); return discovery(root,projects,args)
     if action=='get':

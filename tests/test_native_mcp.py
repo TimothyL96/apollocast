@@ -11,9 +11,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from run_engine import adapters, edits, journal, native_mcp, planner, process, registration, review, scheduler
+from run_engine import adapters, edits, journal, native_mcp, planner, process, registration, review, scheduler, task_inbox, tasks
 from team_builder import runs
-from team_builder.store import perform
+from team_builder.store import Conflict, perform
+from tests.codex_fixture import mock_cli, observed_profile
 from tool_catalog.checks import CSV_ROWS, SCOPE, digest
 from tool_catalog.mcp import VERSION, wire_name
 
@@ -42,6 +43,7 @@ class NativeMcpTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="apollo-native-mcp-test-")
         self.addCleanup(directory.cleanup)
         workspace = Path(directory.name).resolve()
+        self.executable = mock_cli(self, workspace)
         registry = mock.patch.object(registration, "account_state_dir", return_value=workspace / "registry")
         registry.start()
         self.addCleanup(registry.stop)
@@ -77,6 +79,19 @@ class NativeMcpTests(unittest.TestCase):
 
     def plan(self):
         return planner.make_plan(self.project, self.ticket["id"], self.spec)
+
+    def test_before_work_answer_blocks_native_grant(self):
+        owner = tasks.create(self.project, title="Explain before running the native check", agent=self.seat["id"],
+                             role_version=tasks.assigned_role(self.project, self.ticket["id"], self.seat["id"]))
+        text = "Explain the fixture decision first."
+        task_inbox.send(self.project, owner["id"], conversation=owner["conversation"], client_request="answer-first",
+                        mode="steer", text=text, clauses=[
+                            dict(start=0, end=len(text), kind="answer", before_work=True)])
+        with self.assertRaisesRegex(Conflict, "outstanding answer marked before work"):
+            planner.make_plan(self.project, self.ticket["id"], self.spec, task=owner["id"])
+        report = {key: value for key, value in self.job.items() if key != "mcp"}
+        allowed = planner.make_plan(self.project, self.ticket["id"], dict(jobs=[report]), task=owner["id"])
+        self.assertEqual(allowed["task_inputs"]["messages"][0]["text"], text)
 
     def test_explicit_opt_in_and_frozen_input(self):
         plan = self.plan()
@@ -120,11 +135,9 @@ class NativeMcpTests(unittest.TestCase):
         self.assertEqual([path.name for path in grant_root.iterdir()], [native_mcp.AUDIT_FILE])
 
     def ready_route(self):
-        executable = self.project.parent / "codex-fixture.exe"
-        executable.write_text("synthetic executable", encoding="utf-8")
-        path = str(executable.resolve())
-        return dict(adapters._readiness("codex", path, adapters.CODEX_VERSION, local_login=adapters.CODEX_PROVIDER),
-                    executable_revision=adapters.integration.executable_stamp(path))
+        observation = observed_profile(self.executable)
+        return {**adapters._readiness("codex", str(self.executable), adapters.CODEX_VERSION,
+                                     local_login=adapters.CODEX_PROVIDER), **observation}
 
     def test_matching_telemetry_cannot_validate_a_retry_before_use(self):
         plan = self.plan()
@@ -161,7 +174,6 @@ class NativeMcpTests(unittest.TestCase):
             return unlink(path, **opts)
 
         with mock.patch.object(adapters, "probe_adapter", return_value=self.ready_route()), \
-                mock.patch.object(adapters, "_executable", return_value=str((self.project.parent / "codex-fixture.exe").resolve())), \
                 mock.patch.object(process, "available", return_value=True), \
                 mock.patch.object(process, "execute", side_effect=lost), mock.patch.object(Path, "unlink", held):
             status = scheduler.execute(self.project, run)
@@ -230,7 +242,6 @@ class NativeMcpTests(unittest.TestCase):
             return "passed", None
 
         with mock.patch.object(adapters, "probe_adapter", return_value=self.ready_route()), \
-                mock.patch.object(adapters, "_executable", return_value=str((self.project.parent / "codex-fixture.exe").resolve())), \
                 mock.patch.object(process, "available", return_value=True), \
                 mock.patch.object(process, "execute", side_effect=vendor):
             status = scheduler.execute(self.project, run)

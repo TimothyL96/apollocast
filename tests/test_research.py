@@ -108,11 +108,15 @@ class ResearchTests(TestCase):
             research.register(self.workspace,scope,dict(spec,question='different'),preview['id'])
         registered=research.register(self.workspace,scope,spec,preview['id'])
         self.assertEqual(registered['id'],preview['id'])
+        blueprint=research.perform(self.workspace,scope,'blueprint',{'id':registered['id']})
+        self.assertFalse(blueprint['approved'])
+        self.assertEqual(blueprint['draft']['design'],preview['manifest']['design'])
+        self.assertFalse(any('reference' in cell or 'run' in cell for cell in blueprint['draft']['cells']))
         retained=research.inspect(self.workspace,scope,registered['id'])
         self.assertTrue(all(row['claimed']==0 and row['task_outcome']=='unknown' for row in retained['rows']))
         self.assertFalse(retained['execution_requested'])
         denied=research.project_set(self.workspace,(paths[0],))
-        for operation in ('get','inspect','export'):
+        for operation in ('get','inspect','export','blueprint'):
             with self.assertRaisesRegex(ValueError,'explicitly exposed'):
                 research.perform(self.workspace,denied,operation,{'id':registered['id']})
         with self.assertRaises(ValueError):
@@ -362,6 +366,30 @@ class RetainedResearchTests(TestCase):
         task=research.put(first,scope,'task',dict(title='Candidate fixture',reference=refs[0],split='development',domain='engineering',difficulty='simple',horizon='short',coupling='low',risk='low',tools='protected'))
         suite=research.put(first,scope,'suite',dict(title='Candidate suite',tier='smoke',tasks=[task['id']]))
         spec=dict(version=1,title='Candidate comparison',question='Compare retained trees',suite=suite['id'],contrast='retained-candidate',design=dict(kind='paired',variants=[dict(id='a',label='A'),dict(id='b',label='B')],seed=0,repeats=1,order='balanced',smallest_effect=.1),max_activations=4,cells=[dict(task=task['id'],repeat=1,variant=variant,reference=ref) for variant,ref in zip(('a','b'),refs)])
+        from run_engine import selection
+        with mock.patch.object(planner, 'make_plan', side_effect=bounded):
+            alternative, _ = self.candidate('table.txt', 'page=25\nexport=26\n', expected_state="failed")
+        pool = [refs[0]['run'], alternative]
+        policy = dict(method='evidence-only')
+        decision = selection.preview(first, pool, policy)['id']
+        selection.save(first, pool, policy, approval=decision)
+        competing = dict(spec, measure_mechanisms=True, cells=[dict(spec['cells'][0], decision=decision), spec['cells'][1]])
+        with self.assertRaisesRegex(ValueError, 'allowance'):
+            research.preview(first, scope, competing)
+        competing['max_activations'] = 6
+        with self.assertRaisesRegex(ValueError, 'descriptive'):
+            research.preview(first, scope, dict(competing, comparison_basis='matched-activation-allowance'))
+        pool_preview = research.preview(first, scope, competing)
+        comparison = research.register(first, scope, competing, pool_preview['id'])
+        measured = research.export(first, scope, comparison['id'])
+        selected, = [r for r in measured['rows'] if 'choice_result' in r]
+        self.assertEqual((selected['task_outcome'], selected['claimed'], measured['reserved_activations']), ('pass', 4, 6))
+        self.assertEqual(selected['choice_result']['best_observed'], 'pass')
+        self.assertFalse(selected['choice_result']['abstained'])
+        self.assertEqual([r['task'] for r in selected['choice_result']['members']], ['pass', 'fail'])
+        self.assertEqual(selected['mechanism_observation']['selection_events'], 1)
+        self.assertIsNone(selected['claim_duration_ms'])
+        self.assertNotIn('table.txt', json.dumps(measured))
         pre=research.preview(first,scope,spec)
         registered=research.register(first,scope,spec,pre['id'])
         with mock.patch.object(scheduler,'execute_initial_trial',side_effect=AssertionError('retained route must never start')):

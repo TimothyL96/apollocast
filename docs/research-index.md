@@ -1,12 +1,21 @@
 # Apollo Cast: research and design index
 
-Start with the question you need. [TODO](../TODO.md) owns implementation order. The [feature map](feature-map.md) covers current behavior.
+Start with the decision you need to make. See [what works today](feature-map.md#agent-operations-and-everyday-use), [how it was tested](project-history/apollo-audit-ledger.md#2026-12-26--task-ownership-and-delivery) and [open work](../TODO.md).
 
 ## What to copy and where to differentiate
 
 Follow a correction across [intake](harness-design.md#consolidate-before-scheduling), [context](harness-control-and-performance.md#choosing-the-next-context), [affected workers](agent-callable-teams.md#when-the-user-changes-the-brief), [cached evidence](agent-callable-teams.md#cache-the-evidence-behind-a-decision) and [the answer owed](harness-design.md#check-the-answer-as-well-as-the-work). Individual mechanisms have precedents. The question is whether their combination reduces reminders and cost per accepted result across runtimes.
 
 [Claude Code, Codex and neighbors](harness-comparison.md) · [Code search and headless agents](code-search-and-headless-agents.md#what-to-borrow-and-what-to-leave-out) · [Team competitors](agent-callable-teams.md#what-to-take-from-competing-systems) · [Swarm UX and visual design](swarm-ux.md) · [Earlier market and licensing review](competition-threats-2026-12-23.md)
+
+### Decisions grounded in the comparison
+
+| Precedent | Choice in Apollo | What could go wrong |
+| --- | --- | --- |
+| [Claude Code, Copilot and Pi](harness-comparison.md#queue-designs-worth-copying) | [Save each send before grouping](harness-design.md#how-to-combine-a-burst). Preserve a question separately from a requested edit. | Similar wording can reverse the instruction. Show both originals and require a decision. |
+| [Installed and direct context controls](harness-control-and-performance.md#who-decides-to-reset) | [Keep obligations outside the model window](run-engine.md#project-notes-and-compact-context). Recheck scope and reserve space for the latest exchange. | A summary can omit a constraint. A cache hit can reuse stale input. |
+| [Paperclip](design-research.md#paperclip-and-live-office) and [agent-led teams](agent-callable-teams.md#what-to-take-from-competing-systems) | [Show the blocking decision](workflow.md#follow-ups-and-blockers) and keep a single responsible owner across handoffs. | One shared answer can reach the wrong people. Keep grants separate and verify recipients. |
+| [Search and indexing](code-search-and-headless-agents.md#what-to-borrow-and-what-to-leave-out) | Use committed or explicitly inspected evidence for [navigation](code-intelligence.md). | A stale or partial graph can turn “not indexed” into “unused”. Show the revision and missing coverage. |
 
 ## Open harness questions
 
@@ -23,6 +32,7 @@ These are gaps in the evidence. The last column identifies related work without 
 | [Cache reuse](agent-callable-teams.md#cache-the-evidence-behind-a-decision) | Invalid reuse on real traces, reconsideration cost, sibling delay and prefix savings by route | 2F.7, P11.4b–f |
 | [Repeated corrections](harness-comparison.md#does-the-developer-have-to-repeat-the-instruction) | Reminders needed after [equivalent messages](harness-design.md#replay-the-same-request-in-different-forms) arrive during tools, reset or publication | 2F.5, .9, 3D.2–3, P11.2b–c |
 | [First use and team decisions](swarm-ux.md#how-to-count-decisions) | Can a newcomer start unassisted and handle a busy team with fewer interruptions, no missed decisions and no misdirected actions? [Comparison](human-verification.md#everyday-work-after-2f-and-3d) | 3D.1–3 |
+| [Optional integrations](code-graphs-and-memory.md#when-an-optional-provider-earns-its-place) | Which remote IDE, edit, worktree, review, browser, MCP or provider connections add coverage beyond existing CLI and Office controls? | R03 |
 | [Index selection](code-search-and-headless-agents.md#what-the-current-call-limit-hides) | Task correctness, warm and cold costs, freshness, JVM overloads and headless availability | 2F.7, P11.2b–d, R03 |
 | [Graph discovery](code-search-and-headless-agents.md#spannercg-graphql-and-local-graphs) | Verified cross-service edges, overlay accuracy and scale needed for compact graph storage | P11.2a–d, R03 |
 | [Model and harness comparisons](harness-control-and-performance.md#a-fair-luna-and-astra-comparison) | Where a smaller model meets acceptance at lower total cost with retries, escalation and team overhead included | 4A–4D |
@@ -54,4 +64,4 @@ These are gaps in the evidence. The last column identifies related work without 
 
 ## 3. Shared interpretation rules
 
-Use [the product direction](collective-inference.md#12-full-capability-first-optimal-selection-later) and [current scope](../TODO.md) to interpret proposals. Preserve study conditions and limitations. Keep proposals, measured results, illustrative examples and withdrawn claims distinct.
+Use [the product direction](collective-inference.md#12-full-capability-first-optimal-selection-later) and [current scope](feature-map.md) to interpret proposals. Preserve study conditions and limitations. Keep proposals, measured results, illustrative examples and withdrawn claims distinct.

@@ -119,7 +119,7 @@ class CatalogTests(unittest.TestCase):
     def test_stdio_client_lists_only_seat_grants_and_shares_the_cli_receipt(self):
         args = self.commit_pair()
         args["allowed"].append("outside")
-        assignment = self.cli("assignment", "create", "--title", "Check changed files")
+        assignment = self.cli("assignment", "create", "--title", "Check changed files", "--profile", "Delivery")
         worker = assignment["team"]["nodes"][1]
         worker["tools"] = [SCOPE]
         assignment = self.cli("assignment", "update", assignment["id"], "--file", "-", data=assignment)
@@ -176,7 +176,7 @@ class CatalogTests(unittest.TestCase):
     def test_context_excludes_granted_seat_sessions_and_preserves_local_checks(self):
         args = self.commit_pair()
         args["allowed"].append("outside")
-        assignment = self.cli("assignment", "create", "--title", "Check changed files")
+        assignment = self.cli("assignment", "create", "--title", "Check changed files", "--profile", "Delivery")
         _, worker, _, reviewer = assignment["team"]["nodes"]
         for seat, mode in ((worker, "standard"), (reviewer, "source-blind-acceptance")):
             seat.update(tools=[SCOPE], context=dict(version=1, mode=mode, inputs=[]))

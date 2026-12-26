@@ -11,6 +11,7 @@ from run_engine import adapters, journal, planner, process, scheduler, trace, wo
 from team_builder import model, plan_drafts
 from team_builder.store import perform
 from tests import patched_environment, test_run_engine
+from tests.codex_fixture import script_help
 from tool_catalog.checks import digest
 from tool_catalog.registry import manage
 
@@ -76,7 +77,7 @@ class WorkflowTests(TestCase):
             seat["settings"]=dict(harness="codex",provider="chatgpt")
         ticket=perform(self.project,"update",ticket)
         exe=self.workspace/"codex"
-        exe.write_text(f"#!{sys.executable}\n"+'''import sys
+        exe.write_text(script_help(f"#!{sys.executable}\n"+'''import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli '''+adapters.CODEX_VERSION+'''')
@@ -89,7 +90,7 @@ else:
   assert 'PRIVATE_ALPHA' not in text and 'PRIVATE_BETA' not in text, text
  result='finding alpha\\nPRIVATE_ALPHA' if 'Answer the specific' in text else ('finding beta\\nPRIVATE_BETA' if 'Seek disconfirming' in text else 'question fixture')
  Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text(result,encoding='utf-8')
-''',encoding="utf-8")
+'''),encoding="utf-8")
         exe.chmod(0o700)
         home=self.workspace/"home";home.mkdir()
         options=dict(preset="Graph / Discovery",goal="Find evidence",query="finding")

@@ -144,9 +144,21 @@ def summarize(manifest, rows):
                     differences[task].append(b-a)
             metrics[metric]=clustered(differences,design['seed'])
             metrics[metric]['missing_pairs']=len(blocks)-metrics[metric]['repeat_blocks']
+        mechanism_differences = {}
+        if manifest.get('measure_mechanisms'):
+            for field in ('dependency_handoffs','included_input_versions','selection_events','attempts'):
+                available = defaultdict(list)
+                for (task,_repeat),block in sorted(blocks.items()):
+                    a = block[baseline].get('mechanism_observation',{}).get(field)
+                    b = block[variant].get('mechanism_observation',{}).get(field)
+                    if a is not None and b is not None:
+                        available[task].append(b-a)
+                estimate = clustered(available,design['seed'])
+                mechanism_differences[field] = dict(estimate, missing_pairs=len(blocks)-estimate['repeat_blocks'])
         contrasts.append(dict(baseline=baseline, treatment=variant, planned_pairs=len(blocks),
                               missing_pairs=len(blocks)-pairs, all_planned_effect_bounds=missing_bounds(blocks,{baseline:-1,variant:1}),
-                              resource_differences=metrics, **clustered(samples, design['seed'])))
+                              resource_differences=metrics, **clustered(samples, design['seed']),
+                              **({'mechanism_differences':mechanism_differences} if mechanism_differences else {})))
     factorial = None
     if design['kind'] == 'factorial-2x2':
         cells = {tuple(v['levels']): v['id'] for v in design['variants']}

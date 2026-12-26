@@ -26,15 +26,25 @@ test("approval includes nested native reads and separates candidate scope from f
 const profiles = [
   {name:"Delivery",built_in:true,seats:4}, {name:"Checks only",built_in:true,seats:0},
   {name:"Custom",built_in:true,seats:1}, {name:"My solo",built_in:false,seats:1},
+  {name:"Graph / Focused solo",built_in:true,seats:1,starter_behaviors:["report","edit"]},
 ];
 const assignment = {title:"Verify members",team:{nodes:[]}};
 const input = {assignment,mode:"quick",outcome:"check",commit:"a".repeat(40),path:" members.csv ",column:" id ",expected:["m01","m02"]};
 test("profiles use deterministic outcome and size rules, with saved profiles first", () => {
-  assert.deepEqual(plain(choices(profiles,"quick","report").map(p=>p.name)),["My solo","Custom"]);
-  assert.equal(recommend("recommended","patch",profiles),"Delivery");
+  assert.deepEqual(plain(choices(profiles,"quick","report").map(p=>p.name)),["My solo","Custom","Graph / Focused solo"]);
+  assert.equal(recommend("recommended","patch",profiles),"Graph / Focused solo");
+  assert.equal(recommend("quick","patch",profiles),"Graph / Focused solo");
   assert.equal(recommend("quick","check",profiles),"Checks only");
   assert.equal(recommend("custom","report",[]),"");
   assert.deepEqual(plain(choices(profiles,"custom","check").map(p=>p.name)),["Checks only"]);
+});
+test("compatible project defaults win and can coexist with a named Delivery choice", () => {
+  const selected = {name:"Project default",seats:4,project_default:"v1",starter_behaviors:["report","edit"]};
+  const available = [...profiles,selected];
+  assert.equal(recommend("recommended","patch",available),"@project-default-profile/v1");
+  assert.equal(recommend("quick","patch",available),"Graph / Focused solo");
+  assert.equal(recommend("recommended","check",available),"Checks only");
+  assert.ok(choices(available,"custom","patch").some(p=>p.name==="Delivery"));
 });
 test("a local starter carries committed inputs and no native or execution authority", () => {
   assert.deepEqual(plain(starter(input)),{jobs:[{id:"check-1",seat:"local-check",kind:"tool",instruction:"Verify members",tool:"csv-rows@1.0.0",input:{commit:input.commit,path:"members.csv",column:"id",expected:["m01","m02"]}}]});

@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from orchestrate import STATE
 from tool_catalog.checks import digest
-from . import guidance_paths, mcp_sources as ms
+from . import guidance_links, guidance_paths, mcp_sources as ms
 from .run_evidence import PRIVATE_BLOCK, PRIVATE_LINE, TOKEN, CONTROLS
 
 MAX_FILES = 12
@@ -42,6 +42,7 @@ REQUESTS = {
     'shared-guidance-forget': ('ref', 'revision'),
     'shared-guidance-setup': ('ref', 'revision', 'harness', 'scope', 'approved'),
     'shared-guidance-link': ('ref', 'revision', 'digest', 'approved'),
+    'shared-guidance-unlink': ('ref', 'revision', 'digest', 'approved'),
 }
 
 
@@ -452,7 +453,7 @@ def project_link(project, doc, state, entries, alternatives):
                 target='CLAUDE.md', harness='claude', scope='project', revision=doc['revision'])
 
 
-def link_instruction(project, doc, approval, expected_identity):
+def link_instruction(project, doc, approval, expected_identity, db, *, undo=False):
     from . import mcp_inventory
     from .store import Conflict
 
@@ -460,7 +461,14 @@ def link_instruction(project, doc, approval, expected_identity):
         info = os.fstat(directory)
         if (info.st_dev, info.st_ino) != expected_identity:
             raise Conflict('Project changed. Inspect the instruction again.')
+        if undo:
+            return guidance_links.remove(db, directory, doc, approval)
         preview = setup_preview(project, doc, 'claude', 'project')
+        if preview['state'] == 'linked-path-only':
+            receipt = guidance_links.inspect(db, directory, doc)
+            if receipt and receipt['approval'] == approval:
+                return dict(state='linked-path-only', target=receipt['target'], source=receipt['source'],
+                            revision=doc['revision'], native_activation='unverified', unchanged=True)
         link = preview.get('link')
         if not link or approval != digest(link):
             raise Conflict('Link preview changed or unavailable. Inspect the instruction again.')
@@ -470,7 +478,7 @@ def link_instruction(project, doc, approval, expected_identity):
             raise Conflict('Instruction ownership or source changed. Inspect the instruction again.')
         try:
             # Creation with a pinned parent fails atomically if a file or dangling link won the race.
-            os.symlink(link['source'], link['target'], dir_fd=directory)
+            guidance_links.create(db, directory, doc, link)
         except FileExistsError:
             raise Conflict('CLAUDE.md already exists. No file was replaced.') from None
         except OSError:
@@ -545,13 +553,14 @@ def perform(project, action, args, *, expected_identity=None):
     mcp_inventory.check_project(project, expected_identity)
     if 'approved' in args and args['approved'] is not True:
         raise ValueError('Explicit local guidance consent is required')
-    if action == 'shared-guidance-link':
+    if action in ('shared-guidance-link', 'shared-guidance-unlink'):
         if os.name != 'posix':
             raise ValueError('Project instruction links require POSIX path controls.')
         with database(project) as db:
             db.execute('BEGIN IMMEDIATE')
             doc = lookup(db, args['ref'], args['revision'])
-            return link_instruction(project, doc, args['digest'], expected_identity)
+            return link_instruction(project, doc, args['digest'], expected_identity, db,
+                                    undo=action == 'shared-guidance-unlink')
     if action == 'shared-guidance':
         with database(project, read_only=True) as db:
             saved = documents(db)
@@ -576,6 +585,13 @@ def perform(project, action, args, *, expected_identity=None):
             doc = lookup(db, args['ref'], args['revision'])
             if action == 'shared-guidance-setup':
                 result = setup_preview(project, doc, args['harness'], args['scope'])
+                if (os.name == 'posix' and result['state'] == 'linked-path-only' and
+                        args['harness'] == 'claude' and args['scope'] == 'project' and doc['kind'] == 'instruction'):
+                    with guidance_paths.directory(project) as directory:
+                        receipt = guidance_links.inspect(db, directory, doc)
+                    if receipt:
+                        result.update(undo_digest=digest(receipt), action='Apollo created this project link. '
+                                      'Remove it before revising or forgetting this instruction to keep managed undo.')
             else:
                 result = dict(resource=public(doc), files=resolve(doc))
         mcp_inventory.check_project(project, expected_identity)

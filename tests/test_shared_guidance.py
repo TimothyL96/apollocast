@@ -10,6 +10,7 @@ from unittest import mock
 from orchestrate import RUNS
 from run_engine import context, planner, preparation, registration, scheduler
 from team_builder import runs, shared_guidance as sg, store
+from tests.codex_fixture import mock_cli
 from tool_catalog.checks import digest
 
 
@@ -133,8 +134,20 @@ class SharedGuidanceTests(unittest.TestCase):
         self.assertEqual(os.readlink(target), plan['link']['source'])
         self.assertEqual(target.read_text(), 'Use the approved file.')
         self.assertEqual(preview()['state'], 'linked-path-only')
+        self.assertTrue(self.call('-link', **route, digest=plan['link_digest'])['unchanged'])
+        undo = preview()['undo_digest']
+        self.assertEqual(self.call('-unlink', **route, digest=undo)['state'], 'removed')
+        self.assertFalse(target.is_symlink())
+        self.call('-link', **route, digest=plan['link_digest'])
         with self.assertRaises(store.Conflict):
-            self.call('-link', **route, digest=plan['link_digest'])
+            self.call('-unlink', **route, digest=undo)
+        undo = preview()['undo_digest']
+        target.unlink()
+        target.symlink_to(plan['link']['source'])
+        self.assertNotIn('undo_digest', preview())
+        with self.assertRaises(store.Conflict):
+            self.call('-unlink', **route, digest=undo)
+        self.assertTrue(target.is_symlink())
         source = self.project / plan['link']['source']
         source.write_text('changed instruction')
         self.assertEqual(target.read_text(), 'changed instruction')
@@ -360,6 +373,7 @@ class SharedGuidanceTests(unittest.TestCase):
                     native_skill.require_current(db, job, node)
 
     def test_freeze_profile_prompt_approval_and_drift(self):
+        mock_cli(self, self.root)
         self.git('init', '-q', '--template=')
         (self.project / 'source.txt').write_text('fixture', encoding='utf-8')
         self.git('add', 'source.txt')

@@ -12,6 +12,7 @@ from unittest import TestCase, mock, skipUnless
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from run_engine import adapters, contracts, foundation, journal, planner, process, quorum, recovery, review, scheduler, trace
+from tests.codex_fixture import mock_invocation
 from team_builder import model, plan_drafts
 from team_builder.store import perform
 from tests import test_run_engine
@@ -108,7 +109,7 @@ class QuorumTests(TestCase):
                 stack.enter_context(mock.patch.object(quorum, "close_expired", side_effect=close))
             stack.enter_context(mock.patch.object(planner, 'readiness', return_value=notices))
             stack.enter_context(mock.patch('run_engine.preparation.readiness', return_value=notices))
-            stack.enter_context(mock.patch.object(adapters, 'prepare_adapter', side_effect=adapter))
+            stack.enter_context(mock.patch.object(adapters, 'prepare_adapter', side_effect=mock_invocation(adapter)))
             stack.enter_context(mock.patch.object(process, 'execute', side_effect=execute))
             status = scheduler.execute(self.project, run)
         return run, status, observed
@@ -969,7 +970,7 @@ class QuorumTests(TestCase):
             return SimpleNamespace(kind='codex',version='fixture',requested={},confirmed={},permission_profile='fixture',
                                    capture_stdout=False,argv=argv,cwd=cwd,env=env,stdin=prompt)
         notices = {job['id']:{'ready':True} for job in plan['jobs']}
-        with mock.patch.object(adapters,'prepare_adapter',side_effect=adapter), \
+        with mock.patch.object(adapters,'prepare_adapter',side_effect=mock_invocation(adapter)), \
                 mock.patch.object(planner,'readiness',return_value=notices), \
                 mock.patch('run_engine.preparation.readiness',return_value=notices), ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(scheduler.execute,self.project,run)

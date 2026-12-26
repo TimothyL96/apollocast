@@ -51,6 +51,74 @@ By default, the project is its own workspace with two shared slots. To coordinat
 
 The workspace and project limits also apply when several processes start runs. Typed nested group limits further constrain claims within a run, and an explicitly bounded root may cap cumulative approvals, depth and active occupancy across its separately started managed descendants. All limits use the existing journal and verified-exit ownership. [Local state](architecture.md#local-state) · [Observed parallel execution](harness-qualification.md#observed-parallel-execution)
 
+## Tasks and project agents
+
+An approval links the run to a task. An explicit owner takes priority. Otherwise the first edit author owns the work, followed by the first ordinary report seat if there is no edit. Local checks can run alone. To choose an owner in advance, use **Task owner and history** in Setup or the headless commands below. Use the saved seat ID, or `local-check` for a checks-only team. Supply `--project PROJECT` to each command when outside the project.
+
+```sh
+python -I orchestrate.py task create --title "Keep the existing flag" --assignment ASSIGNMENT --agent SEAT
+python -I orchestrate.py agent list
+python -I orchestrate.py task status TASK
+python -I orchestrate.py task send TASK --conversation CONVERSATION --client-request draft-1 --mode queue --text "Check the previous version too"
+python -I orchestrate.py task inbox TASK
+```
+
+Use `--task TASK` when previewing the next plan for this task. Review the exact recipient and inputs. Approval and Start remain separate. `agent` names a seat in the plan. `agent_id` identifies the project agent across assignments. Use `--agent-id ID` when creating a task or transferring it to an existing agent. Creating an agent on another assignment does not merge identities by display name.
+
+For a task transfer, use `task transfer TASK --assignment ASSIGNMENT --agent SEAT --rationale TEXT --revision REVISION`. Inspect the replacement and repeat with `--approve DIGEST`. Transfer and restart change the conversation and invalidate the old ownership. A paused owner blocks dispatch. An active attempt or unknown external effect may require reconciliation. `agent rename ID --alias NAME --revision REVISION` changes the displayed name without changing the approved role. Retirement is permanent.
+
+Use a distinct request ID for each send. Retry uncertain sends with identical fields and the original ID. `--mode steer` fences new actions for a fresh plan. `--mode queue` leaves this turn eligible. Use `task inbox-edit` with the current version to edit, withdraw, promote or defer waiting text. Use `task inbox-reorder` with the queue revision and all waiting queue IDs. `task stop TASK --conversation CONVERSATION --client-request stop-1` requests cancellation separately. It cannot undo a completed side effect. See [delivery semantics](harness-design.md#what-the-developer-sees).
+
+**Collect fragments** gives rapid sends a shared queue ID while preserving each receipt. The composer finishes the group after 250 ms of quiet, one second from the first fragment, 16 messages or 24 KiB, whichever comes first. **Finish group now** ends it earlier. In the CLI give consecutive `--mode queue` sends the same `--collect ID` for one task. Each send needs its own request ID. The owner still needs a reviewed group and plan.
+
+One approved owner turn can carry up to 64 current Steer messages in saved order, within a combined 24 KiB budget for their text and attachment references. Reviewable follow-up groups still contain at most 16 messages. A transport retry keeps the original receipt, and a deliberate repeat with its own request ID remains in the turn.
+
+Use `task inbox TASK --waiting` to see related follow-ups. An explicit reply, a shared reference or overlapping terms can suggest a group. Apollo keeps the original messages in arrival history. **Use together** or `task use-together TASK --approve DIGEST` moves that exact group to Steer and requires a new plan. Editing a member or changing the queue invalidates the proposal. Repeats stay independent. A shared phrase cannot erase a correction or close an answer.
+
+Use `task attention` to return to a blocker or `task requirements TASK` to inspect the source, timing, state and evidence of each request. In **Requests and answers**, each answered clause links to its reply span. After an independent approval, use **Link a reviewed check** to select the passed criterion that addresses a work request. Reopen the handoff to inspect the candidate and checks. The person making this link judges relevance. Apollo rechecks the exact handoff, task, version and criterion.
+
+For a local answer, submit `task answer TASK --revision REV --steering-revision NUMBER --client-request ID --text TEXT --parts FILE`. The file is an array of `{id,version,start,end}` records. Each range uses Unicode code point offsets into the answer, starting at zero and excluding the end. Cover each currently due question once. Use the same client request ID and content to recover an uncertain acknowledgement. This operation publishes locally within the project.
+
+To publish a bounded subset of due answers, pass `--partial` or set `partial: true` on the answer request. Only the cited versions are closed, so a large answer set can be completed in several publications. An explicit Steer answer clause may include `before_work: true`. Obvious wording such as “tell me why first, then add the note” also sets this order. While that answer is due, keep using read-only reports and publish the answer before approving or performing edits, merges or native tool actions for that task. A queued clause takes effect after promotion.
+
+## Project notes and compact context
+
+In Office, expand **Message** and **Notes and context**. Save a decision and its rationale for the current project agent. Search and select notes. Preview the exact owner, text, count of covered instructions and encoded size. Saving the context affects the next plan. Review that plan separately before approval and Start. A helper, a merge job, an independent acceptance job and a local check receive no project notes.
+
+```sh
+python -I orchestrate.py context show TASK
+python -I orchestrate.py context save TASK --revision REVISION --text "Read both formats while the older consumer is active"
+python -I orchestrate.py context compact TASK --selected NOTE
+python -I orchestrate.py context compact TASK --selected NOTE --approve DIGEST
+python -I orchestrate.py context forget TASK --revision REVISION --note NOTE --version 1
+```
+
+Use `context save` with `--note` and `--version` to correct a note. `context compact TASK` without a selection previews a checkpoint with no notes. The local checkpoint stores exact message references, current ownership and up to eight recent attempt references. Older history stays in the journal. Later instructions are read from their current versions on every plan. A race during preview requires a fresh preview. This does not compact the provider's internal session.
+
+Project notes are scoped to an agent. Search uses literal matches and adds an in-memory FTS5 ranking from 16 notes when available. Only IDs and rank keys enter the ranking cache. Editing or forgetting a selected note invalidates that context. Forget removes text across local note versions and keeps audit hashes. It cannot erase copies from past recipients, outputs or backups. Use a fresh checkpoint to continue. A fresh conversation requires a new note selection.
+
+Historical review checks the original prompt proof against the approved checkpoint and its exact note versions. Later selections and edits can leave that proof verifiable while the original note bytes are retained. Forgetting a note keeps the recorded digest and prevents reconstruction. A new dispatch requires approved current context.
+
+## Shared account limits
+
+Use `python -I orchestrate.py quota --project PROJECT` to see the current project identifier, configured windows, pending capacity and provider holds. This is account-wide local policy. It cannot observe other applications or launches before this version began recording them.
+
+For example, save this JSON as `rules.json` to limit one installed route across workspaces. In a fixed hour allow ten launches, keep two starts for source-blind acceptance and allow at most two launches at once.
+
+```json
+[{"name":"reports","routes":["native/codex"],"seconds":3600,"starts":10,"reserve":2,"parallel":2}]
+```
+
+Preview the full replacement with `python -I orchestrate.py quota --file rules.json`. Inspect the previous rules. Repeat with `--approve DIGEST` to apply exactly that change. An empty array removes local caps. This never approves or starts work. Rules can overlap. Limit a rule to a `project` identifier or exact `model` label and set `alert_percent` (default 80). Use a broad account rule alongside narrower rules so a change of model cannot bypass the total. Windows align to Unix time. Pending reservations count through a reset. Each protected check launched in the current window uses one of its reserved starts. A still-pending check from a previous window consumes capacity without reducing the new reserve.
+
+Usage windows and provider holds share the local Apollo operator registry across its workspaces. A route can use different provider accounts over time. Those launches share the local route pool, while exact provider billing account identity remains outside these totals.
+
+The scheduler reserves at dispatch. A refused attempt is blocked and can be retried after capacity returns. Failed launches still consume starts once dispatched. Missing usage stays unknown. Internal requests, provider balance and monetary caps cannot be enforced inside a native session. Direct request bounds require a controlled adapter. A provider authentication, billing or rate-limit failure can hold the route. After checking its status, use `python -I orchestrate.py quota --clear ROUTE --version VERSION` with the current hold version. Clearing a hold sends nothing.
+
+Use `quota --from-epoch START --to-epoch END` for the selected project and half-open Unix time range. Each group identifies the route, model, agent, purpose and retry status. `observed` sums only fields that arrived. `missing` counts calls without each field. Keep provider cache fields separate because an input count may already include cached tokens. Pending reservations are commitments, never observed spend.
+
+A plan preview distinguishes bounded direct calls from installed-agent launches. Inspect a helper’s prerequisites, shared reads, overlapping writes, capacity warnings and [call history](../run_engine/resource_history.py). History groups up to 32 recent calls by project, role version, purpose, route, model, job type, committed source size class, direct settings and policy revision. The preview compares first calls only. A longer continuation has its own history. For each token field it needs at least eight complete observations. A greater than twofold shift in the median between halves with a one-token floor hides the range. A real zero remains visible. The range describes past calls. It cannot guarantee cost, model quality or remaining provider quota.
+
 ## Scoped source edits
 
 For an edit, `paths` selects the approved source context. `write_paths` names exact existing files in that snapshot and `new_paths` names exact additions. At least one destination is required. Replacements and additions share a 32-file limit. Approved input text and proposed output text each have a total limit of 64 KiB. New ancestors must be compatible with the approved Git tree and the other destinations. Additions use Git mode `100644`.
@@ -70,6 +138,16 @@ For an edit, `paths` selects the approved source context. `write_paths` names ex
 In Crew Portrait, choose **Scoped edit** and fill in the separate fields for replacements and new files. The restricted route sends the approved inputs to Codex and receives complete UTF-8 replacement text. Apollo Cast validates the proposal and writes a local `changes.patch` artifact.
 
 Open an attempt's **Source patch** in Live Office or from its recorded replay event. The CLI writes that attempt's verified patch bytes to standard output with `run RUN_ID --project PROJECT --patch ATTEMPT_ID --sha256 RECEIPT_ID`. Find the attempt and `result.patch.id` with `run --status`. For a reviewed combined delivery, use the [approved patch export](issue-intake.md#export-an-approved-handoff).
+
+### Direct API execution
+
+Set the seat harness to `direct`, provider to `openai`, and specify an exact model ID. Set `APOLLO_OPENAI_API_KEY` only in the launching environment. Give that account setup a nonsecret `APOLLO_OPENAI_ACCOUNT_REVISION` label and change the label when changing accounts or rotating this credential. Apollo stores the label's digest in the approved plan and reads the credential during Start. The fixed Responses API endpoint uses the API account's billing. [OpenAI Responses streaming](https://developers.openai.com/api/docs/guides/streaming-responses)
+
+Preview the job and approve the exact plan before Start. A job can supply `direct` limits in its execution specification. Defaults are six model calls, 256 KiB per request, and 4,096 output tokens per response. The existing job timeout bounds the turn. Shared output and request limits apply to every call. A configured hard input-token limit holds a call when only the encoded input byte count is known.
+
+The direct adapter reveals only scoped reads, lookups and permitted candidate operations. It buffers tool arguments until the provider completes the response, records each result, and sends only complete tool exchanges into the next request. New steering, Stop or a revoked selected note closes admission. The adapter rechecks before sending each request body, after connecting. If a scoped local operation already started, its late result is withheld from the next request. Edits stage exact paths and bind the patch bytes to the checked candidate. A separate pinned candidate check and human review protect delivery. An interrupted send or dropped stream can leave a charge uncertain and place the route on hold. The original request needs reconciliation before replay.
+
+Direct requests reuse a stable prefix and request cache key for the exact approved scope, instructions, account, model and tool schema. Changing those inputs produces a different key. Each attempt also memoizes repeated scoped reads on the same source and candidate revision. Staging a change invalidates those local reads. When a request reaches its byte budget, older whole exchanges are dropped with the omission count recorded. The required instructions and newest complete exchange must still fit. Call receipts record reported cache tokens, elapsed time and time to first text when observed. Provider caching uses normal retention and sends no separate warm-up request. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
 
 ## Managed launch and recovery evidence
 
@@ -94,3 +172,25 @@ Recovery retains capacity while process ownership or exit is uncertain. A Window
 For different approved inputs, open an [amendment](run-review.md#amend-a-reviewed-candidate) against the closed review handoff. The successor has a new plan digest and collects evidence against its own candidate.
 
 The optional graph-mode metadata observer job (including conditional terminal thresholds), immutable candidate advice, bounded foreground retry policy and bounded chained preapproved report actions with distinct-subject thresholds, terminal vetoes and scoped advisory councils are described in [typed collective execution](collective-execution.md#follow-up-topology-starters-and-bounded-execution). They use the existing approval, journal, review and retry paths; they confer no new authority.
+
+## Task continuity and recurring work
+
+Pass a JSON list to `task send TASK --references FILE` to attach an already approved source reference. An attachment object uses `kind: "attachment"` and the exact `project`, `run`, `commit`, `path` and `blob` shown in the task's current approved source manifest. Send it to that task only. The composer saves the reference without reading the file. A subsequent plan must have the same owner generation and authorize that exact committed file for its receiving job. A matching path alone is insufficient.
+
+`task inbox-detach TASK --message MESSAGE --version VERSION` removes the attachment from future task input and retains the original receipt and any earlier delivery. Use it when a changed owner or source revision requires a new reference. Approval and Start remain separate. Attachments do not accept uploads, URLs or paths outside the approved committed scope.
+
+Open **Continuity and recurring work** in Live Office for the selected run. The recipient brief shows verified revision references, decisions visible to the current owner, answers owed, waits, and unresolved actions. A replacement owner receives the decisions explicitly shared with that audience. An independent-review brief withholds proposed answers and owner material. Preview a fresh continuation when the revision, recipient or required input changes. Restart preserves history and opens a new conversation without reviving a native session.
+
+`python orchestrate.py task brief TASK` reads the owner brief. Use `--recipient independent-review` for the separate reviewer projection. `task decision` records a versioned decision with `--revision`, `--summary`, `--rationale` and the selected visibility. `task wait` can set a dependency, clear a resolved wait or escalate one for human review. Cycles and exhausted review limits hold new admission.
+
+`task reconcile-effect TASK --revision REV --effect ACTION` previews reconciliation against the original action and attempt. The supported retained local MCP audit can establish an exact pinned read even when the native reply disappears. Apply the reviewed digest with `--approve` to record that result once. Missing or mismatched evidence keeps the effect uncertain. Reconciliation never launches the original action.
+
+An opt-in recurrence records its local start, time zone, interval, UTC expiry, occurrence limit and missed-run policy. Preview it in Office, or use `task schedule-configure TASK --revision REV --rule FILE`. Review and enable the returned digest separately. The local **Check for due work** control and `task schedule-tick TASK` check the clock and record occurrences without starting a run. A repeated wakeup cannot create a second occurrence. An ambiguous autumn local time uses its first UTC instant. A nonexistent local time is recorded as a calendar skip. UTC is always available and other zones require the host's IANA time-zone database.
+
+Select an eligible occurrence in Builder or follow its **Review occurrence** link in Office. The CLI equivalent is `plan ASSIGNMENT --task TASK --occurrence OCCURRENCE`. Approve that exact plan and Start it separately through the ordinary run controls. Owner changes, schedule cancellation, expiry, unsettled effects and ordinary permission or capacity checks can block admission. `task schedule-control TASK --revision REV --schedule-operation pause` also accepts `resume` and `cancel`. There is no background service installation.
+
+### Project note exchange
+
+In Office, open **Continuity and recurring work** and **Project note exchange**. Select the exact note versions to export from the current owner's project notes. The export displays a Markdown bundle with internal links to literal note bodies. Copy it to any location you choose. To import, paste a bundle, expand the proposed note bodies for review, and choose **Save import proposal**. The proposal is private to the receiving task and owner. Source IDs in the document are unverified references. Saving a proposal does not add it to memory, select context or change execution authority.
+
+`task note-exchange TASK` lists current note IDs and versions. Put the selected entries in a JSON file as an array of objects with `id` and `version`, then use `task note-export TASK --revision REV --selected FILE` to write Markdown to standard output. `task note-import TASK --revision REV --markdown FILE` previews the receiving proposal. Repeat with the reviewed digest as `--approve DIGEST` to save it. Use `--markdown -` to read UTF-8 from standard input. A changed owner or revision requires a current preview.

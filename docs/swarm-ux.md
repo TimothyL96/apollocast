@@ -1,6 +1,6 @@
 # Running a team without reading every update
 
-**Design for [3D](../TODO.md#batch-3d-everyday-workflow) · 26 December 2026.** [Try the offline concept](assets/design/team-decisions.html) in a browser. New task and Team task use fictional data and fixed outcomes.
+**Everyday workflow · 3D · 26 December 2026.** [Try the offline concept](assets/design/team-decisions.html) in a browser. New task and Team task use fictional data and fixed outcomes.
 
 [Current capabilities](feature-map.md#boundaries-before-2f-and-3d) · [Screen evidence](#what-the-current-screens-show) · [Interaction rules](#from-goal-to-review) · [Research](#what-to-copy) · [Human comparison](human-verification.md#everyday-work-after-2f-and-3d)
 
@@ -17,24 +17,21 @@ The proposed advantage is the connection from one correction to **who received i
 
 ## What the current screens show
 
-Visual inspection of [Builder](../tests/builder-browser.mjs) and [Office](../tests/office-browser.mjs) at `4e6fc4b`, using [isolated browser fixtures](verification/SKILL.md#3-browser-journey-and-capture). The projects and states differ. These observations identify possible mistakes to test. They do not measure how often users make them.
+The [Builder](../tests/builder-browser.mjs) and [Office](../tests/office-browser.mjs) journeys exercise different synthetic projects. Compare the [earlier walkthrough](project-history/apollo-audit-ledger.md#2026-12-26--everyday-workflow-and-visual-design) with the [current evidence](project-history/apollo-audit-ledger.md#2026-12-26--task-ownership-and-delivery). At 390 CSS pixels three decisions matter most.
 
-| Step and capture | What works or gets in the way | Change first |
+| Step and capture | Visible behavior | What still needs user feedback |
 | --- | --- | --- |
-| 1 · `apollo-cast-guided-goal.png` | A selected CSV example makes the outcome concrete. Several levels of navigation and configuration come before the goal. | Keep project and goal together. Put setup behind the prerequisite that needs it. |
-| 2 · `apollo-cast-guided-goal-mobile.png` | At 390 px the field starts near the bottom. The next action is below the first screen. | Put the goal and next step ahead of sample details. |
-| 3 · `apollo-cast-guided-review.png` | Files and permissions are visible. Digests compete with readiness. “Review & start” compresses several distinct decisions. | Say **Review plan**. Show changed permissions before technical evidence. |
-| 4 · `apollo-cast-office-durable.png` | Vega is waiting for Rook, who owns the next step. Several occupancy rows compete with that explanation. | Say **Waiting for Rook · No action needed**. Expand limits when one actually blocks progress. |
-| 5 · `apollo-cast-office-500-seats.png` | Search narrows the roster. Visible seats repeat the same wait for Start. The 500 planned jobs have two execution slots. | Give one **Start approved run** action at task level. Keep individual details searchable. |
-| 6 · `apollo-cast-office-mobile.png` | List selection is visible. Details follow the roster on the phone. | Bring the selected action into reach and provide a return to the same row. |
-| 7 · `office-review-evidence.png` | A passing check has receipts. The review decision shares space with long identifiers and tightly adjacent controls. | Put the human decision, remaining risk and supporting diff together. Keep a link to each receipt. |
-| 8 · `office-changes-requested.png` | The run header says “Completed” while the reviewer has returned two jobs. | Lead with **Changes requested · 2 jobs returned**. Put the previous attempt in history and explain retry versus amendment. |
+| 1 · [Goal](assets/workflow/apollo-cast-guided-goal-mobile.png) | A single goal leads to [confirmation](assets/workflow/apollo-cast-guided-details-mobile.png). Team and sample inputs expand in place. | Can a new user find the sample and complete a first check without help? |
+| 2 · [Follow-ups](assets/workflow/apollo-cast-office-follow-ups.png) | The inbox shows the exact suggested group and the effect of **Use together**. Likely reversals in related wording prompt separate review. Each receipt stays separate. | Can users distinguish a correction, an intentional repeat and a new task when several arrive together? |
+| 3 · [Attention](assets/workflow/apollo-cast-office-attention.png) | Blocked work and review appear before routine approvals. Filter the listed tasks and inspect the affected jobs. A short run ID distinguishes repeated titles. | How often does a user still need to inspect a run to understand the failure? |
+
+Keep these captures separate from the static [interaction concept](assets/design/team-decisions.html). A screenshot can reveal wrapping and focus style. It cannot establish efficiency or assistive technology support.
 
 ## From goal to review
 
 | Moment | Visible first | Available on demand |
 | --- | --- | --- |
-| Begin or return | Project, editable goal, valid saved team, **Plan tasks** or **Resume draft**. Show one fix for a missing prerequisite. | Issue intake, checks only, CSV example, team editor, Custom graph, provider settings and project defaults. A clean project can try local checks without a provider account. |
+| Begin or return | Project, one goal and **Continue**, or **Resume journey** for saved work. Show one fix for a missing prerequisite. | Issue intake, checks only, CSV example, team editor, Custom graph, provider settings and project defaults. A clean project can try local checks without a provider account. |
 | Review plan | What changed, revision, affected files, recipients, access and expiry, runtime, payer, limits, unknown cost and unresolved checks. **Approve plan** then separately **Start**. | Edit team, regroup waiting input, exclude context and inspect each recipient’s selection reasons and size. Keep exact tool inputs, graph and digests available before consent. |
 | Run or return | Current owner, changes since last visit, next decision and [composer](harness-design.md#what-the-developer-sees). Name the target and show the active send mode beside Send. Keep Stop reachable. | Team, dependency path, capacity, [room and list](live-office.md), replay and raw events. One action opens the exact blocker, diff or held check. |
 | Review | Request, answer owed, changed lines, failed or missing check, contrary evidence and candidate revision. **Accept this candidate** or **Request changes** with scope and note. | Criterion receipts, cited source, reproducible decision, [memory controls](code-graphs-and-memory.md#what-the-cast-remembers), selected Markdown export and reviewed import. |
@@ -72,11 +69,11 @@ Build a view over the [existing journal and routing records](harness-design.md#c
 | Selected checkout, available local checks, saved draft and valid user defaults | Which project when ambiguous, desired outcome, unresolved choice of inputs | Profile, graph, seat, MCP and adapter terminology |
 | Last reviewed revision, outstanding questions and captured receipts | Whether to amend scope, spend, disclose, restart or accept a particular result | Raw digests, per-worker trace, cache statistics and setup inventory |
 
-Use a clear example on an empty project, **Continue draft** on return and **See what changed** after a run. A beginner should never need a glossary to choose a next action. Label a blocked state with cause, consequence and remedy, for example “The file changed. Review the new version before starting.” Keep the submitted goal when recovery fails. The [configuration modes](design-research.md#6-product-interaction-guided-not-menu-driven) remain editable through **Change team** and **Advanced**. Let experienced users reach their saved workflow directly.
+Offer **Try a sample** on an empty project and **Resume journey** on return. Keep the submitted goal when recovery fails. Use **Change team** to switch [configuration modes](design-research.md#6-product-interaction-guided-not-menu-driven). **Edit team** and **Task settings** keep detailed changes one step away. Let experienced users reach their saved workflow directly.
 
 ### Visual language
 
-[Builder](../team_builder/web/builder.css) currently uses warm tan, brown and a 15 px base. [Office](../team_builder/web/office.css) switches to plum, a dark header and a 16 px base. Their brand marks, control shapes and heading sizes change at handoff. [Shared steps](../team_builder/web/journey.css) inherit each host’s palette. Use one shared set of styles for setup, work, review and Lab. Keep the warmth, cast portraits and illustrated room. Reserve the richest color and motion for the room.
+[Workspace styles](../team_builder/web/workspace.css) set the header, palette, text and focus treatment across Setup, Live Office and Research Lab. Keep the richer color and motion in the [cast](../team_builder/web/builder.css) and [room](../team_builder/web/office.css).
 
 | Element | Proposed rule |
 | --- | --- |
@@ -85,6 +82,8 @@ Use a clear example on an empty project, **Continue draft** on return and **See 
 | Surfaces | Warm background `#F8F7F4`, white work area, ink `#282430`, secondary text `#655F69`. Plum `#5E3776` for the one primary action with white text. Selected row `#F2EDF7` with a text or icon cue. No nested panels or decorative gradients behind work. |
 | State | Amber `#724000` on `#FFF0D7` for a decision, green `#146447` for verified success, red `#A22C36` for failure or destructive action. Use text and shape with each. Label unknowns. Give controls a `#867E8B` edge where a boundary is needed. Separate keyboard focus with a 3 px `#215AB4` outline and light gap. |
 | Space | Use 4, 8, 12, 16, 24 and 32 px steps, 8 px control corners, a reading width near 65 characters and one aligned action column. Give the title the widest track. Keep owner and status aligned. Use dividers between decisions. Collapse secondary metadata before shortening an action. |
+| Labels | Name a field once. Use a real example for the placeholder. Align paired controls along the same edge. Allow long project names and paths to wrap. Keep the action verb intact at narrow widths. |
+| Feedback | Show the remaining prerequisite beside a disabled action. Connect it to the control for screen readers. A tooltip can add detail. Keep the reason available on touch and keyboard. On submit, say what is pending, then show the result or recovery step. Distinguish saved, delivered and verified. |
 | Interaction | Prefer 44 px touch controls. Support keyboard-only operation, visible focus, zoom, reduced motion and text spacing overrides. Announce meaningful state changes once, without moving focus. Return focus after closing details. Preserve equivalent room and list actions. Wrap long paths. Keep the composer clear of the focused control and on-screen keyboard. |
 
 [WCAG text](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [control contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html) guide the palette. Check rendered [targets](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html), [focus](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html), [announcements](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html) and [reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) on desktop and at 390 and 320 CSS px. Keep existing narrower fixtures, prevent page overflow and update [illustrations](workflow.md) and browser coverage with each implementation.

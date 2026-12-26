@@ -287,6 +287,8 @@
     ];
   }
 
+  const count = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
+
   function accessSummary(plan) {
     const jobs = plan.jobs;
     const native = jobs.filter(j => j.kind !== "tool" && !j.merge);
@@ -294,14 +296,66 @@
     const files = new Set(jobs.flatMap(inputFiles));
     const scopes = new Set(jobs.flatMap(job => job.check?.paths || []));
     const section = element("div",null,"plan-access");
-    const count = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
-    const counts = [count(native.length, "native task"), count(files.size, "listed input file"),
-      count(writes.size, "proposed file change"),
-      count(jobs.filter(j => j.guidance || j.native_skill).length, "task") + " with shared resources"];
+    const counts = [];
+    if (native.length) counts.push(count(native.length, "agent task"));
+    if (files.size) counts.push(count(files.size, "listed input file"));
+    counts.push(writes.size ? count(writes.size, "proposed file change") : "No file changes");
+    const shared = jobs.filter(j => j.guidance || j.native_skill).length;
+    if (shared) counts.push(count(shared,"task") + " with shared resources");
     if (scopes.size) counts.push(count(scopes.size, "candidate path"));
     for (const label of counts) section.append(element("span",label));
     return section;
   }
 
-  window.ApolloReadiness = {navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
+  function planAdvice(node, result, editJob) {
+    const plan = result.plan;
+    if (result.advice && (result.advice.helpers.length || result.advice.warnings.length || result.advice.windows.length || result.advice.observations?.length || result.plan.jobs.some(job => job.kind !== "tool"))) {
+      const a = result.advice;
+      const box = element("details",null,"preview-details");
+      box.append(element("summary",a.mode.replaceAll("-"," ") + " · " + count(a.helpers.length,"helper job") + " · " +
+        count(a.checks.length,"check")),element("p",a.reason),facts([
+        ["Owner",a.owner],["Dependency depth",a.dependency_depth],["Potential concurrent seats",a.parallel_opportunity],
+        ["Files read by multiple jobs",a.shared_read_paths],["Planned source bytes",a.source_bytes],
+        ["Direct calls at most",a.first_attempt_direct_call_cap],["Installed launches",a.first_attempt_native_launches],
+        ["Provider cost",a.first_attempt_direct_call_cap + a.first_attempt_native_launches ? "Unknown" : "No model calls"],
+        ["Reserved for checks",a.protected?.protected_verification]
+      ].map(([label,value])=>[label,String(value ?? "Unknown")])),element("p",a.basis));
+      for (const helper of a.helpers) box.append(element("p",helper.seat + " · " + helper.job + " · " + helper.route +
+        " · " + count(helper.read_files,"scoped file") + " · up to " + count(helper.starts,"start")));
+      for (const history of a.observations || []) {
+        const info = element("details");
+        info.append(element("summary",history.jobs.join(", ") + " · " + count(history.calls,"comparable call")),
+          element("p","Recent calls for this project, role, model, route, work type, source size class and limit policy. Direct ranges cover initial calls only. At least " + history.minimum + " complete reports required."));
+        for (const [field, data] of Object.entries(history.fields)) {
+          const span = data.span ? data.span.join("–") + " · median " + data.median :
+            data.drift ? "recent usage shifted" : "insufficient coverage";
+          info.append(element("p",field.replaceAll("_"," ") + " · " + span + " · " + data.missing + " unknown"));
+        }
+        box.append(info);
+      }
+      for (const cap of a.windows) box.append(element("p",cap.name + " · " + cap.available +
+        " starts left locally · " + cap.ordinary + " before protected checks · resets " + new Date(cap.resets_at*1000).toLocaleString()));
+      if (editJob && a.helpers.length) {
+        for (const helper of a.helpers) box.append(button("Edit " + helper.job + " scope",() => editJob(helper.job)));
+      }
+      for (const warning of a.warnings) box.append(element("p",warning));
+      node.append(box);
+    }
+    if (plan.task_context || plan.task_inputs || plan.task_decisions?.length) {
+      const detail = element("details", null, "preview-details");
+      const messages = plan.task_inputs?.messages || [], notes = plan.selected_notes || [];
+      const destinations = plan.jobs.filter(j => j.seat === plan.task.agent &&
+        ["harness","edit"].includes(j.kind) && !j.acceptance && !j.merge).map(j => j.id);
+      const decisions = plan.task_decisions || [];
+      detail.append(element("summary",messages.length + " messages · " + notes.length + " notes · " + decisions.length + " decisions"),
+        element("p", destinations.length ? "Owner jobs receiving this context · " + destinations.join(", ") :
+          "No eligible owner job. These messages will remain pending."));
+      for (const message of messages) detail.append(element("p","Message " + message.sequence + " · " + message.text));
+      for (const note of notes) detail.append(element("p","Note v" + note.version + " · " + note.body));
+      for (const decision of decisions) detail.append(element("p",decision.summary + " · " + decision.rationale));
+      node.append(detail);
+    }
+  }
+
+  window.ApolloReadiness = {planAdvice, navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
 })();

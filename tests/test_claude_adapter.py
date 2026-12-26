@@ -277,12 +277,24 @@ class ClaudeAdapterTests(unittest.TestCase):
         self.assertTrue(invocation.capture_stdout)
         self.assertFalse(self.output.exists())
         self.assertFalse(list(self.cwd.iterdir()))
-        for key in contaminants.keys() - {"CLAUDE_CONFIG_DIR"}:
+        self.assertEqual(invocation.env["ANTHROPIC_BASE_URL"], claude.ENDPOINT)
+        for key in contaminants.keys() - {"CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL"}:
             self.assertNotIn(key, invocation.env)
         self.assertNotIn(FAKE_KEY, repr(invocation))
         self.seat["effective"].pop("model")
         default = adapters.prepare_adapter(self.seat, prompt=prompt, cwd=self.cwd, output_path=self.output)
         self.assertNotIn("--model", default.argv)
+
+    def test_approved_saved_key_does_not_switch_to_environment_after_removal(self):
+        self.probe()
+        with mock.patch.object(provider_keys, "status", return_value=dict(supported=True, stored=True, revision="1" * 32)):
+            approved = claude.credential_route(self.area)
+        with mock.patch.object(provider_keys, "status", return_value=dict(supported=True, stored=False, revision=None)), \
+                mock.patch.object(provider_keys, "credential_for_run") as read:
+            with self.assertRaisesRegex(adapters.AdapterUnavailable, "credential route changed"):
+                adapters.prepare_adapter(self.seat, prompt="fixture", cwd=self.cwd, output_path=self.output,
+                                         project=self.area, approved_credential=approved)
+        read.assert_not_called()
 
     def test_native_skill_directory_and_report_allowlist(self):
         from run_engine import integration

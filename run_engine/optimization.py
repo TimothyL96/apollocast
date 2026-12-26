@@ -14,12 +14,12 @@ from random import Random
 from team_builder import configurations
 from team_builder.store import database
 from tool_catalog.checks import HASH, digest, validate
-from . import journal, research as r, research_metrics as metrics
+from . import journal, research as r, research_metrics as metrics, research_procedures, tasks
 
 VERSION = 1
-KINDS = ('strategy-policy', 'policy-evaluation', 'policy-transition', 'procedure-candidate', 'procedure-review')
+KINDS = ('strategy-policy', 'policy-evaluation', 'policy-transition', 'search-comparison', 'procedure-candidate', 'procedure-review')
 ACTIONS = {'recommend', 'policy-fit', 'policy-evaluate', 'policy-status', 'policy-promote', 'policy-rollback',
-           'strategy-search', 'information-value', 'procedure-preview', 'procedure-register', 'procedure-review'}
+           'strategy-search', 'strategy-comparison', 'policy-replay', 'information-value', 'procedure-preview', 'procedure-register', 'procedure-review'} | research_procedures.ACTIONS
 ACTIVE = 'research_active_policy'
 MAX_EXPERIMENTS = 8
 MAX_CANDIDATES = 8
@@ -61,8 +61,14 @@ def save(root, kind, value):
 
 def task(root, projects, key):
     with database(root, read_only=True) as db:
+        db.execute('BEGIN')
         item = r.body(db, key, 'task')
-    r.project_for(projects, item['reference']['project'])
+        r.project_for(projects, item['reference']['project'])
+        source = item.get('source_version')
+        if source:
+            status = r.body(db, source, 'source')['status']
+            if status in ('withdrawn', 'contradicted', 'superseded') or r.source_successors(db, source):
+                raise ValueError('The benchmark task source is no longer eligible')
     return item
 
 
@@ -127,11 +133,14 @@ def portfolio(root, projects, task_id, references, params):
             with journal.connection(workspace) as db:
                 db.execute('BEGIN')
                 row = journal.get_run(db, path, workspace, cell['run'])
+                plan = json.loads(row['plan'])
+                stale = tasks.dispatch_problem(db, cell['run'], plan)
+                if stale:
+                    raise ValueError(stale)
                 if (row['state'] != 'approved' or journal.revision(db, cell['run']) != cell['initial_approval']
                         or r.contracts.counts(db, cell['run']) or journal.superseded_by(db, cell['run'])
                         or row['owner'] is not None or journal.dispatch_intent(db, cell['run'], row['state'], cell['initial_approval'])):
                     raise ValueError('Strategy plan must be fresh and exactly approved')
-                plan = json.loads(row['plan'])
             readiness = r.planner.readiness(plan, path)
             if not all(report['ready'] for report in readiness.values()):
                 raise ValueError('A frozen local job is not currently ready')
@@ -295,7 +304,8 @@ def assess(rows, policy, smallest_effect):
         pool = [x for x in block if x['strategy'] and x['activation_cap'] <= policy['parameters']['max_activations']]
         static, _ = rank(pool, policy['parameters'])
         learned, reason = rank(pool, policy['parameters'], policy['estimates'])
-        if not static or not learned or len({x['strategy'] for x in pool}) < 2 or len(pool) != len(block) or any(x['outcome'] is None or x['claims'] is None for x in block):
+        if (not static or not learned or len(pool) < 2 or len({x['strategy'] for x in pool}) != len(block)
+                or any(x['outcome'] is None or x['claims'] is None for x in block)):
             missing += 1
             continue
         a, b = static[0], learned[0]
@@ -324,7 +334,55 @@ def assess(rows, policy, smallest_effect):
                 limitations='Independent task clusters assumed; retained local policy replay, not a randomized policy deployment or native result')
 
 
-def evaluate(root, projects, policy_id, experiments, smallest_effect):
+def replay_comparators(rows, policy, decisions):
+    """Replay verified choices against every distinct strategy in the same task and repeat."""
+    blocks = defaultdict(list)
+    for row in rows:
+        blocks[(row['task'], row['repeat'])].append(row)
+    selected = {(d['task'], d['repeat']): d for d in decisions}
+    records, omitted = [], []
+    outcomes, work = defaultdict(list), defaultdict(list)
+    errors = {k: defaultdict(list) for k in ('claims', 'admission_ms')}
+    for key, block in sorted(blocks.items()):
+        task_id, repeat = key
+        choice = selected.get(key)
+        if (choice is None or len({r['strategy'] for r in block}) != len(block)
+                or any(r['outcome'] is None or r['claims'] is None for r in block)):
+            omitted.append(dict(task=task_id, repeat=repeat))
+            continue
+        lookup = {r['run']: r for r in block}
+        chosen = lookup[choice['learned']]
+        static = lookup[choice['static']]
+        # Direct expectation avoids a second optimizer and a lucky seed.
+        expected = metrics.average([r['outcome'] for r in block])
+        expected_claims = metrics.average([r['claims'] for r in block])
+        outcomes[task_id].append(chosen['outcome'] - expected)
+        work[task_id].append(chosen['claims'] - expected_claims)
+        forecast = policy['estimates'].get(chosen['feature'])
+        if forecast and forecast['eligible']:
+            for name in errors:
+                estimate = forecast['resources'][name]
+                if (estimate['known_tasks'] == forecast['complete_tasks'] and
+                        estimate['mean'] is not None and chosen[name] is not None):
+                    errors[name][task_id].append(abs(estimate['mean'] - chosen[name]))
+        records.append(dict(task=task_id, repeat=repeat, chosen=chosen['run'], reason=choice['reason'],
+                            choices=len(block), static=static['run'], chosen_pass=chosen['outcome'],
+                            static_pass=static['outcome'], random_pass=expected, random_claims=expected_claims,
+                            chosen_claims=chosen['claims'], static_claims=static['claims']))
+    def mean(groups):
+        return metrics.average([metrics.average(values) for values in groups.values()])
+    effect = mean(outcomes)
+    return dict(tasks=len(outcomes), planned_blocks=len(blocks), compared_blocks=len(records),
+                missing_blocks=omitted, choices=records, effect_vs_uniform=effect, claims_vs_uniform=mean(work),
+                interval95=interval(effect, len(outcomes), width=2) if outcomes else None,
+                forecast={key: dict(task_clusters=len(group), observed_blocks=sum(map(len, group.values())),
+                                    mean_absolute_error=mean(group)) for key, group in errors.items()},
+                scope='Retrospective local checks, one uniform draw over distinct eligible strategies per block. '
+                      'Task clusters receive equal weight. Missing or duplicate strategies cannot support a comparison.',
+                authority='Descriptive only. No change to promotion, defaults or execution.')
+
+
+def evaluation_inputs(root, projects, policy_id, experiments, smallest_effect):
     policy = checked_policy(root, projects, policy_id)
     if number(smallest_effect, 'smallest effect', .01, 1) != policy['smallest_effect']:
         raise ValueError('Evaluation threshold differs from fitted policy')
@@ -332,15 +390,28 @@ def evaluate(root, projects, policy_id, experiments, smallest_effect):
     if (set(data['tasks']) & set(policy['tasks']) or set(data['projects']) & set(policy['projects']) or
             {tuple(x) for x in data['project_identities']} & {tuple(x) for x in policy['project_identities']}):
         raise ValueError('Held-out observations must not reuse training tasks or projects')
+    return policy, data
+
+
+def evaluate(root, projects, policy_id, experiments, smallest_effect, *, replay=None):
+    policy, data = evaluation_inputs(root, projects, policy_id, experiments, smallest_effect)
+    if replay is not None:
+        replay.update(policy=policy, rows=data['rows'])
     return dict(policy=policy_id, records=data['records'], projects=sorted(set(data['projects']) | set(policy['projects'])),
                 analysis=assess(data['rows'], policy, smallest_effect))
 
 
-def checked_evaluation(root, projects, key):
+def current_evaluation(root, projects, key, *, replay=None):
     value = document(root, projects, key, 'policy-evaluation')
-    actual = evaluate(root, projects, value['policy'], [x['id'] for x in value['records']], value['analysis']['smallest_effect'])
+    actual = evaluate(root, projects, value['policy'], [x['id'] for x in value['records']],
+                      value['analysis']['smallest_effect'], replay=replay)
     if actual != value:
         raise ValueError('Held-out evidence changed; re-evaluate')
+    return value
+
+
+def checked_evaluation(root, projects, key):
+    value = current_evaluation(root, projects, key)
     if value['analysis']['state'] != 'eligible-for-reviewed-promotion':
         raise ValueError('Held-out policy has not passed promotion gates')
     return value
@@ -431,9 +502,9 @@ def recommend(root, projects, args):
                 authority='advice only; ordinary preview/approval/Start still required')
 
 
-def search(root, projects, args):
+def search(root, projects, args, *, snapshot=None):
     r.fields(args, ('recommendation', 'budget', 'trials'), ('method', 'seed'))
-    result = recommend(root, projects, args['recommendation'])
+    result = snapshot if snapshot is not None else recommend(root, projects, args['recommendation'])
     cap = r.integer(args['budget'], 'search activation allowance', 1, MAX_CANDIDATES*r.contracts.MAX_ACTIVATIONS)
     maximum = r.integer(args['trials'], 'search trial count', 1, MAX_CANDIDATES)
     method = r.choice(args.get('method', 'focused'), ('focused', 'static', 'random'), 'search policy')
@@ -476,6 +547,70 @@ def search(root, projects, args):
                 authority='proposed allocation only; use exact Research Lab registration and separate Start; no automatic elimination')
 
 
+def compare_search(root, projects, args):
+    """Freeze one eligibility snapshot. Never charge the same candidate three times."""
+    r.fields(args, ('title', 'recommendation', 'budget', 'trials', 'seed'), ('approval',))
+    config = {k: args[k] for k in ('recommendation', 'budget', 'trials', 'seed')}
+    proposal = config['recommendation']
+    snapshot = recommend(root, projects, proposal)
+    target = task(root, projects, proposal['task'])
+    if target['split'] != 'development':
+        raise ValueError('Use a development task for configuration search')
+    if not snapshot['ranked']:
+        raise ValueError('No fresh approved eligible strategy to compare')
+    selections = {}
+    for method in ('focused', 'static', 'random'):
+        allocation = search(root, projects, dict(config, method=method), snapshot=snapshot)
+        selections[method] = dict(runs=[c['reference']['run'] for c in allocation['selected']],
+                                  reserved=allocation['reserved_activations'],
+                                  remaining=allocation['remaining_activations'])
+    value = dict(title=r.text(args['title'], 'comparison title', 160), config=config, methods=selections,
+                 policy=snapshot['policy'], policy_state=snapshot['policy_state'],
+                 candidates=[{k: c[k] for k in ('reference', 'initial_approval', 'strategy', 'feature',
+                              'profile', 'activation_cap', 'estimate')} for c in snapshot['ranked']],
+                 excluded=[dict(reference=c['reference'], reason=c['reason']) for c in snapshot['blocked']],
+                 pareto=allocation['pareto'],
+                 projects=sorted({x['project'] for x in proposal['candidates']} | {target['reference']['project']}),
+                 authority='Allocation comparison only. Separate experiment approval required. No outcome inferred.')
+    key = digest(dict(version=r.VERSION, kind='search-comparison', definition=value))
+    if 'approval' not in args:
+        return dict(id=key, preview=value, saved=False)
+    if args['approval'] != key:
+        raise ValueError('Search allocation changed. Review the current comparison.')
+    return save(root, 'search-comparison', value)
+
+
+def inspect_action(projects, target, reference, kind):
+    """Read existing authorized evidence or propose a human escalation. No model or tool call."""
+    from . import tasks
+    cell = r.pin(projects, reference, current=False)
+    if r.task_signature(cell) != target['signature']:
+        raise ValueError('The action targets a different task or evaluator')
+    path = r.project_for(projects, cell['project'])
+    if cell['route'] != 'local-catalog':
+        raise ValueError('Only approved local observations can inform discretionary actions')
+    if kind == 'query':
+        evidence = r.trials.observation(path, dict(cell, repeat=1, variant='observed'), extended=True)
+        receipt = evidence['evaluator_receipt']
+        return dict(eligible=bool(receipt), activation_cap=0, receipt=receipt, revision=evidence['run_revision'],
+                    reason='Inspect the retained evaluator receipt' if receipt else 'No valid receipt to inspect')
+    workspace = journal.location(path)
+    with journal.connection(workspace) as db:
+        db.execute('BEGIN')
+        run = cell['run']
+        record = journal.get_run(db, path, workspace, run)
+        result = dict(activation_cap=0, revision=journal.revision(db, run), state=record['state'],
+                      eligible=False, reason='No current blocker for human review')
+        if kind == 'escalate':
+            link = tasks.linked(db, run)
+            if link:
+                owner = tasks.read(db, link['project'], link['task'])
+                if owner['active_run'] == run and (owner['state'] != 'active' or
+                        record['state'] in ('paused', 'interrupted', 'failed') or tasks.dispatch_problem(db, run)):
+                    result.update(eligible=True, reason='Open the current blocker for human review')
+        return result
+
+
 def information_value(root, projects, args):
     r.fields(args, ('task', 'actions', 'remaining_activations', 'protected_reserve', 'hard_requirement', 'claim_penalty'))
     remaining = r.integer(args['remaining_activations'], 'remaining activations', 0, r.contracts.MAX_ACTIVATIONS)
@@ -485,10 +620,12 @@ def information_value(root, projects, args):
     penalty = number(args['claim_penalty'], 'activation penalty')
     if not isinstance(args['actions'], list) or not 1 <= len(args['actions']) <= MAX_CANDIDATES:
         raise ValueError('Choose one to eight discretionary action proposals')
-    task(root, projects, args['task'])
+    target = task(root, projects, args['task'])
+    if target['split'] != 'development':
+        raise ValueError('Use development tasks for discretionary decisions')
     rows, seen = [], set()
     for action in args['actions']:
-        r.fields(action, ('id', 'kind', 'benefit'), ('reference',))
+        r.fields(action, ('id', 'kind', 'benefit'), ('reference', 'prior'))
         r.validate(r.KEY, action['id'], 'action ID')
         if action['id'] in seen:
             raise ValueError('Duplicate action ID')
@@ -502,9 +639,11 @@ def information_value(root, projects, args):
             if low > high:
                 raise ValueError('Reversed benefit interval')
         row = dict(id=action['id'], kind=kind, declared_benefit=benefit, eligible=False, score=None)
-        if 'reference' in action and kind != 'targeted-test':
-            raise ValueError('Only targeted local tests have an eligible plan reference')
-        if kind == 'targeted-test':
+        if 'prior' in action and kind not in ('replicate', 'restart'):
+            raise ValueError('A prior run applies only to a replication or restart')
+        if 'reference' in action and kind == 'stop':
+            raise ValueError('A stop proposal has no plan reference')
+        if kind == 'targeted-test' or kind in ('replicate', 'restart') and 'reference' in action:
             if 'reference' not in action:
                 raise ValueError('Targeted test needs an approved local plan reference')
             params = dict(max_activations=max(1, remaining-reserve))
@@ -513,11 +652,28 @@ def information_value(root, projects, args):
             row['eligible'] = candidate['eligible'] and candidate['activation_cap'] <= remaining-reserve
             if not row['eligible']:
                 row['reason'] = candidate.get('reason', 'Protected reserve would be consumed')
+            elif kind != 'targeted-test':
+                if 'prior' not in action:
+                    raise ValueError('A fresh repeat needs an exact prior run')
+                prior = r.pin(projects, action['prior'], current=False)
+                if (prior['route'] != 'local-catalog' or prior['project'] == action['reference']['project']
+                        or r.task_signature(prior) != target['signature'] or strategy(prior) != candidate['strategy']):
+                    raise ValueError('Choose an independent project and a matching local strategy')
+                evidence = r.trials.observation(r.project_for(projects, prior['project']),
+                                                dict(prior, repeat=1, variant='prior'), extended=True)
+                if not evidence['evaluator_receipt'] or evidence['outstanding'] or evidence['coverage'] != 'complete':
+                    row.update(eligible=False, reason='Prior receipt or settlement is incomplete')
+                elif kind == 'restart' and evidence['task_outcome'] != 'fail':
+                    row.update(eligible=False, reason='A fresh restart needs a failed task result')
+                else:
+                    row.update(prior_receipt=evidence['evaluator_receipt'], reason='Fresh independent local repeat')
+        elif kind in ('query', 'escalate') and 'reference' in action:
+            row.update(inspect_action(projects, target, action['reference'], kind))
         elif kind == 'stop':
             row.update(eligible=not args['hard_requirement'], activation_cap=0,
                        reason='Advisory abstention only; cannot terminate required work')
         else:
-            row['reason'] = 'No qualified discretionary admission route in this experimental policy'
+            row['reason'] = 'Needs a fresh approved reference or retained evidence'
         if args['hard_requirement']:
             row.update(eligible=False, reason='Resolve the hard requirement using ordinary protected controls first')
         if row['eligible'] and benefit is not None:
@@ -531,6 +687,12 @@ def information_value(root, projects, args):
 
 
 def procedure_preview(root, projects, args):
+    if "lesson" in args:
+        r.fields(args, ('task', 'project', 'conditions', 'lesson', 'roles', 'sources', 'counterexamples'), ('prior',))
+        target = task(root, projects, args['task'])
+        if target['split'] != 'development':
+            raise ValueError('Procedure learning requires development evidence')
+        return research_procedures.preview(root, projects, args, target, {key:target[key] for key in METADATA})
     r.fields(args, ('task', 'project', 'profile', 'seat', 'conditions'), ('prior',))
     target = task(root, projects, args['task'])
     if target['split'] != 'development':
@@ -565,6 +727,8 @@ def procedure_preview(root, projects, args):
 def procedure_review(root, projects, args):
     r.fields(args, ('id', 'decision', 'reason'), ('approval',))
     candidate = document(root, projects, args['id'], 'procedure-candidate')
+    if candidate['origin'] == research_procedures.ORIGIN:
+        return research_procedures.review(root, projects, args)
     decision = r.choice(args['decision'], ('reject', 'retire', 'retain-for-manual-review'), 'procedure decision')
     value = dict(candidate=args['id'], decision=decision, reason=r.text(args['reason'], 'review rationale'),
                  projects=candidate['projects'], authority='review only; no profile, skill, permission or global instruction change')
@@ -584,11 +748,19 @@ def perform(root, projects, action, args):
     if action == 'policy-evaluate':
         r.fields(args, ('policy', 'experiments', 'smallest_effect'))
         return save(root, 'policy-evaluation', evaluate(root, projects, args['policy'], args['experiments'], args['smallest_effect']))
+    if action == 'policy-replay':
+        r.fields(args, ('evaluation',))
+        replay = {}
+        checked = current_evaluation(root, projects, args['evaluation'], replay=replay)
+        return dict(evaluation=args['evaluation'], original_state=checked['analysis']['state'],
+                    **replay_comparators(replay['rows'], replay['policy'], checked['analysis']['decisions']))
     if action == 'policy-status':
         r.fields(args, ())
         return status(root, projects)
     if action in ('policy-promote', 'policy-rollback'):
         return transition(root, projects, args, rollback=action == 'policy-rollback')
+    if action == 'strategy-comparison':
+        return compare_search(root, projects, args)
     if action == 'strategy-search':
         return search(root, projects, args)
     if action == 'information-value':
@@ -603,4 +775,6 @@ def perform(root, projects, action, args):
         return save(root, 'procedure-candidate', preview['preview'])
     if action == 'procedure-review':
         return procedure_review(root, projects, args)
+    if action in research_procedures.ACTIONS:
+        return research_procedures.perform(root, projects, action, args)
     raise ValueError('Unknown optimization operation')

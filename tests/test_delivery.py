@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from orchestrate import RUNS, main
 from run_engine import adapters, amendment, delivery, edits, journal, planner, preparation, process, recovery, registration, review
+from tests.codex_fixture import mock_cli, mock_invocation
 from run_engine import acceptance, scheduler
 from team_builder import plan_drafts
 from team_builder.model import ROLE_INSTRUCTIONS, SEAT_PREVIEW_FIELDS
@@ -32,6 +33,7 @@ class DeliveryTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix="apollo-delivery-regression-")
         self.addCleanup(scratch.cleanup)
         self.area = Path(scratch.name).resolve()
+        self.codex_fixture = mock_cli(self, self.area)
         self.project = self.area / "project"
         (self.project / RUNS).mkdir(parents=True)
         for name, content in {
@@ -73,6 +75,7 @@ class DeliveryTests(unittest.TestCase):
         for seat in ticket["team"]["nodes"]:
             if seat["id"] == "reviewer-4":
                 seat["tools"] = [ref]
+            if seat["id"] in ("worker-2", "worker-3", "reviewer-4"):
                 seat["settings"] = dict(harness="codex", provider="chatgpt")
         reviewer = "reviewer-4"
         report_seat = "worker-2"
@@ -217,7 +220,7 @@ class DeliveryTests(unittest.TestCase):
             nonlocal active, count
             active, count = run_id, export
             with mock.patch.object(planner, "readiness", return_value=ready), \
-                    mock.patch.object(adapters, "prepare_adapter", side_effect=adapter), \
+                    mock.patch.object(adapters, "prepare_adapter", side_effect=mock_invocation(adapter)), \
                     mock.patch.object(process, "execute", side_effect=execute), \
                     mock.patch.object(process, "observe", side_effect=project_observer):
                 return scheduler.execute(self.project, run_id)

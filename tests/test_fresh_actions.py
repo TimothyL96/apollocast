@@ -11,6 +11,7 @@ from team_builder import runs
 from team_builder.model import new_seat
 from team_builder.store import perform
 from tests import patched_environment, test_run_engine
+from tests.codex_fixture import script_help
 
 
 class FreshActionsTests(TestCase):
@@ -31,7 +32,7 @@ class FreshActionsTests(TestCase):
         ticket['team'].update(nodes=seats, next_id=3, architecture=dict(version=1,groups=[],edges=[]))
         ticket = perform(self.project, 'update', ticket)
         exe = self.workspace / 'codex'
-        exe.write_text(f'#!{sys.executable}\n' + '''import sys,json
+        exe.write_text(script_help(f'#!{sys.executable}\n' + '''import sys,json
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -45,7 +46,7 @@ else:
  elif 'FAIL-FIXTURE' in text:
   sys.exit(9)
  Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('fresh result' if 'fresh_action' in supplied else 'PRIVATE_ORIGIN',encoding='utf-8')
-''', encoding='utf-8')
+'''), encoding='utf-8')
         exe.chmod(0o700)
         home = self.workspace/'home'; home.mkdir()
         def origin(instruction):

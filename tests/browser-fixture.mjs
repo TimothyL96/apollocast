@@ -71,7 +71,14 @@ export function layoutIssues() {
     const label = panel.id || panel.className;
     if (panel.scrollWidth > panel.clientWidth + 2) issues.push(label + " overflow");
     const controls = Array.from(panel.querySelectorAll("button,select,textarea,input:not([type=hidden])"))
-      .filter(node => node.getClientRects().length && getComputedStyle(node).visibility === "visible");
+      .filter(node => {
+        // Chromium can keep the last layout box for controls inside collapsed details.
+        // The summary stays interactive. Everything else in that disclosure is hidden.
+        for (let owner = node.parentElement; owner; owner = owner.parentElement) {
+          if (owner.matches("details:not([open])") && !owner.querySelector(":scope > summary")?.contains(node)) return false;
+        }
+        return node.getClientRects().length && getComputedStyle(node).visibility === "visible";
+      });
     for (const [i, node] of controls.entries()) {
       const a = node.getBoundingClientRect();
       for (const other of controls.slice(0,i)) {

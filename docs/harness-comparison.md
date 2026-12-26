@@ -1,12 +1,12 @@
 # What to borrow from coding harnesses
 
-**2027 product direction · Sources checked 26 December 2026 · Apollo baseline `73c4211`**
+**2027 product direction · Sources checked 26 December 2026 · Research baseline `73c4211` · [Implementation status](feature-map.md#agent-operations-and-everyday-use)**
 
-[Delivery order](../TODO.md) · [Runtime design](harness-design.md) · [Earlier market and licensing review](competition-threats-2026-12-23.md) · [Memory and code discovery](code-graphs-and-memory.md)
+[Open work](../TODO.md) · [Runtime design](harness-design.md) · [Earlier market and licensing review](competition-threats-2026-12-23.md) · [Memory and code discovery](code-graphs-and-memory.md)
 
 Use [installed agents](harness-qualification.md) for eligible native workflows. An [Apollo-owned loop](harness-design.md#running-a-coding-turn) is justified where a correction must block the next tool action and the installed agent exposes no such control.
 
-This comparison uses upstream product documentation, selected release source, public incident reports and published research. Source establishes mechanisms. Incident reports suggest failure cases. Neither provides a reliability ranking. The design decisions below are proposed for Apollo. No third-party implementation was imported.
+This comparison uses upstream product documentation, selected release source, public incident reports and published research. Source establishes mechanisms. Incident reports suggest failure cases. Neither provides a reliability ranking. See [implemented controls and remaining limits](feature-map.md#agent-operations-and-everyday-use) for how Apollo uses these ideas. No third-party implementation was imported.
 
 ## Wrapper, harness and billing
 
@@ -77,7 +77,7 @@ For context windows, summaries, resets, memory deletion and cache expiry use the
 [Claude Code’s engineering account](https://claude.dev/blog/lessons-from-building-claude-code-prompt-caching-is-everything/) explains why it keeps stable instructions and tools ahead of frequently changing content and reuses the parent prefix during compaction. A single volatile timestamp or reordered tool can invalidate reuse downstream. A summary may reuse the old prefix while being generated, then change the prefix for subsequent turns.
 
 - [Claude Messages](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) supports automatic or explicit cache boundaries through `cache_control`. Five-minute and one-hour lifetimes have different costs. Choose longer retention only when pauses and repeated reads justify it.
-- [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching rendered prefixes. Inspect `usage.input_tokens_details.cached_tokens` when available. Sharing a session ID alone does not guarantee a hit.
+- [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) depends on matching rendered prefixes. Inspect `usage.input_tokens_details.cached_tokens` when available. A session ID cannot guarantee a hit. On GPT-5.6 and later, use `prompt_cache_key` for separate accounting. Older models can use it for routing. Keep tool definitions and previous exchanges stable. Apollo scopes the key to the approved turn. It can reuse a scoped read result while the candidate revision remains current. Treat [encrypted reasoning items](https://developers.openai.com/api/docs/guides/reasoning) as transient continuation data. Durable task recovery still needs the explicit project history.
 - A cache can reuse attention keys and values already computed for a prefix. It does not choose which instructions should survive compaction, create more context space or prove that a model obeyed the input. A system that works only with a warm cache is missing durable state.
 
 ## What neighboring products already solve

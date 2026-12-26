@@ -1,6 +1,7 @@
 """Inspect a frozen plan and prepare exactly one local catalog job grant."""
 
 import json
+from pathlib import Path
 
 from team_builder.plan_drafts import stored_draft
 from team_builder import shared_guidance
@@ -135,6 +136,39 @@ def unresolved(job):
     return "Unresolved prerequisites: " + ", ".join(names)
 
 
+def require_native_compatibility(plan, *, project=None):
+    """Observe the exact frozen operation profiles before entering a writer gate."""
+    seats = seats_for(plan)
+    report = None
+    for job in plan["jobs"]:
+        if "native_session" in job:
+            from . import native_sessions
+            if project is None:
+                raise ValueError("Native session approval requires a bound project")
+            native_sessions.require_resume(project, Path(plan["workspace"]), plan, job, seats[job["seat"]])
+        if (job["kind"] == "tool" or "merge" in job or
+                seats[job["seat"]]["effective"].get("harness") != "codex"):
+            continue
+        operation = adapters.codex_operation(job)
+        frozen = job.get("native_profile")
+        problem = adapters.codex_profile_problem(frozen, operation)
+        if problem:
+            raise ValueError(problem)
+        if report is None:
+            report = adapters.probe_codex_compatibility(expected_stamp=frozen["executable_revision"])
+        if adapters.codex_profile(report, operation) != frozen:
+            reason = report.get("operations", {}).get(operation, {}).get("reason") or report.get("reason") or (
+                "Compatibility evidence changed. Check Integrations and preview again.")
+            raise ValueError(f"Codex {operation} is blocked. {reason}")
+
+
+def codex_job_problem(job, seat):
+    requested = adapters._requested_settings(seat)
+    problem = adapters.runtime_problem(requested, job_kind=job["kind"], native_mcp="mcp" in job,
+                                       tools=seat["tools"] if "mcp" in job else ())
+    return problem or adapters.codex_profile_problem(job.get("native_profile"), adapters.codex_operation(job))
+
+
 def require_approval(db, plan, plan_id, *, project=None):
     from team_builder import configurations
     configurations.require_lineage(db, plan, new=True)
@@ -142,6 +176,8 @@ def require_approval(db, plan, plan_id, *, project=None):
     from . import candidate_lifecycle, graph
     graph.require_plan(plan)
     candidate_lifecycle.require_plan(plan)
+    from . import direct, native_sessions
+    direct.require_plan(plan)
     seats = seats_for(plan)
     for seat in seats.values():
         context.require_seat_setup(seat)
@@ -149,6 +185,7 @@ def require_approval(db, plan, plan_id, *, project=None):
         context.require_manifest(seats.get(job["seat"], {}), job)
         shared_guidance.require_current(db, plan, job, seats.get(job["seat"], {}))
         native_skill.require_current(db, job, seats.get(job["seat"], {}))
+        native_sessions.require_current(job, seats.get(job["seat"], {}))
         if "navigation" in job:
             from . import navigation
             if project is None:
@@ -161,8 +198,21 @@ def require_approval(db, plan, plan_id, *, project=None):
             approved_tool(db, plan, job, plan_id, seats)
         elif "merge" in job:
             continue  # Exact local reconstruction, not a native edit route.
+        elif seats[job["seat"]]["effective"].get("harness") == "direct":
+            problem = direct.problem(job, seats[job["seat"]]["effective"])
+            if problem:
+                raise ValueError(problem)
+        elif seats[job["seat"]]["effective"].get("harness") == "codex":
+            problem = codex_job_problem(job, seats[job["seat"]])
+            if problem:
+                raise ValueError(problem)
+            if "mcp" in job:
+                pinned_mcp(db, plan, job, seats[job["seat"]])
         elif job["kind"] == "edit" and seats[job["seat"]]["effective"].get("harness") == "claude":
             raise ValueError(claude.EDIT_UNSUPPORTED)
+        elif (seats[job["seat"]]["effective"].get("harness") == "claude" and
+              (project is None or job.get("credential_route") != claude.credential_route(project))):
+            raise ValueError("The selected Anthropic credential route changed. Preview and approve again.")
         elif integration.needs_native_profile(seats[job["seat"]]["effective"].get("harness"), job):
             if job["kind"] != "harness" or "mcp" in job or "acceptance" in job:
                 raise ValueError("The opt-in native route supports ordinary report jobs only.")
@@ -247,9 +297,11 @@ def pinned_mcp(db, plan, job, seat):
 
 
 def harness_readiness(project, db, plan, job, seat, route_reports):
+    from . import native_sessions
     try:
         shared_guidance.require_current(db, plan, job, seat)
         native_skill.require_current(db, job, seat)
+        native_sessions.require_current(job, seat)
         if "navigation" in job:
             from . import navigation
             navigation.require_current(project, plan, job)
@@ -267,6 +319,29 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
     if integration.needs_native_profile(native_kind, job) and (not job.get("native_profile") or job["native_profile"] != integration.native_profile(native_kind)):
         report = adapters._readiness(native_kind, reason="Enable the local native route and preview the current installation before approval.")
         report["approval_blocked"] = True
+    elif native_kind == "direct":
+        from . import direct
+        problem = direct.problem(job, seat["effective"])
+        report = adapters._readiness(native_kind, reason=problem)
+        report.update(permission_profile=direct.PROFILE, approval_blocked=bool(problem))
+        if not problem:
+            report.update(ready=False, status="checks-required",
+                          reason="Start checks the approved direct API credential and shared call limits.")
+    elif native_kind == "codex":
+        operation = adapters.codex_operation(job)
+        frozen = job.get("native_profile")
+        problem = codex_job_problem(job, seat)
+        observation = integration.codex_observation(db, adapters.codex_executable_revision())
+        operation_observation = (observation or {}).get("operations", {}).get(operation)
+        if operation_observation and operation_observation.get("status") != "compatible":
+            problem = operation_observation.get("reason") or f"Codex {operation} support is unverified. Check Integrations."
+        report = adapters._readiness(native_kind, reason=problem)
+        report.update(compatibility_operation=operation, approval_blocked=bool(problem))
+        if not problem:
+            report.update(ready=False, status="checks-required", version=frozen["version"],
+                          reason=f"Approval checks Codex {operation} compatibility locally. Start separately checks sign-in and dispatch.")
+        elif observation:
+            report["version"] = observation["version"]
     else:
         report = adapters.probe_seat({**seat, "tools": []}, cwd=project, route_reports=route_reports, **options)
     if "acceptance" in job:
@@ -280,7 +355,7 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
     route_ready = report["ready"]
     pins = []
     grant = job.get("mcp")
-    selected = seat["tools"] if "acceptance" not in job and context.selected(job, "native_tool") else []
+    selected = seat["tools"] if native_kind != "direct" and "acceptance" not in job and context.selected(job, "native_tool") else []
     for ref in [grant["tool"]] if grant else selected:
         try:
             tool = lookup(db, ref)
@@ -300,7 +375,9 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
             report["native_mcp"] = "scoped" if route_ready else "blocked"
     elif pins:
         report.update(blocked("Native harness tool access is unverified without an exact attempt grant. Use a local catalog job or opt in explicitly."))
-    if not process.available():
+    if native_kind == "direct":
+        report["containment"] = "controller scoped local tools"
+    elif not process.available():
         if report["ready"]:
             report.update(blocked("Local process lifecycle is unavailable on this host"))
         report["containment"] = "unverified"
@@ -324,7 +401,7 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
             report.update(blocked("Isolated job context needs a scratch directory outside Git projects"))
     report["route"] = dict(name=report.get("harness") or "No harness selected", version=report.get("version"),
                            status="verified" if route_ready else "unverified",
-                           cli_status="verified" if report.get("version") else "unverified",
+                           cli_status="verified" if report.get("version") and native_kind != "codex" else "unverified",
                            sign_in="ChatGPT" if report.get("harness") == "codex" else None,
                            sign_in_status="verified" if report.get("login") else "unverified",
                            profile=report.get("permission_profile"), live_inference=report.get("live_inference"))
@@ -339,6 +416,9 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
                                credential_status=report.get("credential", "unverified"),
                                credential_source=report.get("credential_source"),
                                billing="Anthropic API")
+        if not unsupported_edit and job.get("credential_route") != claude.credential_route(project):
+            report.update(blocked("The selected Anthropic credential route changed. Preview and approve again."),
+                          approval_blocked=True)
     report["tools"] = pins
     return report
 

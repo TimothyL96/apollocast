@@ -4,20 +4,36 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Research Lab · Apollo Cast</title>
   <link rel="stylesheet" href="/builder.css"><link rel="stylesheet" href="/projects.css"><link rel="stylesheet" href="/research.css">
+  <link rel="stylesheet" href="/workspace.css">
   <script src="/projects.js" defer></script><script src="/research-view.js" defer></script><script src="/research.js" defer></script>
 </head>
 <body>
-<header class="app-header"><a class="brand" href="/">✳ Apollo Cast</a>
+<header class="app-header"><a class="brand" href="/"><i aria-hidden="true">✳</i> Apollo Cast</a>
   <nav aria-label="Workspace"><a href="/">Setup</a><a href="/office">Live Office</a><a href="/research" aria-current="page">Research Lab</a></nav>
   <div class="project-control" id="project-control" hidden><span>Registry</span><span id="project-name"></span><button id="project-picker" type="button" hidden>Switch</button></div>
 </header>
 <dialog id="project-dialog" aria-labelledby="project-dialog-title"><header><h2 id="project-dialog-title">Switch registry project</h2><button id="project-close" type="button">Close</button></header><ul id="project-choices"></ul><p id="project-message" role="status"></p></dialog>
 <main id="lab">
-  <h1>Research Lab</h1><p class="intro">Compare exact approved runs, not simulated agent outcomes. The current executable route is built-in local checks. Existing protected engineering candidates can also be inspected without execution. Native experiment launching remains blocked.</p>
+  <h1>Research Lab</h1><p class="intro">Compare approved local checks or inspect retained candidate evidence.</p>
+  <nav class="lab-views" aria-label="Research Lab views">
+    <button id="lab-view-compare" type="button" data-lab-view="compare" aria-controls="lab-compare" aria-pressed="true">Compare runs</button>
+    <button id="lab-view-results" type="button" data-lab-view="results" aria-controls="lab-results" aria-pressed="false">Results</button>
+    <button id="lab-view-tools" type="button" data-lab-view="tools" aria-controls="lab-tools strategy-panel" aria-pressed="false">More tools</button>
+  </nav>
   <p id="lab-status" role="status" aria-live="polite">Opening registry…</p>
-  <section class="lab-card"><h2>1. Evidence and benchmark registry</h2>
-    <details><summary>Research evidence and benchmark versions</summary>
-      <p>Register an attributed source, a benchmark task pinned to an approved evaluator, or a versioned suite. These entries do not start work or establish external research claims.</p>
+  <section id="lab-tools" data-lab-section="tools" hidden>
+  <details class="lab-card" id="replay-study">
+    <summary>Try a late correction during a reset</summary>
+    <p>Compare an uninterrupted inbox with a reopened journal. The same correction arrives after the checkpoint, before the next decision. Both use local memory and make no provider calls.</p>
+    <label for="replay-change">Replacement instruction</label>
+    <textarea id="replay-change" maxlength="1000" rows="2">Keep the older column.</textarea>
+    <button id="replay-compare" type="button">Compare recovery</button>
+    <p role="status" id="replay-outcome"></p>
+    <details id="replay-observations" hidden><summary>Inspect the evidence</summary><pre id="replay-data"></pre></details>
+  </details>
+  <details class="lab-card" id="lab-registry"><summary>Benchmark registry</summary>
+    <details><summary>Add a source, task or suite</summary>
+      <p>Pin a benchmark task to an approved evaluator. Add tasks to a suite before building a comparison.</p>
       <div class="lab-fields"><label>Record type<select id="record-kind"><option value="source">Source</option><option value="task">Benchmark task</option><option value="suite">Benchmark suite</option></select></label><button type="button" id="record-template">Load record template</button></div>
       <label for="record-json">Record definition (JSON)</label><textarea id="record-json" rows="10" spellcheck="false"></textarea>
       <div id="registry-reference" hidden></div><button type="button" id="record-save">Save immutable version</button>
@@ -25,40 +41,56 @@
     <div class="lab-fields"><label>Filter records<select id="registry-filter"><option value="">All versions</option><option>source</option><option>task</option><option>suite</option><option>experiment</option><option>strategy-policy</option><option>policy-evaluation</option><option>policy-transition</option><option>procedure-candidate</option><option>procedure-review</option></select></label><button type="button" id="registry-refresh">Refresh registry</button></div>
     <ul id="registry-list"></ul><button type="button" id="registry-more" hidden>More versions</button>
     <details id="record-details" hidden><summary>Selected record</summary><pre id="record-view"></pre></details>
+  </details>
   </section>
-  <section class="lab-card"><h2>2. Design an experiment</h2>
-    <details><summary>Contrast catalogue and route eligibility</summary><ul id="contrast-list"></ul></details>
-    <div id="experiment-fields" class="lab-fields">
+  <section class="lab-card" id="lab-compare" data-lab-section="compare" aria-labelledby="lab-compare-heading"><h2 id="lab-compare-heading" tabindex="-1"><label for="experiment-question">What do you want to compare?</label></h2>
+    <div id="experiment-fields">
+      <div class="lab-fields">
+      <textarea class="wide" id="experiment-question" rows="2" maxlength="2000" placeholder="Example: Which approach catches more missing CSV rows?" aria-describedby="lab-next-reason"></textarea>
+      <label class="wide" for="experiment-suite">Benchmark suite<select id="experiment-suite" aria-describedby="lab-next-reason"><option value="">Choose a suite</option></select></label>
+      </div>
+      <button type="button" id="lab-manage-benchmarks" class="lab-text-button">Manage benchmark suites</button>
+      <details id="experiment-options"><summary>Design options</summary>
+      <div class="lab-fields">
       <label>Title<input id="experiment-title" maxlength="160" value="Local fixture comparison"></label>
-      <label class="wide">Question<textarea id="experiment-question" rows="2" maxlength="2000" placeholder="What is the intended comparison?"></textarea></label>
-      <label>Benchmark suite<select id="experiment-suite"><option value="">Choose a pinned suite</option></select></label>
-      <label>Design<select id="experiment-kind"><option value="paired">Paired</option><option value="multi-arm">Three-arm baseline comparison</option><option value="factorial-2x2">2 × 2 factorial</option></select></label>
+      <label>Design<select id="experiment-kind"><option value="paired">Paired</option><option value="multi-arm">Three-arm baseline comparison</option><option value="modes">Solo, delegated, parallel and competing</option><option value="four-arm">Four custom variants</option><option value="factorial-2x2">2 × 2 factorial</option></select></label>
       <label>Repeats per task<input id="experiment-repeats" type="number" min="1" max="8" value="1"></label>
       <label>Ordering<select id="experiment-order"><option value="balanced">Balanced rotation</option><option value="randomized">Seeded randomized</option></select></label>
       <label>Order seed<input id="experiment-seed" type="number" min="0" max="4294967295" value="42"></label>
       <label>Smallest worthwhile effect (0–1)<input id="experiment-effect" type="number" min="0.01" max="1" step="0.01" value="0.10"></label>
       <label>Comparison basis<select id="comparison-basis"><option value="descriptive">Descriptive resources</option><option value="matched-activation-allowance">Equal frozen activation allowance</option></select></label>
       <label>Manual screening subset<select id="screening-suite"><option value="">Execute all cells</option></select></label>
-      <label>Attributed source versions (optional)<select id="experiment-sources" multiple size="3" aria-describedby="source-help"></select><span id="source-help" class="muted">Select references, not verified causal evidence.</span></label>
+      <label>Attributed source versions (optional)<select id="experiment-sources" multiple size="3" aria-describedby="source-help"></select><span id="source-help" class="muted">Select references to include in the manifest.</span></label>
       <label>Maximum activation allowance<input id="experiment-budget" type="number" min="1" value="4"></label>
       <div class="wide" id="variant-fields"></div>
+      </div>
+      <label class="suite-choice"><input type="checkbox" id="measure-mechanisms">Trace instructions, handoffs and missed decisions</label>
+      <details><summary>Supported comparisons</summary><ul id="contrast-list"></ul><p>Screening runs all arms and repeats for a pinned subset. Each cell needs a distinct project and approved run.</p></details>
+      </details>
     </div>
-    <button type="button" id="build-matrix">Build trial matrix</button><p>Every cell needs a distinct prepared project and approved run. Local execution requires fresh runs; retained candidate comparison never starts them. Include projects when launching the editor. No model or compute equality is inferred from a label. Screening requires a pinned strict development subset of the full suite; all arms and repeats for those tasks run, with no automatic continuation.</p>
-    <p id="matrix-status" role="status"></p><div id="trial-matrix"></div><div class="lab-actions"><button type="button" id="experiment-preview" disabled>Preview exact manifest</button><button type="button" id="experiment-register" disabled>Register preview</button></div>
+    <p id="matrix-status" role="status"></p><div id="trial-matrix"></div>
     <div id="preview-summary" class="lab-preview" aria-live="polite" hidden></div>
     <details id="preview-details" hidden><summary>Frozen manifest and approval digest</summary><pre id="manifest-view"></pre></details>
+    <p id="lab-next-reason" class="muted" role="status" hidden></p>
+    <div class="lab-actions"><button type="button" id="build-matrix" class="primary" aria-describedby="lab-next-reason">Choose trial runs</button><button type="button" id="experiment-preview" class="primary" aria-describedby="lab-next-reason" hidden disabled>Review comparison</button><button type="button" id="experiment-register" class="primary" hidden disabled>Register comparison</button></div>
   </section>
-  <section class="lab-card"><h2>3. Execute and compare</h2>
-    <div class="lab-fields"><label>Registered experiment<select id="experiment-select"><option value="">Choose an experiment</option></select></label><button type="button" id="experiment-inspect">Inspect retained evidence</button></div>
-    <div class="lab-actions"><button type="button" id="experiment-start" disabled>Start exact registered experiment</button><button type="button" id="experiment-export" disabled>View sanitized export</button></div>
-    <p id="start-reason" role="status"></p><p id="result-scope"></p><label>Analysis scope<select id="analysis-scope" disabled><option value="full">All planned cells</option><option value="screening">Selected screening cells</option></select></label><div id="variant-results" class="result-cards"></div><div id="contrast-results"></div>
+  <section class="lab-card" id="lab-results" data-lab-section="results" aria-labelledby="lab-results-heading" hidden><h2 id="lab-results-heading" tabindex="-1">Inspect a comparison</h2>
+    <div class="lab-fields"><label>Registered comparison<select id="experiment-select" aria-describedby="lab-inspect-reason"><option value="">Choose a comparison</option></select></label><button type="button" id="experiment-inspect" class="primary" aria-describedby="lab-inspect-reason" disabled>Inspect results</button></div>
+    <p id="lab-inspect-reason" class="muted" role="status"></p>
+    <div id="comparison-result" hidden>
+    <p id="comparison-takeaway" role="status" tabindex="-1" hidden></p><p id="start-reason" role="status"></p>
+    <div class="lab-actions"><button type="button" id="experiment-start" class="primary" disabled>Start approved local checks</button></div>
+    <details id="analysis-details"><summary>Analysis and evidence</summary><p id="result-scope"></p><label id="analysis-scope-label" hidden>Analysis scope<select id="analysis-scope" disabled><option value="full">All planned cells</option><option value="screening">Selected screening cells</option></select></label><div id="variant-results" class="result-cards"></div><div id="contrast-results"></div>
     <details><summary>Subset / full sensitivity</summary><label>Pinned subset suite<select id="subset-suite"><option value="">Choose a suite</option></select></label><button type="button" id="subset-compare">Compare on retained full rows</button><pre id="subset-result"></pre></details>
     <label>Trial filter<select id="trial-filter"><option value="">All trial cells</option><option value="unknown">Unknown outcome</option><option value="failed">Failed outcome</option><option value="pass">Joint pass</option><option value="unselected">Not selected for screening</option></select></label>
     <p id="trial-count" role="status"></p><div id="trial-results"></div><details id="result-details" hidden><summary>Selected trial evidence</summary><pre id="trial-detail"></pre></details>
+    <div class="lab-actions"><button type="button" id="experiment-copy">Reuse comparison design</button><button type="button" id="experiment-export" disabled>View sanitized export</button></div>
     <details id="export-details" hidden><summary>Sanitized JSON export (copy or save)</summary><pre id="export-view"></pre></details>
+    </details>
+    </div>
   </section>
-  <section class="lab-card"><h2>4. Strategy advice and experimental optimization</h2>
-    <p>Recommendations are advisory. Only fresh, exactly approved local checks with saved configuration lineage are currently eligible. No operation below starts a run or changes a profile default.</p>
+  <details class="lab-card" id="strategy-panel" data-lab-section="tools" hidden><summary>Strategy advice</summary>
+    <p>Compare fresh approved local-check plans with saved configuration versions. The recommendation is advisory.</p>
     <div class="lab-fields">
       <label>Benchmark task<select id="strategy-task"><option value="">Choose a task</option></select></label>
       <label>Preference<select id="strategy-preference"><option value="ordered">Candidate order</option><option value="economical">Economical</option></select></label>
@@ -69,14 +101,14 @@
     </div>
     <button type="button" id="strategy-build">Choose exact candidate plans</button><div id="strategy-candidates"></div>
     <div class="lab-actions"><button id="strategy-recommend" type="button" disabled>Compare eligible strategies</button><button id="strategy-load-request" type="button" disabled>Copy request to advanced controls</button></div>
-    <div id="strategy-summary" role="status"></div><pre id="strategy-result" hidden></pre>
-    <details><summary>Advanced policy, search and procedural experiments</summary>
+    <div id="strategy-summary" role="status"></div><details id="strategy-details" hidden><summary>Recommendation evidence</summary><pre id="strategy-result" hidden></pre></details>
+    <details id="optimization-controls"><summary>Advanced policy and procedure controls</summary>
       <p>Use immutable registry IDs and the documented request schema. Policy promotion, rollback and procedure changes require a second exact-preview review. Procedural candidates remain unevaluated until a qualified instruction-executing comparison exists.</p>
-      <div class="lab-fields"><label>Operation<select id="optimization-action"><option value="policy-status">Policy status</option><option value="policy-fit">Fit development policy</option><option value="policy-evaluate">Evaluate held-out policy</option><option value="policy-promote">Preview policy promotion</option><option value="policy-rollback">Preview rollback</option><option value="strategy-search">Propose bounded search</option><option value="information-value">Compare discretionary actions</option><option value="procedure-preview">Preview procedure extraction</option><option value="procedure-review">Preview procedure review</option><option value="recommend">Recommendation</option></select></label><button id="optimization-template" type="button">Load request template</button></div>
+      <div class="lab-fields"><label>Operation<select id="optimization-action"><option value="policy-status">Policy status</option><option value="policy-fit">Fit development policy</option><option value="policy-evaluate">Evaluate held-out policy</option><option value="policy-replay">Compare held-out choices and forecast errors</option><option value="policy-promote">Preview policy promotion</option><option value="policy-rollback">Preview rollback</option><option value="strategy-search">Propose bounded search</option><option value="strategy-comparison">Compare three search methods</option><option value="calibration-preview">Compare subset to full suite</option><option value="calibration-evaluate">Inspect subset calibration</option><option value="information-value">Compare discretionary actions</option><option value="procedure-preview">Preview procedure extraction</option><option value="procedure-review">Preview procedure review</option><option value="procedure-inspect">Inspect lesson sources</option><option value="procedure-package">Open adopted lesson</option><option value="recommend">Recommendation</option></select></label><button id="optimization-template" type="button">Load request template</button></div>
       <label for="optimization-json">Operation request (JSON)</label><textarea id="optimization-json" rows="8" spellcheck="false">{}</textarea>
       <div class="lab-actions"><button id="optimization-run" type="button">Inspect / evaluate request</button><button id="optimization-approve" type="button" disabled>Approve exact reviewed preview</button></div>
       <pre id="optimization-result" hidden></pre>
     </details>
-  </section>
+  </details>
 </main>
 </body></html>

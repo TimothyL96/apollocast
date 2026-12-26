@@ -18,6 +18,7 @@ const project = path.join(fixture, "Export studio");
 const second = path.join(fixture, "Release studio");
 const account = path.join(fixture, "account");
 const worker = path.join(fixture, "worker.py");
+const codexExecutable = path.join(fixture, "codex-metadata-fixture.exe");
 const publicDocument = path.join(fixture, "public-issue.json");
 const release = path.join(fixture, "release-check");
 const diagnosticRelease = path.join(fixture, "release-diagnostics");
@@ -62,6 +63,7 @@ try {
   await fs.mkdir(project);
   await fs.mkdir(second);
   await fs.mkdir(home);
+  await fs.writeFile(codexExecutable, "Synthetic compatibility fixture");
   if (captured) await fs.mkdir(captured, {recursive: true});
   const exec = (binary, args) => execFileSync(binary, args,
     {cwd: project, env, encoding: "utf8", timeout: 10000, windowsHide: true}).trim();
@@ -103,6 +105,8 @@ with journal.connection(journal.location(Path(root)), write=True) as db:
   const head = git("rev-parse", "HEAD");
 
   const profileFixture = `from run_engine import claude, integration
+from tests.codex_fixture import fixture_overrides
+codex_fixture = fixture_overrides(Path(${literal(codexExecutable)}).resolve())
 # Bind the synthetic POSIX Claude route to stable fixture metadata during
 # preview, approval and the worker. Match the in-memory invocation below.
 # There is no executable on this route, so its revision is empty.
@@ -158,9 +162,13 @@ def prepare_fixture(seat, *, cwd, prompt, **options):
     if requested["model"] == "gpt-apollo-preflight":
         raise adapters.AdapterUnavailable("Fixture permission profile is unavailable")
     kind = requested["harness"]
+    operation = "edit" if options.get("job_kind") == "edit" else "report"
+    compatibility = (adapters.codex_expected_profile(operation, adapters.codex_executable_revision())
+                     if kind == "codex" else None)
     return adapters.AdapterInvocation(kind, [], cwd, {claude.CREDENTIAL: "office-trace-canary"}, kind == "claude",
                                       prompt, requested, {"harness": kind},
-                                      claude.VERSION if kind == "claude" else adapters.CODEX_VERSION, "fixture")
+                                      claude.VERSION if kind == "claude" else adapters.CODEX_VERSION, "fixture",
+                                      compatibility=compatibility)
 def execute_fixture(invocation, *, started, stdout, **options):
     if invocation.requested.get("model") not in fixture_models:
         raise AssertionError("Unexpected native execution in Office fixture")
@@ -183,6 +191,17 @@ def execute_fixture(invocation, *, started, stdout, **options):
                   {"type": "turn.failed", "error": {"message": "unexpected status 429 Too Many Requests: office-trace-canary"}}):
         stdout((json.dumps(event) + "\\n").encode())
     return "failed", "Harness exited with code 1"
+# The synthetic 429 is followed by a simulated provider reset. Keep the
+# failed attempt and handoff, and explicitly clear its exact recorded hold.
+from run_engine import usage_limits
+finish_usage = usage_limits.finish_native
+def settle_fixture(db, run, attempt, state, result):
+    finish_usage(db, run, attempt, state, result)
+    if state == "failed":
+        hold = usage_limits._holds(db, int(time.time())).get("native/codex")
+        if hold and hold["reason"] == "rate-limit":
+            usage_limits.release_hold(db, "native/codex", hold["version"])
+usage_limits.finish_native = settle_fixture
 process.available = lambda: True
 def observe_fixture(argv, *, cwd, env, timeout, started, **options):
     assert started()
@@ -256,6 +275,22 @@ sys.exit(work(Path(project), run, revision))
   const text = selector => find(selector) + "?.textContent";
   const wait = (expression, label = expression) => until(() => js(expression), label);
   const click = selector => js(find(selector) + ".click()");
+  async function reveal(selector) {
+    await wait(find(selector) + "?.getClientRects().length > 0");
+    if (!await js(find(selector) + ".open")) await click(selector + " > summary");
+    await wait(find(selector) + ".open");
+  }
+  async function noControlOverflow(selector) {
+    assert.deepEqual(await js(`(() => {
+      const panel = ${find(selector)}, bounds = panel.getBoundingClientRect();
+      return [...panel.querySelectorAll('button,select,textarea,input,summary')].filter(control => {
+        if (!control.getClientRects().length) return false;
+        const rect = control.getBoundingClientRect();
+        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
+          control.scrollWidth > control.clientWidth + 2 && !['SELECT','TEXTAREA','INPUT'].includes(control.tagName);
+      }).map(control => control.id || control.textContent);
+    })()`), [], selector + " controls fit");
+  }
   const focus = selector => js(find(selector) + ".focus()");
   const value = (selector, item) => js(`(() => {
     const el = ${find(selector)};
@@ -363,6 +398,7 @@ sys.exit(work(Path(project), run, revision))
     input: {base: head, head, allowed: scopePaths}};
   const unusualPath = "app/(portal)/separator\nreports\t2026.csv";
   const escapedScope = [...scopePaths, "app/(portal)/separator\\nreports\\t2026.csv"].join("\n");
+  await reveal("#plan-custom");
   await value("#plan-spec", JSON.stringify({jobs: [{...scopeJob, input: {...scopeJob.input,
     allowed: [...scopePaths, unusualPath]}}]}));
   await click("#plan-preview");
@@ -371,6 +407,7 @@ sys.exit(work(Path(project), run, revision))
   await click(".readiness-job > button");
   await wait(text(".readiness-preview h5") + " === 'Grant preview'");
   assert.equal(await js(text(".readiness-preview dd.readiness-paths")), escapedScope);
+  await reveal("#plan-custom");
   await value("#plan-spec", JSON.stringify({jobs: [
     scopeJob,
     {id: "check-members", seat: "worker-2", kind: "tool", instruction: "Check committed member IDs.",
@@ -399,6 +436,7 @@ sys.exit(work(Path(project), run, revision))
   await wait(text(".readiness-notice") + "?.startsWith('No changes needed.')");
   await js(find(".plan-readiness") + ".scrollIntoView({block:'start'})");
   await capture("apollo-cast-job-grant-ready");
+  await reveal("#plan-custom");
   await value("#plan-spec", JSON.stringify({jobs: [{id: "review-scope", seat: scopeReviewer.id, kind: "harness",
     instruction: "Evaluate the member manifest.", paths: ["members.csv"]}]}));
   await click("#plan-preview");
@@ -423,6 +461,7 @@ sys.exit(work(Path(project), run, revision))
   await click("#empty-plan");
   await wait(find("#assignment-select") + ".options.length === 2");
   assert.equal(await js(find("#plan-spec") + ".value"), "");
+  await reveal("#plan-custom");
   await value("#plan-spec", JSON.stringify({jobs: [scopeJob]}));
   await js(`(() => {
     const picker = document.querySelector("#assignment-select");
@@ -466,6 +505,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js(find("#assignment-select") + ".value"), assignment.id);
   assert.equal(await js(text("#plan-result")), "");
   assert.ok(!requests.slice(planClicks).some(item => /\/api\/runs-(?:plan|approve)$/.test(item)));
+  await reveal("#plan-custom");
   await value("#plan-spec", JSON.stringify(spec));
   await click("#plan-preview");
   await wait(text("#plan-result") + "?.includes('Ready at preview')");
@@ -475,7 +515,8 @@ sys.exit(work(Path(project), run, revision))
   assert.equal((await runApi("list")).runs.length, 0);
   await click("#plan-result button.primary");
   await wait(text("#run-state") + " === 'Approved'");
-  assert.equal(await js(text("#stage-mode")), "Current snapshot");
+  assert.equal(await js(find("#stage-mode") + ".hidden"), true);
+  await reveal("#office-details");
   assert.equal(await js(text("#capacity-effective")), "0 / 2 occupied");
   const id = await js(find("#run-select") + ".value");
   let live = await runApi("status", {id});
@@ -507,6 +548,17 @@ sys.exit(work(Path(project), run, revision))
     const asOf = await js(find("#stage-time") + ".dateTime");
     await wait(find("#stage-time") + ".dateTime !== " + literal(asOf));
   }
+  // Frame the team and current work together, with saved sessions and capacity closed.
+  await click("#office-details > summary");
+  assert.equal(await js(find("#office-details") + ".open"), false);
+  assert.equal(await js(find("#office-switcher") + ".open"), false);
+  if (captured) await js(find("#run") + ".scrollIntoView({block:'start',behavior:'instant'})");
+  const sessionOffset = await js(`(() => {
+    const a=document.querySelector('#project-attention > summary').getBoundingClientRect();
+    const b=document.querySelector('#office-switcher > summary').getBoundingClientRect();
+    return Math.max(Math.abs(a.top-b.top),Math.abs(a.height-b.height));
+  })()`);
+  assert.ok(sessionOffset <= 1, "Session and attention controls align");
   await capture("apollo-cast-office-durable");
   await focus('[data-seat="worker-3"]');
   await key("Enter", 13);
@@ -556,6 +608,7 @@ sys.exit(work(Path(project), run, revision))
   await focus("#replay-next");
   await key("Enter", 13);
   await wait(text("#replay-caption") + "?.includes('Prepared inputs for validate-export')");
+  await reveal("#recent-activity");
   await focus('#inspector .activity-row button');
   await key("Enter", 13);
   await wait(text("#dialog-body pre") + "?.includes('33')");
@@ -591,9 +644,16 @@ sys.exit(work(Path(project), run, revision))
   await click('#inspector [data-focus-key="review"]');
   await wait(text("#dialog-body") + "?.includes('Committed candidate files')");
   await capture("office-review-evidence");
-  await focus(".handoff-status button");
-  await key("Enter", 13);
-  assert.equal(await js("document.activeElement.textContent"), "Record a human decision");
+  await send("Emulation.setDeviceMetricsOverride", {width:305, height:844, deviceScaleFactor:1, mobile:true});
+  await noControlOverflow("#dialog-body");
+  assert.equal(await js(text(".review-overview")), "1 passed with receipts");
+  await send("Emulation.setDeviceMetricsOverride", {width:1440, height:1080, deviceScaleFactor:1, mobile:false});
+  assert.equal(await js(find("#review-evidence") + ".open"), false);
+  const reviewName = '#dialog-body input:not([type])';
+  assert.equal(await js(find(reviewName) + ".getClientRects().length > 0"), true);
+  await focus(reviewName);
+  assert.equal(await js("document.activeElement === " + find(reviewName)), true);
+  await reveal("#review-evidence");
   await js("Array.from(document.querySelectorAll('#dialog-body button')).find(b => b.textContent.includes('Open file')).click()");
   await wait(text("#dialog-body pre") + "?.includes('<span data-untrusted>')");
   assert.equal(await js("document.querySelector('[data-untrusted]') === null"), true);
@@ -601,6 +661,7 @@ sys.exit(work(Path(project), run, revision))
   await wait(text("#dialog-title") + " === 'Review handoff'");
   await value("#dialog-body input:not([type])", "Quinn");
   await value("#dialog-body textarea", "Regenerate both returned observations for the exact candidate.");
+  await reveal("#review-return-jobs");
   await click('#dialog-body input[value="verify-manifest"]');
   await click('#dialog-body input[value="validate-export"]');
   await js("Array.from(document.querySelectorAll('#dialog-body button')).find(b => b.textContent === 'Request changes').click()");
@@ -610,6 +671,7 @@ sys.exit(work(Path(project), run, revision))
   assert.match(await js(text("#inspector .overview")), /Returned to Atlas, Rook.*verify-manifest, validate-export/);
   assert.equal(await js(find('[data-seat="worker-3"]') + '.getAttribute("aria-label")'), "Rook · Passed · Returned for changes");
   assert.equal(await js("getComputedStyle(" + find('[data-seat="worker-3"]') + ", '::before').rotate"), "45deg");
+  assert.match(await js(text("#run-decision")), /Changes requested.*2 jobs returned/);
   await capture("office-changes-requested");
   // The verdict can render before the Office finishes refreshing controls.
   const readyRetry = job => `#inspector [data-focus-key="retry-${job}"][aria-disabled="false"]`;
@@ -643,7 +705,9 @@ sys.exit(work(Path(project), run, revision))
   // The previous handoff remains readable until the office observes the new review.
   await wait(text('#inspector [data-focus-key="review"]') + "?.includes('Open review handoff')");
   await click('#inspector [data-focus-key="review"]');
-  await wait(text("#dialog-body") + "?.includes('Record a human decision')");
+  await wait(find("#inspect-dialog") + ".open && " + text("#dialog-title") + " === 'Review handoff'");
+  await wait("!" + text("#dialog-body") + "?.includes('Verifying the frozen candidate')");
+  assert.match(await js(text("#dialog-body") + ".slice(0, 500)"), /Record a human decision/);
   await value("#dialog-body input:not([type])", "Quinn");
   await value("#dialog-body textarea", "Verified the committed export and the new review receipt.");
   await click("#dialog-body button.primary");
@@ -661,6 +725,7 @@ sys.exit(work(Path(project), run, revision))
     return runApi("approve", {...args, digest: plan.id});
   }
   async function choose(run) {
+    await reveal("#office-switcher");
     await click("#run-refresh");
     await wait("Array.from(document.querySelector('#run-select').options).some(o => o.value === " + literal(run.id) + ")");
     await js(`(() => {
@@ -711,6 +776,7 @@ sys.exit(work(Path(project), run, revision))
   await key("Escape", 27);
   await choose({id});
   await click('[data-seat="worker-2"]');
+  await reveal("#recent-activity");
   await click('#inspector .activity-row button');
   await wait(text("#dialog-body pre") + "?.includes('33')");
   await releaseReply();
@@ -724,6 +790,7 @@ sys.exit(work(Path(project), run, revision))
 
   const lateSpec = {jobs: [job("late-approval", "worker-2", "Check the committed IDs.")]};
   await click("#plan-open");
+  await reveal("#plan-custom");
   await value("#plan-spec", JSON.stringify(lateSpec));
   await click("#plan-preview");
   await wait(text("#plan-result") + "?.includes('late-approval')");
@@ -733,6 +800,7 @@ sys.exit(work(Path(project), run, revision))
   await key("Escape", 27);
   await click("#plan-open");
   const revisedSpec = JSON.stringify({jobs: [job("edited-locally", "worker-2", "Preserve this draft.")]});
+  await reveal("#plan-custom");
   await value("#plan-spec", revisedSpec);
   await click("#plan-preview");
   await wait(text("#plan-result") + "?.includes('edited-locally')");
@@ -805,6 +873,7 @@ sys.exit(work(Path(project), run, revision))
   await fs.writeFile(diagnosticRelease, "");
   await click("#view-room");
   await wait(text("#run-state") + " === 'Failed'");
+  await reveal("#run-tools");
   await click('[data-focus-key="resource-envelope"]');
   await wait(find("#dialog-body details select"));
   await click("#dialog-body details summary");
@@ -837,6 +906,8 @@ sys.exit(work(Path(project), run, revision))
   const cited = await runApi("memory-save", {...scope, approval: inspected.id, claims: [
     {kind: "unresolved", evidence: [{artifact: inspected.view.archive[0].id, line: 3}], opposes: []}
   ]});
+  await reveal("#run-tools");
+  if (await js(find("#run-topology") + " !== null")) await reveal("#run-topology");
   await click('[data-focus-key="execution-graph"]');
   await wait("document.querySelector('#dialog-body input[type=search]')");
   assert.match(await js(text("#dialog-body")), /Reported sessions .*journal coverage/);
@@ -960,6 +1031,8 @@ sys.exit(work(Path(project), run, revision))
   await choose(savedRun);
   await control('[data-control="start"]');
   await wait(text("#run-state") + " === 'Completed'");
+  await reveal("#run-tools");
+  if (await js(find("#run-topology") + " !== null")) await reveal("#run-topology");
   await click('[data-focus-key="execution-graph"]');
   await wait(find("#dialog-body li details summary"));
   await click("#dialog-body li details summary");
@@ -1094,6 +1167,8 @@ sys.exit(work(Path(project), run, revision))
     updated_at: "2026-01-02T12:00:00Z"};
   await fs.writeFile(exportFile, JSON.stringify(revisedIssue));
   const draftForDelivery = await api("get", {id: issueAssignment});
+  assert.deepEqual(draftForDelivery.team.nodes.map(seat => seat.id), ["specialist"]);
+  draftForDelivery.team = JSON.parse(cli("profile", "export", "Delivery")).team;
   draftForDelivery.criteria = "The CSV contains all 33 filtered member IDs in order.";
   const modelSeat = draftForDelivery.team.nodes.find(seat => seat.id === "worker-2");
   modelSeat.settings = {harness: "codex", provider: "chatgpt", model: "gpt-apollo-delivery"};
@@ -1138,6 +1213,7 @@ sys.exit(work(Path(project), run, revision))
   }, "delivery fixture to close");
   assert.equal(deliveryStatus.state, "completed", JSON.stringify(deliveryStatus.jobs));
   await wait(text("#run-state") + " === 'Completed'");
+  await reveal("#run-tools");
   await click('[data-focus-key="compare-candidate"]');
   await wait(find("[data-decision-method]"));
   await value("[data-decision-method]", "ranked");
@@ -1154,6 +1230,7 @@ sys.exit(work(Path(project), run, revision))
   const ready = await runApi("review", {id: deliveryRun.id});
   const proof = await runApi("progress-receipt", {id: deliveryRun.id});
   assert.equal(proof.candidate_tree, ready.handoff.delivery.target);
+  await reveal("#review-evidence");
   await click('#dialog-body [data-focus-key="recheck-evidence"]');
   await wait(text("#dialog-body") + "?.includes(" + JSON.stringify(proof.id) + ")");
   const exportArgs = {id: deliveryRun.id, handoff: ready.handoff_id};
@@ -1200,7 +1277,9 @@ sys.exit(work(Path(project), run, revision))
   await key("Escape", 27);
   await click('#inspector [data-focus-key="review"]');
   await wait(text("#dialog-body") + "?.includes('stale assignment revision')");
-  assert.match(await js(text(".review-overview")), /passed with receipts.*reported only/);
+  assert.equal(await js(text(".review-overview > h3")), "Changed files");
+  assert.equal(await js(text(".review-overview > p:first-of-type")), exportPath);
+  assert.equal(await js(text(".review-overview > p:last-of-type")), "1 passed with receipts");
   assert.match(await js(text(".handoff-status")), /Review blocked.*stale assignment revision/);
   assert.equal(await js(find("#dialog-body button.primary") + " === null"), true);
   await js("Array.from(document.querySelectorAll('#dialog-body button')).find(button => " +
@@ -1236,10 +1315,14 @@ sys.exit(work(Path(project), run, revision))
   await focus(original);
   await key("Enter", 13);
   await wait(text("#dialog-body") + "?.includes('This historical handoff has a successor')");
-  assert.equal(await detailText("Digest"), ready.handoff_id);
   assert.equal(await detailText("Decision note"), "Verified the complete CSV and its unchanged member order.");
-  assert.match(await js(text("#dialog-body")), /Candidate accepted.*Verified observations.*Receipt for verify-delivery/s);
+  assert.match(await js(text(".handoff-status")), /Candidate accepted/);
+  assert.match(await js(text(".review-overview")), /1 passed with receipts/);
   assert.doesNotMatch(await js(text("#dialog-body")), /Record a human decision|Amend reviewed candidate|Approved exports/);
+  await reveal("#review-evidence");
+  assert.match(await js(text("#review-evidence")), /Criterion evidence.*Receipt for verify-delivery/s);
+  await reveal("#review-evidence > details:last-child");
+  assert.equal(await detailText("Digest"), ready.handoff_id);
   await closeReview();
   const originalEvents = await runApi("status", {id: deliveryRun.id});
   await click("#replay-toggle");
@@ -1247,7 +1330,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js(text("#inspector h2")), "A successor run was approved.");
   assert.equal(await js(find(original) + " === null"), true);
   await click("#replay-toggle");
-  await js('document.querySelector(".run-details").open = true');
+  await reveal("#office-details");
   const nextRun = '#run-details [data-focus-key="successor"]';
   await focus(nextRun);
   assert.equal(await js("document.activeElement.matches(" + literal(nextRun) + ")"), true, "focus the successor before polling");
@@ -1256,7 +1339,7 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js("document.activeElement.matches(" + literal(nextRun) + ")"), true, "retain successor focus through polling");
   await key("Enter", 13);
   await wait(find("#run-select") + ".value === " + literal(successor));
-  await wait("document.activeElement.id === 'run-select'");
+  await wait("document.activeElement.id === 'work-title'");
   await control('[data-control="start"]');
   await wait(text("#inspector h2") + " === 'Ready for review.'");
   await click("#project-picker");
@@ -1305,6 +1388,7 @@ sys.exit(work(Path(project), run, revision))
   }
 
   await click("#replay-toggle");
+  await reveal("#roster-filters");
   await js(`(() => {const picker=document.querySelector('#room-group');picker.value='inner-room';picker.dispatchEvent(new Event('change'));})()`);
   await wait("document.querySelectorAll('#markers [data-seat]').length === 1 && !!document.querySelector('#markers [data-seat=local-check]')");
   assert.match(await js(text("#room-hint")), /Nested room.*Display filter only/);
@@ -1315,8 +1399,9 @@ sys.exit(work(Path(project), run, revision))
   assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"),2);
   await js(`(() => {const picker=document.querySelector('#room-group');picker.value='';picker.dispatchEvent(new Event('change'));})()`);
   assert.equal(await js("document.querySelectorAll('#hierarchy button:not([hidden])').length"),5);
+  await reveal("#office-switcher");
   await js(`(() => {const picker=document.querySelector('#office-filter');picker.value='active';picker.dispatchEvent(new Event('change'));})()`);
-  assert.match(await js(text("#office-filter-summary")), /listed sessions/);
+  assert.match(await js(text("#office-filter-summary")), /sessions · last listed states/);
   assert.equal(await js(`Boolean(document.querySelector('#office-cards [data-run="${castRun.id}"]'))`),true);
   await js(`(() => {const picker=document.querySelector('#office-filter');picker.value='all';picker.dispatchEvent(new Event('change'));})()`);
   assert.match(await js(text("#office-cards")), /tasks passed/);
@@ -1342,7 +1427,7 @@ sys.exit(work(Path(project), run, revision))
     await choose(rosterRun);
     if (size === 500) {
       await replyPaused();
-      assert.equal(await js(text("#stage-mode")), "Current snapshot");
+      assert.equal(await js(find("#stage-mode") + ".hidden"), true);
       assert.equal(await js(text("#connection")), "Reading recorded history…");
       assert.equal(await js(find("#replay-toggle") + '.getAttribute("aria-disabled")'), "true");
       assert.equal(await js(find('[data-control="start"]') + '.getAttribute("aria-disabled")'), "false");
@@ -1352,6 +1437,7 @@ sys.exit(work(Path(project), run, revision))
       assert.equal(await js(find("#replay-frame") + ".max"), "515");
       await click("#replay-toggle");
     }
+    await reveal("#office-details");
     assert.equal(await js(text("#capacity-roster")), `${size} seats · ${size} planned jobs`);
     assert.equal(await js(text("#capacity-run")), `0 / ${size} occupied`);
     assert.equal(await js(text("#capacity-effective")), "0 / 2 occupied");
@@ -1361,6 +1447,7 @@ sys.exit(work(Path(project), run, revision))
     await wait("document.activeElement.dataset.control === 'start' && !document.querySelector('#inspect-dialog').open");
     await click("#view-room");
     assert.equal(await js("document.querySelector('#markers').children.length"), 4);
+    await reveal("#roster-filters");
     await focus("#seat-search");
     await value("#seat-search", `worker-${size}`);
     assert.equal(await js(text("#seat-matches")), `1 of ${size} team members match`);
@@ -1388,13 +1475,16 @@ sys.exit(work(Path(project), run, revision))
       await js(`window.officeOnlineFetch = window.fetch;
         window.fetch = (url, ...args) => url === '/api/runs-status' ? Promise.reject(Error('Disconnected')) :
           window.officeOnlineFetch(url, ...args)`);
+      await reveal("#office-switcher");
       await click("#run-refresh");
       await wait(text("#stage-mode") + " === 'Last observed state'");
-      assert.equal(await js(text("#connection")), "Connection lost");
+      assert.equal(await js(text("#connection")), "Connection lost. Refresh runs to reconnect.");
       assert.equal(await js(find('[data-control="start"]') + '.getAttribute("aria-disabled")'), "true");
+      assert.equal(await js(find('[data-control="start"]') + '.getAttribute("aria-describedby")'), "connection");
       await js("window.fetch = window.officeOnlineFetch");
+      await reveal("#office-switcher");
       await click("#run-refresh");
-      await wait(text("#stage-mode") + " === 'Current snapshot'");
+      await wait(find("#stage-mode") + "?.hidden");
       assert.equal(await js(text("#connection")), "");
     }
   }
@@ -1452,6 +1542,7 @@ sys.exit(work(Path(project), run, revision))
   await focus('#hierarchy [data-focus-key="worker-3"]');
   await key("Enter", 13);
   assert.equal(await js("document.activeElement.textContent"), "Rook");
+  await reveal("#recent-activity");
   await click('#inspector .activity-row button');
   await wait(text("#dialog-body pre") + "?.includes('33')");
   await key("Escape", 27);
@@ -1484,6 +1575,7 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
     assert.ok((await js(text("#inspector"))).includes("Process-tree exit could not be verified"));
   }
   await holdReply("status");
+  await reveal("#office-switcher");
   await click("#run-refresh");
   await replyPaused();
   await choose(lateRun);
@@ -1492,6 +1584,7 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
   assert.equal(await js(find("#run-select") + ".value"), lateRun.id);
 
   await holdReply("status");
+  await reveal("#office-switcher");
   await click("#run-refresh");
   await replyPaused();
   await js(`window.addEventListener("pagehide", () => {
@@ -1501,6 +1594,137 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
   await wait("sessionStorage.getItem('office-test-pagehide') === 'true' && " +
     text("#run-details") + "?.includes(" + literal(lateRun.id) + ")");
   assert.equal(await js(text("#run-state")), "Approved");
+  await reveal("#live-inbox");
+  await reveal("#inbox-history");
+  const taskRun = await runApi("status", {id:lateRun.id});
+  const target = taskRun.plan.assignment.seats.find(seat => seat.id === taskRun.task.current.agent);
+  const recipient = target.display_name || target.name;
+  assert.equal(await js(text("#inbox-heading")), "Message " + recipient);
+  assert.equal(await js(find("#inbox-draft") + '.getAttribute("aria-label")'), "Message to " + recipient);
+  assert.equal(await js(text("#inbox-boundary")), "");
+  await wait(text("#inbox-state") + " === 'No messages waiting'");
+  assert.equal(await js(find("#inbox-send") + ".disabled"),true);
+  await value("#inbox-draft","界".repeat(3000));
+  await wait(text("#inbox-boundary") + "?.includes('8,192 UTF-8 bytes')");
+  assert.equal(await js(find("#inbox-other") + ".disabled"),true);
+  await value("#inbox-draft","Check the older reader too.");
+  assert.equal(await js(text("#inbox-boundary")), "");
+  assert.equal(await js(find("#inbox-other") + ".disabled"),false);
+  await click("#inbox-other");
+  await wait(text("#inbox-messages") + "?.includes('Check the older reader too.')");
+  assert.equal(await js(text("#run-state")), "Approved");
+  await value("#inbox-draft","Keep the original flag.");
+  await click("#inbox-send");
+  await wait(text("#inbox-state") + " === '2 waiting'");
+  await value("#inbox-draft","An unsent follow-up");
+  await send("Page.reload");
+  await wait(find("#inbox-draft") + "?.value === 'An unsent follow-up'");
+  await reveal("#live-inbox");
+  await reveal("#inbox-history");
+  await wait(text("#inbox-state") + " === '2 waiting'");
+  await click("#inbox-view");
+  await wait(text("#inbox-state") + " === 'Saved messages in arrival order'");
+  assert.match(await js(text("#inbox-messages")), /older reader.*original flag/s);
+  await click("#inbox-work summary");
+  await wait(text("#inbox-requirements") + "?.includes('Keep the original flag.')");
+  await click("#inbox-memory summary");
+  await wait(text("#inbox-memory-status") + "?.includes('selected for preview')");
+  await value("#inbox-note", "Retain existing exports for older readers.\n<script>alert(1)</script>");
+  await click("#inbox-save");
+  await wait(text("#inbox-notes") + "?.includes('Retain existing')");
+  await click("#inbox-notes input");
+  await click("#inbox-preview");
+  await wait(text("#inbox-preview-text") + "?.includes('Retain existing')");
+  await click("#inbox-compact");
+  await wait(text("#inbox-memory-status") + "?.includes('Context saved')");
+  await click("#inbox-view");
+  await wait(text("#inbox-state") + " === '2 waiting'");
+  for (const [index, message] of ["Inspect parser fixture.", "Inspect parser fixture for CSV.", "Inspect parser fixture again."].entries()) {
+    await value("#inbox-draft", message);
+    await click("#inbox-other");
+    await wait(text("#inbox-state") + " === '" + (3+index) + " waiting'");
+  }
+  await wait(text("#inbox-groups") + "?.includes('Review 2 related follow-ups')");
+  await click("#inbox-groups summary");
+  assert.doesNotMatch(await js(text("#inbox-groups")), /again/i);
+  await js(find("#inbox-groups") + ".scrollIntoView({block:'center',behavior:'instant'})");
+  await capture("apollo-cast-office-follow-ups");
+  await send("Emulation.setDeviceMetricsOverride", {width:305, height:844, deviceScaleFactor:1, mobile:true});
+  await noControlOverflow("#live-inbox");
+  assert.equal(await js(find("#inbox-mode") + '.getAttribute("aria-label")'), "Send mode");
+  assert.equal(await js(text("#inbox-controls label span")), "Mode");
+  await send("Emulation.setDeviceMetricsOverride", {width:390, height:844, deviceScaleFactor:1, mobile:true});
+  await click("#inbox-groups button");
+  await wait(text("#inbox-receipt") + "?.includes('Moved to Steer')");
+  await reveal("#office-details");
+  await reveal("#task-continuity");
+  await wait(text("#task-continuity") + "?.includes('Configure recurrence')");
+  const taskId = (await runApi("status", {id: lateRun.id})).task.current.id;
+  const beforeImport = await api("tasks-context", {id: taskId});
+  await click("#note-exchange summary");
+  await wait(find("#note-exchange fieldset input") + " !== null");
+  assert.equal(await js(find("#note-export") + ".disabled"), true);
+  await click("#note-exchange fieldset input");
+  await click("#note-export");
+  await wait(find("#note-exported") + "?.hidden === false");
+  const markdown = await js(find("#note-exported") + ".value");
+  assert.match(markdown, /\[Note 1\]\(#note-1\)/);
+  assert.match(markdown, /\n {4}<script>alert\(1\)<\/script>/);
+  await value("#note-import-markdown", markdown);
+  await click("#note-import");
+  await wait(text("#note-import-preview") + "?.includes('Save import proposal')");
+  await click("#note-import-preview summary");
+  assert.match(await js(text("#note-import-preview pre")), /<script>alert\(1\)<\/script>/);
+  assert.equal(await js(find("#note-import-preview script") + " === null"), true);
+  assert.deepEqual((await api("tasks-note-exchange", {id: taskId})).proposals, []);
+  await click("#note-import-preview button");
+  await wait(text("#task-continuity [role=status]") + "?.includes('Note import proposal saved')");
+  assert.match(await js(text("#note-exchange")), /Recent import proposals/);
+  assert.deepEqual(await api("tasks-context", {id: taskId}), beforeImport);
+  await click("#project-attention summary");
+  await wait(text("#attention-status") + "?.includes('Project snapshot')");
+  await wait(text("#attention-items") + "?.includes('Open messages')");
+  await js(find("#project-attention") + ".scrollIntoView({block:'start',behavior:'instant'})");
+  await capture("apollo-cast-office-attention");
+  await value("#attention-filter", "inbox");
+  await wait(find("#attention-items .attention-row:not([hidden])[data-kind=inbox]") + " !== null");
+  assert.equal(await js(find("#attention-items .attention-row:not([hidden]):not([data-kind=inbox])") + " === null"), true);
+  await click("#attention-refresh");
+  await wait(text("#attention-status") + "?.includes('Project snapshot')");
+  assert.equal(await js(find("#attention-filter") + ".value"), "inbox");
+  await value("#attention-filter", "all");
+  await click("#project-attention summary");
+  await js(`(() => {
+    const input = document.querySelector('#inbox-draft'), mode = document.querySelector('#inbox-mode');
+    mode.value = 'collect';
+    mode.dispatchEvent(new Event('change'));
+    for (const fragment of ['Keep compatibility with', 'the previous client.']) {
+      input.value = fragment;
+      input.dispatchEvent(new Event('input'));
+      document.querySelector('#inbox-send').click();
+    }
+    document.querySelector('#inbox-finish').click();
+  })()`);
+  await wait(text("#inbox-groups") + "?.includes('collected together')");
+  assert.match(await js(text("#inbox-groups")), /compatibility.*previous client/s);
+  await value("#inbox-mode", "steer");
+  await value("#inbox-draft", "Tell me why first, then add the fixture note.");
+  await click("#inbox-send");
+  await wait(text("#inbox-requirements") + "?.includes('An answer is due before this task can make changes.')");
+  assert.deepEqual((await api("tasks-requirements", {id:taskId})).answers, []);
+  await js(`[...${find("#inbox-requirements")}.querySelectorAll("button")]
+    .find(button => button.textContent === "Record an operator reply").click()`);
+  const operatorReply = "The fixture keeps the original parser flag for older callers.";
+  await value("#inbox-reply-editor textarea", operatorReply);
+  await click("#inbox-reply-editor button");
+  await wait(text("#inbox-receipt") + "?.includes('Operator reply published locally.')");
+  await wait(text("#inbox-requirements") + "?.includes(" + literal("Answer · " + operatorReply) + ")");
+  const [savedReply] = (await api("tasks-requirements", {id:taskId})).answers;
+  assert.equal(savedReply.state, "published-locally");
+  assert.equal(savedReply.text, operatorReply);
+  assert.equal(savedReply.partial, true);
+  await click("#inbox-stop");
+  await wait(text("#inbox-receipt") + "?.includes('Stop saved')");
   assert.deepEqual(errors, []);
   const edgeExit = bounded(launched.closed, "Edge to exit");
   const closeEdge = send("Browser.close").catch(error => {

@@ -12,6 +12,7 @@ from team_builder import plan_drafts
 from team_builder.model import new_seat
 from team_builder.store import perform
 from tests import patched_environment, test_run_engine
+from tests.codex_fixture import mock_invocation, script_help
 from tests.test_delegation_mcp import call, initialize
 
 
@@ -37,7 +38,7 @@ class EvidenceExchangeTests(TestCase):
                     review=dict(authors=["report"], criteria=[dict(id="criterion", requested="Report the answer", evidence=["report"])]))
         plan_drafts.save(self.project, ticket["id"], ticket["revision"], 0, spec)
         executable = self.workspace / "codex"
-        executable.write_text(f"#!{sys.executable}\n" + '''import sys
+        executable.write_text(script_help(f"#!{sys.executable}\n" + '''import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -46,7 +47,7 @@ elif sys.argv[1:] == ['login', 'status']:
 else:
  sys.stdin.read()
  Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('answer: first finding\\nanswer: second finding\\nsecret=answer PRIVATE_CREDENTIAL\\nUnrelated PRIVATE_REPORT_LINE\\n<thinking>answer PRIVATE_REASONING</thinking>\\n', encoding='utf-8')
-''', encoding="utf-8")
+'''), encoding="utf-8")
         executable.chmod(0o700)
         home = self.workspace / "codex-home"
         home.mkdir()
@@ -171,6 +172,8 @@ class CandidateLifecycleTests(TestCase):
         ticket = perform(self.project, "create", dict(title="Improve two independent settings",
                                                       criteria="Keep both settings valid", profile="Delivery"))
         for seat in ticket["team"]["nodes"]:
+            if seat["id"] == "worker-2":
+                seat["settings"] = dict(harness="codex")
             if seat["id"] == "reviewer-4":
                 seat["tools"] = [ref]
         ticket = perform(self.project, "update", ticket)
@@ -212,7 +215,7 @@ class CandidateLifecycleTests(TestCase):
                         stdout=result.stdout.decode(), stderr=result.stderr.decode())
 
         with mock.patch.object(planner, "readiness", return_value={job["id"]: {"ready": True} for job in jobs}), \
-                mock.patch.object(adapters, "prepare_adapter", side_effect=adapter), \
+                mock.patch.object(adapters, "prepare_adapter", side_effect=mock_invocation(adapter)), \
                 mock.patch.object(process, "execute", side_effect=execute), \
                 mock.patch.object(process, "observe", side_effect=observe):
             status = scheduler.execute(self.project, run)

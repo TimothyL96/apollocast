@@ -13,6 +13,23 @@
   let preview;
   const pages = ["team", "integrations", "project", "inventory", "provider"];
 
+  function collapseSetup(content, id, label) {
+    const details = element("details", undefined, "integration-details");
+    details.id = id;
+    content.before(details);
+    details.append(element("summary", label), content);
+    return details;
+  }
+
+  const nativeResources = collapseSetup($("native-catalog-heading").closest("section"), "native-resource-details", "Project resources and connections");
+  const sharedSetup = collapseSetup($("shared-guidance-heading").closest("section"), "shared-guidance-details", "Shared instructions and skills");
+  const projectDiscovery = collapseSetup($("discovery-heading").closest("section"), "project-discovery-details", "Local discovery");
+  const projectPlan = $("setup-plan-heading").closest("section");
+  projectPlan.append($("setup-open-integrations"));
+  projectDiscovery.before(projectPlan);
+  nativeResources.append($("integration-openchamber"));
+  collapseSetup($("inventory-harnesses-heading").closest("section"), "inventory-discovery-details", "Harness discovery");
+
   function selections() {
     return Array.from(options.querySelectorAll(":checked"), input => input.value);
   }
@@ -22,6 +39,10 @@
     refreshButton.disabled = checking;
     previewButton.disabled = checking || !selections().length;
     applyButton.disabled = checking || !preview?.digest || preview.changes.every(entry => entry.present);
+    applyButton.hidden = !preview;
+    const reason = $("setup-preview-reason");
+    reason.textContent = "Select an entry to preview its files.";
+    reason.hidden = checking || selections().length > 0;
   }
 
   function clearPreview() {
@@ -65,14 +86,20 @@
     $("setup-result").hidden = false;
   }
 
-  async function perform(label, action) {
+  async function perform(label, action, control, pending) {
     if (checking) return;
     checking = true;
+    const original = control?.textContent;
+    if (control) control.textContent = pending;
     controls();
     message.textContent = label;
     try { await action(); }
     catch (error) { message.textContent = error.message; }
-    finally { checking = false; controls(); }
+    finally {
+      if (control) control.textContent = original;
+      checking = false;
+      controls();
+    }
   }
 
   function refresh() {
@@ -93,8 +120,12 @@
       $(name + "-page").hidden = name !== page;
       $(name + "-setup").setAttribute("aria-pressed", String(name === page));
     }
+    const heading = $(page + "-heading");
+    if (page !== "team" && heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
     if (page === "integrations") {
-      $("integrations-heading").focus();
       refreshIntegrations();
       refreshNativeCatalog();
       refreshSharedGuidance();
@@ -115,7 +146,7 @@
     renderFiles(result);
     message.textContent = result.changes.every(entry => entry.present) ? "The selected entries are already present." :
       "Preview ready. Apply it to create the listed files and folders.";
-  });
+  }, previewButton, "Previewing…");
   applyButton.onclick = () => perform("Applying the approved file preview…", async () => {
     const approved = preview;
     clearPreview();
@@ -123,7 +154,7 @@
     renderDiscovery(result);
     renderFiles(result, true);
     message.textContent = "Project entries prepared.";
-  });
+  }, applyButton, "Applying…");
 
   // A single read-only view of the native resolver/route contract. Never mark
   // a CLI ready solely because its executable or version was observed.
@@ -229,6 +260,7 @@
     const source = button("", () => {
       const match = nativeCatalog?.sources.find(item => item.harness === row.harness && item.scope === "project");
       if (!match || catalogBusy) return;
+      nativeResources.open = true;
       catalogSource.value = match.id;
       renderCatalogSource();
       catalogSource.focus();
@@ -237,6 +269,7 @@
     section.append(source);
     syncCatalogLink(source);
     const shared = button("Shared setup", () => {
+      sharedSetup.open = true;
       for (const target of $("shared-guidance-list").querySelectorAll("[data-preview-harness]")) {
         if (target.value === row.harness) continue;
         target.value = row.harness;
@@ -258,9 +291,9 @@
   }
 
   function renderIntegrations(data) {
-    $("integration-host-state").textContent = data.host.available ? "Local lifecycle available" : "Managed execution blocked";
+    $("integration-host-state").textContent = data.host.available ? "Available" : "Blocked";
     $("integration-host-state").dataset.state = data.host.available ? "available" : "blocked";
-    $("integration-host-summary").textContent = data.host.reason || "Each job still requires a compatible harness, account and approved permissions.";
+    $("integration-host-summary").textContent = data.host.reason || "";
     const cards = $("integration-cards");
     cards.replaceChildren();
     for (const row of data.harnesses) {
@@ -272,12 +305,16 @@
       const heading = element("div");
       const name = element("h2", row.label);
       const mismatch = row.state === "check-required" && row.version_compatibility === "mismatch";
-      const status = element("span", mismatch ? "Version incompatible" : integrationStates[row.state] || "Unknown", "integration-status");
+      const checkStatus = row.preflight?.state === "local-checks-passed" ? "Local checks passed" : row.preflight ? "Local check blocked" : null;
+      const status = element("span", mismatch ? "Version incompatible" : checkStatus || integrationStates[row.state] || "Unknown", "integration-status");
       status.dataset.state = mismatch ? "blocked" : row.state;
       heading.append(name, status); header.append(emblem, heading);
-      card.append(header, element("p", row.preflight?.note || row.reason, "integration-reason"));
+      card.append(header);
+      if (row.preflight?.state === "blocked" || ["invalid-location", "launcher-only", "host-blocked", "discovery-only"].includes(row.state))
+        card.append(element("p", row.preflight?.note || row.reason, "integration-reason"));
       const facts = element("dl", undefined, "integration-facts");
-      const versionNote = {"matches-pin":"matches route pin", mismatch:"incompatible with current route pin",
+      const versionNote = {"matches-pin":row.harness === "codex" ? "reviewed version" : "matches route pin",
+        mismatch:row.harness === "codex" ? "no compatible operation established" : "incompatible with current route pin",
         unqualified:"no qualified version"}[row.version_compatibility];
       integrationFact(facts, "Version", row.version ? row.version + (versionNote ? " · " + versionNote : "") :
         (row.version_status === "unknown" ? "Could not verify" : "Not checked"));
@@ -286,15 +323,25 @@
       if (row.preflight) {
         integrationFact(facts, "Local checks", row.preflight.state === "blocked" ? "Blocked" : "Passed");
         integrationFact(facts, "Model access", "No inference attempted");
+        const operationLabels = {report:"Reports", edit:"Scoped edits", acceptance:"Source-blind acceptance",
+          mcp:"Scoped CSV MCP", "navigation-mcp":"Scoped navigation MCP"};
+        const compatibilityLabels = {compatible:"Local compatibility checks passed", incompatible:"Incompatible",
+          unqualified:"Version unqualified", unknown:"Could not verify", changed:"Installation changed", unavailable:"Unavailable"};
+        for (const [id, operation] of Object.entries(row.preflight.operations || {})) {
+          if (operationLabels[id]) integrationFact(facts, operationLabels[id], compatibilityLabels[operation.status] || "Unknown");
+        }
       }
       integrationFact(facts, "Credentials", row.credential_observation ?
         ({present:"Metadata present", missing:"Metadata missing", unavailable:"Metadata unavailable"}[row.credential_observation.credential_state] || "Unknown") :
         "Not checked");
       integrationFact(facts, "Apollo route", row.job_types.length ? row.job_types.map(key => jobLabels[key] || key).join(" · ") + (row.protocol === "acp-v1" ? " (opt-in native ACP)" : " (restricted)") : "Discovery only");
       integrationFact(facts, "Extensions", row.extension_inventory === "configured-sources" ? "MCP sources available to inspect" : (row.extension_inventory === "guidance-only" ? "Instructions and skills available to inspect" : "Settings and skills available to inspect"));
-      card.append(facts);
+      const checks = element("details", undefined, "integration-details");
+      checks.dataset.integrationChecks = row.harness;
+      checks.append(element("summary", "Runtime and account details"), facts);
       const actions = element("div", undefined, "integration-actions");
-      actions.append(nativeGuide(row));
+      const fallback = element("div", undefined, "integration-actions");
+      (row.preflight_stamp ? fallback : actions).append(nativeGuide(row));
       if (row.inventory_stamp) {
         const list = element("div");
         list.setAttribute("role","status");
@@ -320,20 +367,28 @@
             list.replaceChildren(element("p","Inventory unavailable. Refresh or inspect selected project resources."));
           } finally { inspect.disabled = false; }
         });
-        actions.append(inspect,list);
+        fallback.append(inspect,list);
       }
       if (row.preflight_stamp) {
-        actions.append(button(row.preflight ? "Recheck runtime" : "Check runtime", () => checkIntegrationVersion(row,true)));
+        const check = button(row.preflight ? "Recheck runtime" : "Check runtime", () => checkIntegrationVersion(row,true,check));
+        check.dataset.runtimeCheck = row.harness;
+        actions.append(check);
       }
       if (row.version_check_available) {
         const check = button(row.version_status === "not-checked" ? "Check version" : "Recheck version", () => checkIntegrationVersion(row));
         check.dataset.versionCheck = row.harness;
-        actions.append(check);
+        fallback.append(check);
       }
-      if (row.harness === "claude") actions.append(button("Check credential metadata", () => checkIntegrationCredential(row)));
+      if (row.harness === "claude") {
+        const check = button("Check credential metadata", () => checkIntegrationCredential(row));
+        check.dataset.credentialCheck = row.harness;
+        fallback.append(check);
+      }
+      checks.append(fallback);
       card.append(actions);
       const details = element("details", undefined, "integration-details");
-      details.append(element("summary", "Installation & route details"), element("p", row.setup));
+      details.dataset.integrationInstallation = row.harness;
+      details.append(element("summary", "Installation and route"), element("p", row.setup));
       const paths = element("dl", undefined, "integration-facts");
       integrationFact(paths, "Executable", row.installation.executable || row.installation.launcher || "Not detected");
       if (row.executable_override) integrationFact(paths, "Manual location",
@@ -350,11 +405,20 @@
       integrationFact(paths, "Candidate protocols", row.candidate_protocols.join(" · ") || "None");
       integrationFact(paths, "Inference", "Not verified");
       details.append(paths);
-      card.append(resourceLinks(row), details, capabilityDetails(row));
+      const technical = element("details", undefined, "integration-details integration-technical");
+      technical.append(element("summary", "Technical details"), checks, details, capabilityDetails(row));
+      card.append(resourceLinks(row), technical);
       cards.append(card);
     }
     $("integration-openchamber").textContent = "OpenChamber · " + data.openchamber.reason;
     integrationsContent.hidden = false;
+  }
+  function focusIntegrationAction(attribute, harness) {
+    if ($("integrations-page").hidden) return;
+    const action = integrationsContent.hidden ? null : integrationsContent.querySelector(`[data-${attribute}="${harness}"]`);
+    for (let ancestor = action?.parentElement; ancestor && ancestor !== integrationsContent; ancestor = ancestor.parentElement)
+      if (ancestor.tagName === "DETAILS") ancestor.open = true;
+    (action || integrationsRefresh).focus();
   }
   async function refreshIntegrations() {
     if (integrationBusy) return;
@@ -417,15 +481,16 @@
       integrationBusy = false;
       integrationsRefresh.disabled = false;
       integrationsContent.inert = false;
-      if (!$('integrations-page').hidden) integrationsRefresh.focus();
+      focusIntegrationAction("credential-check", row.harness);
     }
   }
-  async function checkIntegrationVersion(row, runtime=false) {
+  async function checkIntegrationVersion(row, runtime=false, control) {
     if (integrationBusy || !integrationSnapshot || !row.version_stamp) return;
-    const check = runtime ? (row.harness === "codex" ? "version, instruction locations and local sign-in status" :
+    const check = runtime ? (row.harness === "codex" ? "restricted-operation compatibility, instruction locations and local sign-in status" :
       row.harness === "claude" ? "version, policy and credential metadata" : "version and native configuration scope") :
       "version with a temporary configuration";
     if (!window.confirm("Check "+row.label+" "+check+"? Continue only if you trust this executable. No model prompt will be sent.\n\n"+row.installation.executable)) return;
+    if (control) control.textContent = "Checking…";
     integrationBusy = true;
     integrationsRefresh.disabled = true;
     integrationsContent.inert = true;
@@ -454,9 +519,7 @@
       integrationBusy = false;
       integrationsRefresh.disabled = false;
       integrationsContent.inert = false;
-      if (!$("integrations-page").hidden) {
-        (document.querySelector('[data-version-check="' + row.harness + '"]') || integrationsRefresh).focus();
-      }
+      focusIntegrationAction(runtime ? "runtime-check" : "version-check", row.harness);
     }
   }
   async function checkIntegrationCapabilities(row) {
@@ -481,11 +544,7 @@
       integrationBusy = false;
       integrationsRefresh.disabled = false;
       integrationsContent.inert = false;
-      if (!$("integrations-page").hidden) {
-        const check = document.querySelector('[data-capability-check="' + row.harness + '"]');
-        if (check) { check.closest("details").open = true; check.focus(); }
-        else integrationsRefresh.focus();
-      }
+      focusIntegrationAction("capability-check", row.harness);
     }
   }
   integrationsRefresh.onclick = refreshIntegrations;
@@ -740,6 +799,15 @@
         for (const alternative of preview.alternatives) {
           target.append(element("p", `Other project instructions · ${alternative.target} · ${alternative.state}`));
         }
+        if (preview.undo_digest) {
+          target.append(button("Remove managed CLAUDE.md link", () => sharedWork(async () => {
+            if (!target.isConnected || generation !== previewGeneration) return;
+            if (!window.confirm("Remove only the Apollo link at CLAUDE.md? The instruction file stays in place.")) return "Link kept.";
+            await api("runs-shared-guidance-unlink", {...route, digest:preview.undo_digest, approved:true});
+            await sharedList();
+            return "Removed the project link. Reload existing sessions separately.";
+          })));
+        }
         if (preview.apply_supported) {
           const link = preview.link;
           const review = button("Review project link", () => sharedWork(async () => {
@@ -754,7 +822,7 @@
                 }
                 await api("runs-shared-guidance-link", {...route, digest:preview.link_digest, approved:true});
                 await sharedList();
-                return "Created a project link to " + link.source + ". Native loading is unverified. To undo, verify the link and remove only the CLAUDE.md symlink.";
+                return "Created a project link to " + link.source + ". Native loading is unverified. To undo, inspect this project link again before revising or forgetting the instruction.";
               })));
           }));
           target.append(review);
@@ -901,6 +969,8 @@
       badge(!current ? "Historical enabled state" : enabled === true ? "Enabled in this file" : enabled === false ? "Disabled in this file" : "Enabled state unknown",
         current && enabled === true ? "positive" : "neutral"));
     card.append(header);
+    const configuration = element("details", undefined, "integration-details inventory-server-config");
+    configuration.append(element("summary", "Configuration details"));
     const manifest = inventory.capability_manifest.registrations.find(record => record.identity.source === source.id && record.identity.name === name);
     if (manifest) {
       const details = element("details", undefined, "integration-details mcp-effective");
@@ -909,7 +979,7 @@
       capabilityFacts(details, manifest.availability);
       if (manifest.possible_conflicts.length) details.append(element("p", "Possible name conflict with " + manifest.possible_conflicts.join(", ") + ". Native precedence is unknown; registrations remain separate."));
       if (manifest.historical_overlaps?.length) details.append(element("p", "Historical name overlap with " + manifest.historical_overlaps.join(", ") + ". Not a current conflict."));
-      card.append(details);
+      configuration.append(details);
     }
     if (!current) card.append(element("p", "Historical observation only. Inspect again before relying on these details or checking the endpoint.", "inventory-meta"));
     if (current) {
@@ -922,7 +992,7 @@
         const result = element("div");
         let generation = 0;
         target.addEventListener("change", () => { generation++; result.replaceChildren(); });
-        setup.append(element("summary", "Preview registration in another native surface"), target,
+        setup.append(element("summary", "Preview setup elsewhere"), target,
           button("Preview selected target", async () => {
             const request = ++generation;
             try {
@@ -933,7 +1003,7 @@
                 element("p", data.precedence), element("p", data.authentication), element("p", data.action));
             } catch (error) { if (result.isConnected && request === generation) result.textContent = error.message; }
           }), result);
-        card.append(setup);
+        configuration.append(setup);
       }
     }
 
@@ -944,11 +1014,13 @@
       badge(!current ? "Historical / unknown" : check ? checkLabels[check.status] ?? "Unknown" : "Unknown", current ? check?.status : "neutral"));
     observedTools.append(status);
     if (check) {
-      observedTools.append(observation("Checked", check.checked_at));
-      observedTools.append(toolNames("Advertised tool names", check.tools,
+      const details = element("details", undefined, "integration-details");
+      details.append(element("summary", "Recorded endpoint details"), observation("Checked", check.checked_at));
+      details.append(toolNames("Advertised tool names", check.tools,
         Array.isArray(check.tools) && check.complete ? "The server advertised no tools." : "Unknown",
         Array.isArray(check.tools) && !check.complete ? "The tool list is incomplete." : ""));
-      if (check.note) observedTools.append(element("p", check.note, "inventory-meta"));
+      if (check.note) details.append(element("p", check.note, "inventory-meta"));
+      observedTools.append(details);
     } else if (!current) {
       observedTools.append(element("p", "Inspect the source again to establish its current revision."));
     } else if (canCheck) {
@@ -965,8 +1037,11 @@
       checkButton.setAttribute("aria-label", "Check endpoint for " + name);
       observedTools.append(checkButton);
     }
-    columns.append(configuredTools(server), observedTools);
-    card.append(columns);
+    const tools = element("details", undefined, "integration-details");
+    tools.append(element("summary", "Tool declarations"), configuredTools(server));
+    configuration.append(tools);
+    columns.append(observedTools);
+    card.append(columns, configuration);
     return card;
   }
 
@@ -1001,8 +1076,6 @@
     if (inspection.note) inventorySource.append(element("p", inspection.note));
     if (source.freshness !== "current") inventorySource.append(element("p", "Source revision is stale or unknown. Saved details are historical; inspect again to refresh.", "inventory-meta"));
     if (inspection.servers.length) {
-      inventorySource.append(element("p", "Results reflect the recorded times. A run receipt records tool execution separately.",
-        "inventory-explainer"));
       const list = element("div", undefined, "inventory-servers");
       list.append(...inspection.servers.map(server => serverCard(source, server)));
       inventorySource.append(list);
@@ -1216,14 +1289,18 @@
     }
 
     card.classList.add("provider-card-featured");
-    card.append(providerFacts([
+    const details = element("details", undefined, "integration-details");
+    details.append(element("summary", "Credential and endpoint details"), providerFacts([
       ["Project key", provider.stored ? "Encrypted record saved" : "Missing"],
       ["Runtime key", provider.environment_present ? "Environment variable detected" : "Environment variable missing"],
+      ["API endpoint", provider.endpoint || "Unverified"],
+      ["Credential for new plans", provider.selection || "Unverified"],
       ["Provider acceptance", "Unverified"],
     ]));
+    card.append(element("p", provider.selection || "Credential route unverified"));
     const policy = provider.manageable ?
-      "Claude Code uses the saved project key first, with ANTHROPIC_API_KEY as a fallback when a project key is absent." :
-      "Saving a project key and running Claude Code reports require Windows.";
+      "A plan binds the selected credential route. Preview and approve again after rotating or removing the saved key." :
+      "Saving a project key requires Windows. A qualified runtime can use ANTHROPIC_API_KEY.";
     card.append(element("p", policy, "provider-help"));
     if (provider.manageable) {
       const actions = element("div", undefined, "provider-actions");
@@ -1240,13 +1317,19 @@
       }
       card.append(actions);
     }
+    card.append(details);
     return card;
   }
 
   function renderProviders({providers, project}) {
     const featured = providers.filter(provider => provider.id === "anthropic");
     const other = providers.filter(provider => provider.id !== "anthropic");
-    providerContent.replaceChildren(...featured.concat(other).map(provider => providerCard(provider, project)));
+    providerContent.replaceChildren(...featured.map(provider => providerCard(provider, project)));
+    if (other.length) {
+      const details = element("details", undefined, "integration-details");
+      details.append(element("summary", "Other providers and native sign-in"), ...other.map(provider => providerCard(provider, project)));
+      providerContent.append(details);
+    }
     providerContent.hidden = false;
   }
 
@@ -1304,8 +1387,8 @@
       provider.stored ? "Replace Anthropic API key?" : "Add an Anthropic API key";
     $("provider-approval-project").textContent = "Project · " + project;
     $("provider-approval-description").textContent = remove ?
-      "Remove this project’s encrypted key. Claude Code can use ANTHROPIC_API_KEY when it is available in the runtime environment." :
-      "Save this key encrypted for this project and Windows account. Claude Code will use it in preference to ANTHROPIC_API_KEY. Provider acceptance remains unverified.";
+      "Remove this project’s encrypted key. Preview and approve again to select a runtime environment credential." :
+      "Save this key encrypted for this project and Windows account. Preview and approve again to select this revision. Provider acceptance remains unverified.";
     $("provider-approval-submit").textContent = verb + " project key";
     $("provider-key-field").hidden = providerKey.disabled = remove;
     providerRequest = {provider:provider.id, approved:true, expected_revision:provider.revision};

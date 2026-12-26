@@ -117,4 +117,4 @@ For each eligible sibling, estimate its **incremental** chance of a hit from wai
 
 Start with explicit message links, deterministic read reuse and one owner. Compare full restart, conservative invalidation and alternative support sets on the same corrections. Inject missing edges, stale scopes and duplicate receipts. Measure invalid reuse first, then useful work retained, time until the user sees the effect, queue age, cost per accepted result and critical-path delay. Compare solo, fixed parallel and conditional help with the same budget. Disable speculative grouping where it delays the first useful result or adds spend. Treat design-only projects such as [AgentCacheX](https://github.com/Avish34/AgentCacheX) as adjacent proposals, without counting them as measured deployments.
 
-The [research index](research-index.md#open-harness-questions) maps these questions to existing work. The [roadmap](../TODO.md) remains the implementation record.
+The [research index](research-index.md#open-harness-questions) maps these questions to existing work. The [feature map](feature-map.md) records the implemented scope.

@@ -15,6 +15,7 @@ from . import contracts, foundation, journal, planner, review, scheduler, source
 
 VERSION = 1
 EXTENDED_VERSION = 2
+HARNESS_VERSION = 3
 MAX_PAIRS = 8
 
 
@@ -70,11 +71,57 @@ def pin(path, run, evaluator_id, *, current=True, extended=False):
     return result
 
 
+def harness_pin(path, run):
+    """Bind the exact authorized fixture and recipient. Exclude raw prompts and source bytes."""
+    from . import tasks
+    workspace = journal.location(path)
+    if workspace != path:
+        raise ValueError("Harness comparisons require an isolated fixture workspace per cell")
+    with journal.connection(workspace) as db:
+        db.execute("BEGIN")
+        plan = json.loads(journal.get_run(db,path,workspace,run)["plan"])
+        if digest(plan) != run:
+            raise ValueError("The retained trial plan no longer matches its approval")
+        task = tasks.run_view(db,run)
+        if not task:
+            raise ValueError("This evidence predates task and owner pins")
+        actor = task["approval"]
+        seats = db.execute("SELECT seat,agent,role_version FROM run_agents WHERE run=? ORDER BY seat",(run,))
+        roles = [tuple(row) for row in seats]
+        if not roles or actor["agent_id"] not in {r[1] for r in roles}:
+            raise ValueError("The fixture owner binding is missing")
+        task_inputs = plan.get("task_inputs",{})
+        return dict(task=digest(actor),owner=actor["agent_id"],generation=actor["generation"],
+                    assignment=digest(plan["assignment"]),roles=digest(roles),
+                    instruction_sha256=digest([j["instruction"] for j in plan["jobs"]]),
+                    tools=digest([[j["tool"],j["tool_sha256"],j["input_sha256"]] for j in plan["jobs"]]),
+                    permissions=digest([j["permissions"] for j in plan["jobs"]]),
+                    protected_evaluator="pinned-built-in-only",
+                    steering_revision=task_inputs.get("revision",0),queue_revision=0,timing="before-initial-start",
+                    messages=digest(task_inputs),context=digest(plan.get("task_context")),cache="no-inference",
+                    transitions=["initial-start","settle"],seed_support="deterministic-no-model",
+                    usage="local-only",limits=digest(plan["work_contract"]))
+
+
+def fresh_harness(db, run):
+    from . import tasks, task_inbox
+    link = tasks.linked(db,run)
+    if not link:
+        raise ValueError("Trial requires a pinned task")
+    row = tasks.read(db,link["project"],link["task"])
+    if (row["state"]!="active" or row["generation"] != 1 or row["active_run"]!=run or
+            db.execute("SELECT count(*) FROM task_runs WHERE project=? AND task=?",
+                       (row["project"],row["id"])).fetchone()[0]!=1 or
+            task_inbox.revisions(db,row)["queue_revision"] or
+            tasks.dispatch_problem(db,run)):
+        raise ValueError("The initial fixture owner, context or message queue changed")
+
+
 def freeze(root, spec):
     planner.known_fields(spec, ("version", "pairs", "max_activations"), (), "trial specification")
-    if type(spec["version"]) is not int or spec["version"] not in (VERSION, EXTENDED_VERSION):
+    if type(spec["version"]) is not int or spec["version"] not in (VERSION, EXTENDED_VERSION, HARNESS_VERSION):
         raise ValueError("Unsupported trial version")
-    extended = spec["version"] == EXTENDED_VERSION
+    extended = spec["version"] >= EXTENDED_VERSION
     pairs = spec["pairs"]
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= MAX_PAIRS:
         raise ValueError("Provide one to eight paired fixtures")
@@ -105,6 +152,9 @@ def freeze(root, spec):
             seen_runs.add(item["run"])
             entry = dict(repeat=repeat, variant=variant, project=item["project"],
                          **pin(path, item["run"], item["evaluator"], extended=extended))
+            if spec["version"] == HARNESS_VERSION:
+                entry["harness"] = harness_pin(path, item["run"])
+                entry["cell"] = digest([repeat,variant,entry["run"],entry["harness"]])
             current.append(entry)
         if (current[0]["revision"] != current[1]["revision"] or
                 current[0]["evaluator_pin"] != current[1]["evaluator_pin"] or
@@ -116,6 +166,13 @@ def freeze(root, spec):
     if type(maximum) is not int or not claimed <= maximum <= MAX_PAIRS * 2 * contracts.MAX_ACTIVATIONS:
         raise ValueError("Trial activation budget does not cover the approved plans")
     environment = dict(system=platform.system(), python=list(sys.version_info[:3]))
+    if spec["version"] == HARNESS_VERSION:
+        import sqlite3
+        from pathlib import Path
+        environment.update(sqlite=sqlite3.sqlite_version, engine=digest({
+            module.name: digest(module.read_bytes().hex())
+            for module in sorted(Path(__file__).parent.glob("*.py"))
+        }))
     if extended:
         environment.update(machine=platform.machine(), python_implementation=sys.implementation.name,
                            git=source.git(root, "--version").decode("utf-8").strip())
@@ -265,6 +322,8 @@ def inspect(root, spec, *, approval=None, record=False, expected=None):
                 db.execute("BEGIN")
                 row = journal.get_run(db, path, journal.location(path), item["run"])
                 scheduler.fresh_trial(db, item["run"], row, item["initial_approval"])
+                if "harness" in item:
+                    fresh_harness(db,item["run"])
         for ordinal, item in enumerate(manifest["variants"]):
             path = project_path(root, item["project"])
             current = path.stat()
@@ -273,7 +332,8 @@ def inspect(root, spec, *, approval=None, record=False, expected=None):
             # Retain every result; a failed/cancelled task is not silently removed.
             try:
                 binding = scheduler.execute_initial_trial(path, item["run"], expected=item["initial_approval"],
-                                                          trial=dispatch_key(key, ordinal, item["run"]))
+                                                          trial=dispatch_key(key, ordinal, item["run"]),
+                                                          **({"harness_trial": True} if "harness" in item else {}))
                 launches.append(dict(run=item["run"], status="scheduler-returned", **binding))
             except (ValueError, OSError):
                 # The ordinary journal remains canonical; the record below will
@@ -284,8 +344,12 @@ def inspect(root, spec, *, approval=None, record=False, expected=None):
                 break
     result = dict(id=key, manifest=manifest, execution_requested=approval is not None, launches=launches)
     if approval is not None or record:
-        rows = [observation(project_path(root, item["project"]), item, extended=manifest["version"] == EXTENDED_VERSION)
+        rows = [observation(project_path(root, item["project"]), item, extended=manifest["version"] >= EXTENDED_VERSION)
                 for item in manifest["variants"]]
+        if manifest["version"] == HARNESS_VERSION:
+            for item,row in zip(manifest["variants"], rows):
+                row.update(cell=item["cell"], observation="replay" if approval is None else "fresh",
+                           isolation="dedicated-workspace", provider_cache="not-applicable")
         result.update(rows=rows, count=len(rows),
                       task_pass=sum(row["task_outcome"] == "pass" for row in rows),
                       mechanism_pass=sum(row["mechanism_outcome"] == "pass" for row in rows),

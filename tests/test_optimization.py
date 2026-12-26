@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import TestCase, mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from run_engine import optimization as opt, research, planner
+from run_engine import optimization as opt, research, planner, tasks
 from team_builder import configurations, model
 from team_builder.store import database, perform
 from tests import test_research
@@ -44,6 +44,19 @@ class MethodTests(TestCase):
         self.assertEqual(accepted['state'], 'eligible-for-reviewed-promotion')
         self.assertEqual(accepted['effect'], 1)
         self.assertAlmostEqual(accepted['brier'], 1/49)
+        replay = opt.replay_comparators(held, policy, accepted['decisions'])
+        self.assertEqual(replay['effect_vs_uniform'], .5)
+        self.assertEqual(replay['claims_vs_uniform'], 0)
+        self.assertEqual(replay['forecast']['admission_ms']['mean_absolute_error'], 0)
+        duplicate_arm = held + [dict(held[0], run='another-run-for-a', variant='duplicate-a')]
+        invalid = opt.assess(duplicate_arm, policy, .1)
+        self.assertEqual(invalid['state'], 'insufficient-evidence')
+        self.assertEqual(invalid['missing_blocks'], 1)
+        self.assertEqual(invalid['complete_blocks'], 24)
+        repeated = opt.replay_comparators(duplicate_arm, policy, invalid['decisions'])
+        self.assertEqual(repeated['compared_blocks'], 24)
+        self.assertEqual(repeated['missing_blocks'], [dict(task=held[0]['task'], repeat=held[0]['repeat'])])
+        self.assertIsNone(opt.replay_comparators(held, policy, [])['interval95'])
         self.assertEqual(opt.assess(held[:4], policy, .1)['state'], 'insufficient-evidence')
         costly = copy.deepcopy(held); costly[1]['claims'] = 2
         self.assertEqual(opt.assess(costly, policy, .1)['state'], 'regression')
@@ -84,6 +97,17 @@ class OptimizationTests(TestCase):
             self.assertEqual(proposal, call('strategy-search', search))
             self.assertLessEqual(proposal['reserved_activations'], 2)
             self.assertIsNone(proposal['pareto'])
+        args = dict(title='Allocation', recommendation=request, budget=2, trials=1, seed=4)
+        preview = call('strategy-comparison', args)
+        self.assertEqual(set(preview['preview']['methods']), {'static', 'focused', 'random'})
+        for result_method in preview['preview']['methods'].values():
+            self.assertEqual(result_method['reserved'] + result_method['remaining'], 2)
+        with self.assertRaises(ValueError):
+            call('strategy-comparison', dict(args, seed=2, approval=preview['id']))
+        saved = call('strategy-comparison', dict(args, approval=preview['id']))
+        self.assertEqual(saved['id'], preview['id'])
+        with self.assertRaises(ValueError):
+            research.perform(self.workspace, research.project_set(self.workspace), 'get', dict(id=saved['id']))
         info = dict(task=task['id'], actions=[dict(id='test',kind='targeted-test',reference=refs[0],benefit=[.6,.8]),
                     dict(id='repeat',kind='replicate',benefit=[.9,1]),dict(id='stop',kind='stop',benefit=[0,0])],
                     remaining_activations=2, protected_reserve=1, hard_requirement=False, claim_penalty=.1)
@@ -98,6 +122,14 @@ class OptimizationTests(TestCase):
         retired = call('recommend', request)
         self.assertEqual(len(retired['ranked']), 1)
         self.assertIn('retired', retired['blocked'][0]['reason'])
+        owner = tasks.list_tasks(paths[0])['tasks'][0]
+        paused = tasks.change(paths[0], owner["id"], "pause", revision=owner["revision"])
+        revised = call('recommend', request)
+        self.assertIsNone(revised['selected'])
+        self.assertIn('paused', revised['blocked'][0]['reason'])
+        tasks.change(paths[0], owner["id"], "resume", revision=paused["revision"])
+        # A resume cannot silently restore the trial's original approval revision.
+        self.assertIsNone(call('recommend', request)['selected'])
 
     def test_actual_fit_receipts_and_fallback(self):
         scope, paths, task, suite, spec = self.setup_matrix()
@@ -107,6 +139,13 @@ class OptimizationTests(TestCase):
         self.assertTrue(all(not x['eligible'] and x['known']==0 for x in before['definition']['estimates'].values()))
         run = call('execute',dict(id=key,approval=key))
         self.assertTrue(all(x['task_outcome']=='pass' for x in run['rows']),run['rows'])
+        info = dict(task=task['id'], actions=[dict(id='lookup', kind='query', reference=spec['cells'][0]['reference'],
+                                                  benefit=[.3,.7])], remaining_activations=1, protected_reserve=1,
+                    hard_requirement=False, claim_penalty=.1)
+        choice = call('information-value', info)
+        self.assertEqual(choice['selected'], 'lookup')
+        self.assertTrue(choice['actions'][0]['receipt'])
+        self.assertEqual(choice['actions'][0]['activation_cap'], 0)
         policy = call('policy-fit', dict(experiments=[key],max_activations=2,minimum_tasks=3))
         estimates = policy['definition']['estimates']
         self.assertEqual(len(estimates), 2)
@@ -134,6 +173,46 @@ class OptimizationTests(TestCase):
         self.assertEqual(call('get',dict(id=policy['id'])),policy)
         with self.assertRaises(ValueError):
             research.perform(self.workspace,research.project_set(self.workspace),'get',dict(id=policy['id']))
+
+    def test_task_source_withdrawal_blocks_policy_even_without_experiment_source(self):
+        scope, _paths, task, _suite, spec = self.setup_matrix()
+        call = lambda action, args: research.perform(self.workspace, scope, action, args)
+        source = dict(title='Pinned fixture data', citation='Local benchmark fixture', date='2026-01-01',
+                      status='checked', method='Fixture check', sample='Approved local source', comparator='Exact result',
+                      route_settings='Local', resources='Fixture', findings='Checked result', limitations='Fixture only',
+                      applicability='Local strategy replay')
+        source_id = call('put', dict(kind='source', definition=source))['id']
+        metadata = {k: v for k, v in task['definition'].items() if k not in ('signature', 'analysis_task', 'route', 'data')}
+        task_id = call('put', dict(kind='task', definition=dict(metadata, source_version=source_id,
+                       data_rights='Authorized local fixture replay')))['id']
+        suite = call('put', dict(kind='suite', definition=dict(title='Source-qualified task', tier='smoke', tasks=[task_id])))['id']
+        spec = dict(spec, suite=suite, cells=[dict(cell, task=task_id) for cell in spec['cells']])
+
+        def register(draft):
+            preview = call('preview', dict(spec=draft))
+            saved = call('register', dict(spec=draft, approval=preview['id']))
+            return saved['id'], preview['manifest']
+
+        task_only, task_manifest = register(spec)
+        both, _ = register(dict(spec, source_versions=[source_id]))
+        self.assertNotIn('source_versions', task_manifest)
+        for experiment in (task_only, both):
+            inspected = call('inspect', dict(id=experiment))
+            self.assertEqual([item['id'] for item in inspected['source_status']], [source_id])
+            self.assertFalse(inspected['source_status'][0]['superseded'])
+            opt.dataset(self.workspace, scope, [experiment], 'development')
+
+        withdrawal = call('put', dict(kind='source', definition=dict(source, status='withdrawn', supersedes=source_id)))['id']
+        inspected = call('inspect', dict(id=task_only))
+        self.assertEqual(inspected['manifest'], task_manifest)
+        [pin] = inspected['source_status']
+        self.assertTrue(pin['superseded'])
+        self.assertEqual(pin['successors'], [withdrawal])
+        for experiment in (task_only, both):
+            with self.assertRaisesRegex(ValueError, 'source is no longer eligible'):
+                opt.dataset(self.workspace, scope, [experiment], 'development')
+        with self.assertRaisesRegex(ValueError, 'task source is no longer eligible'):
+            call('recommend', dict(task=task_id, candidates=[cell['reference'] for cell in spec['cells']], max_activations=2))
 
     def test_independent_development_and_heldout_registry_replay(self):
         paths = [self.project] + [self.new_project('independent-'+str(i)) for i in range(1, 8)]
@@ -181,6 +260,12 @@ class OptimizationTests(TestCase):
         self.assertEqual(analysis['fallback_blocks'],0)
         self.assertEqual(analysis['effect'],0)
         self.assertIsNotNone(analysis['brier'])
+        audit = call('policy-replay', dict(evaluation=evaluation['id']))
+        self.assertEqual(audit['original_state'], 'insufficient-evidence')
+        self.assertEqual(audit['compared_blocks'], 1)
+        self.assertEqual(audit['choices'][0]['chosen'], analysis['decisions'][0]['learned'])
+        self.assertEqual(audit['forecast']['claims']['observed_blocks'], 1)
+        self.assertEqual(audit['effect_vs_uniform'], 0)
         with self.assertRaisesRegex(ValueError,'threshold'):
             call('policy-evaluate',dict(policy=policy['id'],experiments=[held],smallest_effect=.2))
         with self.assertRaisesRegex(ValueError,'promotion gates'):

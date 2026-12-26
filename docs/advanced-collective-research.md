@@ -1164,7 +1164,7 @@ Those ideas give Apollo an actual scientific foundation for choosing how to thin
 | 5. Intelligent policies | Algorithm portfolios, learned routing, selective disclosure and adaptive allocation over qualified mechanisms |
 | 6. Advanced optimization | Value-of-computation planning, evolutionary graph search, continual learning, only after controlled validation |
 
-The [roadmap](../TODO.md) owns implementation order and [P12](human-verification.md#p121) covers acceptance. Alternative algorithms require evidence. Limited data keeps production defaults static while [experimental learning](research-lab.md#strategy-selection-and-promotion) remains in scope. Manual controls and bounded rules can ship independently of a learned policy.
+Use the [feature map](feature-map.md) for current behavior and [P12](human-verification.md#p121) for acceptance. Alternative algorithms require evidence. Limited data keeps production defaults static while [experimental learning](research-lab.md#strategy-selection-and-promotion) remains in scope. Manual controls and bounded rules can ship independently of a learned policy.
 
 The architecture should accommodate sophisticated learning algorithms later, but its first intelligent defaults can be simple, inspectable and deterministic.
 

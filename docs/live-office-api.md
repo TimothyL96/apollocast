@@ -37,6 +37,7 @@ For an admitted delegated run, the existing plan projection optionally includes 
 | `shared-guidance-view` | `ref`, exact `revision`, `approved: true` | Exact selected text for local review; rejects changed sources. |
 | `shared-guidance-forget` | `ref`, exact `revision` | Removes the registration without deleting original or owned files. |
 | `shared-guidance-setup` | `ref`, exact `revision`, `harness`, `scope` (`user` or `project`), `approved: true` | Read-only native target preview with selected-file metadata, dependency and link-scope limits. Eligible Claude project instructions include `apply_supported: true`, the proposed `link` and `link_digest`. Effective precedence remains unknown. |
+| `shared-guidance-unlink` | `ref`, exact `revision`, current `undo_digest` as `digest`, `approved: true` | Removes only the recorded POSIX project link after rechecking ownership. Leaves the instruction intact. |
 | `shared-guidance-link` | `ref`, exact `revision`, `digest` from the current preview's `link_digest`, `approved: true` | Creates only the reviewed POSIX project `CLAUDE.md` symlink to owned instruction text, without replacing any target. [Scope and rollback](tools.md#shared-guidance-and-native-setup) |
 | `mcp-setup-preview` | `source`, `server`, current inspection `revision`, different listed `target`, `approved: true` | Read-only mapping to another native registration target, declared filter, possible conflict and `target_observation` freshness/revision. Refuses changed source or target observations. No native apply or connection. |
 | `list` | `assignment`, `before`, `limit` optional | Approved `runs` for the bound project. Both collection actions return an optional `next_before` for the older page. |
@@ -84,6 +85,16 @@ Planning and approval also accept `workspace`, `workspace_slots`, and `project_s
 Optional `guidance` arrays of local resource IDs on a team, seat or ordinary harness/edit job select shared text. The preview contains exact content for the local operator, ordered selections, source revisions and delivery method; normal status projects metadata only. The frozen plan retains exact private content for repeatable replay. Approval and dispatch recheck registered sources; changed or unresolved resources block. No task-level `guidance` is permitted for tools or source-blind acceptance. `guidance_delivery` in the trace proves the metadata was bound to dispatch, not native recognition. Redacted partial ACP tool notifications and `acp-permission`/`refused` observations do not establish execution or a complete tool inventory. Refusals alone are not counted as tool calls. Shared guidance requests are bounded to 192 KiB; the content limits are enforced separately.
 
 Before approval, `plan.review_checkpoint` describes the review included in the plan digest. It lists author job and seat IDs, the reviewer seat when configured, criteria and their cited job IDs, and committed candidate paths, blob IDs, SHA-256 digests, and byte counts. The `observations` map resolves each cited job to its seat, kind, and tool and input digests when applicable. Requested observations and displayed paths filter recognized sensitive patterns and flag redaction. The checkpoint preview contains evidence requirements and file identities. Actual observations come from run attempts.
+
+## Task operations
+
+Send `POST /api/tasks-ACTION` with the same loopback token and project header. See the field lists for [project operations](../team_builder/task_routes.py) and [message, answer and scheduling operations](../team_builder/inbox_routes.py). Each task operation accepts an `id` except for project lists, creation and `attention`. Agent controls use their own agent ID. Optional `after` and `limit` page the project snapshot. Refresh before acting. Responses never confer approval.
+
+- `attention` returns one next action per affected task, prioritized by blocker, with its run or occurrence reference when available. It reads the latest local state even if another run is open in replay.
+- `send` binds a stable client request ID to the selected conversation and text. `inbox` with `waiting: true` includes candidate groups. `use-together` consumes the exact group digest as `approval`. A stale selection requires another preview.
+- `requirements` shows the source span, version and state. `answer` records a local reply against all due answer spans. `verify-work` reopens the approved handoff and criterion. Both require the current task and steering revisions. A recorded answer has no effect on the independent verdict.
+
+For worked commands see [tasks and agents](run-engine.md#tasks-and-project-agents) and [recurring work](run-engine.md#task-continuity-and-recurring-work).
 
 ## Typed action previews
 

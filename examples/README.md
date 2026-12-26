@@ -6,13 +6,13 @@ Start with a three-row CSV check, then follow an approved patch through a record
 
 Follow the [quick start](../README.md#quick-start) through workspace preparation and open the UI in the Apollo Cast checkout. Git and Python are sufficient; no native harness, sign-in, API key or paid call is needed. The example checks the three member IDs in the committed [sample CSV](check-only/members.csv).
 
-1. Select this checkout in the header. In **Setup → Team builder**, choose **Start guided goal** (empty project) or **Guided goal**.
-2. Choose **Quick task** and **Local CSV check (no paid account)**, keep **Checks only**, then click **Fill Apollo sample inputs**. Inspect the title, criteria, path, column and expected IDs. Click **Save goal & choose work**.
-3. In **Team & work**, inspect the saved local check task (`check-1`). Use **Preview plan**, then **Review & start in Live Office**. The frozen plan names the current commit and CSV inputs. Preview and approval do not execute the check.
+1. Select this checkout in **Setup**. If an assignment is open, choose **New goal**. Select **Try a sample**.
+2. Review **Done when** and the local CSV result. Expand **members.csv · 3 expected IDs · Edit** to see the path, column and IDs. Keep **Checks only** and select **Plan tasks**.
+3. In **Team & work**, open **Task settings** to inspect `check-1`. Use **Preview plan**, then **Review plan in Live Office**. The frozen plan names the current commit and CSV inputs. Preview and approval do not execute the check.
 4. Approve the exact plan. The run should be **Approved** with no attempts yet. Choose **Start** and confirm the separate execution action.
-5. Expect **Completed**, a passed check, and one attempt. Open its receipt from the run activity/inspector: the observed IDs are `m01`, `m02`, `m03`, and the missing, unexpected and duplicate lists are empty. Switch to **Work dependencies** or **Run trace** and inspect the recorded attempt; replay does not rerun it.
+5. Expect **Completed**, a passed check, and one attempt. Expand **Recent activity** and open the receipt. The observed IDs are `m01`, `m02`, `m03`, and the missing, unexpected and duplicate lists are empty. Switch to **Work dependencies** or **Run trace** and inspect the recorded attempt; replay does not rerun it.
 
-If the sample path is missing, check that the selected project is the Apollo checkout with the example committed at HEAD. If the plan changes, preview and approve it again. A failed check is a real outcome, not an approval failure; inspect its receipt before changing the inputs. See [the concepts and guided journey](../docs/user-guide.md#guided-goal-and-work-journey). Browser automation for this journey is in [builder-browser.mjs](../tests/builder-browser.mjs); browser acceptance depends on running it against a reachable local UI.
+If the sample path is missing, check that the selected project is the Apollo checkout with the example committed at HEAD. If the plan changes, preview and approve it again. A failed check is a real outcome, not an approval failure; inspect its receipt before changing the inputs. See [the concepts and guided journey](../docs/user-guide.md#guided-goal-and-work-journey). The [browser fixture](../tests/builder-browser.mjs) checks the recorded IDs.
 
 ## Run the first check headlessly
 

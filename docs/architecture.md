@@ -2,7 +2,7 @@
 
 The Python CLI and loopback UI share local assignment, planning, and review code. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
 
-See [execution controls](feature-map.md#execution-controls), [collective execution](collective-execution.md) and [local delegation](local-delegation.md) for implemented boundaries. The [target architecture](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [harness design](harness-design.md) describe planned capabilities.
+See [current operations](feature-map.md#agent-operations-and-everyday-use), [collective execution](collective-execution.md) and [local delegation](local-delegation.md) for implemented boundaries. The [target architecture](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [harness design](harness-design.md) explain the decisions and alternatives.
 
 ## From assignment to handoff
 
@@ -49,7 +49,9 @@ Research Lab uses the project registry and the same approved run and review reco
 
 The current runtime and delegation mechanisms keep admission separate from model reasoning. Final metadata rechecks and dispatch-bound process evidence reduce ordinary drift and ambiguous recovery, but are not an atomic executable or OS sandbox guarantee. External credentials authorize scoped requests, not arbitrary native capability; rotation is not cancellation of an already approved run. Scoped memory and candidate recovery use retained evidence and fresh approved plans rather than claiming to restore hidden native state. [Platform foundation](platform-support.md#g01-reconciliation) · [Delegation](local-delegation.md) · [Cognitive foundation](cognitive-foundation.md).
 
-## Planned project memory
+<a id="planned-project-memory"></a>
+
+## Project memory
 
 The journal owns actions. [Project memory](code-graphs-and-memory.md#what-the-cast-remembers) owns decisions and their effective dates. [Context construction](harness-design.md#building-the-next-context) selects a permitted view for each recipient. Recheck eligibility and approval on a model switch. Imported notes and background summaries remain proposals until reviewed.
 
@@ -82,9 +84,11 @@ An index build or language-server import may execute project code or fetch depen
 
 The [design rationale](design-research.md) and [collective execution model](collective-inference.md) describe alternatives. The [feature map](feature-map.md) records the current boundary.
 
-## Planned task ownership and execution modes
+<a id="planned-task-ownership-and-execution-modes"></a>
 
-**Roadmap target.** One capable agent owns an ordinary engineering task from investigation through delivery. The owner keeps the goal, decisions, unresolved questions and evidence across attempts. A helper returns scoped findings or a candidate to that owner. A transfer of responsibility is an explicit, recorded exception. No planner, implementer or reviewer handoff is required by default. Required independent checks, separation of duties and human approval still apply.
+## Task ownership and execution modes
+
+One capable agent owns an ordinary engineering task from investigation through delivery. The owner keeps the goal, decisions, unresolved questions and evidence across attempts. A helper returns scoped findings or a candidate to that owner. A transfer of responsibility is an explicit, recorded exception. No planner, implementer or reviewer handoff is required by default. Required independent checks, separation of duties and human approval still apply.
 
 The [human decision view](swarm-ux.md#how-to-count-decisions) reads task, wait and effect records under the viewer’s permissions. It cannot grant authority or dispatch work on its own.
 
@@ -97,21 +101,23 @@ Ownership survives a fresh conversation. Continue the same session when supporte
 | Parallel independent tasks | Work can proceed concurrently with stable interfaces and disjoint writes. | Define boundaries and reconcile outputs with integration checks. |
 | Competitive solution generation | Several plausible fixes exist and a meaningful check can distinguish them. | Isolate alternatives for the same problem, compare evidence and select one or reject all. |
 
-**Automatic selection** chooses among these four modes. It is a policy, so the same scheduler, journal and admission rules apply. Check route eligibility first. Weigh dependency structure, task complexity, demonstrated model capability with the available tools, and remaining quota after reserving verification capacity. Unknown provider quota must stay visible. With weak evidence prefer an eligible solo route. If none is eligible, explain the constraint and request a decision. Retain explicit profile choices, custom graphs and checks-only workflows.
+**Automatic selection** is the proposed policy for choosing among these four modes. It is a policy, so the same scheduler, journal and admission rules apply. Check route eligibility first. Weigh dependency structure, task complexity, demonstrated model capability with the available tools, and remaining quota after reserving verification capacity. Unknown provider quota must stay visible. With weak evidence prefer an eligible solo route. If none is eligible, explain the constraint and request a decision. Retain explicit profile choices, custom graphs and checks-only workflows.
 
 Reassess at a material change such as a new dependency, an inconclusive check or depleted quota. Record the reason and incremental cost. Only preapproved actions within the current plan and resource envelope may proceed. Changes beyond it require a revised preview and approval. Preserve mandatory checks even if discretionary work must stop.
 
-**Current discrepancy.** [Guided Quick task](../team_builder/web/journey.js#L6) filters for one seat for agent work. Recommended patch planning prefers Delivery, yet the starter creates one owned job. The [CLI](../team_builder/app.py#L240) and [assignment store](../team_builder/store.py#L226) fall back, absent an explicit selection or project default, to the [four-seat Delivery profile](../team_builder/model.py#L135), and [issue intake](../issue_intake/cli.py#L70) names it directly. Seats do not imply four executions. [3D.1](../TODO.md#batch-3d-everyday-workflow) will align these entry points without rewriting saved profiles or approved plans.
+[Guided planning](../team_builder/web/journey.js), [assignment creation](../team_builder/store.py) and [issue intake](../issue_intake/cli.py) share a single-owner fallback, **Graph / Focused solo**. Retain explicit profile choices, compatible project defaults, checks-only plans and saved assignments. A seat still requires a suitable configured route before execution. [Plan advice](../run_engine/advice.py) explains the selected graph, its dependency depth, writes, quota constraints and protected checks. Automatic switching among strategies remains a research goal.
 
-### Planned action reconciliation
+<a id="planned-action-reconciliation"></a>
+
+### Action reconciliation
 
 When the project revision changes during recovery, keep the task identity and reconcile the original attempt against its approved revision. Require a fresh plan and approval before acting on the new revision. [Native session recovery](competition-threats-2026-12-23.md#when-the-reply-disappears) supplies context only.
 
-[Batch 2F](../TODO.md#batch-2f-agent-operations) extends the existing journal. [Recovery](../run_engine/recovery.py#L52) checks scheduler ownership and process exit. A stopped process cannot tell us whether a remote submission succeeded. A single owner remains responsible for resolving that question, including when a helper initiated the action.
+[Task records](../run_engine/tasks.py) extend the existing journal. [Recovery](../run_engine/recovery.py) checks scheduler ownership and process exit. A stopped process cannot tell us whether a remote submission succeeded. A single owner remains responsible for resolving that question, including when a helper initiated the action.
 
 Before a consequential dispatch, persist the action identity and its exact approved scope. Distinguish an undelivered request from an uncertain effect. If the response is lost after dispatch, block replay and check the original target using an authorized read. A confirmed effect settles once. Confirmed absence permits reconsideration only after the usual authority, freshness and capacity checks. If neither outcome can be established, preserve uncertainty and ask for human resolution. A cancellation request, new owner or recurring wakeup cannot clear the uncertainty. A target or argument change requires fresh approval.
 
-[Batch 3D](../TODO.md#batch-3d-everyday-workflow) will expose the reasoning behind each [review criterion](../run_engine/review.py#L615). For example, a submission receipt can establish that a request was accepted. It cannot establish that the requested change took effect. Keep the requirement open until relevant evidence supports it and all required independent checks and human approvals pass. A separate reviewer agent remains optional.
+The [current observer](../run_engine/task_continuity.py) rechecks a retained local MCP read against its exact arguments, attempt and receipt. Managed sessions have no qualified read-back for other external effects. Direct calls use `store: false`. A lost response can leave its charge and result uncertain. Keep these cases on hold. [Requirement links](run-engine.md#tasks-and-project-agents) bind each reviewed check to the exact handoff and task. A human still judges whether the evidence addresses the question.
 
 ## Read the implementation
 

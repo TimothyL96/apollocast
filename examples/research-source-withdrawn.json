@@ -1,0 +1,18 @@
+{
+  "kind": "source",
+  "definition": {
+    "title": "Steering Emergent Behavior in Multi-Agent LLM Systems via Information Networks",
+    "citation": "https://arxiv.org/abs/2611.11714v2",
+    "date": "2026-11-10",
+    "status": "withdrawn",
+    "method": "The withdrawn abstract describes controlled changes to which agents observe peer actions in repeated group-decision games.",
+    "sample": "The withdrawn abstract reports ten agents, 1,080 episodes and six games.",
+    "comparator": "Changes to observation links at a fixed information-sharing budget.",
+    "route_settings": "Repeated games with a shared summary and selectively disclosed prior peer actions. No Apollo run is associated.",
+    "resources": "No token, time or cost claim is retained.",
+    "findings": "Withdrawn. Retained solely as provenance for a historical research lead.",
+    "limitations": "The authors withdrew v2 as preliminary. No published full text or independent reproduction is available from this record.",
+    "applicability": "Ineligible for benchmarks, recommendations and promotion. May be inspected as research history.",
+    "license": "The repository record lists no license for withdrawn v2. Citation metadata only."
+  }
+}

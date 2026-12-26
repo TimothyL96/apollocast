@@ -15,6 +15,7 @@ from team_builder import runs
 from team_builder.store import perform
 from tool_catalog.checks import digest
 from tests import patched_environment
+from tests.codex_fixture import script_help
 from tests import test_run_engine
 
 
@@ -164,6 +165,8 @@ class FoundationTests(TestCase):
         with self.assertRaisesRegex(ValueError, "per-job"):
             amendment.perform(self.project, child, handoff=review.inspect(self.project, child)["handoff_id"], spec=spec)
         with journal.connection(journal.location(self.project), write=True) as db:
+            db.execute("DELETE FROM task_actions WHERE run=? AND attempt IN "
+                       "(SELECT id FROM attempts WHERE run=? AND job='scope')", (run, run))
             db.execute("DELETE FROM attempts WHERE run=? AND job='scope'", (run,))
         self.assertEqual(foundation.read(self.project, child)["claim_replay"], "fail")
 
@@ -375,7 +378,7 @@ class FoundationTests(TestCase):
         ticket["team"]["nodes"][1]["settings"] = dict(harness="codex", provider="chatgpt")
         ticket = perform(self.project, "update", ticket)
         cli = self.workspace / "codex"
-        cli.write_text(f"#!{sys.executable}\n" + '''import sys
+        cli.write_text(script_help(f"#!{sys.executable}\n" + '''import sys
 from pathlib import Path
 if sys.argv[1:] == ['--version']:
  print('codex-cli ''' + adapters.CODEX_VERSION + '''')
@@ -391,7 +394,7 @@ else:
  else:
   assert 'PUBLIC-FACT' in text and 'HIDDEN-FACT' not in text
   out.write_text('Validated complementary PUBLIC-FACT')
-''', encoding="utf-8")
+'''), encoding="utf-8")
         cli.chmod(0o700)
         home = self.workspace / "codex-home"
         home.mkdir()

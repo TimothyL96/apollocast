@@ -99,7 +99,8 @@ class ReportSession:
     check, and must discard this object if the transport reports a failure.
     """
 
-    def __init__(self, *, timeout, publish=lambda _: None, clock=time.monotonic, requested=None):
+    def __init__(self, *, timeout, publish=lambda _: None, clock=time.monotonic, requested=None, operations=(),
+                 steering_ack=lambda *_: None):
         if type(timeout) not in (int, float) or not 0 < timeout <= 3600:
             raise ValueError('Invalid ACP session timeout')
         self.clock = clock
@@ -113,6 +114,10 @@ class ReportSession:
         self.pending = None
         self.next_id = 0
         self.session = None
+        self.operations = frozenset(operations)
+        self.steering_ack = steering_ack
+        self.steering_pending = None
+        self.steering = False
         self.capabilities = None
         self.report = bytearray()
         self.unexpected_access = False
@@ -207,6 +212,13 @@ class ReportSession:
             self._fail('ACP session needs an absolute approved working directory')
         return self._request('session/new', dict(cwd=str(cwd), mcpServers=[]), 'creating')
 
+    def resume_session(self, cwd, session):
+        if (self.phase != 'initialized' or 'resume' not in self.operations or
+                self.capabilities.get('resume_session') is not True or not _identifier(session) or not Path(cwd).is_absolute()):
+            self._fail('ACP resume requires its exact reviewed operation and advertised capability')
+        self.session = session
+        return self._request('session/resume', dict(sessionId=session, cwd=str(cwd), mcpServers=[]), 'resuming')
+
     def prompt(self, text):
         if self.phase != 'ready' or self.unexpected_access:
             self._fail('ACP prompt is out of sequence or outside its permission profile')
@@ -214,6 +226,19 @@ class ReportSession:
             self._fail('ACP report requires a nonempty approved prompt')
         return self._request('session/prompt', dict(sessionId=self.session,
                                                    prompt=[dict(type='text', text=text)]), 'prompting')
+
+    def steer(self, text, reference):
+        self.check_deadline()
+        if (self.phase != 'prompting' or 'steer' not in self.operations or not self.steering or
+                self.steering_pending is not None or self.unexpected_access or not isinstance(text, str) or
+                not text.strip() or not _identifier(reference)):
+            self._fail('ACP steering is unavailable for the exact active turn')
+        request = self.next_id
+        self.next_id += 1
+        self.steering_pending = (request, self.pending, reference)
+        params = dict(sessionId=self.session, prompt=[dict(type='text', text=text)],
+                      _meta=dict(steering=dict(idleBehavior='promptRequired')))
+        return self._send(dict(id=request, method='_session/steering', params=params))
 
     def cancel(self):
         self.check_deadline()
@@ -284,6 +309,8 @@ class ReportSession:
         # commands or usage; never treat them as authority or result evidence.
         metadata = ('available_commands_update', 'current_mode_update', 'config_option_update',
                     'session_info_update', 'usage_update')
+        if self.phase == 'resuming' and kind in metadata:
+            return None
         if self.phase not in ('ready', 'prompting', 'cancelling'):
             if self.phase in ('completed', 'cancelled') and kind in metadata:
                 return None
@@ -326,6 +353,18 @@ class ReportSession:
         return None
 
     def _response(self, message):
+        if self.steering_pending is not None and message.get('id') == self.steering_pending[0]:
+            _, turn, ref = self.steering_pending
+            result = message.get('result')
+            outcome = result.get('outcome') if isinstance(result, dict) else None
+            if (type(message['id']) is not int or 'error' in message or self.phase != 'prompting' or
+                    self.pending != turn or outcome not in ('injected', 'promptRequired')):
+                self._fail('ACP did not acknowledge steering for the exact active turn')
+            if outcome == 'promptRequired' and result.get('reason') != 'noRunningTurn':
+                self._fail('ACP returned an unsupported steering refusal')
+            self.steering_pending = None
+            self.steering_ack(ref, outcome)
+            return
         if (self.pending is None or type(message.get('id')) is not int or message['id'] != self.pending or
                 ('error' in message) == ('result' in message)):
             self._fail('Unexpected or unmatched ACP response')
@@ -352,11 +391,17 @@ class ReportSession:
                                      mcp_http=mcp.get('http') is True, mcp_sse=mcp.get('sse') is True,
                                      auth_methods_advertised=bool(methods), native_auth='unverified')
             self.capabilities.update(capabilities.acp_lifecycle(advertised))
+            metadata = result.get('_meta')
+            steering = metadata.get('steering') if isinstance(metadata, dict) else None
+            self.steering = isinstance(steering, dict) and steering.get('supported') is True
+            self.capabilities['steer'] = self.steering if isinstance(steering, dict) else None
             self.phase = 'initialized'
-        elif self.phase == 'creating':
-            session = result.get('sessionId')
+        elif self.phase in ('creating', 'resuming'):
+            session = result.get('sessionId', self.session)
             if not _identifier(session):
                 self._fail('ACP session identity is missing or invalid')
+            if self.phase == 'resuming' and session != self.session:
+                self._fail('ACP resumed a different native session')
             self.session = session
             options = result.get('configOptions')
             self._check_configuration(options)
@@ -377,7 +422,8 @@ class ReportSession:
             if self.cancelled:
                 self.phase = 'cancelled'
                 return
-            if self.stop_reason != 'end_turn' or self.unexpected_access or not self.report.strip():
+            if (self.stop_reason != 'end_turn' or self.unexpected_access or not self.report.strip() or
+                    self.steering_pending is not None):
                 self._fail('ACP report did not satisfy the restricted completion contract')
             self.phase = 'completed'
             self._event('turn-completed')

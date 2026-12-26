@@ -37,6 +37,11 @@ RECOMMENDATIONS = {
     "blocked": "Inspect the blocker before retrying an eligible job.",
     "lease-unconfirmed": "Reconcile process ownership before continuing.",
 }
+TASK_NOTICES = frozenset({"task-paused", "task-resumed", "task-wait-cleared", "task-inbox-held",
+                          "task-stop-requested", "task-steering-saved"})
+ATTEMPT_NOTICES = frozenset({"usage-overlap", "usage-held", "native-child-observed", "native-resume-requested",
+                             "native-steer-requested", "native-steer-acknowledged", "direct-call-intent",
+                             "direct-call-settled", "direct-stream", "direct-tool-intent", "direct-tool"})
 OUTPUT_KEYS = {"candidate": "sha256", "receipt": "id", "patch": "id"}
 COMMUNICATION_KEYS = {
     "candidate-report": {"candidate"}, "native-mcp-report": {"candidate", "mcp", "receipt"},
@@ -485,7 +490,7 @@ class Projection:
             facts["dispatched_at"], facts["dispatch_cursor"] = event["at"], event["cursor"]
             visible["recipient"] = seat
             harness = details.get("harness")
-            if harness in ("codex", "claude", "copilot", "cline", "opencode") and harness == self.seats.get(spec["seat"], {}).get("effective", {}).get("harness"):
+            if harness in ("codex", "claude", "copilot", "cline", "opencode", "direct") and harness == self.seats.get(spec["seat"], {}).get("effective", {}).get("harness"):
                 visible["harness"] = harness
             if "observer_input" in spec:
                 observed = details.get("observer_metadata")
@@ -857,6 +862,59 @@ class Projection:
                     coverage="complete" if self.complete and self.clean and not conflicts else "partial",
                     basis="retained-journal-only")
 
+    def notice(self, event, spec):
+        """Recognize scoped notices without projecting payloads, grants or a second charge."""
+        from . import direct, tasks
+        kind, data, key = event["kind"], event["details"], event["attempt"]
+        if kind in TASK_NOTICES:
+            link = tasks.linked(self.db, self.run)
+            return spec is None and key is None and link is not None and link["task"] == data.get("task")
+        facts = self.attempts.get(key)
+        if kind == "task-effect-reconciled":
+            if spec is not None or not facts or data.get("outcome") != "effect-verified" or not journal.exists_table(self.db, "task_actions"):
+                return False
+            action = data.get("action")
+            return isinstance(action, str) and self.db.execute(
+                "SELECT 1 FROM task_actions WHERE id=? AND run=? AND attempt=? AND phase='settled'",
+                (action, self.run, key)).fetchone() is not None
+        if not spec or not facts or facts["job"] != spec["id"] or facts["state"] != "running":
+            return False
+        harness = self.seats.get(spec["seat"], {}).get("effective", {}).get("harness")
+        if kind in ("usage-overlap", "usage-held"):
+            route = direct.ROUTE if harness == "direct" else "native/" + str(harness)
+            return bool(harness) and data.get("route") == route and isinstance(data.get("reason"), str)
+        if kind == "native-child-observed":
+            return (harness == "codex" and spec.get("observe_native_children") is True and
+                    bounded_id(data.get("child_ref"), SHA256) and data.get("coverage") == "reported-only" and
+                    data.get("status") in diagnostics.NativeChildren.STATES and
+                    data.get("operation") in diagnostics.NativeChildren.OPERATIONS)
+        if kind.startswith("native-"):
+            pin = spec.get("native_session", {})
+            if kind == "native-resume-requested":
+                return "resume" in pin and data.get("receipt") == pin["resume"]["receipt"]
+            return ("steer" in pin and data.get("input") == pin["steer"]["id"] and
+                    data.get("proof") == digest(pin["steer"]["text"]))
+        call = data.get("call")
+        if harness != "direct" or not bounded_id(call, SHA256):
+            return False
+        calls = facts.setdefault("direct_calls", {})
+        if kind == "direct-call-intent":
+            index = data.get("index")
+            if (data.get("route") != direct.ROUTE or type(index) is not int or index != len(calls) or
+                    call != digest([key, direct.PROFILE, index]) or not bounded_id(data.get("request_sha256"), SHA256)):
+                return False
+            calls[call] = "active"
+            return True
+        if kind == "direct-call-settled":
+            if calls.get(call) != "active" or type(data.get("uncertain")) is not bool:
+                return False
+            calls[call] = "uncertain" if data["uncertain"] else "settled"
+            return True
+        if kind == "direct-stream":
+            return calls.get(call) == "active" and data.get("stage") in ("opened", "text") and data.get("provisional") is True
+        return (calls.get(call) == "settled" and bounded_id(data.get("tool"), SHA256) and
+                bounded_id(data.get("arguments"), SHA256) and isinstance(data.get("tool_call"), str))
+
     def observe(self, event):
         if event is None:
             self.rejected["invalid-record"] += 1
@@ -898,7 +956,8 @@ class Projection:
         elif kind == "attempt-started":
             parent = self.admission_id
             self.attempts[key]["claim_event"] = event["id"]
-        elif facts and facts["job"] == event["job"] and (kind.startswith("attempt-") or kind == "dependency-handoff"):
+        elif facts and facts["job"] == event["job"] and (kind.startswith("attempt-") or kind == "dependency-handoff" or
+                                                         kind in ATTEMPT_NOTICES):
             parent = facts.get("dispatch_event") or facts.get("claim_event")
             if kind == "attempt-dispatched":
                 facts["dispatch_event"] = event["id"]
@@ -916,7 +975,13 @@ class Projection:
         visible = {field: event[field] for field in ("cursor", "id", "at", "kind", "job", "attempt")}
         visible.update(origin=actor("scheduler"), recipient=None, reason=display(details.get("reason")),
                        action=None, state=None)
-        if kind in ("plan-approved", "amendment-approved"):
+        if kind in ATTEMPT_NOTICES or kind in TASK_NOTICES or kind == "task-effect-reconciled":
+            if not self.notice(event, spec):
+                self.clean = False
+                return None
+            # Details can include provisional text, raw provider IDs or local account labels.
+            visible.update(reason=None, authority="metadata-only")
+        elif kind in ("plan-approved", "amendment-approved"):
             self.state = "approved"
             for job in self.jobs.values():
                 job["state"] = "pending"

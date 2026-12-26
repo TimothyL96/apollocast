@@ -1,0 +1,131 @@
+/* Shared task surfaces. Keep editor-specific layout and the illustrated room local. */
+:root {
+  color-scheme:light;
+  --paper:#f8f7f4; --panel:#fff; --ink:#282430; --muted:#655f69;
+  --accent:#5e3776; --accent-wash:#f2edf7; --action-hover:#482459;
+  --edge:#dfdae2; --rule:var(--edge); --control-edge:#867e8b;
+  --focus:#215ab4; --warning:#a22c36; --attention:#724000;
+  --attention-bg:#fff0d7; --success:#146447;
+  --mono:"Cascadia Mono",Consolas,monospace; --meta:var(--mono);
+  font:100%/1.5 system-ui,sans-serif;
+  background:var(--paper); color:var(--ink);
+}
+body {background:var(--paper);color:var(--ink)}
+.app-header {
+  display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;
+  gap:8px 24px;min-height:68px;padding:10px max(4%,calc((100% - 1440px)/2));
+  background:var(--panel);color:var(--ink);border-bottom:1px solid var(--edge);
+}
+.app-header .brand {
+  display:inline-flex;align-items:center;gap:9px;color:var(--ink);
+  font-size:1.0625rem;font-weight:700;letter-spacing:-.03em;white-space:nowrap;text-decoration:none;
+}
+.app-header .brand i {
+  display:grid;place-items:center;width:32px;height:32px;border-radius:9px;font-size:1.125rem;
+  font-style:normal;color:#ffcdad;background:var(--accent);
+}
+.app-header nav {display:flex;gap:4px;flex-wrap:wrap}
+.app-header nav a {
+  font-size:.875rem;line-height:1.25rem;font-weight:600;color:var(--ink);text-decoration:none;
+  background:transparent;border:none;border-radius:8px;padding:10px 12px;
+}
+.app-header nav a:is(:hover,[aria-current="page"]) {background:var(--accent-wash);color:var(--accent)}
+.app-header .project-control {font-size:.875rem;min-width:0;max-width:100%;margin-left:auto}
+.app-header #project-name {min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.app-header #project-picker {background:var(--panel);color:var(--ink);border:1px solid var(--control-edge);border-radius:8px}
+.app-header #project-picker:hover {background:var(--accent-wash)}
+:is(button,a).primary:not(:disabled,[aria-disabled="true"]) {background:var(--accent);border-color:var(--accent);color:white}
+:is(button,a).primary:hover:not(:disabled,[aria-disabled="true"]) {background:var(--action-hover)}
+body :is(button,a,input,textarea,select,summary,[tabindex]):focus-visible {
+  outline:3px solid var(--focus);outline-offset:3px;box-shadow:0 0 0 3px var(--panel);
+}
+.page-title h1,#lab h1,#guided-goal h2 {font-size:1.75rem;line-height:2.25rem;letter-spacing:-.035em;font-weight:650}
+.page-title {align-items:center;margin:20px 0 12px}
+#notice:empty {display:none}
+#team-page:has(#guided-goal:not([hidden])) #guided-steps {max-width:864px}
+main:has(#guided-goal:not([hidden])) .setup-nav {display:none}
+#guided-form .field,#guided-form summary {font-weight:600;font-size:.875rem}
+#guided-form .field :is(input,textarea,select) {
+  color:var(--ink);border:1px solid var(--control-edge);background:var(--panel);
+  font:400 1rem/1.5 system-ui,sans-serif;border-radius:8px;min-height:44px;
+}
+#guided-form .hint {color:var(--muted);font-size:.875rem}
+#guided-form .journey-actions button,.task-panel button {font-size:.875rem;min-height:44px;border-radius:8px}
+#guided-check {background:var(--paper);border:0;border-radius:8px}
+#guided-check h3,.task-panel h2 {font:600 1.25rem/1.75rem system-ui,sans-serif;letter-spacing:-.02em}
+#guided-team {min-width:0}
+#guided-team summary {color:var(--accent);padding:10px 0;min-height:44px;overflow-wrap:anywhere}
+#guided-team[open] {display:grid;gap:12px}
+#guided-profile-summary {border:0;padding:0}
+#guided-form .journey-actions {padding-top:12px}
+#guided-create {order:-1}
+#guided-draft {color:var(--muted);font-size:.8125rem}
+#guided-draft:empty {display:none}
+#run-decision {background:var(--attention-bg);color:var(--attention);padding:12px 16px;margin:12px 0;
+  overflow-wrap:anywhere;border-radius:8px;font-size:1rem;font-weight:600}
+#run-decision[data-review="approved"] {color:var(--success);background:#e6f5ed}
+@media(max-width:700px) {
+  .app-header {padding:12px 16px;gap:8px 12px}
+  .app-header nav {order:3;flex-basis:100%;gap:2px}
+  .app-header nav a {font-size:.8125rem;padding:10px 8px}
+  .app-header .project-control {flex:1 1 208px}
+  .app-header .project-control #project-name {flex:1 1 auto}
+  .app-header .project-control>:first-child {display:none}
+  .page-title h1,#lab h1,#guided-goal h2 {font-size:1.5rem;line-height:2rem}
+  #guided-goal {padding:16px;margin-top:8px}
+  #guided-form {gap:10px;margin-top:12px}
+  .goal-brief {gap:10px}
+  #team-page:has(#guided-goal:not([hidden])) #guided-steps {display:none}
+  .journey-steps:not([hidden]) {display:flex;flex-wrap:wrap}
+  .journey-steps span:not([aria-current]) {display:none}
+  .journey-steps>* {font-size:.8125rem;min-height:44px}
+}
+@media(prefers-reduced-motion:reduce) {
+  body :is(.app-header,.task-panel,.journey-card) * {scroll-behavior:auto;animation:none;transition:none}
+}
+
+.task-panel {
+  min-width:0;background:var(--panel);border:1px solid var(--edge);border-radius:12px;
+  padding:0 16px;margin:0 0 14px;overflow-wrap:anywhere;
+}
+.task-panel summary {font-weight:600;color:var(--accent);padding:12px 0;min-height:44px;cursor:pointer}
+.task-panel[open] {padding-bottom:12px}
+.task-panel p {font-size:.9375rem;margin:6px 0 12px}
+.task-panel p:empty {display:none}
+.task-row {display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0}
+.task-row .field {flex:1 1 220px;min-width:0;margin:0}
+.task-panel .field :is(input,select,textarea) {width:100%;min-width:0;min-height:44px;border-color:var(--control-edge)}
+.task-panel ol {max-height:240px;overflow:auto}
+.task-panel .field[hidden],.task-panel [hidden] {display:none}
+
+#live-inbox {margin-top:12px}
+#live-inbox summary {font-size:.9375rem}
+#live-inbox textarea {font:1rem/1.5 system-ui,sans-serif;width:100%;resize:vertical}
+#inbox-stop {margin-inline-start:auto;color:var(--warning)}
+#live-inbox :is(#inbox-hint,#inbox-state) {font-size:.875rem;color:var(--muted)}
+#inbox-messages {max-height:min(45vh,480px);padding-inline-start:1.5rem}
+#inbox-messages li {padding:8px 0;border-top:1px solid var(--edge)}
+#inbox-messages li p,#inbox-retry p {white-space:pre-wrap}
+#inbox-messages button,#inbox-retry button {margin:4px 6px 4px 0}
+#inbox-receipt {color:var(--accent);font-weight:600}
+#inbox-controls :is(.compact,select) {max-width:100%}
+
+.attention-row[hidden] {display:none}
+.attention-row {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  gap:8px 16px;padding:12px 0;border-block-start:1px solid var(--edge);
+}
+.attention-row strong,.attention-row span,.attention-row small {display:block;overflow-wrap:anywhere}
+.attention-row strong {font-size:1rem;line-height:1.4}
+.attention-row span {font-size:.9375rem;margin-block:4px}
+.attention-row small {color:var(--muted);font: .8125rem/1.4 var(--mono)}
+.attention-row a {display:inline-flex;align-items:center;min-height:44px;color:var(--accent);font-weight:600}
+#attention-items {max-height:65vh;overflow:auto}
+.handoff-status > .text-button + .text-button {margin-inline-start:16px}
+#inbox-groups details[open] {background:var(--accent-wash);border-radius:8px;padding:0 12px 12px;margin-bottom:12px}
+#inbox-groups p,#inbox-requirements p {white-space:pre-wrap}
+#inbox-requirements article {padding-block:8px;border-block-start:1px solid var(--edge)}
+@media(max-width:520px) {
+  .attention-row {grid-template-columns:1fr;gap:0}
+  .attention-row a {justify-self:start}
+}

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from harness_discovery import discover, search_directories
-from tool_catalog.checks import CSV_ROWS
+from tool_catalog.checks import CSV_ROWS, digest
 from tool_catalog.mcp import wire_name
 from . import claude, integration, process, provider_keys
 
@@ -56,6 +57,26 @@ _CODEX_CONFIG = (
     "tools.experimental_request_user_input.enabled=false",
     "tools.update_plan.enabled=false",
 )
+_CODEX_ISOLATION = ("--ignore-user-config", "--ignore-rules", "--strict-config",
+                    "--ephemeral", "--skip-git-repo-check")
+_CODEX_EXEC_HELP = (*_CODEX_ISOLATION, "--json", "--output-last-message")
+_CODEX_ENTRY = ("--no-daemon", "exec")
+_CODEX_OUTPUT = ("--json", "--color", "never", "--output-last-message")
+_ISOLATED_FEATURES = ("unified_exec", "incremental_tools", "sleep_tool")
+_MCP_FEATURES = ("features.code_mode={enabled=false,direct_only_tool_namespaces="
+                 f'["mcp__{MCP_SERVER}"]}}', "--disable", "code_mode_only_strict_3p_tools")
+CODEX_OPERATIONS = {
+    "report": (REPORT_PROFILE, "bounded-text-report"),
+    "edit": (REPORT_PROFILE, "scoped-edit-proposal"),
+    "acceptance": (ACCEPTANCE_PROFILE, "tool-free-acceptance-jsonl"),
+    "mcp": (REPORT_PROFILE, "scoped-csv-tool-receipt"),
+    "navigation-mcp": (REPORT_PROFILE, "scoped-navigation-tool-receipt"),
+}
+# Each release must have a reviewed restricted route and exec-to-app-server
+# translation. A successful schema export alone cannot approve a new release.
+CODEX_FAMILIES = {"restricted-cli-jsonl-v1": {CODEX_VERSION: frozenset(CODEX_OPERATIONS)}}
+_SCHEMA_COMMAND = ("app-server", "generate-json-schema", "--experimental", "--out")
+_SCHEMA_MAX_BYTES = 512 * 1024
 
 
 class AdapterUnavailable(ValueError):
@@ -79,6 +100,8 @@ class AdapterInvocation:
     skill: object = field(default=None, repr=False)
     credential_source: object = field(default=None, repr=False)
     credential_revision: object = field(default=None, repr=False)
+    compatibility: object = field(default=None, repr=False)
+    approved_credential: object = field(default=None, repr=False)
 
 
 def _vendor_env():
@@ -180,6 +203,224 @@ def _readiness(kind, executable=None, version=None, reason=None, *, local_login=
                                   integration.ACP_PROFILES.get(kind) if integration.native_pin(kind) else None}
 
 
+def codex_operation(job):
+    if "acceptance" in job:
+        return "acceptance"
+    if "mcp" in job:
+        return "mcp"
+    if job.get("navigation", {}).get("delivery") == "mcp":
+        return "navigation-mcp"
+    return "edit" if job["kind"] == "edit" else "report"
+
+
+def _codex_family(version, operation):
+    return next((family for family, versions in CODEX_FAMILIES.items()
+                 if operation in versions.get(version, ())), None)
+
+
+def codex_reviewed_version(version):
+    return any(version in versions for versions in CODEX_FAMILIES.values())
+
+
+def _codex_checks(operation):
+    checks = ("strict-config-and-isolation-options", "read-only-no-network-policy", "config-layer-schema",
+              "agent-message-schema")
+    if operation in ("acceptance", "mcp", "navigation-mcp"):
+        checks += ("turn-completion-schema",)
+    if operation == "acceptance":
+        checks += ("command-and-file-event-schema",)
+    if operation in ("mcp", "navigation-mcp"):
+        checks += ("mcp-result-schema",)
+    return checks
+
+
+def _codex_policy(operation, family):
+    profile, evidence = CODEX_OPERATIONS[operation]
+    checks = _codex_checks(operation)
+    return dict(profile=profile, evidence=evidence, protocol=family, compatibility_checks=list(checks),
+                sha256=digest([operation, profile, evidence, family, checks, _CODEX_ENTRY, _CODEX_ISOLATION,
+                               _CODEX_EXEC_HELP, _CODEX_OUTPUT, _SCHEMA_COMMAND, _CODEX_CONFIG,
+                               _DISABLED_FEATURES, _ISOLATED_FEATURES, _MCP_FEATURES]))
+
+
+def codex_profile(report, operation):
+    observed = report.get("operations", {}).get(operation, {})
+    if observed.get("status") != "compatible":
+        return None
+    profile = codex_expected_profile(operation, report["executable_revision"], report["version"])
+    if profile and all(observed.get(key) == profile[key] for key in ("protocol", "compatibility_checks", "sha256")):
+        return profile
+    return None
+
+
+def codex_executable_revision():
+    executable = _executable("codex")
+    return integration.executable_stamp(executable) if executable else None
+
+
+def codex_expected_profile(operation, revision, version=CODEX_VERSION):
+    family = _codex_family(version, operation)
+    if revision and family:
+        return dict(version=version, executable_revision=revision, provider=CODEX_PROVIDER,
+                    operation=operation, **_codex_policy(operation, family))
+    return None
+
+
+def codex_profile_problem(profile, operation):
+    """Cheap last gate. No subprocess, credentials, or trust in a stored path."""
+    if not isinstance(profile, dict):
+        return f"Codex {operation} needs a selected executable. Check Integrations and preview again."
+    if (not isinstance(profile.get("version"), str) or
+            profile != codex_expected_profile(operation, codex_executable_revision(), profile["version"])):
+        return f"Codex {operation} compatibility changed. Preview and approve again."
+    return None
+
+
+def _codex_schema(root, name):
+    """Read one known generator result without following redirected paths."""
+    from .structured_reports import strict_object
+
+    try:
+        path = root / "v2" / (name + ".json")
+        info = path.lstat()
+        if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                info.st_size > _SCHEMA_MAX_BYTES):
+            return {}
+        with path.open("rb") as handle:
+            data = handle.read(_SCHEMA_MAX_BYTES + 1)
+        value = strict_object(data, max_bytes=_SCHEMA_MAX_BYTES)
+        if value.get("title") == name:
+            return value
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def _schema_at(document, *path):
+    for key in path:
+        if not isinstance(document, dict):
+            return None
+        document = document.get(key)
+    return document
+
+
+def _schema_variants(document, definition):
+    value = _schema_at(document, "definitions", definition, "oneOf")
+    return value if isinstance(value, list) else []
+
+
+def _schema_variant(document, definition, tag):
+    for candidate in _schema_variants(document, definition):
+        if _schema_at(candidate, "properties", "type", "enum") == [tag]:
+            return candidate
+    return {}
+
+
+def _codex_schema_checks(root):
+    start = _codex_schema(root, "ThreadStartResponse")
+    config = _codex_schema(root, "ConfigReadResponse")
+    item = _codex_schema(root, "ItemCompletedNotification")
+    turn = _codex_schema(root, "TurnCompletedNotification")
+    read_only = _schema_variant(start, "SandboxPolicy", "readOnly")
+    no_prompt = any(isinstance(_schema_at(entry, "enum"), list) and "never" in entry["enum"]
+                    for entry in _schema_variants(start, "AskForApproval"))
+    message = _schema_variant(item, "ThreadItem", "agentMessage")
+    command = _schema_variant(item, "ThreadItem", "commandExecution")
+    changes = _schema_variant(item, "ThreadItem", "fileChange")
+    mcp = _schema_variant(item, "ThreadItem", "mcpToolCall")
+    return {
+        "read-only-no-network-policy": no_prompt and
+            _schema_at(read_only, "properties", "networkAccess", "type") == "boolean" and
+            _schema_at(read_only, "properties", "networkAccess", "default") is False,
+        "config-layer-schema": _schema_at(config, "properties", "origins", "type") == "object" and
+            _schema_at(config, "properties", "layers", "items", "$ref") == "#/definitions/ConfigLayer",
+        "agent-message-schema": _schema_at(message, "properties", "text", "type") == "string",
+        "turn-completion-schema": _schema_at(turn, "definitions", "TurnStatus", "enum") ==
+            ["completed", "interrupted", "failed", "inProgress"],
+        "command-and-file-event-schema": bool(command and changes),
+        "mcp-result-schema": (_schema_at(mcp, "properties", "server", "type") == "string" and
+                              _schema_at(mcp, "properties", "tool", "type") == "string" and
+                              isinstance(_schema_at(mcp, "properties", "arguments"), dict) and
+                              isinstance(_schema_at(mcp, "properties", "result"), dict) and
+                              isinstance(_schema_at(mcp, "properties", "status"), dict)),
+    }
+
+
+def probe_codex_compatibility(*, executable=None, expected_stamp=None):
+    """Inspect fixed CLI metadata with no account, project, or approved input."""
+    executable = executable or _executable("codex")
+    stamp = integration.executable_stamp(executable) if executable else None
+    version = None
+
+    def observation(status, reason=None):
+        state = {operation: dict(status=status, reason=reason) for operation in CODEX_OPERATIONS}
+        return dict(executable=executable, executable_revision=stamp, version=version,
+                    operations=state, reason=reason)
+
+    if not executable or not stamp:
+        return observation("unavailable", "Install or select the native Codex executable, then preview again.")
+    if expected_stamp is not None and stamp != expected_stamp:
+        return observation("changed", "The selected Codex executable changed. Refresh Integrations.")
+    if not process.available():
+        return observation("unavailable", "Codex needs a supported managed process lifecycle on this host.")
+
+    def current():
+        return _executable("codex") == executable and integration.executable_stamp(executable) == stamp
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="apollo-codex-compatibility-") as directory:
+            root = Path(directory).resolve(strict=True)
+            env = integration.diagnostic_environment(root)
+            work = root / "work"
+            work.mkdir(mode=0o700)
+            if not current():
+                return observation("changed", "The native Codex executable changed during compatibility checks.")
+            check = _probe([executable, "--version"], work, env=env, trusted_posix=True)
+            version = integration.observed_version("codex", check)
+            if not current():
+                return observation("changed", "The native Codex executable changed during compatibility checks.")
+            if not version:
+                return observation("unknown", "Codex returned missing or malformed version metadata.")
+            if not codex_reviewed_version(version):
+                return observation("unqualified", f"Codex CLI {version} has no reviewed restricted operation profile. Select a supported installation in Integrations.")
+            command = [executable, *_CODEX_ENTRY, *_CODEX_ISOLATION, "--help"]
+            help_check = _probe(command, work, env=env, trusted_posix=True)
+            if not current():
+                return observation("changed", "The native Codex executable changed during compatibility checks.")
+            if help_check is None or help_check.returncode != 0 or help_check.stderr.strip():
+                return observation("unknown", "Codex did not return bounded restricted-exec help.")
+            help_text = help_check.stdout
+            if not re.search(r"(?m)^Usage:\s+codex exec(?:\s|$)", help_text) or "\x00" in help_text:
+                return observation("unknown", "Codex returned malformed restricted-exec help.")
+            flags = set(re.findall(r"(?m)^[ \t]+(?:-[A-Za-z0-9],?[ \t]+)?(--[a-z][a-z0-9-]+)(?=[ \t=\r\n]|$)", help_text))
+            if not set(_CODEX_EXEC_HELP) <= flags:
+                return observation("incompatible", "Codex restricted exec lacks required isolation, event or output options.")
+            schema = root / "schemas"
+            generated = _probe([executable, *_SCHEMA_COMMAND, str(schema)], work, env=env, trusted_posix=True)
+            if generated is None or generated.returncode != 0 or generated.stderr.strip():
+                return observation("unknown", "Codex could not export bounded local compatibility schemas.")
+            checks = _codex_schema_checks(schema)
+    except (OSError, ValueError):
+        return observation("unknown", "Codex compatibility checks could not use a disposable directory.")
+    if not current():
+        return observation("changed", "The native Codex executable changed during compatibility checks.")
+    checks["strict-config-and-isolation-options"] = True
+    result = observation("unknown")
+    for operation, row in result["operations"].items():
+        family = _codex_family(version, operation)
+        missing = [check for check in _codex_checks(operation) if not checks[check]]
+        if not family:
+            row.update(status="unqualified", reason=f"Codex CLI {version} has no reviewed {operation} profile.")
+        elif missing:
+            row.update(status="incompatible", reason=f"Codex {operation} could not verify {missing[0].replace('-', ' ')}.")
+        else:
+            row.update(_codex_policy(operation, family), status="compatible",
+                       source="reviewed-exec-family-and-generated-protocol-schema")
+    if not any(row["status"] == "compatible" for row in result["operations"].values()):
+        result["reason"] = result["operations"]["report"]["reason"]
+    return result
+
+
 def _probe_claude(executable, project, *, expected_identity=None):
     problem = claude.managed_policy_problem()
     if problem:
@@ -262,33 +503,30 @@ def probe_adapter(kind, *, cwd=None, expected_stamp=None, expected_identity=None
         return report
     if kind == "claude":
         return _probe_claude(executable, cwd, expected_identity=expected_identity)
-    # Look up the user's installed CLI without loading the assignment workspace.
+    compatibility = probe_codex_compatibility(executable=executable, expected_stamp=expected_stamp)
+    version = compatibility["version"]
+    operations = compatibility["operations"]
+    stamp = compatibility["executable_revision"]
+    if compatibility["reason"]:
+        return dict(_readiness(kind, executable, version, compatibility["reason"]), operations=operations)
+
+    # Inspect sign-in separately from the isolated compatibility checks.
     probe_cwd = Path(tempfile.gettempdir())
-    stamp = integration.executable_stamp(executable)
-    if not stamp:
-        return _readiness(kind, executable, reason="The native executable identity could not be verified.")
-    check = _probe([executable, "--version"], probe_cwd, trusted_posix=True)
-    if check is None or check.returncode != 0:
-        return _readiness(kind, executable, reason="The discovered executable could not report its CLI version.")
-    version = integration.observed_version(kind, check)
-    if version != CODEX_VERSION:
-        return _readiness(kind, executable, version,
-                          f"The restricted Codex route is qualified against codex-cli {CODEX_VERSION} only.")
-    if stamp != integration.executable_stamp(executable) or _executable(kind) != executable:
-        return _readiness(kind, executable, version, "The native executable changed during preflight.")
+    compatibility_fields = dict(operations=operations, executable_revision=stamp)
     problem = codex_instruction_problem()
     if problem:
-        return _readiness(kind, executable, version, problem)
+        return dict(_readiness(kind, executable, version, problem), **compatibility_fields)
     login = _probe([executable, "login", "status"], probe_cwd, trusted_posix=True)
     login_status = None if login is None else login.stdout + "\n" + login.stderr
     if login is None or login.returncode != 0 or "Logged in using ChatGPT" not in login_status.splitlines():
-        return _readiness(kind, executable, version, "Existing ChatGPT sign-in could not be verified.")
+        return dict(_readiness(kind, executable, version, "Existing ChatGPT sign-in could not be verified."),
+                    **compatibility_fields)
     if stamp != integration.executable_stamp(executable) or _executable(kind) != executable:
         return _readiness(kind, executable, version, "The native executable changed during preflight.")
     problem = codex_instruction_problem()
     if problem:
         return _readiness(kind, executable, version, problem)
-    return dict(_readiness(kind, executable, version, local_login=CODEX_PROVIDER), executable_revision=stamp)
+    return dict(_readiness(kind, executable, version, local_login=CODEX_PROVIDER), **compatibility_fields)
 
 
 def codex_instruction_problem():
@@ -322,6 +560,11 @@ def dispatch_problem(invocation, *, project=None):
                     integration.executable_stamp(invocation.argv[0]) != revision):
                 return "The native executable changed before dispatch."
             if invocation.kind == "codex":
+                profile = getattr(invocation, "compatibility", None)
+                if profile:
+                    problem = codex_profile_problem(profile, profile["operation"])
+                    if problem:
+                        return problem
                 return codex_instruction_problem() or (None if _vendor_env() == invocation.env else
                         "The native launch environment changed before dispatch.")
             if invocation.kind == "claude":
@@ -335,6 +578,9 @@ def dispatch_problem(invocation, *, project=None):
                 selected = claude.credential_selection(project)
                 if selected != (invocation.credential_source, invocation.credential_revision):
                     return claude.SAVED_CREDENTIAL_CHANGED
+                if (getattr(invocation, "approved_credential", None) is not None and
+                        claude.credential_route(project, selected=selected) != invocation.approved_credential):
+                    return "The approved Anthropic credential route changed. Preview and approve again."
                 credential = invocation.env.get(claude.CREDENTIAL)
                 if (selected[0] == claude.ENVIRONMENT_CREDENTIAL and
                         os.environ.get(claude.CREDENTIAL) != credential):
@@ -362,6 +608,9 @@ def runtime_contract(kind):
     Keep this description beside the validators and command builders. A valid
     request is only a prerequisite; it cannot grant tools or start a job.
     """
+    if kind == "direct":
+        return dict(providers=["openai"], provider_required=True, reasoning=["minimal", "low", "medium", "high", "xhigh"],
+                    model_format="exact-native-id", model_catalog="unverified")
     if kind == "codex":
         return dict(providers=[CODEX_PROVIDER], provider_required=False,
                     reasoning=list(REASONING), model_format="native-id", model_catalog="unverified")
@@ -383,6 +632,11 @@ def runtime_problem(requested, *, job_kind=None, native_mcp=False, tools=()):
     credential, policy, tool and process checks independently.
     """
     kind = requested["harness"]
+    if kind == "direct":
+        from . import direct
+        if native_mcp or tools:
+            return "Direct execution uses only its approved scoped tool contract."
+        return direct.setting_problem(requested)
     if kind not in integration.ROUTES:
         return "Choose an explicit supported harness for this seat."
     if integration.native_acp(kind) and (job_kind == "edit" or native_mcp):
@@ -435,7 +689,7 @@ def probe_seat(seat, *, cwd=None, native_mcp=False, job_kind=None, route_reports
 
 
 def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=None, source_blind=False,
-                    isolated_context=False, skill=None, navigation_digest=None):
+                    isolated_context=False, skill=None, navigation_digest=None, job_kind=None, approved_credential=None):
     """Build a fixed vendor command for an empty attempt directory and explicit stdin."""
     options = {"include_credential_revision": True}
     if navigation_digest is not None:
@@ -446,6 +700,8 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
         options["native_mcp"] = True
     if project is not None:
         options["cwd"] = project
+    if job_kind is not None:
+        options["job_kind"] = job_kind
     report = probe_seat(seat, **options)
     if not report["ready"]:
         raise AdapterUnavailable(report["reason"])
@@ -481,9 +737,11 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
                                  report["confirmed"], report["version"], integration.ACP_PROFILES[kind],
                                  protocol="acp-v1", executable_revision=report["executable_revision"])
     if report["harness"] == "claude":
+        selected = (report.get("credential_source"), report.get("credential_revision"))
+        if approved_credential is not None and claude.credential_route(project, selected=selected) != approved_credential:
+            raise AdapterUnavailable("The approved Anthropic credential route changed. Preview and approve again.")
         try:
-            credential = claude.dispatch_credential(project, report.get("credential_source"),
-                                                     report.get("credential_revision"))
+            credential = claude.dispatch_credential(project, *selected)
         except ValueError as error:
             raise AdapterUnavailable(str(error)) from None
         requested = report["requested"]
@@ -506,16 +764,21 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
                                  requested, report["confirmed"], report["version"], claude.PROFILE,
                                  executable_revision=report["executable_revision"],
                                  skill=skill, credential_source=report.get("credential_source"),
-                                 credential_revision=report.get("credential_revision"))
+                                 credential_revision=report.get("credential_revision"), approved_credential=approved_credential)
     if mcp_root is not None:
         mcp_root = Path(mcp_root)
         parent = output_path.parent if isolated_context else cwd.parent
         if mcp_root != parent / "mcp" or mcp_root.is_symlink() or not mcp_root.is_dir():
             raise AdapterUnavailable("Native MCP needs an isolated grant directory for this attempt.")
 
-    argv = [report["executable"], "--no-daemon", "exec", "--ignore-user-config", "--ignore-rules",
-            "--strict-config", "--ephemeral", "--skip-git-repo-check", "--json", "--color", "never",
-            "--output-last-message", str(output_path)]
+    operation = codex_operation(dict(kind=job_kind, **({"acceptance": True} if source_blind else {}),
+                                      **({"navigation": {"delivery": "mcp"}} if navigation_digest else
+                                         {"mcp": True} if mcp_root else {})))
+    profile = codex_profile(report, operation)
+    if profile is None:
+        raise AdapterUnavailable(report.get("operations", {}).get(operation, {}).get("reason") or
+                                 f"Codex {operation} compatibility could not be verified. Check Integrations and preview again.")
+    argv = [report["executable"], *_CODEX_ENTRY, *_CODEX_ISOLATION, *_CODEX_OUTPUT, str(output_path)]
     # Pass the whole table because dots in a path are not dotted config keys.
     projects = 'projects={' + json.dumps(str(cwd), ensure_ascii=False) + '={trust_level="untrusted"}}'
     for option in (*_CODEX_CONFIG, projects):
@@ -527,10 +790,9 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
             continue
         argv.extend(("--disable", feature))
     if mcp_root is not None:
-        argv.extend(("-c", f'features.code_mode={{enabled=false,direct_only_tool_namespaces=["mcp__{MCP_SERVER}"]}}',
-                     "--disable", "code_mode_only_strict_3p_tools"))
+        argv.extend(("-c", *_MCP_FEATURES))
     if source_blind or isolated_context:
-        for feature in ("unified_exec", "incremental_tools", "sleep_tool"):
+        for feature in _ISOLATED_FEATURES:
             argv.extend(("--disable", feature))
     requested = report["requested"]
     if requested["model"]:
@@ -541,7 +803,7 @@ def prepare_adapter(seat, *, prompt, cwd, output_path, mcp_root=None, project=No
     return AdapterInvocation(report["harness"], argv, cwd, _vendor_env(), False, prompt,
                              requested, report["confirmed"], report["version"],
                              ACCEPTANCE_PROFILE if source_blind else REPORT_PROFILE,
-                             executable_revision=report["executable_revision"])
+                             executable_revision=report["executable_revision"], compatibility=profile)
 
 
 def mcp_config(cwd, root, navigation_digest=None):

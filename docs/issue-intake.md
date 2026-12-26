@@ -17,6 +17,8 @@ python -I orchestrate.py intake --project PROJECT --source jira --file jira-issu
 python -I orchestrate.py intake --project PROJECT --source linear --file linear-issue.json
 ```
 
+For a new assignment, pass `--profile Delivery` to request that team explicitly. Without an explicit profile, intake follows the [project’s starting team](user-guide.md#create-an-assignment). A source refresh leaves the existing team intact.
+
 The preview shows the proposed local assignment and the upstream provider, issue ID, key, URL, title, status, update time and description. Each JSON document is limited to 512 KiB. Descriptions retain up to 16,000 characters and carry a digest of the full normalized text. Jira rich descriptions retain readable text. Review the source fields as data from the service or export. For a file import, those fields come from the file you supply.
 
 Repeat the chosen command with `--apply PREVIEW_DIGEST`, using the `preview_digest` printed by that preview.
