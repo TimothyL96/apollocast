@@ -8,7 +8,7 @@
 
 | Route | Control and metering | Apollo position at `73c4211` |
 | --- | --- | --- |
-| Installed coding agent | The child harness builds context and calls tools. Its supported sign-in or key determines usage. | [Current adapters](harness-comparison.md#wrapper-harness-and-billing) include a restricted, ephemeral Codex route using ChatGPT sign-in and a restricted Claude Code report using a Console key. Neither gives Apollo native context management. |
+| Installed coding agent | The child harness builds context and calls tools. Its supported sign-in or key determines usage. | [Current adapters](harness-qualification.md) include a restricted, ephemeral Codex route using ChatGPT sign-in and a restricted Claude Code report using a Console key. Neither gives Apollo native context management. |
 | Direct API key | Apollo builds requests. The API organization, endpoint and model determine request, token and spending limits. | Planned under 2F.6. A provider can credit the account without changing the rate limit. |
 | Direct use of an eligible ChatGPT plan | The app obtains separate permission for eligible Responses requests. Apollo can assemble every input and decide which local function requests to execute. This uses the user's existing allowance or available credits subject to plan controls. | Documented provider path. No Apollo integration or approval established. |
 | Native SDK or app server | Apollo can drive a session, steer or resume where exposed. The child may still own the actual loop even if it uses the same login as a direct connection. | Qualify each operation independently under 2F.8. Do not infer it from the provider name. |
@@ -59,13 +59,7 @@ Treat concurrency, rate and spend as separate constraints. Put a reservation on 
 
 First ask what decision is blocked. If a test is missing, run it. If a trace is huge, keep its failure, location and a scoped reference. If the model keeps repeating a disproven diagnosis, present the contradiction or switch to a fresh investigation. More history alone cannot fix a missing observation.
 
-1. Apply the [intake rules](harness-design.md#consolidate-before-scheduling). Preserve each message and its disposition. Split “why did it fail, don't ship, and add a test later” into an answer, an immediate restriction and queued work. The restriction reaches the write gate even if the model is busy.
-2. Pin the actual goal, outstanding requests, negations, scope, unknown effects and acceptance tests verbatim with IDs. Keep tool call/result pairs intact. Subtract this input, tools, reserved output and expected next observation from usable capacity before ranking optional evidence. If a required item cannot fit, pause the affected operation.
-3. Shorten old observations first. [Observation masking](https://arxiv.org/abs/2508.21433) provides a cheap baseline. Summarize only when the next step needs it. [Constraint loss research](https://arxiv.org/abs/2610.31778) motivates checking each pinned obligation after compaction. [Retrieval research](https://arxiv.org/abs/2608.15008) motivates testing harm from extra context. Never let the summary decide that a request is finished.
-4. Publish a checkpoint against the observed task revision and covered ID ranges. Replay uncovered events, including gaps below the latest sequence. Revalidate the active owner, permissions and workspace before releasing any action. If the revision changed during generation, rebase the view or discard it. Keep the provider's opaque continuation separate from the readable handoff.
-5. Start a fresh attempt after a route change, invalid continuation or persistent loop that contradicts new evidence. Resume from the approved brief, current tree, open decisions and checks. Retain the same user-facing task. With a one-shot wrapper, offer the next brief and show that native delivery is unknown.
-
-See [context construction](harness-design.md#building-the-next-context), [burst delivery evidence](harness-comparison.md#why-a-burst-can-feel-reliable-or-disappear) and [team invalidation](agent-callable-teams.md#when-the-user-changes-the-brief) for the records behind this policy.
+Follow the [message routing rules](harness-design.md#consolidate-before-scheduling), [context budget and recovery algorithm](harness-design.md#select-compact-and-recover) and [team invalidation example](agent-callable-teams.md#when-the-user-changes-the-brief). Compare [observation masking](https://arxiv.org/abs/2508.21433) against summarization. Measure [constraint loss](https://arxiv.org/abs/2610.31778) and [harm from excess retrieval](https://arxiv.org/abs/2608.15008) separately.
 
 ## How far can a better harness lift a model?
 

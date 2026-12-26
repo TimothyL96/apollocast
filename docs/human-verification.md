@@ -62,6 +62,8 @@ Use the [platform matrix](platform-support.md), [native evidence guide](harness-
 
 ### P12.1
 
+[Release criteria and original scope](project-history/apollo-audit-ledger.md#p12--full-end-goal-integration-and-release-acceptance-g11)
+
 **Integrated capability and user-journey matrix.** Reconcile the research index, four design/research documents and feature map to concrete parent/child acceptance evidence. Demonstrate clean setup, native capability preflight, headless solo/fresh and Quick/Recommended/Custom; reusable user-defined roles/presets, exact/minimum/adaptive participation, independent multi-team and nested organization, context/knowledge isolation plus active sharing, observer variants, candidate workflow and manual/rule adaptive actions; HQ graph/trace/replay and review/export; Research Lab variant/repeat/compare/save and G10 recommendation/override/rollback. Include a deterministic no-LLM scenario and qualified native paths, same frozen approval, persistence/reopen, failure and cancellation. Check all supported advanced controls are functional, accessible and composable, not merely labels; no forced advanced mode for ordinary users. Record evidence by ID with actual route and unsupported/unknown limits. A missing required capability is not waived by an intermediate release. Include the full [Custom architecture builder](design-research.md#custom-architecture-builder) and [channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) round trips, accessible editing and actual scoped message/observer evidence in the final matrix.
 
 ### P12.2

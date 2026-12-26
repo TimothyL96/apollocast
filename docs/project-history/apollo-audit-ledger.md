@@ -1,5 +1,11 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Active roadmap and reference cleanup
+
+Base `76ee234`. Removed completed rows from the active backlog. Original checkpoints remain here for [execution](#closure-1-internal-packets-execution-completeness), [native capabilities](#closure-2-internal-packets-native-capability-completeness), [code intelligence](#batch-2e-code-intelligence-and-semantic-mcp) and [product experience](#closure-3-internal-packets-product-experience-and-engineering).
+
+Windows, Python 3.12.7. `python -I -B tests/verify.py --pattern` passed `test_documentation.py` (2) and `test_verification.py` (7). Compared with the base, all 30 implementation and five optional IDs retain their order. The research index retains 11 open questions. Documentation only.
+
 ## 2026-12-26 | Code search, headless agents and repeated corrections
 
 Baseline `aed5b41`. The [research index](../research-index.md#open-harness-questions) retains eight existing topics and adds three on user corrections, index selection and graph discovery. [The reproducible map exercise](../code-search-and-headless-agents.md#what-the-current-call-limit-hides) used committed source and synthetic scopes. Eight inputs produced seven nonempty call lists. The current 256-record selection covered three files and 73 distinct callee strings. Round robin covered seven and 109, dropping 30 earlier names. Reserving up to 32 exact matches before distributing remaining slots kept at least one hit for each of 249 known names. Three needed more pages. The published Python block reproduced these counts. No measured effect on model performance follows from the exercise.
@@ -504,7 +510,7 @@ Read-only review of `c4a26ec` and [all seven jobs](https://github.com/TimothyL96
 
 **Broad discovery:** Linux Python 3.13.5 compile-first discovery completed successfully: 390 tests, 370 passed, 20 skipped, zero failures, 619.080s. Discovery started before the final atomic deadline/disclosure refinements and new nested/recipient tests; the changed paths were rerun by the focused modules above. No claim of exact-final-tree full discovery or hosted CI success.
 
-**Remaining:** G08 is not yet fully implemented or accepted. General dynamic request admission/cancellation/backpressure and descendant budgets, full population/session/workspace lifecycle, broader observer/decision/admitted action policies and complete Custom vertical slices remain substantive open requirements, alongside earlier native/platform/browser qualification and implementation gaps. Do not label them CI-only; preserve P08-P10 and end goal. See [TODO](../../TODO.md#p10--collective-execution-and-bounded-adaptive-policy-o21-o23), [collective guide](../collective-execution.md) and [decisions](apollo-decisions.md).
+**Remaining:** G08 is not yet fully implemented or accepted. General dynamic request admission/cancellation/backpressure and descendant budgets, full population/session/workspace lifecycle, broader observer/decision/admitted action policies and complete Custom vertical slices remain substantive open requirements, alongside earlier native/platform/browser qualification and implementation gaps. Do not label them CI-only; preserve P08-P10 and end goal. See [P10 criteria](#p10--collective-execution-and-bounded-adaptive-policy-o21-o23), [collective guide](../collective-execution.md) and [decisions](apollo-decisions.md).
 
 ## 2026-12-01 | G08 governed in-run request slots and optional quorum (acceptance open)
 

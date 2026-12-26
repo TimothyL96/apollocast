@@ -8,9 +8,7 @@ Worker creation, branching, memory and caching all have close precedents. A usef
 
 ## What an agent can ask for today
 
-At `73c4211` the [local interface](local-delegation.md#request-approve-start-review) exposes a scoped saved target, proposal or review request, status and released result. A requester can use `apollo_list_team`, `apollo_propose_task` or `apollo_request_review`, then `apollo_get_status`. Only the designated recipient can read `apollo_get_result`. Evidence requests have separate release rules. An ordinary saved report or supported fixed check is a narrow assignment. The caller cannot freely compose a team, edit a repository, issue grants, approve itself or start arbitrary jobs.
-
-The separate [managed v3 path](local-delegation.md#runtime-authored-questions-and-bounded-fan-out) accepts one to eight distinct requests against individually granted, pinned single-report templates. Collection follows review of the source. Admission and Start are distinct, including when collection also admits the child. Configured root limits cover depth, total children and parallel attempts. [Managed requests](../run_engine/managed_requests.py) and [integration tests](../tests/test_collective_integrated.py) are the starting points. This is stronger than a flat list of workers and narrower than general agent-directed creation.
+A [local caller](local-delegation.md#request-approve-start-review) can propose saved work and inspect scoped status. Only the designated recipient sees released results. The separate [managed fan-out contract](local-delegation.md#runtime-authored-questions-and-bounded-fan-out) binds requests to individually granted report templates. Neither lets a caller create arbitrary teams, grant permissions or launch jobs. See [managed requests](../run_engine/managed_requests.py) and [integration fixtures](../tests/test_collective_integrated.py).
 
 ## What to take from competing systems
 

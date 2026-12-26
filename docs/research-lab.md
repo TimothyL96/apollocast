@@ -1,10 +1,10 @@
 # Research Lab
 
-[Batch 4](../TODO.md#post-g11-closure-sequence) aims to bring an editable recommendation into ordinary planning. The [swarm experiment](scientific-research.md#9-biology-neuroscience-and-evolution) illustrates how a comparison could inform it. The example has no measured outcome.
+[Batch 4](../TODO.md#batch-4--strategy-and-research-lab) aims to bring an editable recommendation into ordinary planning. The [swarm experiment](scientific-research.md#9-biology-neuroscience-and-evolution) illustrates how a comparison could inform it. The example has no measured outcome.
 
 Research Lab is optional for ordinary engineering work. It compares actual approved run evidence and records scientific limitations. It is not a model trainer, a second scheduler, a native subscription manager, or a source of fabricated performance results.
 
-The proposed [harness refinement comparison](scientific-research.md#proposed-engineering-comparison) asks whether changing a configuration beats retrying it at equal cost. It describes a future experiment and adds no runtime mode.
+[Everyday comparisons](design-research.md#where-apollo-could-earn-repeat-use) cover practical team decisions. The proposed [harness refinement comparison](scientific-research.md#proposed-engineering-comparison) asks whether changing a configuration beats retrying it at equal cost. It describes a future experiment and adds no runtime mode.
 
 ## Current routes and authority
 
@@ -41,17 +41,21 @@ Use `python orchestrate.py research <action> --project <registry-project> --incl
 
 Joint pass requires both task outcome and applicable mechanism evidence. Unknown or unavailable observations are not passes or zero resource usage. Results retain all planned cells, known counts and planned-rate bounds. Manual screening has separate selected-block analysis and all-planned analysis. Worst/best all-planned effect bounds include missing repeat blocks and are separate from observed-point estimates and bootstrap uncertainty. Paired effects weight each benchmark task equally, with repeats nested in that task; 95% percentile bootstrap intervals use 2,000 seeded task-cluster resamples when at least two clusters are available. Small pilot intervals are exploratory, not proof of superiority. Factorial main effects and interactions use complete blocks; each contrast reports missing blocks and all-planned bounds. Pass@k is an exchangeable-repeat estimator, separate from observed any/all-repeat consistency. Selected-vs-oracle is a descriptive hindsight contrast over complete blocks, not achievable policy evidence. Claim Pareto output requires comparable complete joint outcomes and claim data. Local scheduler admission-time Pareto additionally requires complete timing observations for all cells; paired resource differences preserve actual known-pair counts, separate from task outcome coverage. Admission intervals exclude time between admissions, while summed claim durations can overlap. Neither measures matched compute, actual provider wall time, token costs or money. Per-field token reporting and coverage remain separate; unknown is not zero. Retained candidate checks are reconstructed through ordinary review; missing or conflicting evidence stays unknown. Invalid historical claim replay fails the mechanism criterion independently of evaluator status. Human approval is distinct from protected task pass. Sanitized export omits free text, raw paths, prompts, reports and credentials; stable local IDs remain linkable and are not anonymous.
 
+## Reproducible trials
+
+The planned [4A batch](../TODO.md#4a-reproducible-runs) extends P09.1b, P09.2a and P09.6a. Version the fixture, variant and trial together. Freeze revision, environment, task and mechanism criteria, protected checks, repeat group, seed support, instructions, tools, context, message timing, owner, allowed transitions, route, exposed settings, budget and permissions. Reject stale or incompatible inputs. Record observed deviations and unknowns.
+
+Run repeats through the existing scheduler and P09.6c with isolated workspace, memory, queue and cache conditions. Reserve capacity and reconcile cancellation, timeout and missing receipts. Require separate approval for live data, models and spending. Use P09.2c and G11 attribution for paired no-cost replay and sanitized export. Flag contamination. A retry, a new trial and viewing old evidence have different identities. Unbound older receipts remain descriptive.
+
 ## Planned minimal, guided and collective contrasts
 
 The [December 2026 research reconciliation](advanced-collective-research.md#27a-december-2026-update-model-directed-harnesses-and-runtime-assurance) adds an evaluation direction within P11.2-P11.4: compare qualified ordinary native solo, minimally guided/model-directed solo, structured solo and collective policies at matched task, evaluator, route settings and authority, recording actual context, guidance, tools, isolation and resource coverage. Separate individual factors where feasible and retain held-out results, failed cells and unknown measurements. Do not interpret external benchmark results as local observations, or substitute built-in check fixtures for native intelligence contrasts. These contrasts are **planned/blocked until eligible**, not new runnable Lab routes. Static/user-selected defaults remain independent of the eventual experiment results.
 
 ### Retaining developer instructions
 
-For [the harness comparison](harness-design.md#one-task-through-a-burst-and-a-restart), pin both the input order and the boundary where each message arrives. Separate single messages, repeated transmission of the same ID, intentional repeats, additive fragments, reversals, late corrections and updates to queued tasks. Keep the same candidate, approval limits and protected checks across the compared runs. Treat queue grouping, session continuation and cache state as separate factors.
+Use the [message replay cases and scoring rules](harness-design.md#replay-the-same-request-in-different-forms). Pin the boundary where each message arrives. Keep the candidate, approvals and protected checks fixed. Vary queue grouping, session continuation and cache state independently. Record receipt and decision latency, calls per burst, verification time, observed cache usage and the denominator of unobservable outcomes. An explicit prohibition violated by the patch fails the task.
 
-Trace each message through acceptance, task links, eligible turn, confirmed input if observable, requirement and deciding evidence. Count omitted constraints, incorrect merges and splits, stale actions, repeated effects and hidden pending items separately. Report latency to local receipt and to the first affected decision, calls per burst, verification time and observed cache usage. Keep denominators for unobservable outcomes. A fast response that violates an explicit prohibition fails the task.
-
-Use the existing registry for exact fixture, variant, environment, effort, sampling support, context, evaluator, ownership and exposure versions. Distinguish screening from full and held-out evidence. Keep the [existing P11 evidence and outstanding acceptance criteria](project-history/apollo-audit-ledger.md#p11--scientific-evaluation-and-research-lab-o22-o23). Apply the [original contrast and dependency details](https://github.com/TimothyL96/apollocast/blob/d859f5b0c1857c9881c887d2bd8a2881245cd126/TODO.md#batch-4--strategy-and-research-lab) alongside the current delivery order. The comparison must retain separate task and mechanism verdicts even if the task succeeds.
+Retain separate task and mechanism verdicts. Refer to the [P11 acceptance record](project-history/apollo-audit-ledger.md#p11--scientific-evaluation-and-research-lab-o22-o23) and [original contrast details](https://github.com/TimothyL96/apollocast/blob/d859f5b0c1857c9881c887d2bd8a2881245cd126/TODO.md#batch-4--strategy-and-research-lab) for the underlying requirements.
 
 ## When to remove guidance
 
@@ -69,6 +73,27 @@ The [four execution modes](architecture.md#planned-task-ownership-and-execution-
 2. Run separate equal-cost and equal-time comparisons. Charge helper work, handoffs, retries and integration. Keep missing usage explicit. Do not infer matched cost from equal activation counts. Compare a targeted solo self-check and a structured fresh start before attributing gains to collaboration.
 3. Measure the selected patch’s hidden-check outcome, incorrect approvals, reviewer effort and time to correct completion. Record duplicated investigation, lost evidence, conflicting edits and total usage. For competing solutions report whether any candidate passed separately from whether the owner picked it.
 4. Evaluate automatic choices on held-out projects against always using the strong solo route where eligible. Record missed opportunities as well as unnecessary expansions. Keep the simpler route when gains are uncertain. No comparison can relax approval or acceptance requirements.
+
+## Measurement and coverage
+
+[4B](../TODO.md#4b-controlled-comparisons) retains the research atlases, rights, source conditions, costs, negative findings and reproduction status alongside [registry metadata](#registry-and-experiment-workflow). Exclude superseded and withdrawn evidence from recommendations. Predeclare endpoints, worthwhile effect, repeats, balance, exclusions and budget. Protect hidden grading material and separate approved pilots from blocked comparisons.
+
+Change one mechanism before combining factors. Include direct and eligible native execution, fresh and continuous sessions, native delegation, minimal guidance and lower-cost alternatives. Cover G08 disclosure × replication, complementary facts, handoffs, observers, selectors, memory, judge order and [refinement versus retries](scientific-research.md#contrastive-harness-refinement).
+
+Link message outcomes to actual reviewer exposure, incorrect approvals, interventions and first useful result. Separate setup, probe, selection, reflection and recurring costs. Report raw counts, pass@k and consistency, interactions and paired effects with uncertainty clustered by task. Break down by work type, horizon, coupling, risk and observed settings. Keep whole-product comparisons distinct from matched time or spend. Retain difficult cases and quantify selection bias, missing coverage and errors against full results. Apply the [H1–H3 evidence rules](#g11-controlled-evidence-and-hypotheses) for power, attribution and blocked trials. An inconclusive comparison cannot establish improvement.
+
+## Comparison controls
+
+[4C](../TODO.md#4c-research-lab) extends P10.6c and the [headless contract](#headless-parity). Preview saved configurations, models, contexts, roles, edges, observers, repeats, participation and cumulative limits under the [registry workflow](#registry-and-experiment-workflow). Trace each task and mechanism verdict through messages, exposure, room, decisions, artifacts and replay. Show uncertainty, marginal cost, missing data and subset scope. Distinguish synthetic trials. Support authorized drill-down, accessible filters, pagination, narrow screens and CLI parity. Allow saving even an inconclusive variant without promoting a default.
+
+## Strategy selection and promotion
+
+[4D](../TODO.md#4d-strategy-and-learning) builds on the [current experimental controls](#experimental-optimization-g10). Reuse P10.6d profiles. Filter by eligibility, explain each helper's question, scope, tools and checks, and let the user edit or decline without dispatch. Respect explicit choices and provide a simple fallback.
+
+- Estimate capacity from dependencies, write overlap, complexity, context pressure and observed usage. Show coverage, calibration and drift. With insufficient data keep static defaults. Exploration is opt-in and bounded.
+- With P10.6b, reconsider the next action on a stall or quota change. Support abstention. Keep mandatory checks and require new approval for expanded scope. During search use P11.2d, freeze permissions and grading, and retain diverse variants, parent versions, changes and unsuccessful probes.
+- With P09.4e, propose lessons with sources, roles, conditions and counterexamples. Compare with the prior procedure and no procedure on independent tasks. Freeze retrieved material in held-out trials. Support edit, dismissal, adoption, retirement and rollback. No automatic installation. Scheduled consolidation uses [recurring work](harness-design.md#recurring-work).
+- Isolate candidate policies and procedures. Show regressions, losses, unnecessary delegation and insufficient evidence against a capable solo baseline. Require explicit promotion, preserve manual routes and track drift after adoption.
 
 ## Experimental optimization (G10)
 

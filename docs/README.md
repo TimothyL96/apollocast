@@ -2,9 +2,7 @@
 
 Working on the repository with a coding agent? Start with [AGENTS.md](../AGENTS.md) for the reading order, authority boundaries, verification and handoff.
 
-Follow the [illustrated workflow](workflow.md) from the first goal to a human decision. For planned changes, see [agent operations](design-research.md#agent-operations-across-runs), [everyday interaction](design-research.md#minimal-interface-for-everyday-work) and the [implementation sequence](../TODO.md#post-g11-closure-sequence).
-
-New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbench. [Run your first check](../examples/README.md#run-your-first-check) to see how an assignment becomes a plan, a run, and a verified receipt. [Concepts](user-guide.md#a-small-vocabulary) explain the shared UI and CLI terminology.
+Start with the [quick start](../README.md#quick-start), [first check](../examples/README.md#run-your-first-check) or [illustrated workflow](workflow.md). See [the product overview](../README.md#meet-apollo) and [terms used in the UI and CLI](user-guide.md#a-small-vocabulary).
 
 ## 🧭 Work through an assignment
 
@@ -15,12 +13,8 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Try the optional example crew voices | [Example crew voices](personas.md) |
 | Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
+| Explore planned harness behavior, code search, memory and agent teams | [Design and research by question](research-index.md#what-to-copy-and-where-to-differentiate) |
 | Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
-| Understand who controls the model loop, context resets and account usage | [Direct connections and installed agents](harness-comparison.md) · [Plan limits, compaction and model performance](harness-control-and-performance.md) |
-| Compare code search, IDE indexes, headless agents and graph tools | [Source comparison and local experiment](code-search-and-headless-agents.md) · [What to borrow](research-index.md#what-to-copy-and-where-to-differentiate) |
-| See how a calling agent could ask for a team and revise its work | [Agent-managed teams and evidence reuse](agent-callable-teams.md) · [Open research questions](research-index.md#open-harness-questions) |
-| Follow corrections, bursts and context resets through a task | [Planned harness behavior](harness-design.md) |
-| See how a task should resume across models | [Project memory and developer controls](code-graphs-and-memory.md) (planned) |
 | Find symbol references or caller files in a JVM project | [Code intelligence](code-intelligence.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
 | Request a bounded Apollo review from a local external session | [Local MCP delegation](local-delegation.md) |
@@ -56,18 +50,8 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 
 ## 🧠 End-goal design and scientific research
 
-New contributor or curious about the complete product? Start with the [product overview](../README.md#meet-apollo), then use the [research and design index](research-index.md) for the four core documents and focused studies. For the work sequence, use the [authoritative roadmap](../TODO.md).
-
-| Reference | Why read it? |
-| --- | --- |
-| [Design research](design-research.md) | Product experience, native integration, configuration and UI concepts. |
-| [Collective inference](collective-inference.md) | Runtime architecture, context, teams, decisions and verification. |
-| [Scientific research](scientific-research.md) | Broad scientific foundations and the original diagram atlas. |
-| [Advanced collective research](advanced-collective-research.md) | Mathematical optimization, information acquisition, reliability and controlled evaluation. |
+[Research index](research-index.md) · [Open questions](research-index.md#open-harness-questions) · [Diagram manifest](assets/research/README.md)
 
 ### Topic shortcuts and research provenance
 
-- [Design research](design-research.md) records the planned product direction, integration research and design decisions, including [proposed screen concepts](design-research.md#proposed-screen-concepts), [team and dependency views](design-research.md#reporting-hierarchy-and-work-dependencies-are-separate-views), [capability presets and inheritance](design-research.md#everyday-capabilities-consequential-actions-and-instruction-inheritance), [ACP/native capability selection](design-research.md#capability-first-integration-and-fallback), [native instruction controls](design-research.md#native-instruction-controls-are-route-specific), [shared provider identity](design-research.md#one-provider-multiple-harness-connections), [office building and capacity](design-research.md#building-and-room-views-for-concurrent-work-sessions), [managed versus native delegation](design-research.md#managed-team-versus-native-subagent-spawning), and [feature-map/verification guidance](design-research.md#maintain-a-feature-map-and-verification-skill). These are design references, not a statement of current support.
-- [Collective inference and adaptive harness architecture](collective-inference.md) consolidates the research rationale, proposed context/decision/runtime architecture, strategy modes, non-LLM decision mechanisms, scientific evaluation, local observability, competitor references and Research Lab. It is a design and research record, not current support or a parallel backlog. The [HQ/Research Lab interaction design](design-research.md#apollo-hq-graph-inspection-and-research-lab) describes planned experiences; [TODO](../TODO.md) owns open implementation work.
-- [Scientific foundations and research atlas](scientific-research.md) preserves the detailed scientific synthesis, original 25-vector-diagram package, study-specific results and limitations, algorithm catalogue, reproducible experimental design and links to the runtime/roadmap. New contributors should read the atlas for rationale, the design research for product behavior, collective inference for architecture and TODO for implementation authority. The [original diagram manifest](assets/research/README.md) indexes the supplied SVGs; all are concepts, not shipped screens or benchmark results.
-- [Advanced collective-intelligence research](advanced-collective-research.md) preserves the final 30-section focused research pass and 10 additional original SVGs: information loss and acquisition, algorithm portfolios, metareasoning, resource scheduling, raw/procedural memory, calibrated judgment, mechanism reliability, causal experiments and efficient benchmarking. Read after the earlier atlas; its [roadmap crosswalk](advanced-collective-research.md#appendix-a-design-to-roadmap-crosswalk) explains existing task ownership and [source audit](advanced-collective-research.md#appendix-b-source-status-and-corrections) distinguishes checked, reported and withdrawn evidence. No parallel backlog or new mandatory service.
+[Design references](research-index.md#2-reading-routes) · [Maintenance guidance](design-research.md#maintain-a-feature-map-and-verification-skill) · [Source audit](advanced-collective-research.md#appendix-b-source-status-and-corrections)

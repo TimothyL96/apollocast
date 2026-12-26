@@ -9,7 +9,13 @@ Built-in deterministic checks use Git and Python. [Project-owned Python checks](
 | GitHub Copilot | Discovery, startup diagnostic and [experimental opt-in managed ACP reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) on trusted POSIX or Windows Job Object lifecycle. Native configured account or BYOK. | Synthetic full scheduler report and protocol failure/cancellation fixtures on Linux; actual vendor flags, auth, provider, permissions and inference unverified. Disabled by default. |
 | Cline CLI / OpenCode | Discovery, startup diagnostic and [experimental opt-in managed reports](platform-support.md#g02-c-additional-native-reports-experimental-opt-in). Native configured provider and optional supported model settings. | Local profile/protocol fixtures; vendor flags, permission policy, startup, auth and inference unverified. OpenChamber not paired. |
 
-**Planned compatibility work.** [2F.0](../TODO.md#batch-2f-agent-operations) separates adapter compatibility from the exact binary and version approved for a run. Today the restricted Codex route still requires 0.166.0. The [proposed direct connection and interactive wrapper](harness-comparison.md#which-adapters-to-build-first) are separate from these jobs. A saved API key for a native report does not activate direct model execution.
+## Compatibility across upgrades
+
+Use one policy across discovery, CLI, Builder and dispatch. Probe permissions, configuration isolation and event formats with bounded read-only checks. Start with Codex report, edit, acceptance and MCP separately. Pin executable, version and observed capabilities to approval. Require new approval on drift. Keep drafts and offline replay available. Explain the missing operation and remedy.
+
+Cover the historical `0.166.0` contract, `0.179.0` as an unqualified comparison, compatible and breaking changes, malformed output, replacement and absence. Record actual support per operation.
+
+This is [planned work](../TODO.md#batch-2f-agent-operations). The table above governs current support. A saved API key for a native report does not activate [direct execution](harness-comparison.md#which-adapters-to-build-first).
 
 ## Single Codex report
 

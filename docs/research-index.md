@@ -1,47 +1,30 @@
 # Apollo Cast: research and design index
 
-**Reading map · 26 December 2026**
-
-The four core documents cover product design, architecture and research foundations. The focused studies below compare working systems and show how the product could use their ideas. Only the [roadmap](../TODO.md) sets implementation commitments.
-
-[Harness² and contrastive refinement](scientific-research.md#contrastive-harness-refinement) informs Batch 4. [SpannerCG and cross-repository discovery](scientific-research.md#shared-graph-discovery-with-spannercg) is an optional R03 investigation. Both entries distinguish upstream evidence from proposed Apollo experiments.
-
-[Project memory across sessions and models](code-graphs-and-memory.md) connects the developer experience to Anthropic’s memory research and five approaches to code discovery and durable knowledge. Additional providers remain optional.
-
-[Coding harness comparison](harness-comparison.md) connects Claude, Codex and neighboring products to the [message, tool and context design](harness-design.md). The [earlier market assessment](competition-threats-2026-12-23.md) covers swarm managers, developer complaints, licensing and distribution.
+Start with the question you need. [TODO](../TODO.md) owns implementation order. The [feature map](feature-map.md) covers current behavior.
 
 ## What to copy and where to differentiate
 
-**Optimize for finishing a changing task without making the developer repeat the brief.** The [interactive coding studies](harness-comparison.md#does-the-developer-have-to-repeat-the-instruction) measure a problem that patch-only scores miss. Preserve earlier work, make the next correction effective, and answer every question that is due. More tokens, helpers or a larger index can raise cost while leaving the mistake intact.
+Follow a correction across [intake](harness-design.md#consolidate-before-scheduling), [context](harness-control-and-performance.md#choosing-the-next-context), [affected workers](agent-callable-teams.md#when-the-user-changes-the-brief), [cached evidence](agent-callable-teams.md#cache-the-evidence-behind-a-decision) and [the answer owed](harness-design.md#check-the-answer-as-well-as-the-work). Individual mechanisms have precedents. The question is whether their combination reduces reminders and cost per accepted result across runtimes.
 
-| Step | Working precedent | Apollo recommendation and expected benefit |
-| --- | --- | --- |
-| Receive | [Claude Code, Codex and Pi](harness-comparison.md#why-a-burst-can-feel-reliable-or-disappear) | Save first, split into clauses and target current or queued work before dispatch. Give Stop its own control. A burst can mean one changed plan, several independent jobs and an immediate question. |
-| Find | [Copilot, Cursor, IntelliJ and SpannerCG](code-search-and-headless-agents.md#what-to-borrow-and-what-to-leave-out) | Prefer direct matches, use a change-aware index and show coverage. Fewer irrelevant reads leave room for requirements and counterexamples. |
-| Remember | [Compaction and recall](harness-control-and-performance.md#choosing-the-next-context) | Keep exact instructions, decisions, open questions and effects in a durable task record. Restore them on reset. Use a bounded view per decision. |
-| Reuse | [Prompt, tool and decision caches](agent-callable-teams.md#cache-the-evidence-behind-a-decision) | Keep stable prefixes, share only authorized observations and recheck the facts that supported a conclusion. Early invalidation can save a whole worker call. |
-| Delegate | [Agent-managed teams](agent-callable-teams.md#what-to-take-from-competing-systems) | An installed agent could ask for an outcome and revise a bounded team. Use independent checks for uncertain work. Avoid paying several workers to repeat the same lookup. |
-| Finish | [Work and answer checks](harness-design.md#check-the-answer-as-well-as-the-work) | Track the work product and the response owed to the user separately. Link the final candidate, checks and visible answer to the current requirements. A saved report does not answer a pending question. |
-
-**The proposed distinction is the connection across steps.** A single correction changes what the owner sees, what workers may still do, which cached conclusions survive, which queued jobs need new inputs and what the caller is owed. Existing systems already cover parts of this flow. The case for Apollo depends on fewer repeated corrections and lower cost per accepted result across different runtimes. No claim of market exclusivity follows from this review.
+[Claude Code, Codex and neighbors](harness-comparison.md) · [Code search and headless agents](code-search-and-headless-agents.md#what-to-borrow-and-what-to-leave-out) · [Team competitors](agent-callable-teams.md#what-to-take-from-competing-systems) · [Earlier market and licensing review](competition-threats-2026-12-23.md)
 
 ## Open harness questions
 
-The [comparison](harness-comparison.md) covers product behavior and the [runtime design](harness-design.md) describes how the parts fit. The remaining questions below identify evidence still missing. The last column points to related work, without approving new scope.
+These are gaps in the evidence. The last column identifies related work without adding commitments.
 
-| Topic | Finding and remaining question | Roadmap area |
+| Evidence | Still unknown | Related work |
 | --- | --- | --- |
-| [Installed agents and direct subscriptions](harness-control-and-performance.md#can-a-direct-loop-use-a-subscription) | An eligible ChatGPT plan can fund a direct loop. Confirm the distribution route for this license, user grants, models and permitted background or caller-initiated work. Native Claude usage and third-party direct API rules differ. | 2F.0, .6, .8 |
-| [Shared quotas](harness-control-and-performance.md#when-five-workers-share-one-allowance) | One account can fund several workers. Which limits and reset signals are observable when another client is spending too? How much capacity should stay available for steering and verification? | 2F.3, .4, P11.4b |
-| [Single messages, bursts and interruptions](harness-design.md#how-to-combine-a-burst) | Keep all accepted inputs and combine related work before dispatch. Measure lost clauses, incorrect merges, time to correction and starvation across single sends, sustained bursts, disconnects and Stop. | 2F.1, .5, .9, 3D.1–3 |
-| [Reset, memory and branches](harness-control-and-performance.md#who-decides-to-reset) | The loop owner controls the next working view within provider limits. Determine which resets and receipts each adapter exposes, which facts survive compaction and how to transfer a task without leaking old context. | 2F.2, .7, .8 |
-| [Agent-managed teams](agent-callable-teams.md#proposed-call-and-return) | Saved requests and reviewed fan-out exist. Which caller-proposed roles or teams are worth admitting, and when does the extra worker solve an independent problem? | 2F.1, 3D.2, P11.4a, .4d |
-| [Five mechanisms and competitors](agent-callable-teams.md#five-mechanisms-and-their-nearest-precedents) | Test the combined flow on a changing assignment. Can the caller see which decisions reopened, what survived and which instruction still needs evidence? | 2F.7, .9, 3D.3, P11.2c |
-| [Evidence and cache reuse](agent-callable-teams.md#cache-the-evidence-behind-a-decision) | A hand-specified example shows why missing dependencies matter. Measure unsafe reuse on real traces, the cost of rechecking rejected options, sibling launch delay and prefix savings by route. | 2F.7, P11.4b–f |
-| [Answer coverage and repeat requests](harness-design.md#replay-the-same-request-in-different-forms) | Compare one brief with the same requirements sent during tools, compaction and final publication. How often must the user repeat a clear instruction after the agent could have acted? | 2F.5, .9, 3D.2–3, P11.2b–c |
-| [Index selection and headless operation](code-search-and-headless-agents.md#what-the-current-call-limit-hides) | Local selection counts favor reserving exact hits. Check task correctness, warm and cold costs, freshness, JVM overloads and native headless availability on the target workloads. | 2F.7, P11.2b–d, R03 |
-| [Cross-repository discovery and graph storage](code-search-and-headless-agents.md#spannercg-graphql-and-local-graphs) | Compare local and published graphs, typed API reads and changed-file overlays. Which cross-service edges can be verified, what remains unknown, and at what size would a compact graph representation pay off? | P11.2a–d, R03 |
-| [Model and harness comparisons](harness-control-and-performance.md#a-fair-luna-and-astra-comparison) | Published results depend on model, task and budget. Establish where a smaller model meets the same acceptance standard, including failed attempts, escalation and team cost. | 4A–4D |
+| [Subscription access](harness-control-and-performance.md#can-a-direct-loop-use-a-subscription) | Distribution eligibility under this license, available models, grants and limits on background or caller-initiated use | 2F.0, .6, .8 |
+| [Shared quota](harness-control-and-performance.md#when-five-workers-share-one-allowance) | Observable limits, reset signals and reserve needed with other clients active | 2F.3, .4, P11.4b |
+| [Message grouping](harness-design.md#how-to-combine-a-burst) | Lost clauses, wrong merges, latency and starvation under bursts, reconnects and Stop | 2F.1, .5, .9, 3D |
+| [Continuity](harness-control-and-performance.md#who-decides-to-reset) | Adapter receipts, constraint retention after resets and isolation across transfers and branches | 2F.2, .7, .8 |
+| [Caller-managed teams](agent-callable-teams.md#proposed-call-and-return) | Which proposed roles, grants and independent assignments justify another worker | 2F.1, 3D.2, P11.4a, .4d |
+| [Changing an assignment](agent-callable-teams.md#five-mechanisms-and-their-nearest-precedents) | Whether the caller can identify reopened decisions, surviving work and missing evidence | 2F.7, .9, 3D.3, P11.2c |
+| [Cache reuse](agent-callable-teams.md#cache-the-evidence-behind-a-decision) | Invalid reuse on real traces, reconsideration cost, sibling delay and prefix savings by route | 2F.7, P11.4b–f |
+| [Repeated corrections](harness-comparison.md#does-the-developer-have-to-repeat-the-instruction) | Reminders needed after [equivalent messages](harness-design.md#replay-the-same-request-in-different-forms) arrive during tools, reset or publication | 2F.5, .9, 3D.2–3, P11.2b–c |
+| [Index selection](code-search-and-headless-agents.md#what-the-current-call-limit-hides) | Task correctness, warm and cold costs, freshness, JVM overloads and headless availability | 2F.7, P11.2b–d, R03 |
+| [Graph discovery](code-search-and-headless-agents.md#spannercg-graphql-and-local-graphs) | Verified cross-service edges, overlay accuracy and scale needed for compact graph storage | P11.2a–d, R03 |
+| [Model and harness comparisons](harness-control-and-performance.md#a-fair-luna-and-astra-comparison) | Where a smaller model meets acceptance at lower total cost with retries, escalation and team overhead included | 4A–4D |
 
 ## 1. The four documents
 
@@ -53,8 +36,6 @@ The [comparison](harness-comparison.md) covers product behavior and the [runtime
 | [Advanced collective research](advanced-collective-research.md) | Detailed scientific optimization and evaluation methods | Distributed information, communication fidelity, algorithm portfolios, metareasoning, information acquisition, resource scheduling, calibrated judges, procedural learning, causal experiments, mechanism reliability and the 10 supplied diagrams. |
 
 ## 2. Reading routes
-
-**New contributor, no prior context:** read the scientific research executive direction, then design research, then collective inference, then advanced collective research. Return to the relevant architecture and design sections before proposing implementation work. The [active post-G11 closure sequence](../TODO.md#post-g11-closure-sequence), parent/child acceptance status, original dependency-ordered delivery packets and full end-goal gate remain in the main TODO; this index does not create a second backlog.
 
 | Question | Starting point |
 | --- | --- |
@@ -72,8 +53,4 @@ The [comparison](harness-comparison.md) covers product behavior and the [runtime
 
 ## 3. Shared interpretation rules
 
-- The end goal is complete **configurable, qualified** execution: one agent or multiple teams; functional custom roles, reusable presets, scoped memory/context, distinct graphs, observers, controlled decisions, bounded adaptive actions and repeatable experiments. Advanced mechanisms are optional to activate, not optional roadmap outcomes.
-- Build supported mechanisms and user-directed controls first. Static defaults and saved user configurations are sufficient initially. Learned selection, sophisticated optimization and empirical superiority are not prerequisites for exposing qualified choices. Runnable experimental learning and optimization are still required end-goal work; evidence gates the promotion of improved defaults, not the existence of the configurable mechanisms.
-- Keep one runtime and one admission/authority model. Use established deterministic and native mechanisms where sufficient. Do not assume model, provider, account, deployment, hardware, tool capability or unrestricted capacity.
-- Treat the scientific documents as evidence and hypotheses, not instructions to implement every cited algorithm. Preserve study conditions and limitations, distinguish checked sources from reported, withdrawn or illustrative claims, and never present concepts as shipped behavior.
-- Product design owns intended interaction, collective inference owns proposed architecture, and the two research companions preserve the rationale and scientific method. Resolve disagreements explicitly; do not silently expand approvals, weaken protected verification or invent performance evidence. Only the main TODO owns work commitments and completion status.
+Use [the product direction](collective-inference.md#12-full-capability-first-optimal-selection-later) and [current scope](../TODO.md) to interpret proposals. Preserve study conditions and limitations. Keep proposals, measured results, illustrative examples and withdrawn claims distinct.

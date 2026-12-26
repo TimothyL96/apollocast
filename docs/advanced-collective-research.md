@@ -1164,7 +1164,7 @@ Those ideas give Apollo an actual scientific foundation for choosing how to thin
 | 5. Intelligent policies | Algorithm portfolios, learned routing, selective disclosure and adaptive allocation over qualified mechanisms |
 | 6. Advanced optimization | Value-of-computation planning, evolutionary graph search, continual learning, only after controlled validation |
 
-These are conceptual layers, not new batches or alternative acceptance criteria. In the original delivery sequence, G03 preceded G07, which establishes cognitive foundations and the headless trial contract; G04–G06 are intermediate usable checkpoints; G08 completes configurable execution; G09 delivers the Research Lab; G10 delivers runnable experimental recommendation, metareasoning, bounded optimization and procedure-learning paths; G11 reconciles the complete product and native/scientific acceptance. The [main TODO delivery packets](../TODO.md#dependency-ordered-delivery-packets) and P09-P11 child units assign verifiable implementation work, while P12 owns final reconciliation. Optional alternative algorithms are evaluated by evidence, not mandated implementations. Insufficient data keeps production defaults static; it does not eliminate the experimental learning capability. Manual and bounded rule-driven disclosure, coordination, memory, selection and adaptation do not wait for the learned policy.
+The [roadmap](../TODO.md) owns implementation order and [P12](human-verification.md#p121) covers acceptance. Alternative algorithms require evidence. Limited data keeps production defaults static while [experimental learning](research-lab.md#strategy-selection-and-promotion) remains in scope. Manual controls and bounded rules can ship independently of a learned policy.
 
 The architecture should accommodate sophisticated learning algorithms later, but its first intelligent defaults can be simple, inspectable and deterministic.
 
@@ -1351,7 +1351,7 @@ Now we have enough theory. The most interesting discoveries from this point onwa
 
 This appendix is Apollo's reconciliation of the supplied research with the already approved end goal. It is explanatory, not an independent backlog. Existing G01/G02 runtime, journal, planner, scheduler, source, review and acceptance boundaries remain authoritative until explicitly replaced and qualified. Manual control and deterministic policies are required capabilities; sophisticated statistical algorithms are later candidates. None may change mandatory authority, budgets or evaluation definitions.
 
-**How the results reach users.** [Batch 4](../TODO.md#post-g11-closure-sequence) connects reproducible runs (4A), controlled comparisons (4B), inspectable results (4C) and recommendations in ordinary planning (4D). A recommendation must explain what changes relative to a simpler route, what evidence supports it and where the evidence runs out. The [source comparison](design-research.md#what-the-public-source-shows) gives reasons to measure outcomes beyond the existence of an evaluation framework.
+Use the [promotion criteria](research-lab.md#strategy-selection-and-promotion) to explain the benefit and uncertainty of a recommendation against a simpler route. See the [source comparison](design-research.md#what-the-public-source-shows) for interpretation limits.
 
 | Research mechanism / section | Concrete contract and planned ownership |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Local MCP delegation
 
-G05's first implementation checkpoint lets a separately authorized external session request an exact saved Apollo review draft. Apollo, not the calling harness, owns the resulting approved run and its execution and review. The requester, target seat and result recipient are independent; no reporting-parent or native spawning relationship is inferred. This is a narrow external stdio bridge, not a general managed-agent/peer graph, native observation service or an unrestricted MCP proxy. See [remaining acceptance](../TODO.md#p08--apollo-as-a-local-mcp-server-o11).
+G05's first implementation checkpoint lets a separately authorized external session request an exact saved Apollo review draft. Apollo, not the calling harness, owns the resulting approved run and its execution and review. The requester, target seat and result recipient are independent; no reporting-parent or native spawning relationship is inferred. This is a narrow external stdio bridge, not a general managed-agent/peer graph, native observation service or an unrestricted MCP proxy. See [P08 scope and evidence](project-history/apollo-audit-ledger.md#p08--apollo-as-a-local-mcp-server-o11).
 
 ## Prepare a bounded request
 

@@ -1,6 +1,6 @@
 # Apollo Cast
 
-Plan software work in a local Git project, assign tasks to coding agents, and review the evidence before exporting a patch. Start with a CSV check that needs no AI account.
+Apollo Cast is a local coding harness for Git projects. Run checks, delegate to supported installed agents and review patches. The [roadmap](TODO.md) adds direct model execution and live steering.
 
 [Quick start](#quick-start) · [Screen-by-screen guide](docs/workflow.md) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Roadmap](TODO.md) · [License](LICENSE)
 
@@ -25,11 +25,7 @@ Try a [local check](examples/README.md#run-your-first-check), [investigate with 
 
 ## Beyond orchestration
 
-The [Research Lab](docs/README.md) supports controlled comparisons. Broader strategy optimization remains on the [roadmap](TODO.md). The [research index](docs/research-index.md) separates design proposals and illustrative results from shipped behavior. Explore the diagrams of [coordination patterns](docs/assets/design/readme-intelligence-patterns.svg) and [illustrative quality and cost tradeoffs](docs/assets/research/23_quality_cost_pareto_frontier.svg).
-
-The [roadmap](TODO.md) keeps installed coding agents and adds an [Apollo-controlled coding loop](docs/harness-design.md) for direct model connections. Both will let one owner track corrections, queued requests and evidence through a restart. Today Apollo runs local checks and wraps supported agents. Direct model calls and live steering are planned.
-
-The [Batch 4 goal](TODO.md#post-g11-closure-sequence) is to recommend a suitable way to tackle a task and explain the tradeoffs before you approve it. For a small change, one coding agent may be enough. For a risky change, a second proposal or an independent check may earn its cost. [How we would compare these approaches](docs/design-research.md#where-apollo-could-earn-repeat-use).
+Use the [Research Lab](docs/research-lab.md) to compare approved work. See [coordination patterns](docs/assets/design/readme-intelligence-patterns.svg) and [illustrative tradeoffs](docs/assets/research/23_quality_cost_pareto_frontier.svg) for the design behind [planned strategy recommendations](TODO.md#4d-strategy-and-learning).
 
 <a name="quick-start"></a>
 
@@ -58,7 +54,7 @@ Review the setup preview before `--apply`. Keep the terminal open, choose **Setu
 | Custom teams and Live Office | Typed graphs, nested groups, directed disclosures, bounded request/reply, observers, candidate review and replay. Only explicitly approved adaptive actions and managed descendant allowances can run. |
 | Research Lab | Immutable benchmark records, paired/multi-arm/factorial local-check experiments, retained candidate comparisons, screened tasks and experimental strategy advice with reviewed promotion and fallback. |
 
-The first check does not require native inference. To use an installed CLI, [check the selected runtime](docs/harness-qualification.md#metadata-only-runtime-check) before approving a job. Native execution, broader adaptive coordination, procedural learning and full cross-platform/browser acceptance still have [qualification limits](docs/harness-qualification.md) and [open requirements](TODO.md). The illustrations above are concepts, not captured product screens or measured performance. [Current capability map](docs/feature-map.md). The original G01-G11 implementation checkpoints are complete; full acceptance is not. The [remaining work sequence](TODO.md#post-g11-closure-sequence) tracks implementation. [Human verification](docs/human-verification.md) covers manual checks and release review.
+The first check needs no AI account. Before running an installed agent, [check its supported operations](docs/harness-qualification.md#metadata-only-runtime-check). See [current capabilities](docs/feature-map.md) and [release requirements](docs/human-verification.md).
 
 <br>
 
@@ -67,11 +63,6 @@ The first check does not require native inference. To use an installed CLI, [che
 ## 📚 Explore further
 
 [Documentation index](docs/README.md) · [Research index](docs/research-index.md)
-
-| Product & architecture | Science & research |
-| --- | --- |
-| [Product design](docs/design-research.md) | [Scientific research](docs/scientific-research.md) |
-| [Collective inference](docs/collective-inference.md) | [Advanced collective research](docs/advanced-collective-research.md) |
 
 <br>
 

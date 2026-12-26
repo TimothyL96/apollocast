@@ -15,13 +15,7 @@ A user asks to rename a JVM method. During indexing they add “keep the old cli
 
 ## What exists in Apollo
 
-| Source at the baseline | Actual boundary | Consequence |
-| --- | --- | --- |
-| [Foundation](../run_engine/foundation.py), [repository map](../run_engine/repository_map.py) | Approved source, bounded Python syntax, static imports and call hints, a small run/job-scoped cache and a separate reviewed candidate view. Suppresses uncertain bindings. | Useful navigation. File-order truncation and unsupported languages can hide real calls. See the [local experiment](#what-the-current-call-limit-hides). |
-| [Navigation](../run_engine/navigation.py), [SCIP reader](../run_engine/scip.py), [IntelliJ adapter](../run_engine/intellij.py) | An approved report can use a pinned symbol lookup or an inspected saved-project query. Caller results are scoped files. The IDE route checks a clean snapshot and compatible operations. | No general IDE control, automatic indexing, unsaved-buffer coverage or open-ended agent query loop. A reviewed result remains tied to its revision. |
-| [Retrieval](../run_engine/retrieval.py), [memory](../run_engine/memory.py) | Bounded lexical excerpts, captured context, saved claims, visibility checks, redaction, removal and preservation records. | Good sources for a fresh handoff. A claim that was true last week still needs a current premise. |
-| [Proposals](local-delegation.md), [execution](collective-execution.md), [installed adapters](../run_engine/adapters.py) | Existing headless runs and reviewed delegation have grants and limits. External callers request saved work. Managed requests have a separate bounded path. | A lead inventing arbitrary roles or launching unrestricted tools would exceed the current contract. |
-| [Issue import](../issue_intake/sources.py) | Accepts a saved Linear GraphQL response. | A file parser supplies no live GraphQL client or code graph. |
+See [the existing map, navigation and memory boundaries](code-graphs-and-memory.md#what-apollo-already-knows), [IDE query limits](code-intelligence.md) and [scoped delegation](local-delegation.md). The [issue importer](../issue_intake/sources.py) accepts saved Linear GraphQL responses. It supplies no live graph service. The [experiment below](#what-the-current-call-limit-hides) measures the map's current selection limits.
 
 ## What to borrow and what to leave out
 

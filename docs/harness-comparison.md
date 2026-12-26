@@ -4,9 +4,7 @@
 
 [Delivery order](../TODO.md) · [Runtime design](harness-design.md) · [Earlier market and licensing review](competition-threats-2026-12-23.md) · [Memory and code discovery](code-graphs-and-memory.md)
 
-**Keep installed coding agents and build an Apollo-controlled loop.** The reason to own the loop is the ability to honor a correction before a write, carry it through context resets and show its effect on a reviewed patch. A wrapper remains useful when the developer already has an eligible CLI, an approved environment or a workflow worth keeping. Use one task and one set of receipts across both.
-
-**Where to spend engineering time first.** A CLI upgrade can block existing users before they send anything. Keep the compatibility repair alongside durable intake. Both routes need the same owner, routing, limits and recovery, so build those common records once. Reuse the installed runtime when it exposes enough control. Take on a direct loop for tasks that need predictable tool boundaries. A direct route costs more to maintain because it must absorb provider protocol changes, usage accounting and tool safety. Start with one provider and a scripted fixture. Avoid a gateway, a fleet scheduler and a new vector service for the first working fix.
+Use [installed agents](harness-qualification.md) for eligible native workflows. An [Apollo-owned loop](harness-design.md#running-a-coding-turn) is justified where a correction must block the next tool action and the installed agent exposes no such control.
 
 This comparison uses upstream product documentation, selected release source, public incident reports and published research. Source establishes mechanisms. Incident reports suggest failure cases. Neither provides a reliability ranking. The design decisions below are proposed for Apollo. No third-party implementation was imported.
 
@@ -14,18 +12,9 @@ This comparison uses upstream product documentation, selected release source, pu
 
 A model predicts a response or requests a tool. A coding harness decides what to send, runs permitted tools, returns observations, handles interruptions and checks the result. A wrapper invokes another harness. Apollo already controls admission, evidence and review around native jobs. Direct access adds responsibility for the individual model and tool steps.
 
-| Path | Who advances the conversation? | Access and limits | Apollo today |
-| --- | --- | --- | --- |
-| Installed Codex | Codex | The [Codex client](https://developers.openai.com/codex/auth/) supports eligible ChatGPT sign-in and separately metered API access. Programmatic use has its own guidance. | The [restricted adapter](../run_engine/adapters.py) pins `0.166.0`, `chatgpt` and ephemeral execution. It excludes inherited API keys. Historical live evidence is narrow. |
-| Installed Claude Code | Claude Code | The [native product](https://code.claude.com/docs/en/authentication) has several access paths. Product integration and direct API credentials have different rules. | Apollo passes a Console API key to a restricted report job. No subscription login route. The scheduler evidence is synthetic. This is already a wrapper using an API key. |
-| Copilot, Cline, OpenCode | Native agent | Depends on the selected agent, configured account, model and deployment. | [Experimental opt-in reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) with limited evidence. Discovery does not establish permission. |
-| Direct API key | Apollo | The API organization and model set limits. Eligible linked credits can pay for some API use. Local inference would use its own capacity. | Planned. The client must run the tool loop. |
-| Direct connection using a native plan | Apollo | [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart) allows eligible apps and users to authorize Responses calls against an existing plan. [Access conditions and limits](harness-control-and-performance.md#can-a-direct-loop-use-a-subscription) differ from API key billing. | Research only. No Apollo integration or confirmed distribution eligibility. |
-| Local checks | Apollo runs the pinned tool | No model account needed. | Available for supported checks. |
+Show the runtime, model and endpoint, credential source and payer, and observed limits and reset time in previews and receipts. [Codex](https://developers.openai.com/codex/auth/) and [Claude Code](https://code.claude.com/docs/en/authentication) each support multiple authentication paths. Apollo's [supported operations](harness-qualification.md) are narrower.
 
-Keep four fields visible in preview and receipts — **runtime**, **model and endpoint**, **credential source and payer**, **observed limits and reset**. Never infer a subscription from a CLI name, free use from local installation, or unlimited use from a key. [ChatGPT and API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) are managed separately. Honor [OpenAI](https://developers.openai.com/api/docs/guides/rate-limits) and [Anthropic](https://platform.claude.com/docs/en/api/rate-limits) retry signals. A temporary throttle can wait. An exhausted plan or revoked credential needs an explicit decision. Switching routes cannot erase prior usage.
-
-[Anthropic’s integration guidance](https://code.claude.com/docs/en/legal-and-compliance) distinguishes a user authenticating inside the native product from a third-party application offering Claude.ai login or intermediating subscription credentials. Keep native authentication in its supported flow. Use approved API or cloud credentials for application-owned calls. Never extract browser cookies, reuse a native login token as a general API key or silently change the payer. The same principle applies to Codex-specific credentials.
+Use the [plan and API comparison](harness-control-and-performance.md#can-a-direct-loop-use-a-subscription) for eligibility, [accounting rules](harness-design.md#limits-and-failure-recovery) for throttling, and the provider references for [billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform), [OpenAI limits](https://developers.openai.com/api/docs/guides/rate-limits) and [Anthropic limits](https://platform.claude.com/docs/en/api/rate-limits).
 
 ## Why a burst can feel reliable or disappear
 
@@ -81,16 +70,7 @@ Keep four fields visible in preview and receipts — **runtime**, **model and en
 
 **Claude Code has a different stack.** [Session storage](https://code.claude.com/docs/en/how-claude-code-works) records messages, tool uses and results locally. Resume loads a session. Compaction makes a shorter working history and can lose details. [Project instructions and auto memory](https://code.claude.com/docs/en/memory) supply durable guidance. The documented startup limit for the `MEMORY.md` entry is the first 200 lines or 25 KB, whichever comes first. Copy the small index and on-demand detail. Do not place authorization in editable prompt text.
 
-| What changed? | Who controls it? | What Apollo should keep |
-| --- | --- | --- |
-| Context limit | Model and provider define limits. The harness consumes part of the budget with tools, policy, history and outputs. | A per-request budget with space for the result and next decision. |
-| Compaction | A harness can select or summarize material. The provider may do part of it and a model may write the summary. | Exact active constraints, a recent tail, unresolved actions, covered message IDs and access-checked links to originals. |
-| Fresh conversation | A harness or user starts over and selects what to carry. The model can recommend a reset. | Same task and owner, fresh context built from an authorized checkpoint, preserved costs and approval lineage. |
-| Native resume | The installed runtime or service reconstructs its own session if supported. | Confirm session, project and revision before trusting old observations. Redo stale checks. |
-| Project recall | The application retrieves durable, scoped material across tasks. | Versioned decisions, corrections, counterexamples and evidence with visible selection and removal controls. |
-| Prefix cache expired | Provider evicts reusable computation. | Send the same authorized context. Expect a latency or price difference. No reason to forget the task. |
-
-[Anthropic’s compaction API](https://platform.claude.com/docs/en/build-with-claude/compaction) documents server-generated summaries on demand or at a threshold. [OpenAI’s compaction API](https://developers.openai.com/api/docs/guides/compaction) supports server-side and standalone compaction and can return an opaque encrypted item. Preserve the provider’s required continuation format inside that adapter and maintain a separate human-readable handoff for route changes. [Anthropic’s long-running harness work](https://www.anthropic.com/research/harness-design-long-running-apps) also describes deliberate fresh starts with structured handoff. Use a reset for a reason, never just because a timer fired.
+For context windows, summaries, resets, memory deletion and cache expiry use the [control matrix](harness-control-and-performance.md#who-decides-to-reset). On native resume confirm the session, project and revision before relying on previous observations. [Restore task constraints](harness-design.md#select-compact-and-recover) independently of provider state.
 
 ### What a cache hit buys
 

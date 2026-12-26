@@ -1,6 +1,6 @@
 # How Apollo should run a coding task
 
-**Design for [2F and 3D](../TODO.md#post-g11-closure-sequence).** [Current behavior](feature-map.md#boundaries-before-2f-and-3d) · [Product and research sources](harness-comparison.md)
+**Design for [2F](../TODO.md#batch-2f-agent-operations) and [3D](../TODO.md#batch-3d-everyday-workflow).** [Current behavior](feature-map.md#boundaries-before-2f-and-3d) · [Product and research sources](harness-comparison.md)
 
 A developer sends “fix the parser”, adds four constraints while tests run and closes the app. On return, the useful answer is which constraints made it into the patch, which are still open and whether it is safe to continue. A long transcript alone cannot answer that.
 
@@ -20,6 +20,12 @@ In an idle task, Send starts planning or continues within the approved scope. Se
 Show **Saved locally**, then **Sent**, then **Included** only with evidence of the matching runtime input. An acknowledgement may prove only that the provider queued it. Show **Waiting for confirmation** on a dropped connection. Treat **Addressed** as a separate claim with a reply, change or check attached. A message can contain several requirements. Keep each unresolved part open. A batch badge expands to the individual texts and outcomes. Never label input “understood” based on delivery.
 
 An ordinary status question stays a message unless the developer chooses the progress control. Explicit mode and target always outrank inference.
+
+## Task ownership and transfer
+
+Use separate IDs for task, agent, role version, owner generation, conversation, run, attempt and action. Expose rename, pause, restart and retirement in Builder and the CLI. Preserve decisions, evidence and pending work. Reject stale changes and superseded owners. Before dispatch record the exact target, arguments, precondition and approval under the [action reconciliation rules](architecture.md#planned-action-reconciliation).
+
+A helper returns findings. Only a reviewed transfer can replace the owner. Increment the generation atomically, reject racing transfers and inherit no grants. Surface blockers, paused owners, cycles and review limits. Keep dissent and independent review separate. Rebuild the [recipient brief](code-graphs-and-memory.md#coming-back-to-work) with the decision's author, rationale, scope, revision and effective time. Resolve concurrent changes without losing either source.
 
 ## Message intake and ordering
 
@@ -156,6 +162,8 @@ Extend [adapter preparation](../run_engine/adapters.py) and [capability reportin
 
 Reuse [existing amendment checks](../run_engine/amendment.py) for changes outside the approved envelope. Preserve cumulative history and reservations. If the existing contract cannot carry the proposed change, hold it for a new approved plan. A direct tool loop must never turn a user message into an implicit grant.
 
+Exercise the complete loop with a scripted provider and one direct API adapter. Include scoped reads, serialized candidate edits, repair, cancellation, failure receipts and independent review. Keep approval and Start separate.
+
 The [scheduler](../run_engine/scheduler.py) still admits and settles one attempt. The direct adapter advances that attempt one model response or tool batch at a time. A wrapper delegates those steps to the installed agent and reports only observable boundaries. A local deterministic job can still run alone.
 
 1. **Prepare.** Pin the approved repository snapshot, candidate, tool schemas, allowed inputs, runtime, account reference, usage envelope and stop conditions. Give one owner the goal, constraints, available tools, relevant files and definition of done. Omit forced roleplay and mandatory planner handoffs. Recheck input authorization for new text and attachments.
@@ -164,9 +172,15 @@ The [scheduler](../run_engine/scheduler.py) still admits and settles one attempt
 4. **Observe.** Record results or explicit skips for every call. Preserve protocol ordering and IDs before appending new user text. Store large results as scoped artifacts. At every boundary drain corrections, suppress stale proposed writes and identify pending questions. A denied action gets a reason and a permitted alternative. If the same failing action repeats against unchanged evidence, stop that retry path.
 5. **Repair and review.** Apply proposals to an isolated candidate with [existing edit handling](../run_engine/edits.py). Run checks on the resulting tree. Feed authorized failures back to the owner within the remaining call, token, time and retry limits. Keep protected answers and blind checks separate. Invalidate affected results when the candidate changes. [Review](../run_engine/review.py) joins requirements to the exact evidence and conflicting findings. Block unsupported success and export only after the existing verdict.
 
-A real-time steer is an optimization. The common contract is the next safe decision boundary. An opaque one-shot process can receive no new text until another attempt. Stop requests cancellation and blocks subsequent actions Apollo controls. If a task requires prevention of a hidden native write, the route is ineligible before it starts.
+A real-time steer is an optimization. The common contract is the next safe decision boundary. Reject a route if the task requires preventing a hidden native write that Apollo cannot intercept.
+
+### Installed agent sessions
+
+Expose start, events, steering, interruption and resume independently in the [session adapter](harness-comparison.md#which-adapters-to-build-first). Bind input to the expected native turn and reconcile reconnects. Show any hidden boundary. Keep a one-shot job's new input pending for a fresh approved attempt and offer cancellation. A process handle alone proves neither delivery nor control of tools. Reject incompatible operations before launch.
 
 ### Limits and failure recovery
+
+Reserve atomically across runs. Attribute the owner, helpers, retries, summaries, cached input and checks to their agent. Keep outstanding reservations and queued work through restarts, duplicate receipts and window changes. Show overlapping limits, alert thresholds and known resets. Refuse unenforceable spend caps or silent changes of account, model or payer.
 
 Partition accounting by project, account route, provider limit group and time window. Check concurrent slots, requests, input and output tokens, remaining plan allowance and protected checks independently. One response may create further billable calls. Reserve before each controlled call, charge observed use once by ID and hold uncertain commitments. A local step cap cannot enforce a hard monetary limit inside a metered opaque session.
 
@@ -177,6 +191,10 @@ Partition accounting by project, account route, provider limit group and time wi
 | Broken stream after dispatch | Reconnect at a supported cursor or retrieve status. Never repeat an uncertain tool call to reconstruct a reply. Show what remains unknown. |
 | Interrupted while checking a change | Keep the candidate. Record incomplete checks. Recheck the same tree on an authorized resume or invalidate results on change. |
 | Worker returns after transfer | Reject old-generation progress. Link late evidence to the original action and reconcile before the new owner may repeat it. |
+
+### Recurring work
+
+Preview, enable, pause and cancel a recurrence with a time zone, expiry, occurrence limit and missed-run policy. Deduplicate by [occurrence and schedule revision](design-research.md#agent-operations-across-runs) through clock changes and restart. Before dispatch recheck owner, revision, limits, pending messages, unresolved actions and permission. Show missing approval. A local timer makes no model calls and installs no service.
 
 ## Building the next context
 
@@ -207,6 +225,8 @@ Offer separate controls for **Compact conversation**, **Start fresh on this task
 - **Application cache.** Memoize only reproducible reads. Include project, role and audience, source or candidate digest, tool and schema version, arguments and access revision in the key. Revalidate scope and invalidate on edits, retirement, redaction or permission change. Never reuse a previous side effect, approval, or passing test as proof about a different tree.
 - **Continuation state.** Keep provider-native resume tokens and opaque compacted items on their original authorized route. Keep a readable checkpoint outside that route. If a tool or permission is removed, invalidate stale definitions even if it costs a cache miss. Never replay private material to warm a cache.
 - **Accounting.** Record observed total, cached read, cache creation, fresh input and output separately according to each provider’s accounting rules. Avoid double counting subsets. Report unknown fields as unknown. Track first-token time, full-turn latency, summary cost and hit rate over eligible input. Use [provider-specific controls](harness-comparison.md#what-a-cache-hit-buys) only when supported.
+
+For both direct and visible wrapper inputs, exercise repeated resets, a correction arriving during compaction, missing telemetry, revoked access, an oversized tool result and a cold cache. Compare the surviving obligations to the original messages.
 
 ## One task through a burst and a restart
 

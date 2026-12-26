@@ -12,7 +12,7 @@ Apollo Cast is a local-first coding harness. The [current direction](harness-des
 
 [Current architecture](architecture.md) | [Harness qualification](harness-qualification.md) | [Current tool model](tools.md) | [Live Office](live-office.md) | [Engineering backlog](../TODO.md)
 
-**Customization-first clarification (2026-11-29):** the full qualified runtime and its manual controls are the end goal, including custom roles, multiple teams, context/memory, observers, graph and bounded action/decision policies. The initial chooser can offer static presets and saved personal defaults. Building these mechanisms does not wait for comparative research or a learned picker. G04-G06 provide an intermediate usable checkpoint; G08 completes all qualified collective controls in the same guided/HQ/profile experience, G09 delivers user experiments and save-to-profile reuse, G10 delivers runnable optimization and recommendation paths with static fallback, and G11/P12 reconciles the complete product and actual qualification. The [delivery packets](../TODO.md#dependency-ordered-delivery-packets) and [final acceptance](../TODO.md#p12--full-end-goal-integration-and-release-acceptance-g11) are the only implementation sequence and acceptance checklist. See [capability-first direction](collective-inference.md#12-full-capability-first-optimal-selection-later) and [TODO](../TODO.md).
+Follow the [capability-first direction](collective-inference.md#12-full-capability-first-optimal-selection-later). Custom roles, teams, memory, observers and bounded decisions must remain manually configurable before learned selection is available. See [open work](../TODO.md) and [release acceptance](human-verification.md#p121).
 
 ## 1. Scope and decisions
 
@@ -314,6 +314,12 @@ Paperclip puts [New Task and Inbox](https://github.com/paperclipai/paperclip/blo
 2. **Make the next decision obvious.** In Live Office, lead with work needing attention. A row such as “API checks · Waiting for schema · View blocker” should open the relevant evidence directly. Keep the visual room and list synchronized.
 3. **Keep approval explicit.** Show the revision, affected files, permissions, limits and unresolved checks before approval. Let users expand graph details, tool settings and raw events when needed. Never infer consent from saved preferences.
 4. **Use space deliberately.** Give the task title the widest column. Align owner and status, use restrained dividers and pair color with text. On narrow screens move secondary fields into details, preserve the primary action and let long paths wrap. Avoid nested cards and repeated summaries.
+
+**Acceptance for the everyday workflow.** Align [current entry points](architecture.md#planned-task-ownership-and-execution-modes), including CLI and issue intake. Preserve project defaults, explicit teams, Custom graph, checks-only work and the CSV demo. Show the runtime, payer and [composer controls](harness-design.md#what-the-developer-sees). Allow regrouping of waiting input, context exclusions and team changes before approval. Preview each recipient's context, selection reasons and size. Restore focus, draft, last decision and pending work on return. Handle invalid profiles and project switches.
+
+Derive progress from events. Surface the target, latest observation, quota risk, duplicate work or missed occurrence in actionable rows. Preserve filters and selection across Office, list and evidence, including empty, stale and replay states. Never offer a blind retry of an uncertain effect.
+
+Connect each request to its answer, candidate diff, revision, applicable checks, counterevidence and reproducible decision. Show permission lifetime and warnings. Block stale approvals, missing or irrelevant evidence and unresolved effects. Include cited navigation, selected Markdown export and reviewed import. Update [illustrations](workflow.md) and browser coverage with each change. Cover keyboard, reduced motion, desktop and 390 px layouts without clipped controls or horizontal page scroll.
 
 For a first-use comparison, observe whether a maintainer can start a draft, find a blocker and explain an approval without prompting. Record time, wrong turns and missed warnings. A faster approval that hides a risk is a failure.
 
