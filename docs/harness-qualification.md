@@ -9,7 +9,7 @@ Built-in deterministic checks use Git and Python. [Project-owned Python checks](
 | GitHub Copilot | Discovery, startup diagnostic and [experimental opt-in managed ACP reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) on trusted POSIX or Windows Job Object lifecycle. Native configured account or BYOK. | Synthetic full scheduler report and protocol failure/cancellation fixtures on Linux; actual vendor flags, auth, provider, permissions and inference unverified. Disabled by default. |
 | Cline CLI / OpenCode | Discovery, startup diagnostic and [experimental opt-in managed reports](platform-support.md#g02-c-additional-native-reports-experimental-opt-in). Native configured provider and optional supported model settings. | Local profile/protocol fixtures; vendor flags, permission policy, startup, auth and inference unverified. OpenChamber not paired. |
 
-**Planned compatibility work.** [2F.0](../TODO.md#batch-2f-agent-operations) will separate adapter compatibility from the exact binary and version approved for a run. Today the restricted Codex route still requires 0.166.0. Offline fixtures do not require that installation.
+**Planned compatibility work.** [2F.0](../TODO.md#batch-2f-agent-operations) separates adapter compatibility from the exact binary and version approved for a run. Today the restricted Codex route still requires 0.166.0. The [proposed direct connection and interactive wrapper](harness-comparison.md#which-adapters-to-build-first) are separate from these jobs. A saved API key for a native report does not activate direct model execution.
 
 ## Single Codex report
 

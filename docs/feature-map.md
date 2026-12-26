@@ -4,6 +4,8 @@ The [implementation sequence](../TODO.md#post-g11-closure-sequence) tracks produ
 
 ### Boundaries before 2F and 3D
 
+[Current adapters](../run_engine/adapters.py) invoke installed agents. The [route manifest](../run_engine/capabilities.py) does not offer native steering, session resume, fork or compaction. [Structured restart](cognitive-foundation.md#structured-restart) prepares a fresh report. The [task inbox, direct model loop and long-session context controls](harness-design.md) are planned. Existing addressed job messages cannot deliver live user corrections.
+
 [Run recovery](../run_engine/recovery.py), [claims](../run_engine/scheduler.py) and [activation limits](../run_engine/contracts.py) apply to existing execution. [Cross-run ownership and scheduling](../TODO.md#batch-2f-agent-operations) remain planned. The [Builder](../tests/builder-browser.mjs) and [Office](../tests/office-browser.mjs) journeys cover existing screens. They do not qualify the [planned task and review flow](../TODO.md#batch-3d-everyday-workflow).
 
 ### Code intelligence

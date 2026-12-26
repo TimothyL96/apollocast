@@ -9,6 +9,8 @@
 | Evidence | Public release records, source, product documentation, community discussions and Apollo’s saved screens. No comparative installations, timed usability study, customer interviews or reproduced benchmarks. |
 | Implementation owner | [Canonical roadmap](../TODO.md#post-g11-closure-sequence). This review records findings and hypotheses. |
 
+**Updated direction.** The [harness comparison](harness-comparison.md) supersedes the earlier recommendation about who controls model turns. Keep wrappers and add a direct path for corrections, tools and context management.
+
 ## What Apollo Cast should do
 
 **Manage a cast of coding agents from one task to one defensible decision.** A developer should be able to use the agents they already have, choose who owns the work, see what each helper knows, and review a result without reading every conversation.
@@ -145,4 +147,4 @@ Today Apollo has [controlled execution](feature-map.md), [bounded memory](cognit
 | Review competing changes | Open the relevant diff and independent findings first. Show omissions, disagreement and extra cost against a strong solo route. | A leaderboard based on a model grading itself |
 | Repeat useful work | Let a developer save an approved procedure and bound when it can wake up. | A company simulator, a general issue tracker or an unrestricted background worker |
 
-The strategic choice is to own the task lifecycle across engines. Integrate existing coding loops through explicit capabilities. A new raw model client, universal plugin host or second execution engine would add maintenance without solving a specific missing step here.
+The original assessment favored delegation of all model turns. The [later runtime design](harness-design.md) identifies a concrete reason to control them directly as well. A correction must be able to stop a proposed write before dispatch, survive a reset and remain visible in review.

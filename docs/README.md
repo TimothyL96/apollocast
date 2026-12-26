@@ -16,6 +16,8 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 | Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
 | Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
 | Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
+| Understand who controls the model loop and what an account pays for | [Wrapper and direct connection comparison](harness-comparison.md) |
+| Follow corrections, bursts and context resets through a task | [Planned harness behavior](harness-design.md) |
 | See how a task should resume across models | [Project memory and developer controls](code-graphs-and-memory.md) (planned) |
 | Find symbol references or caller files in a JVM project | [Code intelligence](code-intelligence.md) |
 | Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
@@ -41,7 +43,7 @@ New to Apollo Cast? The [quick start](../README.md#quick-start) opens the workbe
 - [Platform and integration foundation](platform-support.md) explains current platform boundaries, local detection and the structured protocol candidate. [Native capability inventory](tools.md#inspect-native-capabilities) explains the G03-A descriptive manifests, explicit diagnostics, source freshness and profile preview boundaries.
 - [Harness support and qualification](harness-qualification.md) records supported routes and evidence from live and synthetic trials.
 - [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
-- [Open work](../TODO.md) tracks remaining engineering and qualification, including the [active post-G11 closure sequence](../TODO.md#post-g11-closure-sequence), original dependency-ordered packets and full end-goal gate.
+- [Open work](../TODO.md#post-g11-closure-sequence) tracks implementation. [Human verification](human-verification.md) covers qualification and release decisions.
 
 <a name="project-history"></a>
 

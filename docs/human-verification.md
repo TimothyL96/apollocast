@@ -6,6 +6,8 @@ Automated regression tests stay with the change they cover. Runtime approval, sc
 
 ## Everyday work after 2F and 3D
 
+Once available, follow the [parser correction and restart](harness-design.md#one-task-through-a-burst-and-a-restart) on the applicable direct and wrapped routes. Compare visible receipts with the original messages, the actual candidate and its checks. Record whether Stop, queued input, a cold cache, missing usage and an unavailable native operation are explained accurately. Treat each route’s evidence separately.
+
 Once available, follow a recurring task from its next due time through a paused owner, a reviewed handoff and an approval decision. Check that the visible owner, budget period, missing cost and reason for waiting agree with the records. Try the same decision by keyboard in the list and from the room. Record any lost draft, ambiguous status, duplicate work or inaccessible warning. Distinguish a queued occurrence from a started attempt.
 
 ## Everyday recommendations after Batch 4

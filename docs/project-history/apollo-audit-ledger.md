@@ -1,5 +1,11 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Coding harness roadmap and message handling
+
+Baseline `d859f5b`. [Product comparison](../harness-comparison.md) and [runtime design](../harness-design.md) inform the [backlog](../../TODO.md). Preserved all 25 implementation IDs and five optional IDs. Added 2F.5–9 for intake, direct turns, context, interactive adapters and routing. Thirty implementation items remain. Human qualification stays separate.
+
+Documentation checks on Windows, Python 3.12.7, using `python -I -B tests/verify.py --pattern` with `test_documentation.py` (2 passed) and `test_verification.py` (7 passed). Both exited 0. A separate in-memory design exercise retained 67 steering and 33 later messages from 100 unique sends plus retries. A single cursor would hide 33. Of 360 serialized orders of snapshot, commit, two steers, Stop and follow-up, 168 admitted stale work without the version and stop checks and zero with them. Of 630 orders of two arrivals, their routing completions, one claim and two finishes, 344 allowed stale work with routing-time checks alone and zero with pending IDs recorded at receipt. The two counts describe distinct small models under explicit targeting. They establish neither production error rates nor live concurrency guarantees. No product code, provider execution, browser run or new qualification.
+
 ## 2026-12-26 | Active roadmap and orchestration boundaries
 
 Moved completed packet records and partial P11 evidence from `716a92f` into the [delivery appendix](#delivery-record-through-716a92f). The [tracker](../../TODO.md) retains all 25 open implementation items and five optional items. [Competitor source review](../competition-threats-2026-12-23.md#who-owns-the-next-action) clarifies 2F observability and recovery, 3D decisions and optional R03 integration. No runtime or qualification changes.

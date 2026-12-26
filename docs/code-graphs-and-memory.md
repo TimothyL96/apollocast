@@ -4,6 +4,8 @@
 
 Apollo Cast should let a developer close the laptop, change models tomorrow and pick up the same engineering decision. The project keeps the reasoning, the evidence and the unfinished work. One owner stays responsible even when the developer asks other agents to investigate.
 
+[Long-session context](harness-design.md#building-the-next-context) explains how to carry exact corrections and waiting work through compaction, a cold cache or a change of route. The [source comparison](harness-comparison.md#how-long-conversations-survive) separates session history from durable project knowledge.
+
 ## Coming back to work
 
 Imagine you paused a change to an event producer. On Monday you reopen the task and select a different eligible model. The planned **Resume** view starts with this brief.

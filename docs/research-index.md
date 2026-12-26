@@ -8,7 +8,7 @@ These four complementary documents explain the complete intended Apollo product,
 
 [Project memory across sessions and models](code-graphs-and-memory.md) connects the developer experience to Anthropic’s memory research and five approaches to code discovery and durable knowledge. Additional providers remain optional.
 
-[Competitive threats and startup assessment, 23 December 2026](competition-threats-2026-12-23.md) covers swarm managers, developer complaints, licensing, distribution and proposed adoption measures.
+[Coding harness comparison](harness-comparison.md) connects Claude, Codex and neighboring products to the [message, tool and context design](harness-design.md). The [earlier market assessment](competition-threats-2026-12-23.md) covers swarm managers, developer complaints, licensing and distribution.
 
 ## 1. The four documents
 
