@@ -125,6 +125,9 @@ def approval_inputs(plan):
     assignment = plan["assignment"]
     checkpoint = plan["review"]
     inputs = {key: plan[key] for key in ("satisfaction", "workspace_slots", "project_slots", "run_slots")}
+    if "task_memory" in plan:
+        inputs["saved memory"] = dict(owner=plan["task_memory"]["owner"], count=len(plan["task_memory"]["notes"]),
+                                      digest=digest(plan["task_memory"]["notes"]))
     if "task_inputs" in plan:
         inputs["task steering"] = {"revision": plan["task_inputs"]["revision"],
                                    "inputs": [item["sha256"] for item in plan["task_inputs"]["messages"]]}
@@ -195,7 +198,7 @@ def criteria_impact(previous, following, carried):
 
 
 def preview(project, db, project_db, workspace, run, handoff, spec):
-    from . import task_inbox, tasks
+    from . import scoped_memory, task_inbox, tasks
 
     row = journal.get_run(db, project, workspace, run)
     prior = json.loads(row["plan"])
@@ -225,7 +228,7 @@ def preview(project, db, project_db, workspace, run, handoff, spec):
         task = tasks.read(db, link["project"], link["task"])
         if task["active_run"] != run or tasks.ownership(task) != json.loads(link["pin"]):
             raise Conflict("The reviewed run no longer has its original task owner. Preview a fresh task plan.")
-        if task_inbox.revisions(db, task)["steering_revision"]:
+        if task_inbox.revisions(db, task)["steering_revision"] or scoped_memory.has_session(db, task):
             target_task = task["id"]
     proposed = planner.make_plan(project, assignment, spec, workspace=workspace, allow_unready=True,
                                  task=target_task)
@@ -367,7 +370,12 @@ def perform(project, run, *, handoff, spec=None, approval=None):
         with journal.connection(workspace) as db, database(project, read_only=True) as project_db:
             db.execute("BEGIN")
             project_db.execute("BEGIN")
-            return preview(project, db, project_db, workspace, run, handoff, spec)[0]
+            result, plan = preview(project, db, project_db, workspace, run, handoff, spec)
+            if "task_memory" in plan:
+                from . import task_memory
+                result["task_memory"] = plan["task_memory"]
+                result["memory_notes"] = task_memory.preview(plan)
+            return result
 
     validate(HASH, approval, "amendment digest")
     with journal.connection(workspace) as read_db, database(project, read_only=True) as project_db:

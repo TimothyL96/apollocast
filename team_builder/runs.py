@@ -166,6 +166,9 @@ def plan_inputs(project, args, approving):
     readiness = {key: readiness_text({k: v for k, v in info.items() if k != "executable"})
                  for key, info in planner.readiness(plan, project).items()}
     preview = dict(plan_view(plan, full_text=True), review_checkpoint=review_checkpoint(plan))
+    if "task_memory" in plan:
+        from run_engine import task_memory
+        preview["memory_notes"] = task_memory.preview(plan)
     if "task_context" in plan:
         from run_engine import task_context
         with journal.connection(journal.location(project)) as db:
@@ -312,7 +315,7 @@ def plan_view(plan, *, full_text=False):
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
-                **{name: plan[name] for name in ("preservation", "exchange", "series", "task", "task_context", "occurrence") if name in plan},
+                **{name: plan[name] for name in ("preservation", "exchange", "series", "task", "task_context", "task_memory", "occurrence") if name in plan},
                 **({"task_decisions": [dict(id=entry["id"], version=entry["version"], commit=entry["commit"],
                                             **({key: instruction_text(entry[key]) for key in ("summary", "rationale")}
                                                if full_text else {}))

@@ -161,6 +161,9 @@ def execute(args, project):
                       workspace_registry=str(registration.registry_path()))
         from . import advice
         result["advice"] = advice.describe(project, plan, result["readiness"])
+        if "task_memory" in plan and args.approve is None:
+            from . import task_memory
+            result["memory_notes"] = task_memory.preview(plan)
         if prepared is not None:
             result["preparation"] = prepared
     elif args.action_proposal is not None:

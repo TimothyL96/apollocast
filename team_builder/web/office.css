@@ -175,6 +175,12 @@ main { width: min(1350px, 91.5%); margin: 0 auto 44px; }
 #review-return-jobs label { grid-template-columns: 1fr auto; align-items: center; overflow-wrap: anywhere; }
 #review-evidence { margin-block-start: 18px; }
 #review-evidence > :not(summary) { margin-block-start: 9px; }
+#inbox-scoped-list > details { border-block-start: 1px solid var(--rule); }
+#inbox-scoped-list p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#inbox-scoped-status { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+#inbox-scoped-status:empty { display: none; }
+#inbox-scoped-editor :is(input,select,textarea) { max-width: 100%; }
+.preview-memory-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 520px) { .office-navigation { grid-template-columns: minmax(0, 1fr); } }
 .room, .empty-room { min-width: 0; }
 .empty.without-studio { display: block; }

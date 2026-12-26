@@ -81,9 +81,32 @@ For a local answer, submit `task answer TASK --revision REV --steering-revision 
 
 To publish a bounded subset of due answers, pass `--partial` or set `partial: true` on the answer request. Only the cited versions are closed, so a large answer set can be completed in several publications. An explicit Steer answer clause may include `before_work: true`. Obvious wording such as “tell me why first, then add the note” also sets this order. While that answer is due, keep using read-only reports and publish the answer before approving or performing edits, merges or native tool actions for that task. A queued clause takes effect after promotion.
 
+## Memory in chat
+
+Type “Remember that older readers still use the original flag” in Office. **Remember in this chat** saves the preference in one click. **Save elsewhere** lets you choose a wider audience. Confirmation clears the exact memory command without sending it as work. Anything you type while it saves stays in the composer. Ordinary messages and tool output never become preferences on their own.
+
+| Choose | Available to |
+| --- | --- |
+| This chat | The current owner and conversation, including after reopening the app. Restarting the task or transferring ownership starts a different conversation. |
+| Folder | Eligible owner jobs in this project with approved file or edit paths beneath the exact folder. `src/api` matches `src/api/v1/routes.py` and excludes `src/api-old/routes.py`. |
+| This project | Eligible owners across this project's chats, including new tasks. |
+| All projects | Eligible owners in any project on this local OS account. Keep secrets and project details out of this scope. |
+
+**Memory updated** confirms a local write. An exact repeat returns **Memory already saved**. Open **Memory** to inspect, edit or forget entries. Its count includes available folder notes. **Preview for this chat** uses the saved assignment draft and keeps the current conversation. The plan shows exactly which notes apply and who would receive them. Approval and Start remain separate. A save never injects text into an active request.
+
+Apollo chooses up to 16 memories within 16 KiB of encoded data for a plan. Chat preferences come first, then deeper matching folders, project and general preferences. Recent versions win ties. Equal text is sent once per job. The preview reports omissions. Current instructions take priority. Recall requires an owner report or edit with assignment notes enabled. Delegated plans, other seats, reviewers, acceptance, merges, observers and local checks receive no automatic memory.
+
+```sh
+python -I orchestrate.py context save TASK --revision REVISION --scope folder --folder src/api --text "Keep both response formats"
+python -I orchestrate.py context show TASK --scope auto
+python -I orchestrate.py context forget TASK --revision REVISION --scope folder --note NOTE --version 1
+```
+
+Use `session`, `folder`, `project` or `general` when saving. To correct a memory, repeat `save` with its scope, `--note` and `--version`. Use `plan --task TASK` to continue that chat. The saved plan pins references. A correction or removal blocks further use of a stale version. Forget clears every local body for that note and prevents reconstructing past prompts from it. A prior recipient, output or backup may still hold a copy.
+
 ## Project notes and compact context
 
-In Office, expand **Message** and **Notes and context**. Save a decision and its rationale for the current project agent. Search and select notes. Preview the exact owner, text, count of covered instructions and encoded size. Saving the context affects the next plan. Review that plan separately before approval and Start. A helper, a merge job, an independent acceptance job and a local check receive no project notes.
+Use **Private notes and context** for a decision you want to select manually for one project agent. Search and select notes, then preview the recipient, text, covered instructions and size. Save the context for the next plan. The [automatic memory controls](#memory-in-chat) are separate.
 
 ```sh
 python -I orchestrate.py context show TASK
@@ -95,7 +118,7 @@ python -I orchestrate.py context forget TASK --revision REVISION --note NOTE --v
 
 Use `context save` with `--note` and `--version` to correct a note. `context compact TASK` without a selection previews a checkpoint with no notes. The local checkpoint stores exact message references, current ownership and up to eight recent attempt references. Older history stays in the journal. Later instructions are read from their current versions on every plan. A race during preview requires a fresh preview. This does not compact the provider's internal session.
 
-Project notes are scoped to an agent. Search uses literal matches and adds an in-memory FTS5 ranking from 16 notes when available. Only IDs and rank keys enter the ranking cache. Editing or forgetting a selected note invalidates that context. Forget removes text across local note versions and keeps audit hashes. It cannot erase copies from past recipients, outputs or backups. Use a fresh checkpoint to continue. A fresh conversation requires a new note selection.
+Private notes are scoped to an agent. Search uses literal matches and adds an in-memory FTS5 ranking from 16 notes when available. Only IDs and rank keys enter the ranking cache. Editing or forgetting a selected note invalidates that context. Forget removes text across local note versions and keeps audit hashes. It cannot erase copies from past recipients, outputs or backups. Use a fresh checkpoint to continue. A fresh conversation requires a new manual selection.
 
 Historical review checks the original prompt proof against the approved checkpoint and its exact note versions. Later selections and edits can leave that proof verifiable while the original note bytes are retained. Forgetting a note keeps the recorded digest and prevents reconstruction. A new dispatch requires approved current context.
 

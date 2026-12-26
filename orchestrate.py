@@ -173,7 +173,7 @@ def main():
                             ("run", "start, inspect or control an approved local run"),
                             ("task", "inspect and control durable task ownership"),
                             ("amend", "preview or approve selective rework of a reviewed candidate"),
-                            ("context", "review task context and manage project notes"),
+                            ("context", "manage scoped memory and private task context"),
                             ("agent", "manage project agents and their availability"),
                             ("quota", "inspect and configure shared account usage limits"),
                             ("trial", "preview, run or replay paired no-paid local-check fixtures"),

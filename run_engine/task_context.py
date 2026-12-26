@@ -12,7 +12,7 @@ import sqlite3
 from team_builder.model import string
 from team_builder.store import Conflict, Missing
 from tool_catalog.checks import digest
-from . import journal, tasks, task_inbox
+from . import journal, tasks, task_inbox, task_memory
 
 
 MAX_NOTES = 256
@@ -301,6 +301,7 @@ def freeze(db, row):
 
 def problem(db, row, plan):
     try:
+        task_memory.check(db, plan, row)
         if freeze(db, row) != plan.get("task_context"):
             return "The selected context changed. Review a fresh plan."
     except Conflict as error:
@@ -308,6 +309,13 @@ def problem(db, row, plan):
 
 
 def recipient(plan, job):
+    """Compare exactly what this job inherits when resuming or carrying evidence."""
+    checkpoint = _checkpoint(plan, job)
+    refs = task_memory.recipient(plan, job)
+    return dict(checkpoint=checkpoint, memory=refs) if refs else checkpoint
+
+
+def _checkpoint(plan, job):
     checkpoint = plan.get("task_context")
     if (
         not checkpoint
@@ -321,26 +329,31 @@ def recipient(plan, job):
 
 
 def render(project, plan, job):
-    checkpoint = recipient(plan, job)
-    if not checkpoint:
+    checkpoint = _checkpoint(plan, job)
+    if not checkpoint and not task_memory.recipient(plan, job):
         return ""
-    workspace, key = tasks.scope(project)
-    if key != plan["project"]:
+    configured = tasks.scope(project)
+    if not configured or configured[1] != plan["project"] or str(configured[0]) != plan["workspace"]:
         raise Conflict("The recipient project changed")
+    workspace, key = configured
     with journal.connection(workspace) as db:
         db.execute("BEGIN")
-        row = tasks.read(db, key, plan["task"]["id"])
-        if problem(db, row, plan):
-            raise Conflict("Review the changed task context")
-        data = material(db, row, checkpoint)
-    return _render_material(plan, data)
+        if "task" in plan:
+            row = tasks.read(db, key, plan["task"]["id"])
+            if problem(db, row, plan):
+                raise Conflict("Review the changed task context")
+        recalled = task_memory.render(db, plan, job)
+        if checkpoint:
+            recalled += _render_material(plan, material(db, row, checkpoint))
+        return recalled
 
 
 def historical(db, plan, job):
     """Rebuild an already dispatched proof from its exact retained note versions."""
-    checkpoint = recipient(plan, job)
+    recalled = task_memory.render(db, plan, job, historical=True)
+    checkpoint = _checkpoint(plan, job)
     if not checkpoint:
-        return ""
+        return recalled
     if not journal.exists_table(db, "task_checkpoints") or not journal.exists_table(db, "project_notes"):
         raise Conflict("The historical context checkpoint is unavailable")
     key, owner = plan["project"], plan["task"]
@@ -358,7 +371,7 @@ def historical(db, plan, job):
         if note is None or note["body"] is None or note["hash"] != ref["hash"] or digest(note["body"]) != ref["hash"]:
             raise Conflict("A historical note version was forgotten or changed")
         selected.append(dict(ref, body=note["body"]))
-    return _render_material(plan, dict(prior=dict(record["prior"]) if record["prior"] else None, notes=selected))
+    return recalled + _render_material(plan, dict(prior=dict(record["prior"]) if record["prior"] else None, notes=selected))
 
 
 def _render_material(plan, data):
@@ -374,6 +387,9 @@ def configure(parser, command):
     parser.add_argument("action", choices=("show", "compact", "save", "forget"))
     parser.add_argument("id", help="task ID")
     parser.add_argument("--revision")
+    parser.add_argument("--scope", choices=("session", "folder", "project", "general", "auto"),
+                        help="Save to an explicit scope, or use show --scope auto for available memory")
+    parser.add_argument("--folder", help="Project-relative directory for folder memory")
     parser.add_argument("--note")
     parser.add_argument("--version", type=int)
     parser.add_argument("--text")
@@ -389,7 +405,8 @@ def execute(args, project):
 
     params = {
         k: getattr(args, k)
-        for k in ("id", "revision", "note", "version", "text", "query", "selected", "approval", "after", "limit")
+        for k in ("id", "revision", "note", "version", "text", "query", "selected", "approval", "after", "limit",
+                  "scope", "folder")
         if getattr(args, k) is not None
     }
     if args.action == "compact":

@@ -336,13 +336,13 @@ sys.exit(work(Path(project), run, revision))
     await click("#dialog-body button.primary");
     await wait("!document.querySelector('#inspect-dialog').open");
   }
-  async function holdReply(action, nextPageOf = null) {
+  async function holdReply(action, nextPageOf = null, group = "runs") {
     await js(`(() => {
       const original = window.fetch;
       const reply = window.officeTestReply = {};
       const gate = new Promise(resolve => { reply.release = resolve; });
       window.fetch = async (...args) => {
-        if (args[0] !== '/api/runs-' + ${literal(action)}) return original(...args);
+        if (args[0] !== ${literal("/api/" + group + "-" + action)}) return original(...args);
         if (${literal(nextPageOf)} !== null) {
           const {id, after} = JSON.parse(args[1].body);
           if (id !== ${literal(nextPageOf)} || !after) return original(...args);
@@ -1723,6 +1723,131 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
   assert.equal(savedReply.state, "published-locally");
   assert.equal(savedReply.text, operatorReply);
   assert.equal(savedReply.partial, true);
+
+  await wait(text("#inbox-scoped-summary") + " === 'Memory'");
+  assert.equal(await js(find("#inbox-scoped-memory") + ".open"), false);
+  await value("#inbox-draft", "Remember this detail and change the parser.");
+  assert.equal(await js(find("#inbox-remember") + ".hidden"), true);
+  const chatMemory = "Older readers still use the original flag.";
+  const rememberDraft = "Remember that " + chatMemory;
+  await value("#inbox-draft", rememberDraft);
+  await wait(find("#inbox-remember-save") + "?.disabled === false");
+  await focus("#inbox-remember-save");
+  await key("Enter", 13);
+  await wait(text("#inbox-scoped-status") + " === 'Memory updated · This chat'");
+  assert.equal(await js(find("#inbox-draft") + ".value"), "");
+  assert.equal(await js(find("#inbox-send") + ".disabled"), true);
+  assert.equal(await js(find("#inbox-scoped-memory") + ".open"), false);
+  const auto = () => api("tasks-context", {id:taskId, scope:"auto"});
+  const chatStored = await auto();
+  assert.equal(chatStored.total, 1);
+  assert.equal(chatStored.notes[0].scope, "session");
+  assert.equal(chatStored.notes[0].body, chatMemory);
+  await js(find("#inbox-draft") + ".scrollIntoView({block:'center',behavior:'instant'})");
+  await capture("apollo-cast-office-memory-mobile");
+
+  await value("#inbox-draft", rememberDraft);
+  await wait(find("#inbox-remember-save") + "?.disabled === false");
+  await holdReply("note", null, "tasks");
+  await click("#inbox-remember-save");
+  await replyPaused();
+  assert.equal(await js(text("#inbox-scoped-status")), "");
+  await value("#inbox-draft", "Keep typing while the save finishes.");
+  await releaseReply();
+  await wait(text("#inbox-scoped-status") + " === 'Memory already saved · This chat'");
+  assert.equal(await js(find("#inbox-draft") + ".value"), "Keep typing while the save finishes.");
+  assert.equal((await auto()).total, 1);
+  await wait(find("#inbox-remember-scope") + "?.disabled === false");
+
+  const projectMemory = "The compatibility test checks the exact reader behavior.";
+  await value("#inbox-draft", "Remember this: " + projectMemory);
+  await click("#inbox-remember-scope");
+  assert.equal(await js(find("#inbox-scoped-scope") + ".value"), "session");
+  assert.equal(await js(find("#inbox-scoped-text") + ".value"), projectMemory);
+  await value("#inbox-scoped-scope", "folder");
+  assert.equal(await js(find("#inbox-scoped-folder-field") + ".hidden"), false);
+  await value("#inbox-scoped-scope", "general");
+  assert.equal(await js(find("#inbox-scoped-general") + ".hidden"), false);
+  await send("Emulation.setDeviceMetricsOverride", {width:305, height:844, deviceScaleFactor:1, mobile:true});
+  await noControlOverflow("#inbox-scoped-memory");
+  await send("Emulation.setDeviceMetricsOverride", {width:390, height:844, deviceScaleFactor:1, mobile:true});
+  await value("#inbox-scoped-scope", "project");
+  await click("#inbox-scoped-save");
+  await wait(text("#inbox-scoped-status") + " === 'Memory updated · This project'");
+  assert.equal(await js(find("#inbox-draft") + ".value"), "");
+  await wait(text("#inbox-scoped-summary") + " === 'Memory · 2'");
+  const projectStored = (await auto()).notes.find(item => item.scope === "project");
+  assert.equal(projectStored.body, projectMemory);
+  const projectMemoryRow = "#inbox-scoped-list details:has(summary)";
+  const memoryAction = (prefix, label) => js(`(() => {
+    const row = [...document.querySelectorAll(${literal(projectMemoryRow)})]
+      .find(item => item.querySelector("summary").textContent.startsWith(${literal(prefix)}));
+    const target = label => [...row.querySelectorAll("button")].find(button => button.textContent === label);
+    if (!row.open) row.querySelector("summary").click();
+    target(${literal(label)}).click();
+  })()`);
+  await memoryAction("This project", "Edit");
+  assert.equal(await js(find("#inbox-scoped-scope") + ".disabled"), true);
+  const updatedMemory = "The independent compatibility check covers old readers.";
+  await value("#inbox-scoped-text", updatedMemory);
+  assert.equal(await js(text("#inbox-scoped-status")), "");
+  await click("#inbox-scoped-save");
+  await wait(text("#inbox-scoped-status") + " === 'Memory updated · This project'");
+  assert.equal((await auto()).notes.find(item => item.id === projectStored.id).body, updatedMemory);
+
+  // Continue a chat directly from its memory without picking a task or copying note IDs.
+  const linkedAssignment = taskRun.plan.assignment;
+  const originalDraft = await api("plan-draft", {assignment:linkedAssignment.id});
+  await api("plan-draft-save", {assignment:linkedAssignment.id, revision:linkedAssignment.revision,
+    draft_revision:originalDraft.draft?.revision || 0, spec:{jobs:[{id:"check-chat", kind:"harness",
+      seat:taskRun.task.current.agent, instruction:"Review compatibility notes.", paths:[]}]}});
+  await click("#inbox-scoped-plan");
+  await wait(text("#plan-result") + "?.includes(" + literal(taskId) + ")");
+  await reveal("#preview-memory");
+  assert.match(await js(text("#preview-memory")), new RegExp(chatMemory));
+  assert.match(await js(text("#preview-memory")), new RegExp(updatedMemory));
+  await click("#plan-dialog .dialog-close");
+  assert.equal((await runApi("status", {id:lateRun.id})).task.active_run,lateRun.id);
+
+  const memoryDraft = await api("create", {title:"Explain compatibility evidence", profile:"Delivery"});
+  const memoryWorker = memoryDraft.team.nodes.find(seat => seat.role === "worker");
+  memoryWorker.context_override = {mode:"replace", inputs:["assignment_note"]};
+  const memoryAssignment = await api("update",memoryDraft);
+  const memorySpec = {jobs:[{id:"explain-compatibility",seat:memoryWorker.id,kind:"harness",
+    instruction:"Summarize the approved compatibility evidence.",paths:[]}]};
+  const frozenMemory = await runApi("plan", {assignment:memoryAssignment.id, revision:memoryAssignment.revision, spec:memorySpec});
+  assert.equal(frozenMemory.plan.task, undefined);
+  assert.equal(frozenMemory.plan.task_memory.owner, memoryWorker.id);
+  assert.ok(frozenMemory.plan.memory_notes.some(item => item.body === updatedMemory && item.scope === "project"));
+  await click("#plan-open");
+  await wait(`[...${find("#assignment-select")}.options].some(item => item.value === ${literal(memoryAssignment.id)})`);
+  await js(`(() => {
+    const picker = ${find("#assignment-select")};
+    picker.value = ${literal(memoryAssignment.id)};
+    picker.dispatchEvent(new Event("change", {bubbles:true}));
+  })()`);
+  await reveal("#plan-custom");
+  await value("#plan-spec", JSON.stringify(memorySpec));
+  await click("#plan-preview");
+  await reveal("#preview-memory");
+  await reveal("#preview-memory > details");
+  assert.match(await js(text("#preview-memory")), /This project.*Jobs · explain-compatibility/s);
+  assert.match(await js(text("#preview-memory")), new RegExp(updatedMemory));
+  assert.doesNotMatch(await js(text("#preview-memory")), new RegExp(chatMemory));
+  await click("#plan-dialog .dialog-close");
+
+  const outside = "Confirm fixture records against the prior run.";
+  const memoryBeforeRefresh = await auto();
+  const queuedMemory = await api("tasks-note", {id:taskId, scope:"project", revision:memoryBeforeRefresh.revision, text:outside});
+  await click("#inbox-scoped-refresh");
+  await wait(text("#inbox-scoped-list") + "?.includes(" + literal(outside) + ")");
+  await memoryAction("This project · " + outside, "Forget");
+  await memoryAction("This project · " + outside, "Confirm forget");
+  await wait(text("#inbox-scoped-status") + " === 'Memory forgotten · This project'");
+  assert.ok((await auto()).notes.every(item => item.id !== queuedMemory.id));
+  await memoryAction("This project · " + updatedMemory, "Forget");
+  await memoryAction("This project · " + updatedMemory, "Confirm forget");
+  await wait(text("#inbox-scoped-summary") + " === 'Memory · 1'");
   await click("#inbox-stop");
   await wait(text("#inbox-receipt") + "?.includes('Stop saved')");
   assert.deepEqual(errors, []);

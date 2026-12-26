@@ -237,11 +237,13 @@ def primary_seat(plan):
 
 def bind_approval(db, plan, run, *, predecessor=None):
     """Link an approval under the ordinary journal writer, without revising its run ID."""
-    from . import task_context, task_continuity, task_inbox, task_routing, task_schedule
+    from . import task_context, task_continuity, task_inbox, task_memory, task_routing, task_schedule
 
     initialize(db)
     pin = plan.get("task")
     existing = linked(db, run)
+    if "task_memory" in plan and task_memory.freeze(db, plan) != plan["task_memory"]:
+        raise Conflict("Saved memory changed. Review the current plan before approving it.")
     previous = linked(db, predecessor) if predecessor else None
     project = plan["project"]
     if existing is not None:
@@ -282,7 +284,7 @@ def bind_approval(db, plan, run, *, predecessor=None):
             prior_pin = json.loads(linked(db, row["active_run"])["pin"])
             if (prior["state"] in ("approved", "paused") and prior_pin == pin and
                     all(plan.get(key) == json.loads(prior["plan"]).get(key)
-                        for key in ("task_context", "task_decisions")) and
+                        for key in ("task_context", "task_decisions", "task_memory")) and
                     not task_inbox.revises_inputs(plan, json.loads(prior["plan"]))):
                 raise Conflict("The task already has an unstarted or paused approval. Settle or restart it first.")
     task_schedule.require_current(db, row, plan, run, approval=True)

@@ -355,7 +355,31 @@
       for (const decision of decisions) detail.append(element("p",decision.summary + " · " + decision.rationale));
       node.append(detail);
     }
+    memoryPreview(node, plan);
   }
 
-  window.ApolloReadiness = {planAdvice, navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
+  function memoryPreview(node, plan) {
+    const memory = plan.task_memory, memories = plan.memory_notes || [];
+    if (memory && (memories.length || memory.omitted)) {
+      const detail = element("details",null,"preview-details");
+      detail.id = "preview-memory";
+      const scopes = {session:"This chat", project:"This project", folder:"Folder", general:"All projects"};
+      const seat = plan.assignment?.seats?.find(item => item.id === memory.owner);
+      detail.append(element("summary", "Memory · " + memories.length + " selected"),
+        element("p", "Recipient · " + (seat?.display_name || seat?.name || memory.owner)));
+      if (memory.omitted) detail.append(element("p", memory.omitted + " eligible " +
+        (memory.omitted === 1 ? "memory exceeds" : "memories exceed") + " the input budget."));
+      for (const note of memories) {
+        const entry = element("details");
+        entry.append(element("summary", scopes[note.scope] +
+          (note.scope === "folder" ? " · " + note.folder : "") + " · Version " + note.version),
+          element("p", "Jobs · " + note.jobs.join(", ")),
+          element("p", note.body, "preview-memory-body"));
+        detail.append(entry);
+      }
+      node.append(detail);
+    }
+  }
+
+  window.ApolloReadiness = {planAdvice, memoryPreview, navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
 })();

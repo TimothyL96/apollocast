@@ -15,13 +15,18 @@ def perform(project, action, args):
         planner.known_fields(args, (), ("after", "limit"), "project attention")
         return attention.page(project, **args)
     if action in ("context", "note"):
-        from run_engine import task_context
+        from run_engine import scoped_memory, task_context
+        scoped = "scope" in args
         if action == "context":
-            planner.known_fields(args, ("id",), ("query", "selected", "approval", "after", "limit"), "task context")
-            operation = task_context.inspect
+            required, optional = (("id", "scope"), ("query", "after", "limit")) if scoped else (
+                ("id",), ("query", "selected", "approval", "after", "limit"))
+            planner.known_fields(args, required, optional, "task context")
+            operation = scoped_memory.inspect if scoped else task_context.inspect
         else:
-            planner.known_fields(args, ("id", "revision"), ("note", "version", "text", "forget"), "project note")
-            operation = task_context.change_note
+            required = ("id", "revision", "scope") if scoped else ("id", "revision")
+            optional = ("note", "version", "text", "forget") + (("folder",) if scoped else ())
+            planner.known_fields(args, required, optional, "task note")
+            operation = scoped_memory.change_note if scoped else task_context.change_note
         return operation(project, args["id"], **{k: v for k, v in args.items() if k != "id"})
     if action in ("agents", "agent-change"):
         from run_engine import agents

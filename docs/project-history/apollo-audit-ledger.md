@@ -1,5 +1,13 @@
 # Apollo Cast audit ledger | baseline 2026-11-28
 
+## 2026-12-26 | Scoped chat memory
+
+Starting from [b3dfb24](https://github.com/TimothyL96/apollocast/commit/b3dfb24f776a9ad0df40d03b866f12274cd63582), the [storage](../../tests/test_scoped_memory.py) and [recipient](../../tests/test_task_memory.py) fixtures exercised account isolation, exact folder matching, duplicate suppression, historical replay, and revocation between a simulated direct response and its proposed tool call. The original [CI recovery run](https://github.com/TimothyL96/apollocast/actions/runs/51916215017) covers the base only.
+
+Windows with Python 3.12.7 passed storage (5), recipient and amendment replay (7), [inbox](../../tests/test_task_inbox.py) (16) and task amendment (3). A synthetic wrapper received the current chat preference once alongside 37 messages and excluded a different folder. Node passed 38/38. Documentation and verification passed 9/9.
+
+The [Office journey](../../tests/office-browser.mjs) in Chromium Headless Shell 159 captured the [390 px receipt](../assets/workflow/apollo-cast-office-memory-mobile.png) after a keyboard save. A delayed duplicate confirmation preserved newer typing. The same journey checked the 305 px memory editor, previewed the current conversation, excluded chat-only text from another task and forgot a project preference. An earlier run stopped on a superseded empty-count label. These are local fixtures. No live provider or human usability claim follows.
+
 ## 2026-12-26 | Retry and portability checks
 
 [CI on 1afb88c](https://github.com/TimothyL96/apollocast/actions/runs/51913945696) failed seven jobs. The [retry checks](../../tests/test_run_api.py) reproduced a changed handoff before scheduler admission. A queued retry must preserve the review and verdict while blocking competing changes. A new attempt must produce a new handoff.

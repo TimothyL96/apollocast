@@ -50,7 +50,7 @@ Review the setup preview before `--apply`. Keep the terminal open. In **Setup**,
 
 | Workflow | Current boundary |
 | --- | --- |
-| Task continuity | One owner across attempts, ordered corrections and follow-ups, [reviewed project notes](docs/run-engine.md#project-notes-and-compact-context) and [shared account limits](docs/run-engine.md#shared-account-limits). |
+| Task continuity | One owner across attempts, ordered corrections and follow-ups, [memory for chats, folders and projects](docs/run-engine.md#memory-in-chat) and [shared account limits](docs/run-engine.md#shared-account-limits). |
 | Model connections | [Installed agents](docs/harness-qualification.md) keep their native loop. [Direct API](docs/run-engine.md#direct-api-execution) uses a separate key and Apollo’s scoped tools. Live direct qualification remains open. |
 | Guided checks and delivery | Saved assignments, exact plan approval, separate Start, local checks and receipts; scoped native reports/edits and reviewed patch export on supported routes. |
 | Custom teams and Live Office | Typed graphs, nested groups, directed disclosures, bounded request/reply, observers, candidate review and replay. Only explicitly approved adaptive actions and managed descendant allowances can run. |

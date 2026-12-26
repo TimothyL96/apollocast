@@ -129,7 +129,7 @@ def acceptance_evidence(raw, seat):
 
 
 def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None, project_slots=None,
-              allow_unready=False, task=None, occurrence=None):
+              allow_unready=False, task=None, occurrence=None, recall=True):
     validate(KEY, assignment, "assignment ID")
     known_fields(spec, ("jobs",), ("satisfaction", "review", "work_contract", "configuration_version",
                                   "retry_policy", "preservation", "exchange", "series", "navigation"), "execution specification")
@@ -497,6 +497,13 @@ def make_plan(project, assignment, spec, *, workspace=None, workspace_slots=None
     from . import fresh_actions, managed_replies
     managed_replies.require_plan(plan)
     fresh_actions.require_plan(plan)
+    if recall and any(job["kind"] != "tool" for job in plan["jobs"]):
+        from . import task_memory
+        with journal.connection(workspace) as db:
+            db.execute("BEGIN")
+            memory = task_memory.freeze(db, plan)
+        if memory:
+            plan["task_memory"] = memory
     return plan
 
 

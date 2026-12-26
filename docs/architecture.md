@@ -53,7 +53,7 @@ The current runtime and delegation mechanisms keep admission separate from model
 
 ## Project memory
 
-The journal owns actions. [Project memory](code-graphs-and-memory.md#what-the-cast-remembers) owns decisions and their effective dates. [Context construction](harness-design.md#building-the-next-context) selects a permitted view for each recipient. Recheck eligibility and approval on a model switch. Imported notes and background summaries remain proposals until reviewed.
+The journal owns actions and scoped note versions. Only explicitly shared [account preferences](run-engine.md#memory-in-chat) live in the local registry. Plans pin references and resolve them at the recipient boundary. [Project memory](code-graphs-and-memory.md#what-the-cast-remembers) owns decisions and their effective dates. [Context construction](harness-design.md#building-the-next-context) selects a permitted view for each recipient. Recheck eligibility and approval on a model switch. Imported notes and background summaries remain proposals until reviewed.
 
 <a id="semantic-code-intelligence-proposal"></a>
 

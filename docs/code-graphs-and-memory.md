@@ -1,6 +1,6 @@
 # Project memory across sessions and models
 
-**Product direction · 23 December 2026** · [Implementation sequence](../TODO.md) · Source review at `a6b5591`
+[Current memory controls](run-engine.md#memory-in-chat) · [Design and evidence](harness-comparison.md#how-long-conversations-survive)
 
 Apollo Cast should let a developer close the laptop, change models tomorrow and pick up the same engineering decision. The project keeps the reasoning, the evidence and the unfinished work. One owner stays responsible even when the developer asks other agents to investigate.
 
@@ -21,6 +21,8 @@ Imagine you paused a change to an event producer. On Monday you reopen the task 
 Open the decision to see who made it, the affected revision, the exact source lines and the dissenting finding. If the consumer moved outside your allowed scope, Apollo withholds its details and flags the gap. You can keep the same owner, ask for an independent investigation or switch the execution route. Before approval, see exactly what each recipient will receive and remove an irrelevant note. A new model gets the authorized brief and can follow its citations. It needs no access to the former model's private session.
 
 ## What the cast remembers
+
+[Saved preferences](run-engine.md#memory-in-chat) are available now. The broader decision and evidence model below describes the intended experience. See the [feature map](feature-map.md#agent-operations-and-everyday-use) for implemented boundaries.
 
 | Layer | What persists | What the developer controls |
 | --- | --- | --- |

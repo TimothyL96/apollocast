@@ -25,6 +25,8 @@ The [Builder](../tests/builder-browser.mjs) and [Office](../tests/office-browser
 | 2 · [Follow-ups](assets/workflow/apollo-cast-office-follow-ups.png) | The inbox shows the exact suggested group and the effect of **Use together**. Likely reversals in related wording prompt separate review. Each receipt stays separate. | Can users distinguish a correction, an intentional repeat and a new task when several arrive together? |
 | 3 · [Attention](assets/workflow/apollo-cast-office-attention.png) | Blocked work and review appear before routine approvals. Filter the listed tasks and inspect the affected jobs. A short run ID distinguishes repeated titles. | How often does a user still need to inspect a run to understand the failure? |
 
+In the [mobile memory receipt](assets/workflow/apollo-cast-office-memory-mobile.png), confirmation sits next to the composer and names the audience. A separate hold explains why the old plan cannot start. The [memory guide](run-engine.md#memory-in-chat) covers editing and recall.
+
 Keep these captures separate from the static [interaction concept](assets/design/team-decisions.html). A screenshot can reveal wrapping and focus style. It cannot establish efficiency or assistive technology support.
 
 ## From goal to review

@@ -35,7 +35,7 @@ const ApolloInbox = (() => {
   }
   async function request(session, method, fields) {
     const result = await ApolloProjects.request("tasks-" + method,{...fields,id:session.id},
-      {signal:AbortSignal.timeout(12000),background:method === "inbox"});
+      {signal:AbortSignal.timeout(12000),background:method === "inbox" || method === "context" && fields.scope === "auto"});
     if (!result.ok) throw Object.assign(Error(result.data.error || "The local inbox is unavailable."), {status:result.status});
     return result.data;
   }
@@ -49,6 +49,7 @@ const ApolloInbox = (() => {
   function controls() {
     const s = current;
     if (!s) return;
+    scopedMemory.draftChanged();
     $("send").textContent = labels[mode.value];
     $("collect-help").hidden = mode.value !== "collect";
     $("finish").hidden = !s.burst;
@@ -288,11 +289,15 @@ const ApolloInbox = (() => {
       try { const saved = localStorage.getItem(key()); if (["collect","queue"].includes(saved)) mode.value = saved; } catch {}
     }
     panel.hidden = !current;
-    if (!current) return;
+    if (!current) {
+      scopedMemory.sync(null);
+      return;
+    }
     current.review = review;
     current.run = run.id;
     current.approved = verdict?.verdict === "approved" && !run.superseded_by;
     current.online = online;
+    scopedMemory.sync(current);
     current.stopped = task.state === "stopped";
     current.replyAllowed = task.state === "active" && !run.task_blocker?.startsWith("The task owner is ");
     if (switched) renderReply(current);
@@ -309,6 +314,236 @@ const ApolloInbox = (() => {
     p.textContent = text;
     return p;
   }
+  const scopedMemory = (() => {
+    const field = name => $("scoped-" + name);
+    const details = field("memory"), editor = field("editor"), scope = field("scope");
+    const folder = field("folder"), text = field("text"), list = field("list"), status = field("status");
+    const scopeNames = {session:"This chat", project:"This project", folder:"Folder", general:"All projects"};
+    let session, editing, revision, after, command, available = false, reading = false, writing = false, sequence = 0;
+    const scopeName = item => item.scope === "folder" ? "Folder · " + item.folder : scopeNames[item.scope];
+    const live = () => Boolean(session?.online && panel.open);
+    function rememberText() {
+      const match = draft.value.trim().match(/^remember(?:\s+(?:that|this(?=\s*[:—-])))?\b(?:\s*[:—-]\s*|\s+)([\s\S]+)$/i);
+      const body = match?.[1].trim();
+      if (!body || /^(?:that|this)$/i.test(body) || body.length > 4000 ||
+          /(?:;|\n|[.!?]\s+|\b(?:and|then|also)\s+)\s*(?:please\s+)?(?:add|change|edit|fix|run|update|remove|create|check|answer|explain|tell)\b/i.test(body)) return null;
+      return body;
+    }
+    function updateRemember() {
+      const body = rememberText();
+      $("remember").hidden = !body;
+      const unavailable = !live() || !revision || reading || writing;
+      $("remember-save").disabled = $("remember-scope").disabled = unavailable;
+      $("remember-state").textContent = !unavailable ? "" : reading ? "Checking memory…" :
+        writing ? "Saving memory…" : !live() ? "Reconnect to save memory." : "Open Memory to refresh.";
+    }
+    function updateEditor() {
+      field("folder-field").hidden = scope.value !== "folder";
+      field("general").hidden = scope.value !== "general";
+      scope.disabled = folder.disabled = Boolean(editing);
+      field("draft").hidden = Boolean(editing || text.value.trim() || !draft.value.trim());
+      const reason = !live() ? "Reconnect to save memory." : reading ? "Checking memory…" :
+        !revision ? "Refresh memory first." : writing ? "Saving memory…" : !text.value.trim() ?
+        "Enter a memory first." : scope.value === "folder" && !folder.value.trim() ? "Enter a project folder." : "";
+      field("save").disabled = Boolean(reason);
+      field("save").title = reason;
+      updateRemember();
+    }
+    function resetEditor() {
+      editor.open = false;
+      editing = null;
+      command = null;
+      scope.value = "session";
+      folder.value = text.value = "";
+      field("edit-heading").textContent = "Add memory";
+      updateEditor();
+    }
+    function memoryRow(item) {
+      const detail = document.createElement("details"), heading = document.createElement("summary");
+      const title = item.body.trim().split(/\r?\n/)[0];
+      heading.textContent = scopeName(item) + " · " + title.slice(0,65) + (title.length > 65 ? "…" : "");
+      const actions = document.createElement("div");
+      actions.className = "task-row";
+      const edit = button("Edit", () => {
+        if (writing) return;
+        if (editor.open && text.value.trim() && editing?.id !== item.id) {
+          status.textContent = "Finish or cancel the current memory draft.";
+          text.focus();
+          return;
+        }
+        editing = item;
+        command = null;
+        scope.value = item.scope;
+        folder.value = item.folder || "";
+        text.value = item.body;
+        status.textContent = "";
+        field("edit-heading").textContent = "Edit memory";
+        editor.open = true;
+        updateEditor();
+        text.focus();
+      });
+      const forget = button("Forget", () => {
+        const confirm = button("Confirm forget", () => write(item, true));
+        actions.replaceChildren(line("Forget this memory and its previous versions?"), confirm,
+          button("Cancel", () => { actions.replaceChildren(edit,forget); forget.focus(); }));
+        confirm.focus();
+      });
+      actions.append(edit, forget);
+      detail.append(heading, line(item.body), actions);
+      return detail;
+    }
+    async function load(more = false, announceFailure = true) {
+      if (!live() || reading || writing) return;
+      const s = session, ticket = ++sequence;
+      reading = true;
+      updateEditor();
+      try {
+        const page = await request(s,"context",{scope:"auto", after:more ? after : 0, limit:12, query:""});
+        if (ticket !== sequence || session !== s) return;
+        if (page.task !== s.id || page.owner?.conversation !== s.conversation)
+          throw Error("This chat changed. Refresh the run to see its memory.");
+        revision = page.revision;
+        if (!more) list.replaceChildren();
+        for (const item of page.notes) list.append(memoryRow(item));
+        if (!page.total) list.replaceChildren(line("No memory available for this chat."));
+        field("summary").textContent = page.total ? "Memory · " + page.total : "Memory";
+        field("plan").hidden = !page.total;
+        if (field("plan").hidden) delete field("plan").dataset.task;
+        else field("plan").dataset.task = s.id;
+        after = page.next_after;
+        field("more").hidden = after == null;
+        return true;
+      } catch (error) {
+        if (ticket !== sequence || session !== s) return;
+        revision = null;
+        list.replaceChildren();
+        field("more").hidden = true;
+        field("plan").hidden = true;
+        field("summary").textContent = "Memory unavailable";
+        if (details.open && announceFailure) status.textContent = error.message;
+        return false;
+      } finally {
+        if (ticket === sequence) {
+          reading = false;
+          updateEditor();
+        }
+      }
+    }
+    async function write(item, forget = false, inline = null) {
+      if (!live() || reading || writing || !revision) return;
+      const s = session, chosen = inline ? "session" : item?.scope || scope.value;
+      const submitted = inline ? draft.value : !item && command;
+      const fields = {scope:chosen, revision};
+      if (chosen === "folder") fields.folder = item?.folder || folder.value.trim();
+      if (item) Object.assign(fields,{note:item.id,version:item.version});
+      if (forget) fields.forget = true;
+      else fields.text = inline || text.value;
+      status.textContent = "";
+      writing = details.inert = true;
+      updateEditor();
+      let receipt = "";
+      try {
+        const result = await request(s,"note",fields);
+        if (s !== session) return;
+        if (!result.id || result.scope !== chosen || !Number.isInteger(result.version) ||
+            item && (result.id !== item.id || result.version < item.version ||
+              result.version === item.version && result.changed !== false)) {
+          throw Error("Memory change could not be confirmed. Refresh memory before trying again.");
+        }
+        const state = result.changed === false ? "Memory already saved" : forget ? "Memory forgotten" : "Memory updated";
+        receipt = state + " · " + scopeName(result);
+        // Clear only the exact memory command the user submitted. New typing and ordinary drafts survive.
+        if (submitted && draft.value === submitted && rememberText() === fields.text && result.body === fields.text) {
+          draft.value = s.draft = "";
+          store(s);
+          controls();
+        }
+        if (!inline) resetEditor();
+      } catch (error) {
+        if (s === session) {
+          status.textContent = error.status ? error.message + " Refresh memory to try again." :
+            "Memory change could not be confirmed. Refresh memory before trying again.";
+          revision = null;
+          updateEditor();
+        }
+      } finally {
+        if (s === session) {
+          writing = false;
+          details.inert = !live();
+        }
+      }
+      if (!receipt) return;
+      if (!s.unsent.length && !s.reply?.pending) note("");
+      status.textContent = receipt;
+      (inline ? draft : field("summary")).focus();
+      const fresh = await load(false, false);
+      if (fresh === false && s === session && status.textContent === receipt) {
+        status.textContent = receipt + " · List unavailable";
+      }
+    }
+    details.ontoggle = () => { if (details.open && live() && !revision) load(); };
+    field("refresh").onclick = () => { status.textContent = ""; load(); };
+    field("more").onclick = () => load(true);
+    field("save").onclick = () => write(editing);
+    field("cancel").onclick = () => { status.textContent = ""; resetEditor(); field("summary").focus(); };
+    field("draft").onclick = () => {
+      if (editing || text.value.trim() || !draft.value.trim()) return;
+      scope.value = "session";
+      text.value = draft.value;
+      status.textContent = "";
+      updateEditor();
+      text.focus();
+    };
+    $("remember-save").onclick = () => {
+      const body = rememberText();
+      if (body) write(null, false, body);
+    };
+    $("remember-scope").onclick = () => {
+      const body = rememberText();
+      if (!body || !live() || writing) return;
+      details.open = editor.open = true;
+      if (text.value.trim()) {
+        status.textContent = "Finish or cancel the current memory draft.";
+        text.focus();
+        return;
+      }
+      editing = null;
+      command = draft.value;
+      scope.value = "session";
+      text.value = body;
+      status.textContent = "";
+      updateEditor();
+      scope.focus();
+    };
+    for (const input of [scope,folder,text]) input.oninput = () => {
+      status.textContent = "";
+      updateEditor();
+    };
+    return {
+      sync(s) {
+        if (s !== session) {
+          sequence++;
+          session = s;
+          available = reading = writing = false;
+          revision = after = null;
+          details.open = false;
+          field("plan").hidden = true;
+          field("summary").textContent = "Memory";
+          status.textContent = "";
+          list.replaceChildren();
+          field("more").hidden = true;
+          resetEditor();
+        }
+        const ready = live();
+        details.inert = !ready || writing;
+        if (ready && !available) load();
+        available = ready;
+        updateEditor();
+      },
+      draftChanged: updateEditor,
+      draftInput() { status.textContent = ""; updateEditor(); },
+    };
+  })();
   function clearPreview() {
     checkpoint = null;
     $("preview-text").replaceChildren();
@@ -566,6 +801,7 @@ const ApolloInbox = (() => {
     current.draft = draft.value;
     if (!store(current)) note("Draft is held in this tab until reload.");
     controls();
+    scopedMemory.draftInput();
   };
   draft.onkeydown = event => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.isComposing && !event.repeat) {
@@ -584,6 +820,9 @@ const ApolloInbox = (() => {
   $("view").onclick = () => { history = !history; controls(); refresh(); };
   $("refresh").onclick = () => refresh();
   $("more").onclick = () => refresh(true);
-  panel.ontoggle = () => { if (panel.open) refresh(); };
+  panel.ontoggle = () => {
+    scopedMemory.sync(current);
+    if (panel.open) refresh();
+  };
   return {render};
 })();

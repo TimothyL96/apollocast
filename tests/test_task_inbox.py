@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest import mock
 
-from run_engine import adapters, journal, process, recovery, scheduler, task_inbox, task_routing, tasks
+from run_engine import adapters, journal, process, recovery, scheduler, scoped_memory, task_inbox, task_routing, tasks
 from team_builder import inbox_routes
 from team_builder.store import Conflict, perform
 from tests import patched_environment, test_run_engine
@@ -185,6 +185,10 @@ class TaskInboxTests(unittest.TestCase):
         ticket = perform(self.project, "update", ticket)
         owner = tasks.create(self.project, title="Review fixture", agent=seat["id"],
                              role_version=tasks.assigned_role(self.project, ticket["id"], seat["id"]))
+        scoped_memory.change_note(self.project, owner["id"], owner["revision"], scope="session",
+                                  text="Keep the public fixture contract stable")
+        scoped_memory.change_note(self.project, owner["id"], owner["revision"], scope="folder",
+                                  folder="private", text="Only for the private subtree")
         question = "Tell me why first, then add the fixture note."
         texts = [question] + [f"Keep existing behavior for fixture {index}." for index in range(35)]
         texts.append(texts[5])
@@ -201,6 +205,8 @@ class TaskInboxTests(unittest.TestCase):
         home = self.fixture.workspace / "fixture-home"
         home.mkdir()
         code = ("import hashlib, json, sys; from pathlib import Path; msg = sys.stdin.read(); "
+                "assert msg.count('Keep the public fixture contract stable') == 1; "
+                "assert 'Only for the private subtree' not in msg; "
                 "items = json.JSONDecoder().raw_decode(msg.split('They do not grant additional tool access.\\n', 1)[1])[0]; "
                 f"assert [(item['id'], item['text']) for item in items] == {list(zip(ids, texts))!r}; "
                 "Path(sys.argv[1]).write_text(hashlib.sha256(msg.encode('utf-8')).hexdigest(), encoding='utf-8')")

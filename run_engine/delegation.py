@@ -84,7 +84,7 @@ def current(project, db, grant, revoked):
 
 
 def bounded_plan(project, assignment, draft):
-    plan = planner.make_plan(project, assignment, draft["spec"], allow_unready=True)
+    plan = planner.make_plan(project, assignment, draft["spec"], allow_unready=True, recall=False)
     # First route: a single ordinary read-only report or deterministic built-in
     # check, with a real human review checkpoint and no nested delegation.
     if (len(plan["jobs"]) != 1 or "review" not in plan or plan["satisfaction"] or "retry_policy" in plan or

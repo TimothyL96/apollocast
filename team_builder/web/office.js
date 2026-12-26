@@ -37,7 +37,7 @@ if (!emptyRoom) {
 if (!room) $("view-room").disabled = true;
 const savedView = localStorage.getItem("office-view");
 state.view = savedView === "dependencies" ? "dependencies" : !room || savedView === "team" ? "team" : "room";
-let pollTimer, playTimer, selectTrigger, planInput, planOperation, linkedDraftRevision;
+let pollTimer, playTimer, selectTrigger, planInput, planOperation, linkedDraftRevision, linkedChat;
 let dialogTicket = 0, planTicket = 0, runSelection = 0;
 const dialogTrail = [];
 let rosterSearch, hierarchyView;
@@ -398,6 +398,8 @@ function runSummary(run, verdict) {
   if (run.launch_pending) return {title: "Waiting for scheduler admission.",
     detail: "The dispatch request was recorded. The local scheduler has yet to admit the run.",
     review: run.plan.review && reviewStates.has(run.state) ? "View recorded handoff" : null};
+  if (run.state === "approved" && (run.task_blocker || run.recovery_blocker))
+    return {title:"Plan on hold", detail:run.task_blocker || run.recovery_blocker};
   if (verdict?.verdict === "changes-requested") {
     const returned = jobs.filter(job => verdict.jobs.includes(job.spec.id));
     const owners = [...new Set(returned.map(job => jobOwner(job.spec, run)?.name).filter(Boolean))];
@@ -905,8 +907,7 @@ function renderDecisions(run, online) {
     panel.open = true;
   }
   const labels = {task:"Review task hold",inspect:"Inspect blocker"};
-  setText($("decision-heading"), (online ? "Needs you" : "Last known decisions") + " · " +
-    decisions.length + " · " + labels[decisions[0].action]);
+  setText($("decision-heading"), (online ? "Needs you" : "Last known decisions") + " · " + decisions.length);
   replaceView(rows,JSON.stringify(decisions),() => {
     const content = document.createDocumentFragment();
     for (const item of decisions) {
@@ -2910,6 +2911,7 @@ function amendmentReport(plan, args, selection, ticket) {
     ]));
   }
   if (plan.approval_changes.length) body.append(amendmentInputs(plan.approval_changes));
+  ApolloReadiness.memoryPreview(body, plan);
   const outcome = {carried: "Carry original evidence", rebuild: "Run again", removed: "Remove"};
   body.append(element("h3", "Job and evidence impact"));
   for (const item of plan.jobs) {
@@ -3199,11 +3201,15 @@ function verdictForm(id, {handoff, handoff_id: digest}) {
   return form;
 }
 
-async function openPlan(trigger, assignment) {
+async function openPlan(trigger, assignment, chat) {
   const dialog = $("plan-dialog");
   if (state.replay || dialog.open) return;
   const ticket = ++planTicket;
   linkedDraftRevision = undefined;
+  linkedChat = chat;
+  $("assignment-select").disabled = Boolean(chat);
+  $("assignment-select").title = chat ? "This preview continues the current chat." : "";
+  $("plan-title").textContent = chat ? "Continue this chat" : "Plan a run";
   resetPlanFields();
   $("plan-custom").open = false;
   dialog.trigger = trigger;
@@ -3218,6 +3224,7 @@ async function openPlan(trigger, assignment) {
     }
     picker.value = assignment.id;
     officeJourney(); picker.focus();
+    if (chat) await previewPlan();
   } else {
     try {
       await loadAssignments(false, ticket);
@@ -3253,7 +3260,12 @@ function planningArgs() {
     args.draft_revision = linkedDraftRevision;
     if (planLink.has("task")) args.task = planLink.get("task");
   }
-  if (planLink.has("occurrence")) {
+  if (linkedChat) {
+    if (state.run?.task?.current.conversation !== linkedChat.conversation ||
+        state.run.task.active_run !== state.run.id || assignment.id !== state.run.plan.assignment.id)
+      throw Error("The active chat changed. Reopen its memory to preview again.");
+    args.task = linkedChat.id;
+  } else if (planLink.has("occurrence")) {
     if (assignment.id !== planLink.get("assignment") || !planLink.has("task"))
       throw Error("The occurrence is linked to a specific task and assignment.");
     args.task = planLink.get("task");
@@ -3290,6 +3302,8 @@ async function previewPlan() {
       setText($("plan-status"), "The plan fields changed. Preview the current values.");
       return;
     }
+    if (linkedChat && result.plan.task?.conversation !== linkedChat.conversation)
+      throw Error("This chat changed. Refresh the run before continuing.");
     planInput = {...args, digest: result.id};
     if (result.draft_revision != null) planInput.draft_revision = result.draft_revision;
     $("plan-result").replaceChildren(planPreview(result));
@@ -3526,6 +3540,11 @@ $("replay-prev").addEventListener("click", () => { stopReplay(); seek(state.repl
 $("replay-next").addEventListener("click", () => { stopReplay(); seek(state.replay.index + 1, true); });
 $("replay-play").addEventListener("click", playReplay);
 $("replay-frame").addEventListener("input", event => { stopReplay(); seek(Number(event.target.value), false); });
+$("inbox-scoped-plan").addEventListener("click", event => {
+  const run = state.run, chat = run?.task?.current;
+  if (!chat || chat.id !== event.currentTarget.dataset.task || run.task.active_run !== run.id || state.replay) return;
+  openPlan(event.currentTarget, run.plan.assignment, chat);
+});
 $("plan-open").addEventListener("click", event => openPlan(event.currentTarget));
 $("delegation-open").addEventListener("click", event => openDelegationQueue(event.currentTarget));
 $("empty-plan").addEventListener("click", event => openPlan(event.currentTarget));

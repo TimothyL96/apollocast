@@ -116,6 +116,12 @@
             <p id="inbox-boundary" role="status"></p>
             <div id="inbox-controls">
               <textarea id="inbox-draft" rows="2" maxlength="8192" placeholder="Type a follow-up…" aria-label="Message" aria-describedby="inbox-boundary inbox-hint"></textarea>
+              <div class="task-row" id="inbox-remember" hidden>
+                <button type="button" id="inbox-remember-save" aria-describedby="inbox-remember-state">Remember in this chat</button>
+                <button type="button" id="inbox-remember-scope">Save elsewhere</button>
+                <small id="inbox-remember-state"></small>
+              </div>
+              <p id="inbox-scoped-status" role="status"></p>
               <div class="task-row">
                 <button type="button" id="inbox-send" aria-describedby="inbox-boundary inbox-hint" class="primary">Steer</button>
                 <button type="button" id="inbox-other" aria-describedby="inbox-boundary inbox-hint">Queue next</button>
@@ -144,8 +150,38 @@
               <div id="inbox-requirements"></div>
               <button type="button" id="inbox-next" hidden>More requests</button>
             </details>
+            <details id="inbox-scoped-memory">
+              <summary id="inbox-scoped-summary">Memory</summary>
+              <button type="button" id="inbox-scoped-plan" hidden>Preview for this chat</button>
+              <div id="inbox-scoped-list"></div>
+              <div class="task-row">
+                <button type="button" id="inbox-scoped-more" hidden>More memories</button>
+                <button type="button" id="inbox-scoped-refresh">Refresh memory</button>
+              </div>
+              <details id="inbox-scoped-editor">
+                <summary id="inbox-scoped-edit-heading">Add memory</summary>
+                <label class="field">Scope
+                  <select id="inbox-scoped-scope">
+                    <option value="session">This chat</option>
+                    <option value="project">This project</option>
+                    <option value="folder">Folder</option>
+                    <option value="general">All projects</option>
+                  </select>
+                </label>
+                <label class="field" id="inbox-scoped-folder-field" hidden>Project-relative folder
+                  <input id="inbox-scoped-folder" maxlength="240" placeholder="src/api">
+                </label>
+                <p id="inbox-scoped-general" hidden>Eligible plans in any project can consider this memory.</p>
+                <label class="field">Memory text<textarea id="inbox-scoped-text" rows="2" maxlength="4000"></textarea></label>
+                <div class="task-row">
+                  <button type="button" id="inbox-scoped-save">Save memory</button>
+                  <button type="button" id="inbox-scoped-draft" hidden>Use chat draft</button>
+                  <button type="button" id="inbox-scoped-cancel">Cancel</button>
+                </div>
+              </details>
+            </details>
             <details id="inbox-memory">
-              <summary>Notes and context</summary>
+              <summary>Private notes and context</summary>
               <p>Only selected notes go to eligible jobs for this owner after plan approval. Forget removes note text from local selection. Earlier recipients can retain their copies.</p>
               <div class="task-row">
                 <label class="field">Search notes<input id="inbox-query" maxlength="400"></label>

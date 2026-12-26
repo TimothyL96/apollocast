@@ -13,6 +13,10 @@ Use one capable owner by default. Keep project defaults, explicit teams and chec
 
 4D ends the planned implementation sequence. Use [open work](../../TODO.md) for remaining changes and [manual qualification](../human-verification.md) for release decisions. Extend one scheduler, journal and authority model. Keep bounded delegation and independent checks. [Strategy recommendations](../research-lab.md#strategy-selection-and-promotion) need measured outcomes and explicit adoption. Use the [research index](../research-index.md#open-harness-questions) for unresolved evidence and the [audit ledger](apollo-audit-ledger.md) for actual results. On resumption, inspect current changes before relying on dated status.
 
+## 2026-12-26 | Remembering preferences
+
+Make recall automatic after a deliberate save. Keep ordinary messages, manually selected notes and [reusable preferences](../run-engine.md#memory-in-chat) distinct. Reuse the task identity, approved file paths, local account registry and execution journal. Confirm a write only after it commits. Show exactly which owner jobs will receive each version before approval. New saves affect future plans, while a correction or removal stops further dispatch of the old version. Historical proof requires the original retained text.
+
 ## 2026-12-26 | Show decisions at task level
 
 Use [one interaction and visual guide](../swarm-ux.md) for 3D. Let a developer begin with an outcome and answer one shared question in place. A separate permission always keeps its own scope and decision. Keep the full team, room and evidence accessible. Compare interruptions and missed decisions together before making usability claims.
