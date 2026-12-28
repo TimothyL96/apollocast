@@ -1,9 +1,28 @@
-# Apollo Cast | G02-C handoff, ACP/native profile refinement
+# Apollo Cast decision log
+
+[Product goals](../product.md) · [Architecture](../architecture.md) · [Open work](../../TODO.md) · [Evidence](apollo-audit-ledger.md)
+
+## 2026-12-28 | Product direction after 4D
+
+**Decision for documentation.** Explain Apollo through the changing task. A person should be able to identify the owner, instructions still due, evidence that can be reused and reason an action is held. The [product guide](../product.md) owns that outcome. The [feature map](../feature-map.md) describes current behavior. Keep the [open backlog](../../TODO.md) separate from [manual release criteria](../human-verification.md) and preserve the original acceptance IDs.
+
+**Engineering recommendation.** Keep the common approval, scheduler and evidence path. Use the implemented direct loop for scoped tool decisions. Keep installed agents for operations they can demonstrate. A process wrapper cannot prove hidden tool behavior. A direct transport brings its own recovery, cost and credential responsibilities. No interactive release or subscription route is enabled by this review.
+
+**Alternatives considered.** Boards, isolated workspaces, coordinator conversations and decision queues already have [close precedents](../orchestration-review.md#the-closest-workflow-alternatives). Prioritize correctness when a requirement changes. Probe an optional index only against the current retrieval path. Keep user-defined teams, explicit memory and Research Lab, with a strong solo baseline and reversible promotion. Reconsider if [matched outcomes](../product.md#how-we-would-know) show that a simpler workflow is equally effective.
+
+**Scope.** This updates the product interpretation of the 4D checkpoint. It creates no new approved implementation batch or delivery authority.
+
+<details>
+<summary>Historical G02-C handoff and revision provenance</summary>
+
+<a id="apollo-cast--g02-c-handoff-acpnative-profile-refinement"></a>
 
 > Public copy: Historical design and verification notes. Archive paths are illustrative and historical commits belong to the original history. [TODO.md](../../TODO.md) is authoritative.
 
 **Historical G02-C handoff header (not the current checkout or next task).** Date: 2026-11-29 (MYT). **Previous delivered design checkpoint (historical):** `d1cc35c0a8799832d6370ab01a36ab0a52ef1688` (Refine ACP and native profile integration design). **Review archive HEAD at that historical checkpoint:** `4960fce`; subsequent design-only edits are uncommitted in the extracted review copy. Historical recovery paths below are not the current base. Parent `28d33fe` was the design handoff; last delivered runtime implementation G02-C (`395ef7b`) was restored byte-for-byte in `b41ab8d` because the historical commit objects were unavailable. Both subsequent commits are research/design/backlog only. G03 was next at that checkpoint; no G03-G06 implementation or new native qualification was claimed at that time. TODO.md remains authoritative. This historical tracker is not a second backlog.
 
+
+</details>
 
 ## 2026-12-26 | Execution across batches
 
@@ -11,7 +30,7 @@ Keep [one owner](../harness-design.md#task-ownership-and-transfer) across turns,
 
 Use one capable owner by default. Keep project defaults, explicit teams and checks-only work available. A retained choice must account for rejected alternatives and can abstain. A stored preference cannot approve delivery. Interactive support requires a reviewed release for each operation. Direct API access, installed-agent sign-in and subscription entitlement are separate decisions.
 
-4D ends the planned implementation sequence. Use [open work](../../TODO.md) for remaining changes and [manual qualification](../human-verification.md) for release decisions. Extend one scheduler, journal and authority model. Keep bounded delegation and independent checks. [Strategy recommendations](../research-lab.md#strategy-selection-and-promotion) need measured outcomes and explicit adoption. Use the [research index](../research-index.md#open-harness-questions) for unresolved evidence and the [audit ledger](apollo-audit-ledger.md) for actual results. On resumption, inspect current changes before relying on dated status.
+4D ended the implementation sequence planned at this checkpoint. Use [open work](../../TODO.md) for remaining changes and [manual qualification](../human-verification.md) for release decisions. Extend one scheduler, journal and authority model. Keep bounded delegation and independent checks. [Strategy recommendations](../research-lab.md#strategy-selection-and-promotion) need measured outcomes and explicit adoption. Use the [research index](../research-index.md#open-harness-questions) for unresolved evidence and the [audit ledger](apollo-audit-ledger.md) for actual results. On resumption, inspect current changes before relying on dated status.
 
 ## 2026-12-26 | Remembering preferences
 

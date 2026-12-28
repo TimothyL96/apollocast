@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="488" viewBox="0 0 420 488" role="img" aria-labelledby="title desc">
+  <title id="title">One scheduler, three job routes</title>
+  <desc id="desc">After approval and Start, each job follows the approved local, direct or installed route. All feed one execution journal for review.</desc>
+  <style>
+    text { font-family: "Segoe UI", Helvetica, Arial, sans-serif; fill: #193446; font-size: 17px }
+    .heading { font-weight: 700; font-size: 20px }
+    .label { font-size: 14px; font-weight: 700; letter-spacing: 1px }
+    .card { fill: #fff; stroke: #bdced6 }
+  </style>
+  <rect width="420" height="488" rx="16" fill="#f1f5f6"/>
+  <rect x="14" y="14" width="392" height="82" rx="11" fill="#122e40"/>
+  <text x="31" y="47" class="heading" style="fill:#f8fbfd">Approve the plan, then Start</text>
+  <text x="31" y="75" style="fill:#a5e6da">Scheduler checks scope and capacity.</text>
+  <path d="M31 96V377M31 160H52M31 243H52M31 326H52M24 370L31 377L38 370" fill="none" stroke="#5b7683" stroke-width="2.5"/>
+  <rect x="52" y="123" width="354" height="72" rx="10" class="card"/>
+  <rect x="52" y="207" width="354" height="72" rx="10" class="card"/>
+  <rect x="52" y="291" width="354" height="72" rx="10" class="card"/>
+  <text x="70" y="151" class="label" style="fill:#126958">LOCAL CHECK</text>
+  <text x="70" y="178">Apollo runs a defined test.</text>
+  <text x="70" y="235" class="label" style="fill:#36569a">DIRECT MODEL</text>
+  <text x="70" y="262">Apollo controls tool calls.</text>
+  <text x="70" y="319" class="label" style="fill:#845408">INSTALLED AGENT</text>
+  <text x="70" y="346">The agent controls its own loop.</text>
+  <rect x="14" y="390" width="392" height="84" rx="11" fill="#dceeea" stroke="#a6cbc1"/>
+  <text x="31" y="423" class="heading">One journal for review</text>
+  <text x="31" y="453">Inspect attempts, evidence and holds.</text>
+</svg>

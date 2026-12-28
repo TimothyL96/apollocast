@@ -6,6 +6,8 @@ A developer asks an agent to repair a data importer. The agent wants someone to 
 
 Worker creation, branching, memory and caching all have close precedents. A useful product distinction to demonstrate is what happens when the developer changes the brief halfway through a mixed team. Can the caller see which instructions landed, which results survived, why a decision reopened and how much work was avoided? No evidence here establishes market exclusivity.
 
+Use the [workflow comparison](orchestration-review.md#the-closest-workflow-alternatives) to assess alternatives and the [open work](../TODO.md#after-the-task-record-is-clear) to distinguish proposed changes from current operations.
+
 ## What an agent can ask for today
 
 A [local caller](local-delegation.md#request-approve-start-review) can propose saved work and inspect scoped status. Only the designated recipient sees released results. The separate [managed fan-out contract](local-delegation.md#runtime-authored-questions-and-bounded-fan-out) binds requests to individually granted report templates. Neither lets a caller create arbitrary teams, grant permissions or launch jobs. See [managed requests](../run_engine/managed_requests.py) and [integration fixtures](../tests/test_collective_integrated.py).

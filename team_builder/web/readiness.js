@@ -101,6 +101,8 @@
     unverified: "Presence unchecked",
   };
 
+  const needsChecks = report => report.status === "checks-required" && !report.approval_blocked;
+
   function describePin(pin) {
     return [pin.ref, pin.status === "verified" ? "Registered pin" : "Pin unverified", grants[pin.grant],
       pin.sha256 && `Tool digest ${pin.sha256}`, pin.input_sha256 && `Input digest ${pin.input_sha256}`]
@@ -123,15 +125,23 @@
     let action;
 
     function updateSummary() {
-      badge.textContent = report.ready ? "Ready at preview" : "Held";
+      badge.textContent = report.ready ? "Ready at preview" : needsChecks(report) ? "Checks pending" : "Held";
       badge.dataset.ready = String(Boolean(report.ready));
       reason.textContent = [report.reason, report.remediation].filter(Boolean).join(" ");
       const effective = report.effective_capabilities;
       const toolStates = effective?.tools.map(tool => [tool.identity.ref, tool.implementation,
         ...Object.entries(tool.availability).map(([key, item]) => `${key}: ${item.state}`)].join(" · ")).join("\n");
-      const controls = effective && Object.entries(effective.controls).map(([key, item]) => `${key}: ${item.state}`).join(" · ");
+      const directTools = effective?.controls.scoped_local_tools;
+      const toolSummary = directTools && {
+        "pending-plan-approval": directTools.names?.join(", "),
+        "not-granted": "None",
+        changed: "Tool contract changed. Preview the plan again.",
+        unverified: "Tool contract could not be verified.",
+      }[directTools.state];
+      const controls = effective && Object.entries(effective.controls).filter(([key]) => key !== "scoped_local_tools")
+        .map(([key, item]) => `${key}: ${item.state}`).join(" · ");
       pinDetails.replaceChildren(facts([["Tool pins", report.tools?.map(describePin).join("\n\n")],
-        ["Effective availability", toolStates], ["Additional Apollo authority", controls],
+        ["Effective availability", toolStates], ["Direct local tools", toolSummary], ["Additional Apollo authority", controls],
         ["Ambient native capabilities", effective?.ambient_native],
         ["Omitted seat tools", effective?.omitted_seat_tools?.join(", ")],
         ["Guidance delivery", effective && `${effective.guidance.delivery || "None"} · ${effective.guidance.native_activation} native activation`],
@@ -148,7 +158,8 @@
     function updateDependencies() {
       const lines = report.dependencies?.map(item => {
         const prerequisite = Object.hasOwn(reports, item.job) ? reports[item.job] : null;
-        const state = !prerequisite ? "unresolved" : prerequisite.ready ? "awaiting receipt" : "blocked";
+        const state = !prerequisite ? "unresolved" : prerequisite.ready ? "awaiting receipt" :
+          needsChecks(prerequisite) ? "checks pending" : "blocked";
         return `${item.job} · ${state}`;
       });
       dependencyDetails.replaceChildren(facts([["Prerequisite jobs", lines?.join("\n")]]));
@@ -209,12 +220,14 @@
     }
     updateSummary();
     updateDependencies();
+    const credential = credentials[route.credential_source] || credentials[route.credential_status];
     const info = facts([
-      ["Route", [route.name, route.version, route.status].filter(Boolean).join(" · ")],
+      ["Route", [route.name, route.version, needsChecks(report) ? null : route.status].filter(Boolean).join(" · ")],
+      ["API endpoint", route.endpoint], ["Pinned account revision", route.account_revision, "readiness-paths"],
       ["CLI version check", route.cli_status],
       ["Sign-in route", [route.sign_in, route.sign_in_status].filter(Boolean).join(" · ")],
       ["Billing", route.billing && `${route.billing} · usage may incur charges`],
-      ["API credential", credentials[route.credential_source] || credentials[route.credential_status]],
+      ["API credential", [route.credential_reference, credential].filter(Boolean).join(" · ")],
       ["Requested settings", settings(report.requested)], ["Confirmed settings", settings(report.confirmed)],
       ["Permission profile", route.profile], ["Process lifecycle", report.containment],
       ["Live inference", route.live_inference], ["Native configuration", report.note], ...scopes(report.scope),
@@ -278,9 +291,14 @@
   }
 
   function accessFacts(job) {
+    const limits = job.direct?.limits;
     return [
       ["Native MCP tool", job.mcp?.tool],
       ["Native MCP input digest", job.mcp?.input_sha256],
+      ["Targeted lexical query", job.retrieval_query, "readiness-paths"],
+      ["Direct call limit", limits && `${limits.max_calls} calls per attempt`],
+      ["Direct request limit", limits && `${limits.max_input_bytes.toLocaleString()} bytes per request`],
+      ["Direct response limit", limits && `${limits.max_output_tokens.toLocaleString()} output tokens per call`],
       ["Project check script", pathLines(job.check && [job.check.script.path]), "readiness-paths"],
       ["Script commit", job.check?.commit],
       ["Candidate paths", pathLines(job.check?.paths), "readiness-paths"],
@@ -344,8 +362,7 @@
     if (plan.task_context || plan.task_inputs || plan.task_decisions?.length) {
       const detail = element("details", null, "preview-details");
       const messages = plan.task_inputs?.messages || [], notes = plan.selected_notes || [];
-      const destinations = plan.jobs.filter(j => j.seat === plan.task.agent &&
-        ["harness","edit"].includes(j.kind) && !j.acceptance && !j.merge).map(j => j.id);
+      const destinations = plan.task_recipients || [];
       const decisions = plan.task_decisions || [];
       detail.append(element("summary",messages.length + " messages · " + notes.length + " notes · " + decisions.length + " decisions"),
         element("p", destinations.length ? "Owner jobs receiving this context · " + destinations.join(", ") :
@@ -381,5 +398,5 @@
     }
   }
 
-  window.ApolloReadiness = {planAdvice, memoryPreview, navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions};
+  window.ApolloReadiness = {planAdvice, memoryPreview, navigation, nativeSkill, inputFiles, accessFacts, accessSummary, render, pathLines, acceptanceFields, contextFacts, contextLabels, seatInstructions, needsChecks};
 })();

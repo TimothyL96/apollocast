@@ -6,6 +6,8 @@
 
 ## How to use this record
 
+Use the [current product measures](product.md#how-we-would-know) to connect hypotheses to a concrete engineering outcome. [Research Lab](research-lab.md#current-routes-and-authority) describes which comparisons actually run. The diagrams below illustrate research concepts. They do not report Apollo performance.
+
 This is the detailed scientific companion to Apollo's architecture, curated from the supplied *Apollo: A scientifically engineered AI harness* synthesis (29 November 2026), its original 25-SVG diagram package, and the preceding collective-intelligence research. It preserves the substantive research questions, methods, diagrams, comparisons, quantitative examples, source links, risks and rationale. The text is edited for a standalone engineering audience: interactive controls are represented by explicit values and formulas, duplicated interface labels are removed, and personal deployment examples are replaced by generic configuration concepts. The supplied SVGs are retained byte-for-byte under `assets/research/`; their original manifest identifies the source report sections. No external photographs or embedded interactive widgets are required to understand this record.
 
 A new contributor with no conversation history should read:
@@ -565,7 +567,7 @@ See [HQ and Research Lab interaction design](design-research.md#apollo-hq-graph-
 
 ## 13. Local observability, tracing and economics
 
-Observability belongs in the foundation. Extend the existing journal/trace and receipts rather than invent separate telemetry state. Emit events for observable changes, with run/plan/team/job/attempt/session/candidate and causal/disclosure identities where applicable; record requested/observed/unknown native behavior distinctly. Telemetry is not permission to collect arbitrary sensitive information, credentials, hidden chain of thought or unrelated native history. Retain and export only authorized data, with redaction, retention and scoped access.
+Observability belongs in the foundation. Extend the existing journal, trace and receipts. For each observable change, identify the run, plan, team, job, attempt, session and candidate where applicable. Record causes, disclosure and the distinction between requested, observed and unknown native behavior. Telemetry is not permission to collect arbitrary sensitive information, credentials, hidden chain of thought or unrelated native history. Retain and export only authorized data, with redaction, retention and scoped access.
 
 | Event category | Examples |
 | --- | --- |

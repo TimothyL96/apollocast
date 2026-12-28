@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import math
 import secrets
 import sqlite3
 import sys
@@ -146,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Shared guidance requests are limited to 192 KiB")
             if run_action and (run_action.startswith(("mcp-", "native-catalog", "delegation-")) or run_action in ("integrations", "integration-inventory", "integration-preflight", "integration-version", "integration-capabilities", "integration-runtime", "integration-credential")) and length > 4096:
                 raise ValueError("Integration and MCP inventory requests are limited to 4 KiB")
-            args = json.loads(self.rfile.read(length).decode("utf-8"))
+            args = decode_document(self.rfile.read(length), request=True)
             projects = self.server.projects
             selected = projects.locate(self.headers.get("X-Builder-Project"), listing=action == "projects")
             project = projects.root(selected)
@@ -174,8 +175,6 @@ class Handler(BaseHTTPRequestHandler):
                 result = issue_workflow.perform(project, issue_action, args)
             elif catalog_action:
                 from tool_catalog.registry import manage
-                if not isinstance(args, dict):
-                    raise ValueError("Expected a catalog request object")
                 result = manage(project, catalog_action, args)
             else:
                 result = perform(project, action, args)
@@ -293,6 +292,31 @@ def configure(parser, command):
         subs.add_parser("retire", help="retire a version for new selection, preserving historical references").add_argument("version_id")
 
 
+def decode_document(data, *, request=False):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON field")
+            result[key] = value
+        return result
+
+    def finite_number(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Non-finite JSON number")
+        return number
+
+    try:
+        value = json.loads(data.decode("utf-8" if request else "utf-8-sig"),
+                           object_pairs_hook=unique_object, parse_constant=finite_number, parse_float=finite_number)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Expected valid JSON with unique fields and finite numbers.") from error
+    if request and not isinstance(value, dict):
+        raise ValueError("Expected a JSON request object.")
+    return value
+
+
 def read_document(filename, *, limit=LIMIT):
     if filename == "-":
         data = sys.stdin.buffer.read(limit + 1)
@@ -301,7 +325,7 @@ def read_document(filename, *, limit=LIMIT):
             data = source.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"Draft exceeds {limit // (1024 * 1024)} MiB")
-    return json.loads(data.decode("utf-8-sig"))
+    return decode_document(data)
 
 
 def execute(args, project):

@@ -30,7 +30,7 @@ def allowed(job, ref):
 
 def owner_allows(plan, owner, ref):
     return (plan["project"] == ref["project"] and plan["commit"] == ref["commit"] and
-            any(job["seat"] == owner["agent"] and allowed(job, ref) for job in plan["jobs"]))
+            any(tasks.receives_owner_context(job, owner["agent"]) and allowed(job, ref) for job in plan["jobs"]))
 
 
 def origin(db, row, ref, owner):

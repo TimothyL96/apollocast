@@ -4,6 +4,8 @@
 
 A developer sends “fix the parser”, adds four constraints while tests run and closes the app. On return, the useful answer is which constraints made it into the patch, which are still open and whether it is safe to continue. A long transcript alone cannot answer that.
 
+**Reading this design.** The steps below describe the intended experience, including proposed extensions. [Direct reports and edits](run-engine.md#direct-api-execution) already use a bounded HTTP loop. [Installed sessions](harness-qualification.md) have no qualified interactive vendor profile. See the [route boundaries](architecture.md#execution-boundaries) and [comparison with upstream control models](orchestration-review.md#where-control-actually-sits) before assuming live steering or automatic continuation.
+
 ## What the developer sees
 
 Use one composer for the [task and its team](swarm-ux.md#which-actions-belong-together). While busy, show the current default beside Send. Default to **Steer** for a correction to this task. Let the developer choose **Queue next** as their default and switch for a single send. Persist the choice independently of a particular session. Keep Stop separate and reachable by keyboard.

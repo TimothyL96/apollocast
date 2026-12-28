@@ -332,6 +332,16 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(address.hostname, "127.0.0.1")
         self.assertGreater(address.port, 0)
 
+    def test_document_accepts_bom_and_arrays_but_refuses_ambiguous_inputs(self):
+        draft = self.project / "claims.json"
+        draft.write_text('[{"claim":"Fixture"}]', encoding="utf-8-sig")
+        self.assertEqual(app.read_document(draft), [{"claim": "Fixture"}])
+        for invalid in ('[{"v":1,"v":2}]', '{"v":NaN}', '{"v":Infinity}', '{"v":-1e900}'):
+            with self.subTest(invalid=invalid):
+                draft.write_text(invalid, encoding="utf-8-sig")
+                with self.assertRaises(ValueError):
+                    app.read_document(draft)
+
     def test_loopback_editor_shares_cli_storage_and_denies_foreign_requests(self):
         server = subprocess.Popen([sys.executable, "-I", str(CLI), "ui"], cwd=self.project,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -354,6 +364,15 @@ class BuilderTests(unittest.TestCase):
             body = json.dumps({"title":"From visual editor"})
             self.assertEqual(call("POST", "/api/create", body=body)[0], 403)
             self.assertEqual(call("POST", "/api/create", dict(headers, Origin="https://unrelated.invalid"), body)[0], 403)
+            for route, invalid in (("tasks-context", "null"), ("tasks-agent-change", "[]"),
+                                   ("create", '{"title":"First","title":"Second"}'),
+                                   ("create", '{"title":"Nested","team":{"slots":1,"slots":2}}'),
+                                   ("create", '{"title":"Invalid","limit":NaN}'),
+                                   ("create", '{"title":"Invalid","limit":1e999}')):
+                with self.subTest(route=route, invalid=invalid):
+                    code, error = call("POST", "/api/" + route, headers, invalid)
+                    self.assertEqual(code, 400)
+                    self.assertIn("error", json.loads(error))
             code, data = call("POST", "/api/create", headers, body)
             self.assertEqual(code, 200, data)
             self.assertEqual(json.loads(self.cli("ticket", "list")),

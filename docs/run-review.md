@@ -1,5 +1,7 @@
 # Review a run
 
+[Inspect the result](#inspect-and-decide) · [Check the combined change](#review-a-combined-source-change) · [Amend approved inputs](#amend-a-reviewed-candidate) · [Export](issue-intake.md#export-an-approved-handoff)
+
 ## Inspect and decide
 
 **Completed** describes execution. **Changes requested** means the reviewer still needs a revision. Read the latest decision before rerunning anything.
@@ -9,6 +11,8 @@ Add a review checkpoint when you plan work. It binds saved acceptance criteria t
 1. In Live Office, choose **Open review handoff**. Inspect any verification issues and the candidate files or combined patch. Expand **Evidence** to check each criterion. Open a receipt to inspect the exact check version and inputs. A `passed` criterion has passing tool evidence. A `reported` criterion has a verified report for the reviewer to assess.
 2. Enter your name and decision note. Choose **Accept this candidate** when the evidence supports it. Use **Request changes** to describe a problem and optionally return specific jobs.
 3. If jobs were returned, use **Retry returned jobs** to run the same approved inputs. If their instructions, paths, or other approved inputs need to change, [amend the reviewed candidate](#amend-a-reviewed-candidate).
+
+**Check the original request as well as the diff.** If the owner promised an explanation, open **Requests and answers**. An accepted candidate may still leave a question open. [Link the reviewed check](run-engine.md#tasks-and-project-agents) to the relevant work and record the response separately. A new correction can make the earlier handoff ineligible for export. [Reproduce the difference between a correction and a queued request](../examples/README.md#follow-a-correction-through-a-restart).
 
 The CLI uses the same handoff. Read the current `handoff_id` before recording a verdict.
 

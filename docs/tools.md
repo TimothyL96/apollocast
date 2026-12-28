@@ -4,6 +4,15 @@ Open **Tool catalog** in Team Builder to inspect a registered check and verify i
 
 The inventory and managed native tool calls below are distinct from [Apollo as an outbound local MCP server](local-delegation.md), which accepts scoped external proposals and returns reviewed evidence references. No inventory entry grants access to that server.
 
+## Choose the permission you need
+
+| Goal | Boundary |
+| --- | --- |
+| Check a file with a fixed rule | Use a pinned [CSV check](#check-a-committed-csv) or [reviewed project check](#run-a-project-owned-python-check). Approve the operation and inspect its receipt. |
+| Let an installed agent request a specific check | Use an [eligible native grant](#grant-one-native-codex-check). An advertised server cannot authorize the call. |
+| Ask Apollo for a review from another client | Use [local delegation](local-delegation.md). The operator still reviews, approves and starts the plan. |
+| Read or stage a candidate with the direct route | Use the [built-in direct operations](run-engine.md#direct-api-execution). A registered external tool does not expand this set. |
+
 ## Find MCP servers by harness
 
 Open **Setup → More options → MCP inventory** for the selected project. **Inspected servers by harness** groups saved observations under Codex, Claude Code and GitHub Copilot CLI. Select a server to see its source and tools. To add observations, choose a configuration source and **Inspect source…**. Each inspection needs your approval for that file and scope. Opening or refreshing the inventory displays saved observations. You can inspect a project configuration even if its harness executable is missing from `PATH`.
@@ -52,7 +61,7 @@ Use team defaults, a seat's Context & instructions dialog, or the task editor to
 
 The current delivery method is `approved-user-turn-text-v1`: selected text in an approved ordinary managed prompt. It is not native skill activation, system-prompt append, tool registration or evidence of model attention. Existing native execution restrictions and mandatory policies remain. Selected files are kept in the local frozen plan, not portable profiles or diagnostic events. See [native qualification](harness-qualification.md#shared-guidance-and-native-extension-qualification).
 
-**Preview native setup** maps a resource to a selected user/project scope in a harness. It shows a documented default path candidate, missing/conflicting/linked/unknown/unsupported metadata, and manual auth/reload guidance. A link is only a path observation, not proof the native harness recognizes the skill. Environment overrides and effective precedence remain unknown. MCP inventory also offers a source-revision-bound preview of one registration in a different listed native target, without copying raw endpoint, command or credentials or connecting to the target. Existing names are possible conflicts, not equivalent registrations. MCP setup remains preview-only. Managed text delivery does not require a permanent native setup change.
+**Preview native setup** maps a resource to a selected user/project scope in a harness. It shows a possible default path, the observed status and how to sign in or reload. The status can be missing, conflicting, linked, unknown or unsupported. A link is only a path observation, not proof the native harness recognizes the skill. Environment overrides and effective precedence remain unknown. MCP inventory also offers a source-revision-bound preview of one registration in a different listed native target, without copying raw endpoint, command or credentials or connecting to the target. Existing names are possible conflicts, not equivalent registrations. MCP setup remains preview-only. Managed text delivery does not require a permanent native setup change.
 
 For a persistent Claude project instruction on POSIX, choose an Apollo-authored Markdown instruction, Claude and project scope. Select **Preview native setup**, then **Review project link**. Check the instruction revision and destination before selecting **Create CLAUDE.md link**. Apollo requires an absent project `CLAUDE.md` and checks for competing `CLAUDE.local.md` and `.claude/CLAUDE.md` files. The link route rejects any `@` character to exclude possible native imports. The project and every component down to the selected file must belong to the current user and deny group and other writes. Apollo creates a relative symlink to one owned revision under `.orchestrate/shared-guidance/`. Keep this link out of commits. Future native sessions may read the instruction. Apollo does not launch the harness or verify loading.
 
@@ -186,7 +195,7 @@ python -I orchestrate.py tool approve DEFINITION_DIGEST
 python -I orchestrate.py tool show export-csv@1.0.0
 ```
 
-Preparation and approval pin the script's Git blob, the candidate paths, the runtime, and the limits. `tool test` validates the pinned definition. To observe behavior locally, save `{"commit":"CANDIDATE_COMMIT"}` in `check-input.json` with a full commit ID, then run `python -I orchestrate.py tool run export-csv@1.0.0 --input check-input.json`. The receipt records the check process's own exit status. The CLI exits with status 2 when the check fails.
+Preparation and approval pin the script's Git blob, the candidate paths, the runtime, and the limits. `tool test export-csv@1.0.0` validates the pinned definition. To observe behavior locally, save `{"commit":"CANDIDATE_COMMIT"}` in `check-input.json` with a full commit ID, then run `python -I orchestrate.py tool run export-csv@1.0.0 --input check-input.json`. The receipt records the check process's own exit status. The CLI exits with status 2 when the check fails.
 
 To check combined edits, select the pinned version for the check's owning seat or approve the local job grant. Add a catalog job to the execution specification with `candidate` set to `true`, `input` set to `{}`, and `needs` listing every edit job. The scheduler supplies the combined candidate's commit after the edits pass scope and integration checks. A scheduled receipt binds the run, seat, attempt, check definition, exact commit and Git tree. The check's bounded stdout and stderr, exit status and stop reason are stored with that receipt.
 
@@ -194,7 +203,7 @@ Both runtimes use a fresh working directory populated from approved regular UTF-
 
 ## Grant a local MCP session
 
-The operator supplies a session file outside the seat's writable area. Take the assignment ID, saved plan revision and seat ID from `assignment show`. Set the attempt and bind the approved inputs. A scope grant requires `base` and `allowed`. A join grant requires `expected`.
+The operator supplies a session file outside the seat's writable area. Use `assignment show ASSIGNMENT_ID` to find the seat and the assignment’s current numeric `revision`. Copy that number into `plan_revision` for this session. The separate `revision` field below identifies the Git revision. The saved seat must allow the pinned tool. Check for `native_tool` in its effective context after overrides. Removing it blocks that grant even if the tool is still pinned. [Session tests](../tests/test_tool_catalog.py) Set the attempt and bind the approved inputs. A scope grant requires `base` and `allowed`. A join grant requires `expected`.
 
 ```json
 {
@@ -207,7 +216,7 @@ The operator supplies a session file outside the seat's writable area. Take the 
 }
 ```
 
-For direct CLI use, add `--session session.json` to `tool run`. A compatible MCP client can invoke the same pinned subset over stdio. Configure its command as Python and pass these separate arguments with your own absolute paths.
+For a local scope check, use `tool run change-scope@1.0.0 --input scope.json --session session.json` with input matching the grant. A compatible MCP client can invoke the same pinned subset over stdio. Configure its command as Python and pass these separate arguments with your own absolute paths.
 
 ```json
 ["-I","/path/to/orchestrate.py","tool","--project","/path/to/project","mcp","--session","/path/to/session.json"]

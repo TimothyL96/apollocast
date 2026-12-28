@@ -2,6 +2,10 @@
 
 Apollo Cast targets macOS first, with Linux and Windows support. Installed, locally discoverable, usable and qualified are different states. A detected executable does not establish authentication, tool permissions or safe managed execution.
 
+[Choose a route](user-guide.md#choose-a-local-or-native-route) · [Qualification by operation](harness-qualification.md) · [Record a live outcome](human-verification.md#record-a-route-outcome)
+
+The platform table describes local setup and process supervision. [Direct HTTP execution](run-engine.md#direct-api-execution) controls model and tool calls inside Apollo. Native sign-in, installed command support and live API access have separate evidence.
+
 ## Current capability boundary
 
 | Capability | macOS | Linux | Windows |
@@ -90,7 +94,7 @@ The protocol reference is [ACP v1](https://agentclientprotocol.com/protocol/v1/i
 G02-B adds a real scheduler adapter, distinct from the initialize-only diagnostic. It is disabled by default. On macOS/Linux or Windows, use only an installed executable and native configuration you trust, after reviewing its version, provider, model, policy, hooks and enabled extensions. Configure authentication in Copilot CLI normally; Apollo does not copy native credential files, store another key or select an alternate inference endpoint. The native configured account or BYOK route owns inference and billing. Apollo does **not** independently verify that account, model, billing, global configuration or startup hooks. Do not enable the route against an unreviewed native setup or sensitive project.
 
 1. Check the resolved executable and reported version in Integrations. Check the native CLI's [ACP server reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) and [CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) for the installed version.
-2. In the shell launching Apollo, set `APOLLO_COPILOT_ACP_VERSION` to the exact reviewed installed version (e.g. `export APOLLO_COPILOT_ACP_VERSION=YOUR_VERSION`, replace `YOUR_VERSION` with the version number). This is a local operator opt-in, **not** an Apollo-certified version. Unset it to disable the route. Restart Apollo after changing the launching environment.
+2. In the shell launching Apollo, set the environment variable `APOLLO_COPILOT_ACP_VERSION` to the exact installed version you reviewed. In a POSIX shell, use `export` so child processes inherit the value. This records local opt-in. Apollo has yet to certify a version. Unset it to disable the route. Restart Apollo after changing the launching environment.
 3. Select harness `copilot`, provider `native`, and leave model and reasoning blank to use the native configured defaults, or request a native model ID. Preview and approve an ordinary Harness response report with only the intended committed inputs. No edit, native MCP grant or source-blind acceptance is supported. Re-preview when the executable or version opt-in changes. An existing discovery-only plan cannot silently acquire the route.
 4. A real prompt may send the approved input to the native configured provider and incur charges; use a disposable non-sensitive fixture and obtain authorization before launching it.
 

@@ -43,6 +43,6 @@
 .issue-paths code { white-space: pre-wrap; unicode-bidi: isolate; }
 @media (max-width: 540px) {
   .issue-inputs { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .issue-facts { column-gap: 12px; }
+  .issue-facts { grid-template-columns: minmax(0, 1fr); }
   .issue-facts code { font-size: .78rem; }
 }

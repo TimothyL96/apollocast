@@ -4,9 +4,27 @@ Record the revision, environment, result and limitations for each manual test or
 
 Automated regression tests stay with the change they cover. Runtime approval, scope, protected checks and human delivery decisions still apply. See the [verification recipe](verification/SKILL.md) and [native route limits](harness-qualification.md).
 
+## Record a route outcome
+
+Use one row per operation, platform and revision in the [audit ledger](project-history/apollo-audit-ledger.md). Record the stable requirement ID and link the result from the [qualification matrix](harness-qualification.md) when support changes. Use fictional data and omit personal paths, credentials and account identifiers.
+
+| Field | What belongs here |
+| --- | --- |
+| Scope | Source revision, operating system, runtime release, operation, model if observed, credential type and spending authorization. |
+| Expected behavior | Exact task, allowed inputs, forbidden actions, stop condition, protected check and intended reviewer. |
+| Observation | Actual attempt, recipient, relevant event or receipt, candidate revision and terminal state. Distinguish local, simulated, live and human evidence. |
+| Failure and recovery | Denied action, lost acknowledgement or late update, held resources, reconciliation evidence and what could safely continue. |
+| Verdict | Supported for this operation, failed, blocked or untested. Record unknown costs and unverified boundaries. A readable trace alone cannot qualify an operation. |
+
+For a direct trial, start with a separately authorized bounded report. For an edit, require a distinct candidate check, human review and verified export. For an installed session, separate the lifecycle operations. Observe whether an update arrived before the next action and whether any earlier action remains uncertain. Keep one-shot support separate from interactive controls.
+
+Use [the measurement definitions](product.md#how-we-would-know) for comparative work. Retain a negative result even if another route later succeeds.
+
 ## Everyday work after 2F and 3D
 
 Follow the [parser correction and restart](harness-design.md#one-task-through-a-burst-and-a-restart) on the applicable direct and wrapped routes. Compare visible receipts with the original messages, the actual candidate and its checks. Record whether Stop, queued input, a cold cache, missing usage and an unavailable native operation are explained accurately. Treat each route’s evidence separately.
+
+Use a disposable message to test a lost confirmation. Refresh the tab, inspect delivery history and [retry the original request](user-guide.md#follow-up-during-a-run). Check for a single saved receipt, retention of a separate draft, and continued access to Stop. Distinguish a [pending check](readiness.md#read-the-preview-status) from a permission hold.
 
 Follow a recurring task from its next due time through a paused owner, a reviewed handoff and an approval decision. Check that the visible owner, budget period, missing cost and reason for waiting agree with the records. Try the same decision by keyboard in the list and from the room. Record any lost draft, ambiguous status, duplicate work or inaccessible warning. Distinguish a queued occurrence from a started attempt.
 

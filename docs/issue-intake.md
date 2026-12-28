@@ -2,6 +2,8 @@
 
 Use a [prepared Git project](user-guide.md#set-up-a-project). Import a source snapshot to start an assignment, then export the approved handoff when the run is reviewed.
 
+**Import is a snapshot.** A later change to the tracker requires a reviewed refresh. It cannot silently rewrite an approved plan. For a local exercise, [reproduce the reviewed release example](../examples/0006-release-notes/README.md#verify-the-recorded-export) without contacting an issue service.
+
 ## Preview and import one issue
 
 In **Setup**, check the active project and choose **Import issue**. Select the provider for a local single-issue JSON export, then open the file or paste its contents. To look up a GitHub issue without credentials, enter `OWNER/REPO` and the issue number. Review the normalized source, its provenance, the proposed assignment and the preview SHA-256 before creating the assignment or refreshing its linked source. Applying a live preview reads the issue again to verify that it still matches.
@@ -62,7 +64,7 @@ python -I orchestrate.py review RUN_ID --project PROJECT --export-patch HANDOFF_
 python -I orchestrate.py patch-check reviewed.patch --project SECOND_CHECKOUT
 ```
 
-The first command writes Markdown to standard output. The summary identifies the approved plan and handoff digests, Git commit and local assignment revision. It lists the criterion results and linked evidence jobs, observed job outcomes and receipt or report digests. Built-in scope and CSV checks include counts such as changed paths and observed rows. Candidate entries show content digests and byte lengths. Monetary model cost is unknown. Criterion wording, the full receipt details and the exact reviewed candidate remain available through the local `review`, `tool receipt` and `review --export-candidate` commands.
+The first command writes Markdown to standard output. The summary identifies the approved plan and handoff digests, Git commit and local assignment revision. It lists the criterion results and linked evidence jobs, observed job outcomes and receipt or report digests. Built-in scope and CSV checks include counts such as changed paths and observed rows. Candidate entries show content digests and byte lengths. Monetary model cost is unknown. In the prepared project, use `review RUN_ID` for the criteria, `tool receipt RECEIPT_ID` for the full check record and `review RUN_ID --export-candidate PATH` for the exact reviewed file bytes.
 
 The combined patch carries the approved base, target tree, candidate, and handoff IDs. `patch-check` independently applies its bytes using a disposable Git index. Set the second checkout's `HEAD` to the reviewed base to verify the target tree.
 

@@ -17,6 +17,7 @@ MAX_FRAME_BYTES = 512 * 1024
 MAX_STREAM_BYTES = 4 * 1024 * 1024
 MAX_IDLE_SECONDS = 15
 CORRELATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,191}")
+TRANSPORT_EVENT = "apollo.transport"
 
 
 class ResponseStopped(ValueError):
@@ -88,9 +89,12 @@ def _frames(response, transport, deadline, cancelled):
             if frame == b"[DONE]":
                 break
             try:
-                yield strict_object(frame, max_bytes=MAX_FRAME_BYTES)
+                event = strict_object(frame, max_bytes=MAX_FRAME_BYTES)
             except ValueError:
                 raise ResponseStopped("The direct provider returned a malformed event.") from None
+            if event.get("type") == TRANSPORT_EVENT:
+                raise ResponseStopped("The direct provider used a reserved transport event type.")
+            yield event
     if data:
         raise ResponseStopped("The direct provider stream ended inside an event.")
 
@@ -133,7 +137,7 @@ def request(body, credential, *, request_id, deadline, cancelled, before_send=No
                     if response.getheader("Content-Type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
                         raise ResponseStopped("The direct provider did not return a Responses event stream.")
                     correlation = response.getheader("x-request-id", "")
-                    yield {"type": "apollo.transport", "request_id": correlation if CORRELATION.fullmatch(correlation) else None}
+                    yield {"type": TRANSPORT_EVENT, "request_id": correlation if CORRELATION.fullmatch(correlation) else None}
                     yield from _frames(response, transport, deadline, cancelled)
             finally:
                 alarm.cancel()

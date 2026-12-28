@@ -15,6 +15,12 @@ Use Python 3.8+ and Git. Browser verification also needs Node 24+ and a Chromium
 | `examples/`, `tests/` | Reproducible public fixtures, local tests and explicit historical qualification. |
 | `docs/`, `TODO.md` | Current guides, scientific design references, decisions, audit and one implementation backlog. |
 
+## Keep each fact in one place
+
+For a changed behavior, update the relevant user guide, link its owning module and fixtures in the [feature map](feature-map.md), and correct the [architecture](architecture.md) if a boundary moved. Use the [route matrix](harness-qualification.md) for operation support and [human verification](human-verification.md) for live or release decisions. Keep proposed product choices in the [product guide](product.md), external comparisons in the [research index](research-index.md) and unfinished delivery work in [TODO](../TODO.md). Preserve original IDs in historical records.
+
+For a documentation change, check the [local links and command examples](verification/SKILL.md#5-documentation-and-delivery-sweep) and rerun the relevant [account-free journey](verification/SKILL.md#1-no-account-cli-journey). The [execution diagram](architecture.md) and [worked example](../examples/README.md#follow-a-correction-through-a-restart) should agree with the code even when a design study describes a larger target.
+
 ## Safe extension
 
 Start from the existing [architecture](architecture.md) and [platform constraints](platform-support.md). A new harness or connector must describe its observed capabilities, version/route pin, identity and configuration source, exact scope and readiness, explicit approval and lifecycle, evidence and unknowns. Do not infer permission from discovery, credential availability, tool advertisement or an instruction. Extend the existing admission and evidence path; do not build an independent scheduler. Begin with inert local fixtures, negative/timeout tests and non-secret example configuration. Native process and live inference tests need separate deliberate authorization and route-specific qualification. A configured source or successful protocol advertisement does not prove effective model visibility or isolation.

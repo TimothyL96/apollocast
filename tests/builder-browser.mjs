@@ -21,6 +21,7 @@ const home = path.join(fixture, "home");
 const account = path.join(fixture, "account");
 const worker = path.join(fixture, "worker.py");
 const env = fixtureEnvironment(home);
+env.APOLLO_OPENAI_ACCOUNT_REVISION = "offline-preview";
 const python = process.env.PYTHON_BIN || "python";
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function bounded(promise, label, ms = 10000) {
@@ -1462,6 +1463,34 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   const combinedCheckpoint = await js('(async () => (await api("plan-draft", {assignment:draft.id})).draft.spec.review)()');
   assert.deepEqual(combinedCheckpoint.authors, ["scope-check"]);
   assert.deepEqual(combinedCheckpoint.criteria[0].evidence, ["check-csv"]);
+  // A valid Direct plan still needs credential and account checks at Start.
+  await js(`(async () => {
+    const draft = await api("create", {title:"Inspect matching export rows", profile:"Delivery", criteria:"Review row m02."});
+    const worker = draft.team.nodes.find(node => node.id === "worker-2");
+    worker.settings = {harness:"direct", provider:"openai", model:"fixture"};
+    const saved = await api("update", draft);
+    const job = {id:"find-row", kind:"harness", seat:worker.id, instruction:"Report matching rows",
+      paths:["export.csv"], retrieval_query:"m02", direct:{max_calls:2,max_input_bytes:8192,max_output_tokens:64}};
+    await api("plan-draft-save", {assignment:saved.id, revision:saved.revision, draft_revision:0, spec:{jobs:[job]}});
+    accept(saved);
+    await refreshCatalog();
+  })()`);
+  await click("#execution-open");
+  await wait('document.querySelector("#execution-state").textContent === "Plan draft · revision 1"');
+  await click("#execution-preview");
+  await wait('document.querySelector(".readiness-job[data-job=find-row]")');
+  const directFacts = (await previewFacts())["find-row"];
+  assert.equal(directFacts["Targeted lexical query"], "m02");
+  assert.equal(directFacts["Direct call limit"], "2 calls per attempt");
+  assert.match(directFacts["Direct request limit"], /8.?192 bytes per request/);
+  assert.equal(directFacts["Direct response limit"], "64 output tokens per call");
+  const readinessText = await js('document.querySelector("#execution-readiness").textContent');
+  assert.match(readinessText, /Checks pending/);
+  assert.match(readinessText, /Direct local toolsNone/);
+  assert.match(readinessText, /OpenAI API account · usage may incur charges/);
+  assert.match(readinessText, /APOLLO_OPENAI_API_KEY · Presence unchecked/);
+  assert.doesNotMatch(readinessText, /CLI version check|Sign-in route|Held/);
+  assert.equal(await js('document.querySelector(".execution-office").hidden'), false);
   await js(`(async () => {
     const data = await api("create", {title:"Create a release checklist", criteria:"Add the new checklist.", profile:"Delivery"});
     data.team.nodes.find(node => node.id === "worker-2").context = {version:1, mode:"standard", inputs:[]};
@@ -1886,6 +1915,69 @@ runpy.run_path(sys.argv[0], run_name="__main__")`;
   const ownerTask = await js("document.querySelector('#task-choices').value");
   assert.match(ownerTask, /^task-[a-f0-9]{32}$/);
   await wait("!document.querySelector('#task-panel').inert && document.querySelector('#agent-picker').options.length > 0");
+  // Preserve the selected schedule on refresh, including a failed status request.
+  const slot = "a".repeat(64);
+  await js(`(() => {
+    const original = window.fetch;
+    window.stopScheduleFixture = () => { window.fetch = original; };
+    window.fetch = (url, options) => {
+      if (url === "/api/tasks-list" && window.splitTaskPages) {
+        const later = JSON.parse(options.body).after !== 0;
+        const task = {id:later ? ${literal(ownerTask)} : "task-" + "b".repeat(32),
+          title:later ? "Selected task" : "Newer task", agent:"local-check", state:"active"};
+        return Promise.resolve(new Response(JSON.stringify({tasks:[task], next_after:later ? null : 1})));
+      }
+      if (url === "/api/tasks-status" && window.failTaskRefresh) {
+        return Promise.resolve(new Response(JSON.stringify({error:"Task unavailable"}), {status:400}));
+      }
+      if (url !== "/api/tasks-schedule") return original(url, options);
+      const item = {id:${literal(slot)}, local_due:"2026-07-01T14:30", state:"approval-needed"};
+      return Promise.resolve(new Response(JSON.stringify({occurrences:window.expireSlot ? [] : [item]})));
+    };
+  })()`);
+  const refreshTask = async () => {
+    await pointerClick("#task-refresh");
+    await wait("!document.querySelector('#task-panel').inert");
+  };
+  const selection = "ApolloTasks.selection(" + literal(guidedAssignment) + ")";
+  const occurrence = "ApolloTasks.occurrence(" + literal(guidedAssignment) + ")";
+  const previewBlocked = () => js(`(() => { try { ${occurrence}; return false; } catch { return true; } })()`);
+  await refreshTask();
+  await js(`(() => {
+    const picker = document.querySelector("#task-occurrence");
+    picker.value = ${literal(slot)};
+    picker.dispatchEvent(new Event("change"));
+  })()`);
+  await refreshTask();
+  assert.equal(await js(occurrence), slot);
+  // A selected task outside the first page is already shown while more results load.
+  await js("window.splitTaskPages = true");
+  await refreshTask();
+  await pointerClick("#task-more");
+  await wait("!document.querySelector('#task-panel').inert && document.querySelector('#task-more').hidden");
+  assert.equal(await js(`[...document.querySelector("#task-choices").options].filter(o => o.value === ${literal(ownerTask)}).length`), 1);
+  assert.equal(await js(selection), ownerTask);
+  assert.equal(await js(occurrence), slot);
+  await js("window.splitTaskPages = false");
+  await js("window.failTaskRefresh = true");
+  await refreshTask();
+  await wait("document.querySelector('#task-feedback').textContent.includes('Task unavailable')");
+  assert.equal(await previewBlocked(), true);
+  await js("window.failTaskRefresh = false");
+  await refreshTask();
+  assert.equal(await js(selection), ownerTask);
+  assert.equal(await js(occurrence), slot);
+  await js("window.expireSlot = true");
+  await refreshTask();
+  assert.equal(await previewBlocked(), true);
+  await js(`(() => {
+    window.stopScheduleFixture();
+    const picker = document.querySelector("#task-occurrence");
+    picker.value = "";
+    picker.dispatchEvent(new Event("change"));
+  })()`);
+  assert.equal(await js(selection), ownerTask);
+  assert.equal(await js(occurrence), null);
   await pointerClick("#agent-panel summary");
   await js("document.querySelector('#agent-alias').value = 'Local reviewer'");
   await pointerClick("#agent-apply");

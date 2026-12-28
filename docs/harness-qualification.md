@@ -10,6 +10,15 @@ Built-in deterministic checks use Git and Python. [Project-owned Python checks](
 | GitHub Copilot | Discovery, startup diagnostic and [experimental opt-in managed ACP reports](platform-support.md#managed-copilot-acp-report-experimental-opt-in) on trusted POSIX or Windows Job Object lifecycle. Native configured account or BYOK. | Synthetic full scheduler report and protocol failure/cancellation fixtures on Linux; actual vendor flags, auth, provider, permissions and inference unverified. Disabled by default. |
 | Cline CLI / OpenCode | Discovery, startup diagnostic and [experimental opt-in managed reports](platform-support.md#g02-c-additional-native-reports-experimental-opt-in). Native configured provider and optional supported model settings. | Local profile/protocol fixtures; vendor flags, permission policy, startup, auth and inference unverified. OpenChamber not paired. |
 
+## Reading the evidence
+
+- **Historical live** means a specific account, version, platform and task produced the recorded result. Recheck that combination before relying on it.
+- **Simulated** means local fixtures supplied the external behavior. They can expose stale approvals, malformed events or unsafe retries. They establish no vendor entitlement.
+- **Interactive controls** require a separate [reviewed release](../run_engine/native_sessions.py). The vendor list is empty. The [managed-session tests](../tests/test_native_sessions.py) exercise a simulated agent. Steer, interrupt and resume each need evidence.
+- **Agent Client Protocol (ACP)** connects an application to an installed agent. Its capabilities are negotiated. [Operation limits](orchestration-review.md#where-control-actually-sits) explain why an accepted cancellation or restored session cannot settle an unknown external effect.
+
+For everyday use, [choose a route](user-guide.md#choose-a-local-or-native-route) and inspect [readiness](readiness.md). For a proposed live trial, use the [release record](human-verification.md#record-a-route-outcome). A disposable fixture pass does not change the table.
+
 ## Compatibility across upgrades
 
 Use one policy across discovery, CLI, Builder and dispatch. Probe permissions, configuration isolation and event formats with bounded read-only checks. Start with Codex report, edit, acceptance and MCP separately. Pin executable, version and observed capabilities to approval. Require new approval on drift. Keep drafts and offline replay available. Explain the missing operation and remedy.
@@ -45,11 +54,17 @@ The restricted route selects `https://api.anthropic.com`. Custom endpoints and g
 
 ## Configure a report or edit seat
 
+For **Direct**, use the [API account and scope instructions](run-engine.md#direct-api-execution). The provider key settings above apply to their stated native route.
+
 For Codex, choose `codex` as **Harness** and set **Provider** to `chatgpt`. Leave model and reasoning blank for the CLI defaults or set supported values. Local readiness can verify the sign-in route. Model and reasoning remain unconfirmed. The adapter invokes an ephemeral session with the approved input over stdin and a restricted profile in an empty working directory. It bypasses user configuration and excludes inherited API keys and alternate endpoints. Shell, delegation, web search, plugins, and hooks are disabled. A [native MCP CSV grant](tools.md#grant-one-native-codex-check) gives a single eligible report its explicit tool access.
 
 For Claude Code, see the [Claude Code report route](#claude-code-report-route) for seat settings and provider requirements. For experimental Copilot ACP, use the [explicit local opt-in and report-only instructions](platform-support.md#managed-copilot-acp-report-experimental-opt-in).
 
-## Metadata-only runtime check
+<a id="metadata-only-runtime-check"></a>
+
+## Check a runtime before launch
+
+Use `python -I orchestrate.py integrations` for an inventory without launching an agent. Use [Check request](platform-support.md#g02-reconciliation) to check the requested job settings. The preflight below is a distinct operation.
 
 **Check runtime** in Integrations is a separate, explicit local probe. Review the executable first. The CLI equivalent is `python -I -B orchestrate.py integration-preflight --harness codex --approve-local-probe`. Pass `--stamp` with the inventory’s `preflight_stamp` to require that exact route. The check runs the trusted executable without a model prompt. It can check Codex local sign-in, Claude policy and credential metadata, or the selected ACP version and configuration scope. It does not verify inference, billing or job permission. A changed installation requires a refresh. The approved job repeats its own checks.
 
@@ -84,7 +99,7 @@ For real qualification, use a disposable guidance root with a harmless instructi
 
 ## Read observed usage
 
-Live Office and `run --status` show recorded milestones and available token counts. The Claude CLI may include a USD estimate. Billed cost remains unknown. The journal retains selected progress, usage, and mapped guidance, with prompts and raw vendor streams kept out of diagnostics. The browser fixture suite exercises usage estimates and replayed recovery guidance.
+Live Office and `run RUN_ID --status` show recorded milestones and available token counts. The Claude CLI may include a USD estimate. Billed cost remains unknown. The journal retains selected progress, usage, and mapped guidance, with prompts and raw vendor streams kept out of diagnostics. The browser fixture suite exercises usage estimates and replayed recovery guidance.
 
 ## Codex native MCP trial
 
@@ -110,11 +125,22 @@ The browser fixture shows how readiness reports a saved key, an environment cred
 
 Apollo Cast runs Claude Code in a fresh account-local working directory outside the source checkout, with isolated config and home locations. It blocks on endpoint-managed Claude Code policy, supplies an empty MCP configuration and disables built-in tools, skills, hooks, browser integration, nonessential network traffic and session persistence. The CLI retains its Anthropic inference connection. Apollo Cast passes the scoped input through stdin and applies the approved time limit and a bounded stdout stream inside the same Windows process-tree containment used for Codex. It publishes only the final report after checking session identity, model, tool availability and the completed turn. If process exit is unconfirmed, recovery keeps the attempt's capacity lease and removes the temporary files after it verifies process exit. [CLI controls](https://code.claude.com/docs/en/cli-reference) · [Managed policy sources](https://code.claude.com/docs/en/managed-settings) · [Network traffic controls](https://code.claude.com/docs/en/env-vars)
 
-The offline contract verifies a report from committed files, an authentication failure, output overflow and a timed-out process. It exercises the Windows scheduler and process containment with a synthetic executable response. Adapter fixtures also reject unexpected tools, plugins, model changes and incomplete output. The synthetic run uses no real provider credentials or network inference. Run the checks with `python -I tests/test_claude_adapter.py` and `python -I tests/test_run_engine.py RunEngineTests.test_claude_report_routes_committed_scope_and_bounded_results_through_scheduler`. A live trial still needs to verify the native CLI's startup controls, stream, provider response and token accounting.
+The offline contract verifies a report from committed files, an authentication failure, output overflow and a timed-out process. It exercises the Windows scheduler and process containment with a synthetic executable response. Adapter fixtures also reject unexpected tools, plugins, model changes and incomplete output. The synthetic run uses no real provider credentials or network inference. Run the two checks locally.
+
+```sh
+python -I tests/test_claude_adapter.py
+python -I tests/test_run_engine.py RunEngineTests.test_claude_report_routes_committed_scope_and_bounded_results_through_scheduler
+```
+
+A live trial still needs to verify the native CLI's startup controls, stream, provider response and token accounting.
 
 ## Observed parallel execution
 
-A live Codex report identified the missing `m03` in a committed CSV while deterministic scope and CLI contract checks ran on the same plan. The report was dispatched from `17:31:49.442` to `17:31:54.913` UTC on 26 November 2026, and both check receipts settled within that interval. The recorded active peak was two. The run was `ea3bb4ad35bb3316c4b94fae9e063d6246c96e1bb88890aae6197809c4667cd5`. Codex reported 10,658 input tokens and 46 output tokens.
+A live Codex report identified the missing `m03` in a committed CSV while deterministic scope and CLI contract checks ran on the same plan. The report was dispatched from `17:31:49.442` to `17:31:54.913` UTC on 26 November 2026, and both check receipts settled within that interval. The recorded active peak was two. Codex reported 10,658 input tokens and 46 output tokens. The original run ID follows.
+
+```text
+ea3bb4ad35bb3316c4b94fae9e063d6246c96e1bb88890aae6197809c4667cd5
+```
 
 Local scheduler fixtures cover two projects overlapping under a shared cap of two, one project serializing under a cap of one, and Windows cancellation waiting for a descendant to stop. The live [filtered CSV delivery](../examples/0005-csv-export/README.md) recorded two overlapping Codex edits on one plan.
 

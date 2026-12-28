@@ -1,58 +1,49 @@
-# Apollo Cast documentation
+# Apollo Cast guides
 
-Working on the repository with a coding agent? Start with [AGENTS.md](../AGENTS.md) for the reading order, authority boundaries, verification and handoff.
+**First time here?** [Run the sample](../README.md#quick-start), then [follow the screens](workflow.md). You can reach a verified receipt without an AI account. For a quick introduction to agents, jobs and runs, use the [glossary](user-guide.md#a-small-vocabulary).
 
-Start with the [quick start](../README.md#quick-start), [first check](../examples/README.md#run-your-first-check) or [illustrated workflow](workflow.md). See [the product overview](../README.md#meet-apollo) and [terms used in the UI and CLI](user-guide.md#a-small-vocabulary).
+[What Apollo is for](product.md) · [What works today](feature-map.md) · [What remains open](../TODO.md) · [Research and comparisons](research-index.md)
 
-## 🧭 Work through an assignment
+## Work through an assignment
 
-| I want to… | Guide |
+| I want to… | Start here |
 | --- | --- |
-| Prepare a project, create an assignment, set up its crew, or reuse a team | [Project and Team Builder guide](user-guide.md) |
-| Start an assignment from a tracker issue | [Import an issue](issue-intake.md#preview-and-import-one-issue) |
-| Try the optional example crew voices | [Example crew voices](personas.md) |
-| Design independent teams, directed channels, observers and compare candidates | [Typed collective execution](collective-execution.md) |
-| Define job inputs, control parallel work, or run headlessly | [Plan and run an assignment](run-engine.md) |
-| Resume a task, group pending messages or manage a schedule | [Tasks and ownership](run-engine.md#tasks-and-project-agents) · [Continuity](run-engine.md#task-continuity-and-recurring-work) |
-| Trace harness, code search, memory and team decisions to their sources | [Design and research by question](research-index.md#what-to-copy-and-where-to-differentiate) |
-| Understand why a job is held or grant an exact tool input | [Task readiness and scoped grants](readiness.md) |
-| Find symbol references or caller files in a JVM project | [Code intelligence](code-intelligence.md) |
-| Prepare a pinned check, inspect a receipt, or use MCP | [Tool catalog](tools.md) |
-| Request a bounded Apollo review from a local external session | [Local MCP delegation](local-delegation.md) |
-| Find installed AI agents, check versions and open native setup guides | [Integrations and platform support](platform-support.md#detect-your-installed-tools) |
-| Find configured MCP servers and their last observed tools | [MCP inventory by harness](tools.md#find-mcp-servers-by-harness) |
-| Save or replace an Anthropic Console API key for one project | [Provider access](harness-qualification.md#provider-access) |
-| Watch the office, inspect a run's trace, or replay a handoff | [Live Office](live-office.md) · [Run trace](live-office.md#read-a-run-trace) |
-| Register benchmark tasks, compare approved runs or reuse an experimental configuration | [Research Lab](research-lab.md) |
-| Explore the proposed first run, visual design and swarm controls | [Interaction guide](swarm-ux.md) · [Paperclip and other precedents](swarm-ux.md#what-to-copy) |
-| Review the exact candidate, return jobs, or amend approved inputs | [Review a run](run-review.md) |
-| Download a reviewed summary or patch and verify it in a second checkout | [Export an approved handoff](issue-intake.md#export-an-approved-handoff) |
+| Learn by doing | [Local CSV check](../examples/README.md#run-your-first-check) · [Headless example](../examples/README.md#run-the-first-check-headlessly) · [Correction after restart](../examples/README.md#follow-a-correction-through-a-restart) |
+| Use my own repository | [Project setup](user-guide.md#set-up-a-project) · [Switch projects](user-guide.md#switch-between-prepared-projects) · [Import an issue](issue-intake.md#preview-and-import-one-issue) |
+| Choose how the work runs | [Local, direct or installed](user-guide.md#choose-a-local-or-native-route) · [Platform support](platform-support.md) · [Supported versions and evidence](harness-qualification.md) |
+| Add a specialist or design a team | [Team Builder](user-guide.md#configure-seats-in-crew-portrait) · [Reusable profiles](user-guide.md#save-and-reuse-a-team) · [Optional crew voices](personas.md) |
+| Decide who sees what | [Seat inputs](user-guide.md#choose-what-each-seat-receives) · [Channels, observers and dependencies](collective-execution.md) · [Work limits and evidence](cognitive-foundation.md) |
+| Review the plan or fix a blocker | [Plan and run](run-engine.md) · [Job readiness and grants](readiness.md) · [Shared limits](run-engine.md#shared-account-limits) |
+| Follow or redirect active work | [Live Office](live-office.md) · [Steer or queue](workflow.md#follow-ups-and-blockers) · [Pause, retry and recovery](run-engine.md#pause-retry-and-recover) |
+| Return to a task | [After an interruption](workflow.md#return-after-an-interruption) · [Tasks and owners](run-engine.md#tasks-and-project-agents) · [Scheduling](run-engine.md#task-continuity-and-recurring-work) |
+| Control what carries forward | [Memory in chat](run-engine.md#memory-in-chat) · [Private context](run-engine.md#project-notes-and-compact-context) · [Reviewed Markdown exchange](run-engine.md#project-note-exchange) |
+| Decide whether to accept a change | [Compare candidates](decision-policies.md) · [Review or request changes](run-review.md) · [Export a handoff](issue-intake.md#export-an-approved-handoff) · [Verify a recorded patch](../examples/0006-release-notes/README.md#verify-the-recorded-export) |
+| Compare approaches | [Research Lab](research-lab.md) · [Experimental advice](research-lab.md#experimental-optimization-g10) · [Success measures](product.md#how-we-would-know) |
 
-## 🧱 Current implementation and evidence
+## Connect tools and agents
 
-- [Feature and verification map](feature-map.md) links the actual user entry points, implementation boundaries, checks and known limits.
-- [Contributor and regression guide](contributing.md) describes local verification, safe extension and handoff. The [repository-local runtime verification recipe](verification/SKILL.md) is executable guidance for humans and coding agents, not an automatically installed native skill.
+- **Model access.** [Direct API settings](run-engine.md#direct-api-execution), [installed tools](platform-support.md#detect-your-installed-tools), [native project key](harness-qualification.md#provider-access) and [optional environment variables](../.env.example). Each connection has its own account and limits.
+- **Checks and navigation.** [Tool catalog](tools.md), [project-owned checks](tools.md#run-a-project-owned-python-check) and [JVM symbol references and callers](code-intelligence.md).
+- **Model Context Protocol (MCP).** [Inspect configured servers](tools.md#find-mcp-servers-by-harness), [grant a specific check](tools.md#grant-one-native-codex-check) or [accept a bounded proposal from a local client](local-delegation.md). These are separate permissions.
 
-- [Optional environment settings](../.env.example) lists the settings read from the process environment.
-- [Cognitive foundation](cognitive-foundation.md) documents the optional bounded work contracts, version lineage, scoped retrieval and derived evidence, structured fresh retry and paired no-paid fixture.
-- [Architecture](architecture.md) describes the local state and execution boundaries.
-- [Live Office local API](live-office-api.md) documents the loopback requests and evidence references.
-- [Platform and integration foundation](platform-support.md) explains current platform boundaries, local detection and the structured protocol candidate. [Native capability inventory](tools.md#inspect-native-capabilities) explains the G03-A descriptive manifests, explicit diagnostics, source freshness and profile preview boundaries.
-- [Harness support and qualification](harness-qualification.md) records supported routes and evidence from live and synthetic trials.
-- [Examples and recorded trials](../examples/README.md) includes reusable fixtures and an approved patch you can verify independently.
-- [Implementation status](../TODO.md) links to the current decisions and evidence gaps. [Human verification](human-verification.md) covers qualification and release decisions.
+## Current implementation and evidence
 
-<a name="project-history"></a>
+| Question | Authoritative guide |
+| --- | --- |
+| What is implemented and where are the tests? | [Feature map](feature-map.md) links mechanisms, entry points and coverage. [Architecture](architecture.md) explains data and execution boundaries. [Loopback API](live-office-api.md) documents the web interface. |
+| How should I contribute or reproduce an example? | [Contributor guide](contributing.md) · [Verification recipe](verification/SKILL.md) · [Agent instructions](../AGENTS.md) |
+| Which routes have actually been tried? | [Qualification matrix](harness-qualification.md) distinguishes historical live runs, local fixtures and unsupported operations. [Human verification](human-verification.md) owns release acceptance. |
+| What is proposed? | [Product direction](product.md) defines the goal. [Open work](../TODO.md) is the single backlog. Research suggestions alone authorize no changes. |
 
-## 📜 Project history
+## End-goal design and scientific research
 
-- [Decision log](project-history/apollo-decisions.md) explains why key decisions were made.
-- [Audit ledger](project-history/apollo-audit-ledger.md) records what changed and how it was verified.
-
-## 🧠 End-goal design and scientific research
-
-[Research index](research-index.md) · [Open questions](research-index.md#open-harness-questions) · [Diagram manifest](assets/research/README.md)
+Start with the [current comparison](orchestration-review.md) or [research index](research-index.md). Follow the topic links to [harness design](harness-design.md), [interface studies](swarm-ux.md), [team requests](agent-callable-teams.md) and the [original scientific diagrams](assets/research/README.md). Dated studies describe the revision under review. Use the feature map for current behavior.
 
 ### Topic shortcuts and research provenance
 
-[Design references](research-index.md#2-reading-routes) · [Maintenance guidance](design-research.md#maintain-a-feature-map-and-verification-skill) · [Source audit](advanced-collective-research.md#appendix-b-source-status-and-corrections)
+[Reading routes](research-index.md#2-reading-routes) · [Reference maintenance](design-research.md#maintain-a-feature-map-and-verification-skill) · [Source corrections](advanced-collective-research.md#appendix-b-source-status-and-corrections) · [Study limitations](research-index.md#3-shared-interpretation-rules)
+
+## Project history
+
+- [Decision log](project-history/apollo-decisions.md) records why a choice was made and later changes in direction.
+- [Audit ledger](project-history/apollo-audit-ledger.md) preserves dated results, blockers and [original acceptance criteria](project-history/apollo-audit-ledger.md#dependency-ordered-delivery-packets).

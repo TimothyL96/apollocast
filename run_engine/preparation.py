@@ -323,7 +323,8 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
         from . import direct
         problem = direct.problem(job, seat["effective"])
         report = adapters._readiness(native_kind, reason=problem)
-        report.update(permission_profile=direct.PROFILE, approval_blocked=bool(problem))
+        report.update(permission_profile=direct.PROFILE, approval_blocked=bool(problem),
+                      requested=job.get("direct", {}).get("requested"))
         if not problem:
             report.update(ready=False, status="checks-required",
                           reason="Start checks the approved direct API credential and shared call limits.")
@@ -376,7 +377,7 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
     elif pins:
         report.update(blocked("Native harness tool access is unverified without an exact attempt grant. Use a local catalog job or opt in explicitly."))
     if native_kind == "direct":
-        report["containment"] = "controller scoped local tools"
+        report["containment"] = "controller-bounded HTTPS requests"
     elif not process.available():
         if report["ready"]:
             report.update(blocked("Local process lifecycle is unavailable on this host"))
@@ -405,6 +406,12 @@ def harness_readiness(project, db, plan, job, seat, route_reports):
                            sign_in="ChatGPT" if report.get("harness") == "codex" else None,
                            sign_in_status="verified" if report.get("login") else "unverified",
                            profile=report.get("permission_profile"), live_inference=report.get("live_inference"))
+    if native_kind == "direct":
+        pin = job.get("direct", {})
+        report["route"].update(name="Direct API", status=report["status"], billing="OpenAI API account",
+                               endpoint=pin.get("endpoint"), account_revision=pin.get("account_revision"),
+                               credential_reference=pin.get("account_ref"), credential_status="unverified",
+                               cli_status=None, sign_in_status=None)
     if native_seat:
         report["route"].update(name=integration.GUIDES[native_kind][0] + " (native ACP opt-in)", sign_in="Native configured account or BYOK",
                                status="local-preflight" if route_ready else "unverified", sign_in_status="unverified",

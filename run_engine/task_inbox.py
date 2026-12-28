@@ -559,8 +559,7 @@ def revises_inputs(plan, prior):
 
 
 def owner_input(plan, job):
-    owner = plan.get("task", {})
-    if job["kind"] not in ("harness", "edit") or "acceptance" in job or "merge" in job or job.get("seat") != owner.get("agent"):
+    if not tasks.receives_owner_context(job, plan.get("task", {}).get("agent")):
         return []
     result = []
     for message in plan.get("task_inputs", {}).get("messages", []):

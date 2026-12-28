@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="536" viewBox="0 0 960 536" role="img" aria-labelledby="title desc">
+  <title id="title">One approved plan, three ways to run a job</title>
+  <desc id="desc">The scheduler checks permission and capacity for each job. A local check produces a receipt. In direct mode Apollo controls model requests and selected tools. An installed agent controls its own tools. All routes record observations in the same execution journal. Changes need a separate candidate check and review for delivery.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Helvetica, Arial, sans-serif; fill: #193446 }
+      .heading { font-size: 21px; font-weight: 700 }
+      .body { font-size: 17px }
+      .label { font-size: 14px; font-weight: 700; letter-spacing: 1px }
+      .sub { fill: #435e6d }
+      .white { fill: #f8fbfc }
+      .bright { fill: #a5e6da }
+      .card { fill: #fff; stroke: #bdced6; stroke-width: 1.2 }
+      .flow { stroke: #5b7683; stroke-width: 2.3; fill: none; stroke-linejoin: round }
+    </style>
+    <marker id="arrow" markerWidth="6" markerHeight="8" refX="5.5" refY="4" orient="auto"><path d="M0 0L6 4L0 8Z" fill="#5b7683"/></marker>
+  </defs>
+  <rect width="960" height="536" rx="18" fill="#f1f5f6"/>
+  <rect x="24" y="24" width="912" height="90" rx="12" fill="#122e40"/>
+  <text x="48" y="59" class="heading white">Approved plan</text>
+  <text x="48" y="88" class="body bright">Owner, inputs, permissions and checks</text>
+  <path d="M415 69H533M524 60L533 69L524 78" stroke="#a5e6da" stroke-width="2.3" fill="none"/>
+  <text x="473" y="56" class="label bright" text-anchor="middle">START</text>
+  <text x="572" y="59" class="heading white">Scheduler</text>
+  <text x="572" y="88" class="body bright">Recheck scope and reserve capacity</text>
+  <g class="flow" marker-end="url(#arrow)">
+    <path d="M480 114V140H168V165"/>
+    <path d="M480 114V165"/>
+    <path d="M480 140H792V165"/>
+  </g>
+  <rect x="24" y="172" width="288" height="184" rx="12" class="card"/>
+  <rect x="336" y="172" width="288" height="184" rx="12" class="card"/>
+  <rect x="648" y="172" width="288" height="184" rx="12" class="card"/>
+  <text x="46" y="206" class="label" style="fill:#126958">LOCAL CHECK</text>
+  <text x="46" y="240" class="heading">Apollo runs a check</text>
+  <text x="46" y="272" class="body sub">Read approved inputs.</text>
+  <text x="46" y="297" class="body sub">Apply a fixed test.</text>
+  <text x="46" y="330" class="body">Record a receipt.</text>
+  <text x="358" y="206" class="label" style="fill:#36569a">DIRECT MODEL</text>
+  <text x="358" y="240" class="heading">Apollo runs the loop</text>
+  <text x="358" y="272" class="body sub">Request a response.</text>
+  <text x="358" y="297" class="body sub">Check each proposed tool.</text>
+  <text x="358" y="330" class="body">Return a report or edit.</text>
+  <text x="670" y="206" class="label" style="fill:#845408">INSTALLED AGENT</text>
+  <text x="670" y="240" class="heading">Agent runs the loop</text>
+  <text x="670" y="272" class="body sub">Launch the approved job.</text>
+  <text x="670" y="297" class="body sub">Observe supported events.</text>
+  <text x="670" y="330" class="body">Keep hidden steps unknown.</text>
+  <g class="flow">
+    <path d="M168 356V381H792V356"/>
+    <path d="M480 356V404" marker-end="url(#arrow)"/>
+  </g>
+  <rect x="24" y="412" width="912" height="100" rx="12" fill="#dceeea" stroke="#a6cbc1"/>
+  <text x="48" y="449" class="heading">Shared execution journal</text>
+  <text x="48" y="481" class="body sub">Attempts, evidence, holds and decisions</text>
+  <path d="M434 430V494" stroke="#9fc7bd" stroke-width="1.5"/>
+  <text x="466" y="449" class="heading">Reviewed patch delivery</text>
+  <text x="466" y="481" class="body sub">Check the combined change and record a human verdict.</text>
+</svg>

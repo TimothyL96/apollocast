@@ -100,7 +100,7 @@ def describe(db, row):
             event = json.loads(item["document"])
             pending = item["state"] == "approval-needed"
             problem = task_schedule.current_problem(db, row, rule, item) if pending else None
-            reason = problem or event.get("blocker") or item["state"].replace("-", " ")
+            reason = problem or task_schedule.occurrence_blocker(item, event) or item["state"].replace("-", " ")
             return dict(result, action="occurrence" if pending and not problem else "schedule",
                         reason=event["local_due"] + " · " + reason, occurrence=item["id"])
     owed = len(task_routing.owed_answers(db, row))

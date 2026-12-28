@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="948" height="336" viewBox="0 0 948 336" role="img" aria-labelledby="title desc">
+  <title id="title">One correction, two outcomes</title>
+  <desc id="desc">After a restart, the owner still owes a corrected retry limit and an explanation. A separate check and review verify the candidate. A reply answers the question. The original file stays unchanged.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Helvetica, Arial, sans-serif; fill: #152f40 }
+      .label { font-size: 14px; font-weight: 700; letter-spacing: 1.6px }
+      .question { font-size: 23px; font-weight: 600 }
+      .body { font-size: 18px }
+      .heading { font-size: 20px; font-weight: 700 }
+      .quiet { fill: #485e69 }
+      .white { fill: #f8fbfd }
+      .aqua { fill: #9fe0d3 }
+    </style>
+  </defs>
+  <rect width="948" height="336" rx="18" fill="#f1f5f6"/>
+  <path d="M18 0H930Q948 0 948 18V99H0V18Q0 0 18 0" fill="#122e40"/>
+  <g transform="translate(33 29)" fill="none" stroke="#9fe0d3" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M4 1H38Q42 1 42 5V26Q42 30 38 30H19L7 40V30H4Q0 30 0 26V5Q0 1 4 1Z"/>
+    <path d="M10 11H32M10 19H25"/>
+  </g>
+  <text x="98" y="34" class="label aqua">ONE MESSAGE</text>
+  <text x="98" y="72" class="question white">Set the retry limit to two. Why is three no longer correct?</text>
+  <rect x="28" y="127" width="236" height="180" rx="12" fill="#fff" stroke="#c6d5dc"/>
+  <text x="50" y="160" class="label quiet">AFTER A RESTART</text>
+  <text x="50" y="197" class="heading">Same task</text>
+  <text x="50" y="228" class="body quiet">The old plan is stale.</text>
+  <text x="50" y="256" class="body quiet">Review the new plan,</text>
+  <text x="50" y="281" class="body quiet">then start it.</text>
+  <g stroke="#647f8b" stroke-width="2.3" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M264 217H291M291 217V180Q291 168 303 168H325M291 217V254Q291 266 303 266H325"/>
+    <path d="M317 161L325 168L317 175M317 259L325 266L317 273"/>
+  </g>
+  <circle cx="291" cy="217" r="4" fill="#426372"/>
+  <rect x="340" y="127" width="580" height="82" rx="12" fill="#fff" stroke="#c6d5dc"/>
+  <rect x="340" y="225" width="580" height="82" rx="12" fill="#fff" stroke="#c6d5dc"/>
+  <g fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <circle cx="381" cy="168" r="20" fill="#dcf3eb" stroke="none"/>
+    <path d="M372 168L378 174L390 161" stroke="#106b57"/>
+    <circle cx="381" cy="266" r="20" fill="#e4eaf9" stroke="none"/>
+    <path d="M378 258L370 265L378 272M371 265H382Q391 265 391 274" stroke="#36569a"/>
+  </g>
+  <text x="422" y="160" class="heading">Change verified</text>
+  <text x="422" y="188" class="body quiet">A separate check confirms two in the reviewed patch.</text>
+  <text x="422" y="258" class="heading">Question answered</text>
+  <text x="422" y="286" class="body quiet">Three came from a proposal the correction replaced.</text>
+</svg>

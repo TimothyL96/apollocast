@@ -1140,8 +1140,9 @@ assert scheduler.execute(Path(project), run)["state"] == "completed"
 
         def wait_for_pause(*args):
             entered.set()
-            if not release.wait(timeout=15):
-                raise ValueError("Fixture barrier timed out")
+            # The CLI calls have deadlines and release this worker in finally.
+            # Keep the revision stable until the stale command has returned.
+            release.wait()
             return original(*args)
 
         with mock.patch.object(scheduler, "run_tool", side_effect=wait_for_pause), ThreadPoolExecutor() as pool:

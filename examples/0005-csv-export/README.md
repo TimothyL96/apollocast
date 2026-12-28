@@ -2,7 +2,11 @@
 
 The table should show the first 25 matching rows and the download should export all 33 in input order. Both should match groups regardless of case or surrounding spaces, and an unknown group should return no rows.
 
+[All examples](../README.md) · [Qualification record](../../docs/harness-qualification.md) · [Review](../../docs/run-review.md)
+
 ## Run the trial
+
+This procedure uses signed-in agents and may incur charges. For a local check without provider access, [verify the recorded release patch](../0006-release-notes/README.md#verify-the-recorded-export).
 
 Use a disposable Git project with two small Python modules. In `query.py`, start
 with `filter_rows(rows, group)` returning the rows whose stored `group` equals the
@@ -27,9 +31,12 @@ the `id,group` header. Commit both modules with [the independent project check](
 
 Two signed-in Codex CLI 0.166.0 edit attempts ran concurrently on Windows. The first candidate
 showed 25 rows and exported the exact 33 filtered rows in order. Its project check exited 1
-because stored case and whitespace variations failed. Run
-`639d3cc3ad1018b9ed787b9c4e6d2446f872fb0545596b917ec6f90ecebf5313`
-recorded check receipt `1af691a9380affa7f7f82461c5c3fc6fba7baf51da4ee4fb71e9323b091d8a7f`.
+because stored case and whitespace variations failed.
+
+| First attempt | Identity |
+| --- | --- |
+| Run | `639d3cc3ad1018b9ed787b9c4e6d2446f872fb0545596b917ec6f90ecebf5313` |
+| Failed check receipt | `1af691a9380affa7f7f82461c5c3fc6fba7baf51da4ee4fb71e9323b091d8a7f` |
 
 In the corrected run, both editing processes overlapped for about six seconds. The same
 pinned check exited 0. It observed 25 visible rows, 33 exact exported rows, matching groups

@@ -1,6 +1,8 @@
 # Project memory across sessions and models
 
-[Current memory controls](run-engine.md#memory-in-chat) · [Design and evidence](harness-comparison.md#how-long-conversations-survive)
+[Current memory controls](run-engine.md#memory-in-chat) · [Index options](orchestration-review.md#retrieval-and-memory-are-different-decisions) · [Design and evidence](harness-comparison.md#how-long-conversations-survive)
+
+**Available today.** A [recipient brief](run-engine.md#task-continuity-and-recurring-work) can show decisions, waits, prior runs and answers due. A [Markdown bundle](run-engine.md#project-note-exchange) supports reviewed note exchange. The richer return view below is a design example. No connector watches an external vault or automatically transfers a native session.
 
 Apollo Cast should let a developer close the laptop, change models tomorrow and pick up the same engineering decision. The project keeps the reasoning, the evidence and the unfinished work. One owner stays responsible even when the developer asks other agents to investigate.
 

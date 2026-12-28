@@ -195,6 +195,26 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(Session(self.root, dict(session, grants={})).tools(), {})
         self.assertEqual(self.tool("run", SCOPE, "--input", "-", data=args)["seat"], "local")
 
+    def test_tool_session_uses_effective_context_overrides(self):
+        args = self.commit_pair()
+        assignment = self.cli("assignment", "create", "--title", "Check changed files", "--profile", "Delivery")
+        worker = assignment["team"]["nodes"][1]
+        worker.update(tools=[SCOPE], context_override=dict(mode="replace", inputs=[]))
+        assignment = self.cli("assignment", "update", assignment["id"], "--file", "-", data=assignment)
+        grant = {SCOPE: {"allowed": args["allowed"], "base": args["base"]}}
+        session = dict(assignment=assignment["id"], plan_revision=assignment["revision"], seat=worker["id"],
+                       attempt="restricted", revision=args["head"], grants=grant)
+        with self.assertRaisesRegex(ValueError, "context excludes tool sessions"):
+            Session(self.root, session)
+        self.assertEqual(Session(self.root, dict(session, grants={})).tools(), {})
+
+        worker = assignment["team"]["nodes"][1]
+        worker.update(context=dict(version=1, mode="standard", inputs=[]),
+                      context_override=dict(mode="add", inputs=["native_tool"]))
+        assignment = self.cli("assignment", "update", assignment["id"], "--file", "-", data=assignment)
+        allowed = Session(self.root, dict(session, plan_revision=assignment["revision"]))
+        self.assertEqual([tool["ref"] for tool in allowed.tools().values()], [SCOPE])
+
     @staticmethod
     def close_server(server):
         server.stdin.close()

@@ -7,7 +7,7 @@ from contextlib import ExitStack
 
 from team_builder.store import database
 from tool_catalog.checks import HASH, KEY, digest, validate
-from . import claude, contracts, journal, process, quorum, registration, scheduler, tasks
+from . import claude, contracts, diagnostics, direct, journal, process, quorum, registration, scheduler, tasks, usage_limits
 
 
 ACTIONS = ("start", "pause", "resume", "cancel", "retry", "recover", "withdraw", "cancel-slot")
@@ -42,13 +42,45 @@ def proven_stopped(attempt, dispatches):
         details = dispatches[0]["details"]
         if "lifecycle" in details and details["lifecycle"] != process.evidence_pin(attempt["id"], evidence):
             return False
-        if evidence == "direct-http-v1" and (details.get("harness") != "direct" or "lifecycle" not in details):
+        if evidence == direct.LIFECYCLE and (details.get("harness") != "direct" or "lifecycle" not in details):
             return False
     elif process.valid_attempt_evidence(attempt["id"], evidence):
         return False  # lifecycle and dispatch are written in the same transaction
     if evidence in (None, "process-free"):
         return True
     return process.attempt_stopped(attempt["id"], evidence)
+
+
+def direct_calls_settled(db, project, run, job, attempt):
+    """Verify the provider boundary independently of the interrupted local result."""
+    receipts, pending = {}, None
+    try:
+        for event in journal.matching_events(db, run, attempt=attempt):
+            kind = event["kind"]
+            if kind not in ("direct-call-intent", "direct-call-settled"):
+                continue
+            if event["job"] != job["id"] or event["run"] != run:
+                return False
+            details = event["details"]
+            call = details["call"]
+            if kind == "direct-call-intent":
+                index = details["index"]
+                validate(HASH, details["request_sha256"], "direct request digest")
+                if (pending is not None or type(index) is not int or index != len(receipts) or
+                        call != digest([attempt, direct.PROFILE, index]) or details["route"] != direct.ROUTE):
+                    return False
+                pending = call
+            else:
+                usage = details["usage"]
+                if (pending is None or call != pending or details["uncertain"] is not False or
+                        usage != diagnostics.safe_usage(usage)):
+                    return False
+                receipts[call] = journal.encoded(usage)
+                pending = None
+        return bool(receipts and pending is None and
+                    usage_limits.direct_receipts_match(db, project, run, job, attempt, receipts))
+    except (ValueError, TypeError, KeyError):
+        return False
 
 
 def reconcile(db, project, run, row, admission):
@@ -91,9 +123,10 @@ def reconcile(db, project, run, row, admission):
     cancelled = state == "cancelling"
     claude_seats = {seat["id"] for seat in plan["assignment"]["team"]["nodes"]
                     if seat["effective"].get("harness") == "claude"}
-    claude_jobs = {job["id"] for job in plan["jobs"] if job["seat"] in claude_seats and job["kind"] == "harness"}
+    jobs = {job["id"]: job for job in plan["jobs"]}
     for attempt in attempts:
-        if attempt["job"] in claude_jobs:
+        job = jobs[attempt["job"]]
+        if job["seat"] in claude_seats and job["kind"] == "harness":
             try:
                 claude.discard_scratch(claude.scratch_root(project), attempt["id"])
             except (OSError, ValueError):
@@ -104,11 +137,14 @@ def reconcile(db, project, run, row, admission):
         reason = "Scheduler exited before publishing a verified result"
         db.execute("UPDATE attempts SET state=?,result=? WHERE id=?",
                    (outcome, journal.encoded({"reason": reason}), attempt["id"]))
-        from . import usage_limits
-        usage_limits.finish_native(db, run, attempt["id"], outcome, {})
-        if attempt["evidence"] == "direct-http-v1":
-            usage_limits.abandon_direct(db, attempt["id"])
-        tasks.settle_action(db, run, attempt["id"], uncertain=True)
+        uncertain = True
+        if attempt["evidence"] == direct.LIFECYCLE:
+            uncertain = not direct_calls_settled(db, project, run, job, attempt["id"])
+            if uncertain:
+                usage_limits.abandon_direct(db, attempt["id"])
+        else:
+            usage_limits.finish_native(db, run, attempt["id"], outcome, {})
+        tasks.settle_action(db, run, attempt["id"], uncertain=uncertain)
         journal.set_job(db, run, attempt["job"], outcome, reason)
         journal.event(db, run, "attempt-" + outcome, job=attempt["job"], attempt=attempt["id"], reason=reason,
                       **({"slot_cancellation": slot["event"]} if slot else {}))
@@ -265,7 +301,9 @@ def only_attempt_progress_since(db, run, expected):
     if anchor is None:
         return False
     progress = {"attempt-started", "attempt-dispatched", "attempt-progress", "attempt-passed", "attempt-failed", "attempt-blocked",
-                "job-passed", "job-failed", "job-blocked", "dependency-handoff", "control-stale", "control-rejected"}
+                "job-passed", "job-failed", "job-blocked", "dependency-handoff", "control-stale", "control-rejected",
+                "direct-call-intent", "direct-call-settled", "direct-stream", "direct-tool-intent", "direct-tool",
+                "native-child-observed"}
     later = db.execute("SELECT document FROM events WHERE run=? AND cursor>?", (run, anchor[0]))
     return all(json.loads(row[0])["kind"] in progress for row in later)
 

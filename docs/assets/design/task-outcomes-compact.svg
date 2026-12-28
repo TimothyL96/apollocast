@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="326" viewBox="0 0 420 326" role="img" aria-labelledby="title desc">
+  <title id="title">One message, two outcomes</title>
+  <desc id="desc">The user corrects a proposed retry limit and asks for a reason. The task survives a restart, and a check and a separate answer settle the two requests.</desc>
+  <style>
+    text { font-family: "Segoe UI", Helvetica, Arial, sans-serif; fill: #193446; font-size: 17px }
+    .heavy { font-size: 19px; font-weight: 700 }
+    .question { font-weight: 600; font-size: 20px; fill: #f8fbfd }
+  </style>
+  <rect width="420" height="326" rx="16" fill="#f1f5f6"/>
+  <path d="M16 0H404Q420 0 420 16V102H0V16Q0 0 16 0" fill="#122e40"/>
+  <text x="22" y="26" style="font-size:13px;font-weight:700;letter-spacing:1.4px;fill:#9fe0d3">ONE MESSAGE</text>
+  <text x="22" y="57" class="question">Set the retry limit to two.</text>
+  <text x="22" y="84" class="question">Why is three no longer correct?</text>
+  <text x="22" y="135">After a restart, review the fresh plan.</text>
+  <g fill="white" stroke="#c6d5dc">
+    <rect x="14" y="152" width="392" height="73" rx="10"/>
+    <rect x="14" y="237" width="392" height="73" rx="10"/>
+  </g>
+  <g fill="none" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+    <circle cx="48" cy="188" r="19" fill="#dcf3eb"/>
+    <path d="M39 188L45 194L57 181" stroke="#106b57"/>
+    <circle cx="48" cy="273" r="19" fill="#e4eaf9"/>
+    <path d="M46 264L38 272L46 280M39 272H50Q58 272 58 281" stroke="#36569a"/>
+  </g>
+  <text x="82" y="181" class="heavy">Change verified</text>
+  <text x="82" y="207">The reviewed patch sets two.</text>
+  <text x="82" y="266" class="heavy">Question answered</text>
+  <text x="82" y="292">Three was the earlier proposal.</text>
+</svg>

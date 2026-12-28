@@ -1,10 +1,19 @@
 # Apollo Cast architecture
 
-The Python CLI and loopback UI share local assignment, planning, and review code. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
+The command line and local browser interface share the same Python code for assignments, planning and review. Team Builder saves assignments and plan drafts. Live Office reads the execution journal and submits the same approval and control requests as the CLI.
 
 See [current operations](feature-map.md#agent-operations-and-everyday-use), [collective execution](collective-execution.md) and [local delegation](local-delegation.md) for implemented boundaries. The [target architecture](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels) and [harness design](harness-design.md) explain the decisions and alternatives.
 
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/design/execution-routes-compact.svg">
+  <img src="assets/design/execution-routes.svg" alt="Start admits jobs to local checks, a direct model loop or an installed agent. All three record evidence in one journal.">
+</picture>
+
+*Each job follows one route. A single plan can combine a model-driven edit and an independent local check. [Inspect the route matrix](harness-qualification.md).*
+
 ## From assignment to handoff
+
+An **assignment** describes a goal and its criteria. A **task** keeps the accountable owner, conversation history and unresolved requests across plans. A **plan** freezes what may run. A **run** records execution of that approved plan, and a **job** can have several **attempts**. A task restart can create a fresh conversation while the original requirement remains open.
 
 | Stage | What Apollo Cast records or verifies |
 | --- | --- |
@@ -21,22 +30,37 @@ See [current operations](feature-map.md#agent-operations-and-everyday-use), [col
 | Location | Contents |
 | --- | --- |
 | Project `.orchestrate/builder.sqlite3` | Assignments and revisions, team profiles, plan drafts, issue snapshots, catalog definitions, grants, tool receipts, immutable research registry versions, experiment intents and dispatch receipts, and scoped external delegation grants, hashed credentials/leases and proposals. |
-| Execution workspace `.orchestrate/runs/execution.sqlite3` | Frozen plans, approvals, scheduler state, attempt and event history, review decisions and unique delegated proposal-to-run mappings. |
+| Execution workspace `.orchestrate/runs/execution.sqlite3` | Tasks, ownership, inbox receipts, requirements, decisions, chat/folder/project preferences, frozen plans, approvals, scheduler state, attempts, events, reviews and delegated proposal-to-run mappings. |
 | Project `.orchestrate/runs/artifacts/` | Scoped input snapshots and local report or patch artifacts, organized by run and attempt. Each nested project keeps its own artifacts when projects share a journal. |
-| Per-account Apollo Cast state | Named editor workspaces, registered execution workspace roots, and durable admission leases. |
+| Browser session storage | When available, [Live Office](../team_builder/web/inbox.js) keeps drafts, unconfirmed sends, the selected question and the draft reply in the tab. [Recover a message](user-guide.md#follow-up-during-a-run) before composing a replacement. |
+| Per-account Apollo Cast state | Registered workspaces, durable admission leases, shared usage rules and reservations, and preferences explicitly saved for all projects. |
 
 The execution workspace is the project by default. For multiple projects it can be a shared prepared parent. Each admission binds to the workspace journal's generation, physical file, and attempt checkpoint. A missing, replaced, or rolled-back journal blocks starts while leases are outstanding. Settle active workers and admissions before copying or restoring databases. Reconciliation needs the same account registry, workspace, and journal. [Parallel work and recovery](run-engine.md#parallel-work)
 
 ## Execution boundaries
 
-**Today.** Apollo owns assignment, admission, recovery and review. The installed agent controls its conversation and internal tools. A local check runs directly under its approved contract. [Route capabilities](../run_engine/capabilities.py) currently exclude steering, compaction, fork and resume.
+The [planner](../run_engine/planner.py) freezes eligibility and inputs. [Approval](../run_engine/journal.py) records the plan. [Start](../run_engine/scheduler.py) checks current authority and capacity before dispatch. Neither an assignment nor a new message starts a job by itself.
 
-**Planned.** Keep those wrappers. Add an [Apollo-controlled turn loop](harness-design.md#running-a-coding-turn) for direct model calls within the same admitted attempt. Both routes use the [task inbox](harness-design.md#message-intake-and-ordering), journal, usage reservations and review path. Distinguish what Apollo enforces, what it can observe and what remains opaque. Refuse a route when required control is missing.
+| Route | Who chooses the next action? | What a correction can do |
+| --- | --- | --- |
+| [Local check](tools.md) | Apollo runs a pinned operation on defined inputs. A project-owned check executes reviewed code. | Hold later admissions. A check already run remains evidence about its original inputs. |
+| [Direct API](run-engine.md#direct-api-execution) | [Apollo's loop](../run_engine/direct.py) assembles requests, validates returned tool calls and handles results within one scheduled attempt. [HTTP transport](../run_engine/responses.py) streams provider events. | New steering can prevent the next controlled request or tool call. The existing HTTP request cannot be rewritten in flight. Review a fresh plan. |
+| [Installed agent](harness-qualification.md) | The child chooses internal model and tool steps. Apollo owns the launch contract, observable events, scheduling and downstream review. | Keep the correction pending for a fresh approved attempt. The [interactive adapter](../run_engine/native_sessions.py) requires specific reviewed operations and currently has no vendor entries. |
 
-In 2F, record the attempt before dispatch. A missing acknowledgement leaves delivery uncertain until the runtime confirms whether work started. Separate recovery of an unstarted assignment from reconciliation of an external effect. A change to the goal, route or authority requires amendment and renewed approval. See the [release source comparison](competition-threats-2026-12-23.md#who-owns-the-next-action).
+A direct edit must pass the exact candidate's local validation before the adapter returns it. A different seat must run a required candidate check linked to the review criteria. Syntax and patch scope alone cannot establish correct behavior. The [restart walkthrough](../examples/README.md#follow-a-correction-through-a-restart) follows this distinction through a real local check and simulated provider responses.
 
-- The external stdio MCP bridge creates only bounded proposals. Operator CLI and authenticated local Office preview/approval go through the existing journal, followed by a separate start and exact reviewed handoff. No browser-token reuse, independent execution engine, general peer messaging or native process identity attestation. [Local delegation](local-delegation.md)
+### How a correction reaches delivery
 
+1. [Task inbox](../run_engine/task_inbox.py) saves a message against the task, conversation and request identity. [Routing](../run_engine/task_routing.py) tracks work, constraints, answers and follow-ups. A deliberate repeat has a new identity.
+2. The [owner brief](../run_engine/task_continuity.py) reports the current and prior commit, waits, decisions, unresolved external actions and answers owed. The independent-review view excludes the owner's decisions and proposed answers.
+3. The next plan binds current inputs and eligible [memories](../run_engine/task_memory.py) to recipients. The scheduler checks the live task and shared [usage limits](../run_engine/usage_limits.py). An incompatible change requires a fresh approval.
+4. [Review](../run_engine/review.py) binds evidence to one handoff. [Export](../run_engine/handoff_export.py) requires eligible evidence. A new steer can invalidate delivery. A queued request for later work need not invalidate it. A question still requires its own reply.
+
+Keep the [proposed cross-team impact view](../TODO.md#first-priority) separate from these existing records. A stored reference alone cannot justify reusing a result after the source or recipient changes.
+
+### Other consumers of the same records
+
+- The external Model Context Protocol (MCP) stdio bridge creates only bounded proposals. Operator CLI and authenticated local Office preview/approval go through the existing journal, followed by a separate start and exact reviewed handoff. No browser-token reuse, independent execution engine, general peer messaging or native process identity attestation. [Local delegation](local-delegation.md)
 - Typed graph plans freeze exact allowed content routes independently from reporting and ordering; the scheduler verifies them before dispatch. Optional quorum waits use the same job DAG and journal claims: first-passing selected evidence is pinned at admission, and a report may choose only already approved correlated request slots, including a subsequent frozen round. An optional durable deadline closes unadmitted slots and excludes late results; addressed mode releases only the selected recipient text. Metadata observers and candidate comparisons consume the same trace and review records; explicit controls use their own admission and review paths. No general live mailbox, native-session suspension, implicit grants or automatic candidate approval. [Typed collective execution](collective-execution.md)
 - A tool run uses a pinned check and validated arguments. For a harness job, the plan records which parts of the assignment, seat guidance, committed files and prerequisite results the seat can receive. The scheduler applies that selection before dispatch. Material supplied to the harness goes to its configured inference provider. [Seat context](user-guide.md#choose-what-each-seat-receives) · [Tool catalog](tools.md) · [Harness support](harness-qualification.md)
 - An edit attempt proposes complete text for approved destinations. Apollo Cast validates the paths and content, and materializes the local candidate apart from the project's index and working files. An approved source-blind acceptance job sees only its approved instructions and selected numeric or boolean observations from checks of the exact tree. [Scoped edits](run-engine.md#scoped-source-edits) · [Source-blind acceptance](run-review.md#review-a-combined-source-change)
@@ -53,7 +77,9 @@ The current runtime and delegation mechanisms keep admission separate from model
 
 ## Project memory
 
-The journal owns actions and scoped note versions. Only explicitly shared [account preferences](run-engine.md#memory-in-chat) live in the local registry. Plans pin references and resolve them at the recipient boundary. [Project memory](code-graphs-and-memory.md#what-the-cast-remembers) owns decisions and their effective dates. [Context construction](harness-design.md#building-the-next-context) selects a permitted view for each recipient. Recheck eligibility and approval on a model switch. Imported notes and background summaries remain proposals until reviewed.
+The journal owns actions, task decisions and scoped note versions. Only preferences explicitly saved for [all projects](run-engine.md#memory-in-chat) live in the account registry. Plans pin references and resolve them for each recipient. [Selected Markdown imports](run-engine.md#project-note-exchange) remain private proposals. A task restart changes the conversation, so chat preferences from the previous one no longer qualify. Editing or forgetting a selected note can block dispatch. Removing the underlying text can also make historical proof unverifiable.
+
+The [memory design](code-graphs-and-memory.md#what-the-cast-remembers) explores longer-lived decision histories and source validity. Automatic background consolidation and transfer of hidden vendor state are outside this implementation.
 
 <a id="semantic-code-intelligence-proposal"></a>
 
@@ -76,7 +102,7 @@ An index build or language-server import may execute project code or fetch depen
 
 | Decision | Benefit and cost | Where it is enforced |
 | --- | --- | --- |
-| Store navigation hints by project and saved revision | A user can resume a task without saving its content in browser storage. A stale selection is discarded when the underlying work changes. | [Builder](../team_builder/web/builder.js) and [plan drafts](../team_builder/plan_drafts.py) |
+| Store navigation hints by project and saved revision | Builder can restore a position without saving the assignment body in a navigation hint. A stale hint cannot establish that a plan is current. | [Builder](../team_builder/web/builder.js) and [plan drafts](../team_builder/plan_drafts.py) |
 | Keep reporting lines separate from dependencies and disclosure | A reviewer can wait for a task without receiving its private inputs. The planner has to validate each relationship separately. | [Planner](../run_engine/planner.py) and [context](../run_engine/context.py) |
 | Scope a native skill to one attempt | A narrow manifest, private directory and exact version limit what can load. Skills requiring extra files or tools are unsupported. | [Skill adapter](../run_engine/native_skill.py) and [dispatch](../run_engine/scheduler.py) |
 | Register a Python check separately from execution | A reviewed version remains reproducible. Local Python still has the operating system authority of its user, so a reviewer must trust the script and any code it imports. | [Registry](../tool_catalog/registry.py) and [project checks](../tool_catalog/project_checks.py) |
@@ -90,9 +116,9 @@ The [design rationale](design-research.md) and [collective execution model](coll
 
 One capable agent owns an ordinary engineering task from investigation through delivery. The owner keeps the goal, decisions, unresolved questions and evidence across attempts. A helper returns scoped findings or a candidate to that owner. A transfer of responsibility is an explicit, recorded exception. No planner, implementer or reviewer handoff is required by default. Required independent checks, separation of duties and human approval still apply.
 
-The [human decision view](swarm-ux.md#how-to-count-decisions) reads task, wait and effect records under the viewer’s permissions. It cannot grant authority or dispatch work on its own.
+[Office](live-office.md#follow-active-work) lists project tasks and [decision groups](../run_engine/decisions.py) for a selected run. The [broader interaction study](swarm-ux.md#how-to-count-decisions) explores consolidating shared decisions across a team. Grouping grants no authority.
 
-Ownership survives a fresh conversation. Continue the same session when supported and useful. If progress stalls, preserve the task record and consider a structured restart before adding workers. The existing [report restart](../run_engine/continuation.py) has a narrower scope and cannot resume arbitrary native sessions.
+The task survives a fresh conversation. Restart changes the owner generation and invalidates stale inputs. If progress stalls, preserve the task record and consider a structured restart before adding workers. The existing [report restart](../run_engine/continuation.py) has a narrower scope and cannot resume arbitrary native sessions.
 
 | Execution mode | When to choose it | What the owner does |
 | --- | --- | --- |
@@ -115,9 +141,9 @@ When the project revision changes during recovery, keep the task identity and re
 
 [Task records](../run_engine/tasks.py) extend the existing journal. [Recovery](../run_engine/recovery.py) checks scheduler ownership and process exit. A stopped process cannot tell us whether a remote submission succeeded. A single owner remains responsible for resolving that question, including when a helper initiated the action.
 
-Before a consequential dispatch, persist the action identity and its exact approved scope. Distinguish an undelivered request from an uncertain effect. If the response is lost after dispatch, block replay and check the original target using an authorized read. A confirmed effect settles once. Confirmed absence permits reconsideration only after the usual authority, freshness and capacity checks. If neither outcome can be established, preserve uncertainty and ask for human resolution. A cancellation request, new owner or recurring wakeup cannot clear the uncertainty. A target or argument change requires fresh approval.
+**Required behavior for any new effect.** Before a consequential dispatch, persist the action identity and its exact approved scope. Distinguish an undelivered request from an uncertain effect. If the response is lost after dispatch, block replay and check the original target using an authorized read. A confirmed effect settles once. Confirmed absence permits reconsideration only after the usual authority, freshness and capacity checks. If neither outcome can be established, preserve uncertainty and ask for human resolution. A cancellation request, new owner or recurring wakeup cannot clear the uncertainty. A target or argument change requires fresh approval.
 
-The [current observer](../run_engine/task_continuity.py) rechecks a retained local MCP read against its exact arguments, attempt and receipt. Managed sessions have no qualified read-back for other external effects. Direct calls use `store: false`. A lost response can leave its charge and result uncertain. Keep these cases on hold. [Requirement links](run-engine.md#tasks-and-project-agents) bind each reviewed check to the exact handoff and task. A human still judges whether the evidence addresses the question.
+**Implemented boundary.** The [current observer](../run_engine/task_continuity.py) rechecks a retained local MCP read against its exact arguments, attempt and receipt. Managed sessions have no qualified read-back for other external effects. Direct calls use `store: false`. After a local interruption, [recovery](../run_engine/recovery.py) can settle the task action only when the full ordered set of call intents and certain settlements agrees with the [account usage records](../run_engine/usage_limits.py). A missing reply or conflicting receipt leaves the external outcome uncertain. Even a match cannot reconstruct an unpublished local result or establish an exact bill. [Requirement links](run-engine.md#tasks-and-project-agents) bind each reviewed check to the exact handoff and task. A human still judges whether the evidence addresses the question.
 
 ## Read the implementation
 

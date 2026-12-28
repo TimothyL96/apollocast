@@ -1854,10 +1854,12 @@ window.ApolloPlanning = (() => {
       const update = () => {
         const reports = Object.values(result.readiness);
         const blocked = reports.filter(report => report.approval_blocked).length;
-        const held = reports.filter(report => !report.ready).length;
+        const pending = reports.filter(ApolloReadiness.needsChecks).length;
+        const held = reports.filter(report => !report.ready && !ApolloReadiness.needsChecks(report)).length;
+        const readiness = [held && held + (held === 1 ? " task is held at preview." : " tasks are held at preview."),
+          pending && pending + (pending === 1 ? " task needs checks." : " tasks need checks.")].filter(Boolean).join(" ");
         status.textContent = blocked ? blocked + (blocked === 1 ? " task blocks" : " tasks block") + " approval. Review the task readiness details." :
-          (held ? held + (held === 1 ? " task is" : " tasks are") + " held at preview. " : "All tasks are ready at preview. ") +
-          "Approval comes next.";
+          (readiness || "All tasks are ready at preview.") + " Approval comes next.";
         office.hidden = Boolean(blocked);
         review.hidden = !blocked;
         edit.hidden = !blocked;

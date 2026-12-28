@@ -2,6 +2,8 @@
 
 An approved plan freezes a saved assignment revision, a Git commit, and the exact work, input scope, and review obligations for each job. Use a [prepared Git project](user-guide.md#set-up-a-project) and a saved assignment with observable criteria. To plan in the browser, use [Plan tasks in Crew Portrait](user-guide.md#plan-jobs-in-crew-portrait).
 
+[First check from the command line](../examples/README.md#run-the-first-check-headlessly) · [Owner and messages](#tasks-and-project-agents) · [Memory](#memory-in-chat) · [Direct API](#direct-api-execution) · [Recover a run](#pause-retry-and-recover)
+
 ## Preview, approve, and start
 
 Replace `ASSIGNMENT_ID` with the saved assignment ID. The preview's top-level `id` is `PLAN_DIGEST`. Check the commit, ownership, dependencies, effective runtime, scope, pins and [readiness](readiness.md) before approving.
@@ -53,7 +55,7 @@ The workspace and project limits also apply when several processes start runs. T
 
 ## Tasks and project agents
 
-An approval links the run to a task. An explicit owner takes priority. Otherwise the first edit author owns the work, followed by the first ordinary report seat if there is no edit. Local checks can run alone. To choose an owner in advance, use **Task owner and history** in Setup or the headless commands below. Use the saved seat ID, or `local-check` for a checks-only team. Supply `--project PROJECT` to each command when outside the project.
+An approval links the run to a task. An explicit owner takes priority. Otherwise Apollo prefers the first eligible edit author, then an ordinary report seat, then the first job's seat. Local checks can run alone. To choose an owner in advance, use **Task owner and history** in Setup or the headless commands below. Use the saved seat ID, or `local-check` for a checks-only team. Supply `--project PROJECT` to each command when outside the project.
 
 ```sh
 python -I orchestrate.py task create --title "Keep the existing flag" --assignment ASSIGNMENT --agent SEAT
@@ -63,11 +65,23 @@ python -I orchestrate.py task send TASK --conversation CONVERSATION --client-req
 python -I orchestrate.py task inbox TASK
 ```
 
-Use `--task TASK` when previewing the next plan for this task. Review the exact recipient and inputs. Approval and Start remain separate. `agent` names a seat in the plan. `agent_id` identifies the project agent across assignments. Use `--agent-id ID` when creating a task or transferring it to an existing agent. Creating an agent on another assignment does not merge identities by display name.
+Use `--task TASK` when previewing the next plan for this task. Review [the recipient list](readiness.md#read-the-preview-status). Only ordinary report or edit jobs for the owner can receive private task messages, selected context and decisions. Merge, acceptance, observation, managed reply and fresh action jobs are excluded even when using the owner's seat. Saved preferences additionally require `assignment_note` in the job's selected context. [Recipient rule](../run_engine/tasks.py) · [Preference filter](../run_engine/task_memory.py)
+
+Review the exact recipient and inputs. Approval and Start remain separate. `agent` names a seat in the plan. `agent_id` identifies the project agent across assignments. Use `--agent-id ID` when creating a task or transferring it to an existing agent. Creating an agent on another assignment does not merge identities by display name.
 
 For a task transfer, use `task transfer TASK --assignment ASSIGNMENT --agent SEAT --rationale TEXT --revision REVISION`. Inspect the replacement and repeat with `--approve DIGEST`. Transfer and restart change the conversation and invalidate the old ownership. A paused owner blocks dispatch. An active attempt or unknown external effect may require reconciliation. `agent rename ID --alias NAME --revision REVISION` changes the displayed name without changing the approved role. Retirement is permanent.
 
-Use a distinct request ID for each send. Retry uncertain sends with identical fields and the original ID. `--mode steer` fences new actions for a fresh plan. `--mode queue` leaves this turn eligible. Use `task inbox-edit` with the current version to edit, withdraw, promote or defer waiting text. Use `task inbox-reorder` with the queue revision and all waiting queue IDs. `task stop TASK --conversation CONVERSATION --client-request stop-1` requests cancellation separately. It cannot undo a completed side effect. See [delivery semantics](harness-design.md#what-the-developer-sees).
+Use a distinct request ID for each send. Retry uncertain sends with identical fields and the original ID. `--mode steer` fences new actions for a fresh plan. `--mode queue` leaves this turn eligible. Refresh the inbox before changing a waiting message. Editing text creates a new message version. Moving between Queue and Steer changes the queue revision and preserves the message version. Use the displayed values for each action. If a correction has already replaced a requirement, send a linked correction to change it.
+
+| Intent | Command after `python -I orchestrate.py` |
+| --- | --- |
+| Edit waiting text | `task inbox-edit TASK --message MESSAGE --version VERSION --action edit --text TEXT` |
+| Withdraw it | `task inbox-edit TASK --message MESSAGE --version VERSION --action withdraw` |
+| Move a queued request to Steer | `task inbox-edit TASK --message MESSAGE --version VERSION --action promote --queue-revision QUEUE_REV` |
+| Put a correction back in the queue | Use `--action defer` in place of `--action promote` with the current queue revision. |
+| Reverse two waiting messages | `task inbox-reorder TASK --queue-revision QUEUE_REV --messages SECOND FIRST`. Include every waiting queue ID exactly once. |
+
+`task stop TASK --conversation CONVERSATION --client-request stop-1` requests cancellation separately. It cannot undo a completed side effect. See [delivery semantics](harness-design.md#what-the-developer-sees).
 
 **Collect fragments** gives rapid sends a shared queue ID while preserving each receipt. The composer finishes the group after 250 ms of quiet, one second from the first fragment, 16 messages or 24 KiB, whichever comes first. **Finish group now** ends it earlier. In the CLI give consecutive `--mode queue` sends the same `--collect ID` for one task. Each send needs its own request ID. The owner still needs a reviewed group and plan.
 
@@ -160,9 +174,19 @@ For an edit, `paths` selects the approved source context. `write_paths` names ex
 
 In Crew Portrait, choose **Scoped edit** and fill in the separate fields for replacements and new files. The restricted route sends the approved inputs to Codex and receives complete UTF-8 replacement text. Apollo Cast validates the proposal and writes a local `changes.patch` artifact.
 
-Open an attempt's **Source patch** in Live Office or from its recorded replay event. The CLI writes that attempt's verified patch bytes to standard output with `run RUN_ID --project PROJECT --patch ATTEMPT_ID --sha256 RECEIPT_ID`. Find the attempt and `result.patch.id` with `run --status`. For a reviewed combined delivery, use the [approved patch export](issue-intake.md#export-an-approved-handoff).
+Open an attempt's **Source patch** in Live Office or from its recorded replay event. The CLI writes that attempt's verified patch bytes to standard output with `run RUN_ID --project PROJECT --patch ATTEMPT_ID --sha256 RECEIPT_ID`. Find the attempt and `result.patch.id` with `run RUN_ID --status`. For a reviewed combined delivery, use the [approved patch export](issue-intake.md#export-an-approved-handoff).
 
 ### Direct API execution
+
+**Implemented with simulated provider coverage.** The [route matrix](harness-qualification.md) records live qualification separately. This is an API connection. An installed agent's sign-in does not supply this key.
+
+| Job | Local operations the model can request |
+| --- | --- |
+| Ordinary report | `read_lines` for up to 200 lines, `search` for up to 32 literal matches and `lookup` for possible definitions or callers within the approved files. |
+| Report with `retrieval_query` | No local tools. The model receives the approved, redacted selection in the prompt. An unexpected tool request fails the turn. |
+| Scoped edit | Ordinary report reads plus `stage_file` for complete text at an approved destination and `check_candidate` for Git patch scope and Python syntax on the exact revision. |
+
+The edit's own check is an early repair signal. Include the edit among the review authors and require a separate seat's pinned candidate check in the review criteria. The direct route excludes native skill and MCP calls, source-blind acceptance, managed replies and quorum jobs. Choose a supported route for those operations. [Tool definitions and limits](../run_engine/direct.py) · [Offline repair walkthrough](../examples/README.md#follow-a-correction-through-a-restart)
 
 Set the seat harness to `direct`, provider to `openai`, and specify an exact model ID. Set `APOLLO_OPENAI_API_KEY` only in the launching environment. Give that account setup a nonsecret `APOLLO_OPENAI_ACCOUNT_REVISION` label and change the label when changing accounts or rotating this credential. Apollo stores the label's digest in the approved plan and reads the credential during Start. The fixed Responses API endpoint uses the API account's billing. [OpenAI Responses streaming](https://developers.openai.com/api/docs/guides/streaming-responses)
 
@@ -190,7 +214,9 @@ Read `run PLAN_DIGEST --status` and include `--revision REVISION` from the respo
 | `--cancel-slot JOB` | Request cancellation of one admitted ordinary optional quorum attempt at the exact `--revision`. The activation stays charged, capacity stays occupied until verified exit, and the threshold is unchanged. |
 | `--recover` | Verify the interrupted scheduler and work processes have exited. The recovered run pauses for inspection, unless a recorded cancellation settles it as cancelled. |
 
-Recovery retains capacity while process ownership or exit is uncertain. A Windows harness is contained in a named, noninheritable Job Object. Recorded scheduler identity and process containment determine whether recovery can release the lease. On macOS, scheduler identity is reported as unknown, so recovery after a crash can leave the admission and its capacity held even for a built-in check. Elapsed time alone never releases capacity. [Local state boundary](architecture.md#local-state)
+**Interrupted direct calls.** After recovery, inspect both the job and the [task action](architecture.md#action-reconciliation). An interrupted job can have a settled action. That means the recorded provider calls match their account receipts. The unpublished report or edit is still missing. Decide whether to retry the job under current permissions and limits. If a receipt is missing, inconsistent or uncertain, keep the action on hold. A stored intent alone cannot prove delivery or justify another charge.
+
+Recovery retains capacity while process ownership or exit is uncertain. A Windows harness is contained in a named, noninheritable Job Object. Recorded scheduler identity and process containment determine whether recovery can release the lease. On macOS the [process reader](../run_engine/process.py) uses [libproc and boot-session identity](../run_engine/darwin_identity.py). If identity cannot be established, recovery after a crash can leave capacity held even for a built-in check. See [platform qualification](platform-support.md#current-capability-boundary). Elapsed time alone never releases capacity. [Local state boundary](architecture.md#local-state)
 
 For different approved inputs, open an [amendment](run-review.md#amend-a-reviewed-candidate) against the closed review handoff. The successor has a new plan digest and collects evidence against its own candidate.
 
@@ -198,19 +224,25 @@ The optional graph-mode metadata observer job (including conditional terminal th
 
 ## Task continuity and recurring work
 
-Pass a JSON list to `task send TASK --references FILE` to attach an already approved source reference. An attachment object uses `kind: "attachment"` and the exact `project`, `run`, `commit`, `path` and `blob` shown in the task's current approved source manifest. Send it to that task only. The composer saves the reference without reading the file. A subsequent plan must have the same owner generation and authorize that exact committed file for its receiving job. A matching path alone is insufficient.
+To attach an approved source reference, add `--references FILE` to the [full send command](#tasks-and-project-agents). Supply a JSON list. An attachment object uses `kind: "attachment"` and the exact `project`, `run`, `commit`, `path` and `blob` shown in the task's current approved source manifest. Send it to that task only. The composer saves the reference without reading the file. A subsequent plan using the attachment must have the same owner generation and authorize that exact committed file for its receiving job. A matching path alone is insufficient.
 
 `task inbox-detach TASK --message MESSAGE --version VERSION` removes the attachment from future task input and retains the original receipt and any earlier delivery. Use it when a changed owner or source revision requires a new reference. Approval and Start remain separate. Attachments do not accept uploads, URLs or paths outside the approved committed scope.
 
 Open **Continuity and recurring work** in Live Office for the selected run. The recipient brief shows verified revision references, decisions visible to the current owner, answers owed, waits, and unresolved actions. A replacement owner receives the decisions explicitly shared with that audience. An independent-review brief withholds proposed answers and owner material. Preview a fresh continuation when the revision, recipient or required input changes. Restart preserves history and opens a new conversation without reviving a native session.
 
-`python orchestrate.py task brief TASK` reads the owner brief. Use `--recipient independent-review` for the separate reviewer projection. `task decision` records a versioned decision with `--revision`, `--summary`, `--rationale` and the selected visibility. `task wait` can set a dependency, clear a resolved wait or escalate one for human review. Cycles and exhausted review limits hold new admission.
+`python orchestrate.py task brief TASK` reads the owner brief. Use `--recipient independent-review` for the separate reviewer projection. To record a decision for the original owner, use `task decision TASK --revision REV --summary TEXT --rationale REASON`. Select `--visibility current-owner` only if the decision should follow the role across transfers.
+
+Use `task wait TASK --revision REV --wait-operation set --reason REASON --next-action ACTION` to explain a hold. Add `--target TASK_ID` for a task dependency. To ask for human review or clear a resolved wait, use `task wait TASK --revision REV --wait-operation escalate` or `task wait TASK --revision REV --wait-operation clear`. Check the latest revision before each change. Cycles and exhausted review limits hold new admission.
 
 `task reconcile-effect TASK --revision REV --effect ACTION` previews reconciliation against the original action and attempt. The supported retained local MCP audit can establish an exact pinned read even when the native reply disappears. Apply the reviewed digest with `--approve` to record that result once. Missing or mismatched evidence keeps the effect uncertain. Reconciliation never launches the original action.
 
-An opt-in recurrence records its local start, time zone, interval, UTC expiry, occurrence limit and missed-run policy. Preview it in Office, or use `task schedule-configure TASK --revision REV --rule FILE`. Review and enable the returned digest separately. The local **Check for due work** control and `task schedule-tick TASK` check the clock and record occurrences without starting a run. A repeated wakeup cannot create a second occurrence. An ambiguous autumn local time uses its first UTC instant. A nonexistent local time is recorded as a calendar skip. UTC is always available and other zones require the host's IANA time-zone database.
+An opt-in recurrence records its local start, time zone, interval, UTC expiry, occurrence limit and missed-run policy. Preview it in Office, or use `task schedule-configure TASK --revision REV --rule FILE`. Review and enable the returned digest separately. The local **Check for due work** control and `task schedule-tick TASK` check the clock and record occurrences without starting a run. A repeated wakeup cannot create a second occurrence for the same schedule version and due time. An ambiguous autumn local time uses its first UTC instant. A nonexistent local time is recorded as a calendar skip. UTC is always available and other zones require the host's IANA time-zone database.
 
 Select an eligible occurrence in Builder or follow its **Review occurrence** link in Office. The CLI equivalent is `plan ASSIGNMENT --task TASK --occurrence OCCURRENCE`. Approve that exact plan and Start it separately through the ordinary run controls. Owner changes, schedule cancellation, expiry, unsettled effects and ordinary permission or capacity checks can block admission. `task schedule-control TASK --revision REV --schedule-operation pause` also accepts `resume` and `cancel`. There is no background service installation.
+
+When refreshing in Builder, check that the same task and due time are still selected. If the refresh fails or the occurrence is no longer eligible, refresh again or choose an eligible occurrence explicitly. Clearing the selection deliberately returns to a plan without that occurrence.
+
+A revised schedule can replace a pending occurrence. A due time that already started on that schedule keeps its original run. Check for due work again to refresh a hold on an enabled schedule. The check can still record expiry while paused. Moving the clock back cannot revive a recorded expiry. See [schedule tests](../tests/test_task_schedule.py) for the boundary cases.
 
 ### Project note exchange
 

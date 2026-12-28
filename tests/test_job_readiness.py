@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from run_engine import adapters, planner, preparation, scheduler, source
+from run_engine import adapters, direct, planner, preparation, registration, scheduler, source
 from team_builder import plan_drafts, runs
 from team_builder.store import Conflict, database, perform
 from tool_catalog.checks import CSV_ROWS, SCOPE, digest
@@ -26,6 +26,9 @@ class JobReadinessTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="apollo-grant-")
         self.addCleanup(temporary.cleanup)
         self.account = Path(temporary.name, "account")
+        account_scope = mock.patch.object(registration, "account_state_dir", return_value=self.account)
+        account_scope.start()
+        self.addCleanup(account_scope.stop)
         self.project = Path(temporary.name, "project").resolve()
         self.project.mkdir()
         self.cli("prepare", "--select", "workspace", "--apply", raw=True)
@@ -78,6 +81,64 @@ class JobReadinessTests(unittest.TestCase):
         self.assertTrue(result["readiness"]["edit"]["approval_blocked"])
         with self.assertRaisesRegex(ValueError, "report jobs only"):
             runs.plan_inputs(self.project, dict(args, digest=result["id"]), True)
+
+    def test_direct_preview_explains_settings_limits_and_redacts_query(self):
+        seat = self.ticket["team"]["nodes"][0]
+        seat["settings"] = dict(harness="direct", model="fixture-model")
+        self.ticket = perform(self.project, "update", self.ticket)
+        limits = dict(max_calls=2, max_input_bytes=8192, max_output_tokens=64)
+        job = dict(id="report", seat=seat["id"], kind="harness", instruction="Summarize approved rows",
+                   paths=["rows.csv"], retrieval_query="row identifier", direct=limits)
+        args = dict(assignment=self.ticket["id"], revision=self.ticket["revision"], spec=dict(jobs=[job]))
+        account = "a" * 64
+        with mock.patch.object(direct, "account_revision", return_value=account):
+            incomplete = runs.plan_inputs(self.project, args, False)
+            report = incomplete["readiness"]["report"]
+            self.assertTrue(report["approval_blocked"])
+            self.assertIn("Choose provider openai", report["reason"])
+            self.assertEqual(incomplete["plan"]["jobs"][0]["retrieval_query"], "row identifier")
+            self.assertNotIn("task_recipients", incomplete["plan"])
+
+            self.ticket["team"]["nodes"][0]["settings"]["provider"] = "openai"
+            self.ticket = perform(self.project, "update", self.ticket)
+            args["revision"] = self.ticket["revision"]
+            job["retrieval_query"] = "Authorization: Bearer fixture-value"
+            result = runs.plan_inputs(self.project, args, False)
+            status_job, = runs.plan_view(self.plan(job))["jobs"]
+            del job["retrieval_query"]
+            ordinary = runs.plan_inputs(self.project, args, False)
+            plan = self.plan(job)
+            for pin, state in (("b" * 64, "changed"), (None, "unverified")):
+                plan["jobs"][0]["direct"]["tools_sha256"] = pin
+                capabilities = preparation.readiness(self.project, plan)["report"]["effective_capabilities"]
+                self.assertEqual(capabilities["readiness"], "held")
+                contract = capabilities["controls"]["scoped_local_tools"]
+                self.assertEqual(contract["state"], state)
+                self.assertNotIn("names", contract)
+        self.assertNotIn("retrieval_query", status_job)
+        planned_job, = result["plan"]["jobs"]
+        self.assertEqual(planned_job["retrieval_query"], "[redacted]")
+        self.assertEqual(planned_job["direct"]["limits"], limits)
+        self.assertEqual(result["advice"]["blocked"], [])
+        self.assertEqual(result["advice"]["warnings"], ["Task readiness lists the checks due at approval or Start."])
+        report = result["readiness"]["report"]
+        self.assertFalse(report["approval_blocked"])
+        self.assertEqual(report["status"], "checks-required")
+        self.assertEqual(report["requested"]["model"], "fixture-model")
+        self.assertEqual(report["route"]["account_revision"], account)
+        self.assertEqual(report["route"]["credential_reference"], direct.CREDENTIAL)
+        self.assertEqual(report["route"]["credential_status"], "unverified")
+        self.assertEqual(report["route"]["billing"], "OpenAI API account")
+        capabilities = report["effective_capabilities"]
+        self.assertEqual(capabilities["readiness"], "checks-required")
+        self.assertEqual(capabilities["tools"], [])
+        self.assertEqual(capabilities["controls"]["scoped_local_tools"], dict(
+            state="not-granted", source="frozen-direct-adapter", sha256=planned_job["direct"]["tools_sha256"], names=[]))
+        ordinary_job, = ordinary["plan"]["jobs"]
+        ordinary_capabilities = ordinary["readiness"]["report"]["effective_capabilities"]
+        self.assertEqual(ordinary_capabilities["controls"]["scoped_local_tools"], dict(
+            state="pending-plan-approval", source="frozen-direct-adapter", sha256=ordinary_job["direct"]["tools_sha256"],
+            names=[schema["name"] for schema in direct.tool_schemas(ordinary_job)]))
 
     @contextmanager
     def pause(self, module, name):

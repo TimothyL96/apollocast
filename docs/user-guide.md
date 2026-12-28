@@ -29,7 +29,15 @@ To manage a project’s Anthropic Console API key, open **Setup → More options
 
 ## Choose a local or native route
 
-For a straightforward interactive task in a native harness, working directly in that harness may be the simplest option. Use Apollo when you want a saved goal, reproducible scoped inputs, one or more scheduled jobs, independent checks, trace/replay or reviewed delivery. Quick mode is a convenient starting profile, not a new model-access route. The local CSV check needs neither a native runtime nor an account.
+Decide what the job needs to do before selecting an agent. **Quick task** is a starting profile. It supplies no account access.
+
+| I need… | Choose | Check before Start |
+| --- | --- | --- |
+| A reproducible check on committed data | [Checks only](../examples/README.md#run-your-first-check) | File, revision, tool and expected values. The sample runs without an AI account. |
+| Apollo to decide whether each tool call may proceed | [Direct API](run-engine.md#direct-api-execution) | Exact model, separate API account revision, spending limits and permitted paths. Provider responses are simulated in the offline tests. |
+| A supported job through an installed CLI | [Installed agent](harness-qualification.md) | Exact version, job type, login, allowed operations and charge basis. Native internal tools can be opaque. |
+
+To start simply, use one owner. Add a [specialist](../examples/README.md#investigate-with-a-small-team) for a question with an independent source of evidence. A reviewed patch also needs a separate check of the combined candidate.
 
 ### Agent resources
 
@@ -81,7 +89,15 @@ In Live Office, use the **Message** panel named for the current owner. Type whil
 
 Open **Requests and answers** to see what still needs a response. An owner or operator can choose **Record an operator reply** to save the actual answer locally. A reply closes that question only. A separate [reviewed check](run-review.md#inspect-and-decide) can resolve the work. After a transfer, approve a current plan for the new owner to reopen the Office inbox.
 
-Use **Collect fragments** to keep several quick messages together. Review the exact group before changing the plan. A local receipt proves the text was saved. Expand **Messages** and open delivery history to check what reached the agent. After an interrupted send, review the history and retry with the same request. An unsent draft stays in the current tab when browser storage is available. Avoid pasting secrets. See [tasks and project agents](run-engine.md#tasks-and-project-agents) for lifecycle controls and headless use.
+Use **Collect fragments** to keep several quick messages together. Review the exact group before changing the plan. A local receipt proves the text was saved. Expand **Messages** and open delivery history to check what reached the agent. The current tab can retain a draft and unconfirmed messages in browser session storage. Avoid pasting secrets.
+
+**If a send loses its confirmation**, the message may already be saved. Check delivery history first. After a reload or a switch between tasks, resolve any pending messages before sending a new draft.
+
+- Choose **Retry in order** to reuse the original requests. This can recover a missing receipt without creating a deliberate repeat. You can keep typing while sends are held.
+- Choose **Return first to draft** only with an empty draft. This removes the first pending message from the retry list and restores its text. Sending the text again creates a new request and may duplicate a message already saved.
+- **Stop** has its own confirmation and can proceed while messages wait. It cannot recall an action already sent.
+
+See [tasks and project agents](run-engine.md#tasks-and-project-agents) for lifecycle controls and headless use.
 
 ## Create an assignment
 
@@ -104,12 +120,13 @@ The labels below describe the same objects in Setup, Live Office and the CLI; yo
 | --- | --- |
 | Goal / assignment | What you want to accomplish and how you will judge success. |
 | Role / agent / seat | A responsibility and its configured participant; the sample instead uses the built-in local-check seat. |
-| Task / job | One piece of scheduled work, here the check of the three member IDs. |
+| Task | The continuing record of the goal, owner, corrections and answers due across attempts. |
+| Job | One piece of work in a plan, such as checking the three IDs. Some screens call this a task. |
 | Plan | Frozen owners, inputs, permissions, ordering and source revision for that work. |
 | Run / attempt | Execution of an approved plan; an attempt is one activation of a job. |
 | Profile | A reusable starting configuration, not permission to execute. |
-| Harness / provider | A native agent runtime and its model-access/billing route; neither is needed for this local check. |
-| MCP / tool permission | A protocol for exposing a capability and the separately approved access to a particular tool/input. Configuration is not a grant. |
+| Harness / provider | The harness decides what to ask and which tools to run. A provider serves the model. Apollo runs the loop in direct mode. An installed agent runs its own loop. |
+| MCP / tool permission | Model Context Protocol lets applications offer tools. Permission to invoke a particular tool on particular inputs is separate. |
 | Receipt | Verifiable recorded observation tied to the exact check inputs and plan, such as the observed IDs. |
 | Review / handoff | Inspect the recorded outcome and, for reviewed delivery, explicitly approve or return the exact candidate and evidence. |
 
@@ -152,7 +169,7 @@ For example, a reviewer can receive only its prerequisite results as optional co
 - **Tools.** Include **Approved native tool call** to let a seat use a tool through a directly authorized CLI or MCP session. A native call in a model job also needs its pinned tool and a grant for the exact inputs. You can allow that call while withholding source snapshots. Operator checks and scheduled deterministic jobs have their own grants. [Prepare a reusable check](tools.md#prepare-a-reusable-check) · [Grant one native Codex check](tools.md#grant-one-native-codex-check)
 - **Source-blind acceptance.** For a reviewer, choose **Source-blind acceptance only** to fix the seat’s inputs to assignment intent, job instruction, and approved numeric or boolean check observations. In the plan, choose **Harness response**, enable **Source-blind acceptance reviewer**, and bind the job to a criterion at the human review checkpoint. [Review a combined source change](run-review.md#review-a-combined-source-change)
 
-In the CLI, edit the seat in the JSON returned by `assignment show` and pass the assignment to `assignment update`. These two optional fields express the reviewer example above. Removing either field restores its default. Preview the plan to see the resolved inputs and instructions for the job.
+In the CLI, edit the seat in the JSON returned by `assignment show ASSIGNMENT_ID` and save it with `assignment update ASSIGNMENT_ID --file edited-assignment.json`. These two optional fields express the reviewer example above. Removing either field restores its default. Preview the plan to see the resolved inputs and instructions for the job.
 
 ```json
 {
@@ -179,7 +196,7 @@ Profiles with shared guidance use JSON version 4: they contain only opaque resou
 2. **Reuse it in a new assignment.** Choose the profile in **Start from profile**, or browse **Profile library** and choose **Start assignment** when no draft is open. Write the assignment's acceptance criteria and set its seat notes, scope, and job inputs. Generated names are assigned for the new assignment. Create its plan separately.
 3. **Replace the team in an existing draft.** In **More options → Profile library**, select the profile and open **Compare with draft**. The comparison shows what each seat will receive and which default **Restore** will use. A profile can pin the same wording a role uses today. Choose **Replace team in draft** to apply it. The assignment title and criteria stay in place. Re-enter any per-seat notes, scope, and job inputs you need, then save. If there is a plan draft, check its owners, inputs, and grants and save it against the new assignment revision.
 
-The CLI works with the same saved data. Replace `ASSIGNMENT_ID` and `REVISION` with the `id` and `revision` from the create response. For an existing draft, use `assignment show` to get the current revision. Save `assignment show` output as UTF-8 JSON to edit headlessly, keep its ID and revision, and pass the edited file to `assignment update`. A stale revision is rejected so a newer draft is preserved.
+The CLI works with the same saved data. Replace `ASSIGNMENT_ID` and `REVISION` with the `id` and `revision` from the create response. For an existing draft, save the output of the second command below as UTF-8 JSON, keep the ID and revision, and pass the edited file to the third command. A stale revision is rejected so a newer draft is preserved.
 
 ```sh
 python -I orchestrate.py assignment --project PROJECT create --title "Fix CSV export" --criteria "Export all 33 filtered members"

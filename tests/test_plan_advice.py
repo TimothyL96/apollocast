@@ -103,3 +103,21 @@ class PlanAdviceTests(TestCase):
         self.jobs[:] = [dict(self.check, needs=[])]
         self.assertEqual(self.preview()["mode"], "checks-only")
         self.assertEqual(self.preview()["first_attempt_native_launches"], 0)
+
+    def test_unconfigured_direct_route_and_pending_checks(self):
+        self.owner["direct"]["requested"]["provider"] = None
+        self.plan["task"] = dict(agent="worker")
+        self.readiness["main"] = dict(ready=False, status="blocked", approval_blocked=True)
+        blocked = self.preview()
+        self.assertEqual(blocked["helpers"][0]["route"], "Direct API · provider required")
+        self.assertEqual(blocked["windows"], [])
+        self.assertEqual(blocked["blocked"], ["main"])
+        self.assertIn("Resolve job readiness before approving this plan.", blocked["warnings"])
+
+        self.owner["direct"]["requested"]["provider"] = "sample"
+        self.limits["windows"][0]["ordinary"] = 4
+        self.readiness["main"] = dict(ready=False, status="checks-required", approval_blocked=False)
+        pending = self.preview()
+        self.assertEqual(pending["first_attempt_direct_call_cap"], 4)
+        self.assertEqual(pending["blocked"], [])
+        self.assertEqual(pending["warnings"], ["Task readiness lists the checks due at approval or Start."])

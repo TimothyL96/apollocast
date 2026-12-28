@@ -90,12 +90,18 @@ def describe(project, plan, readiness):
     levels = {} if unresolved else stages(jobs)
     layers, writers, readers, buckets = (defaultdict(set), defaultdict(set), defaultdict(set), defaultdict(int))
     helpers, checks, blocked = [], [], []
+    approval_blocked = checks_pending = False
     cohorts = defaultdict(list)
     outputs = {}
     direct_cap = native_count = total_bytes = 0
     for job in jobs:
         key, seat = job["id"], job["seat"]
-        if not readiness.get(key, {}).get("ready"):
+        report = readiness.get(key, {})
+        if report.get("approval_blocked"):
+            approval_blocked = True
+        if report.get("status") == "checks-required" and not report.get("approval_blocked"):
+            checks_pending = True
+        elif not report.get("ready"):
             blocked.append(key)
         if "merge" in job:
             continue
@@ -112,20 +118,22 @@ def describe(project, plan, readiness):
         direct = job.get("direct")
         cap = direct["limits"]["max_calls"] if direct else 1
         if direct:
-            route = "direct/" + requested["provider"]
+            provider = requested.get("provider")
+            route = "direct/" + provider if provider else None
             direct_cap += cap
         else:
             route = "native/" + (harness or "unknown")
             native_count += 1
-        model = requested.get("model") or effective.get("model") or ""
-        bucket = (route, model, "acceptance" in job)
-        buckets[bucket] += cap
-        if direct:
-            tokens = direct["limits"].get("max_output_tokens")
-            prior = outputs.get(bucket, 0)
-            outputs[bucket] = prior + cap * tokens if tokens is not None and prior is not None else None
-        purpose = "verification" if "acceptance" in job else "primary" if owner == seat else "helper"
-        cohorts[(resource_history.feature(members.get(seat), job, purpose), route, model)].append(key)
+        if route:
+            model = requested.get("model") or effective.get("model") or ""
+            bucket = (route, model, "acceptance" in job)
+            buckets[bucket] += cap
+            if direct:
+                tokens = direct["limits"].get("max_output_tokens")
+                prior = outputs.get(bucket, 0)
+                outputs[bucket] = prior + cap * tokens if tokens is not None and prior is not None else None
+            purpose = "verification" if "acceptance" in job else "primary" if owner == seat else "helper"
+            cohorts[(resource_history.feature(members.get(seat), job, purpose), route, model)].append(key)
         for path in job.get("write_paths", []) + job.get("new_paths", []):
             writers[unicodedata.normalize("NFC", path).casefold()].add(key)
         for file in job.get("files", []):
@@ -137,7 +145,7 @@ def describe(project, plan, readiness):
                     job=key,
                     seat=seat,
                     kind=job["kind"],
-                    route=route,
+                    route=route or "Direct API · provider required",
                     starts=cap,
                     read_files=len(job.get("files", [])),
                     prerequisites=job["needs"],
@@ -149,7 +157,7 @@ def describe(project, plan, readiness):
     windows, warnings = scoped_limits(project, buckets, outputs)
     if unresolved:
         mode, reason = "incomplete", "Resolve missing prerequisites to estimate concurrency."
-    elif not buckets:
+    elif not (direct_cap or native_count):
         mode, reason = "checks-only", "The selected checks can run without a model."
     elif not helpers:
         mode, reason = "single", "A single owner covers the planned work. Preserve independent checks."
@@ -167,10 +175,12 @@ def describe(project, plan, readiness):
             "selective",
             "Dependencies or available slots limit parallel work. Keep each helper’s scope narrow.",
         )
-    if blocked:
+    if approval_blocked:
         warnings.append("Resolve job readiness before approving this plan.")
-    if helpers and (warnings or blocked):
+    if helpers and warnings:
         warnings.append("Consider deferring optional helpers. Keep all mandatory checks.")
+    if checks_pending:
+        warnings.append("Task readiness lists the checks due at approval or Start.")
     reserve = contracts.reservation(plan, {})
     return dict(
         mode=mode,

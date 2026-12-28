@@ -19,6 +19,19 @@ The test creates isolated Git projects and redirects only the per-account regist
 
 For a manual user journey in a disposable prepared checkout, invoke `doctor`, `prepare --select workspace`, review and repeat with `--apply`, then `ui --open` as in the [quick start](../../README.md#quick-start). This normal invocation uses the real account-local registry; do not remove that registry as part of cleanup. Stop the local server after inspection, keep or remove only the chosen disposable project, and note whether actual account state was written. For fixture-only evidence, prefer the isolated automated case above.
 
+### Corrected edit and recovery fixtures
+
+```sh
+python -I -B tests/verify.py --pattern test_direct_task_lifecycle.py
+python -I -B tests/verify.py --pattern test_direct.py
+python -I -B tests/verify.py --pattern test_direct_recovery.py
+python -I -B tests/verify.py --pattern test_task_continuity.py
+python -I -B tests/verify.py --pattern test_task_memory.py
+python -I -B tests/verify.py --pattern test_native_sessions.py
+```
+
+Use the [correction example](../../examples/README.md#follow-a-correction-through-a-restart) to inspect a full local handoff. Expect zero launches from stale approval, repaired bytes in the candidate only, self-review refusal and separate verified work and answered question. Recheck that queued work leaves the handoff intact and a new correction prevents stale export. Check that a targeted report has no file tools, a rejected stream cannot grant a tool call and a missing or malformed terminal event leaves the outcome uncertain. Cover mid-call revocation and a lost reply to a verified local read. The stream and interactive agent are simulated. Only the [qualification record](../harness-qualification.md) can support a live route claim.
+
 ## 2. Targeted and full regression
 
 ```sh
@@ -72,7 +85,7 @@ python -I -B tests/verify.py --pattern test_documentation.py
 python -I -B tests/verify.py --pattern test_verification.py
 ```
 
-The documentation test checks ordinary inline Markdown/HTML local links, local image references and heading anchors in current guides, examples and TODO. Fenced examples, remote links and historical ledger text are outside its scope. Verify claims, labels and code paths manually; the test does not determine whether a feature works. Compare all acceptance lines and check states against the exact incoming base. Reproduce the shipped release example after compilation, and check the current source patch by applying it to an independent copy of the intended base and comparing the Git tree. Independently compare the milestone ZIP file manifest and bytes. Do not confuse a no-Git archive import with recovery of the original commit history.
+The documentation test checks ordinary inline Markdown/HTML local links, local image references and heading anchors in current guides, examples and TODO. Fenced examples, remote links and historical ledger text are outside its scope. Verify claims, labels and code paths manually; the test does not determine whether a feature works. For changed examples, compare flags and argument order with the actual subcommand parser. For example, `profile --project PROJECT pin Delivery` puts the project option before the profile action. Only run mutating examples in isolated fixtures. Inspect rendered diagrams at desktop and phone width, check readable labels and verify their text alternatives. Follow newly cited sources to the specific operation or decision. Compare all acceptance lines and check states against the exact incoming base. Reproduce the shipped release example after compilation, and check the current source patch by applying it to an independent copy of the intended base and comparing the Git tree. For a requested milestone archive, independently compare its manifest and bytes. Do not confuse a no-Git archive import with recovery of the original commit history.
 
 For G11 controlled research, exercise the factorial, competing ordinary Start, legacy/changed receipt, paired headless replay and optimization development/held-out tests in `test_research.py`, `test_foundation.py` and `test_optimization.py`. Compare observed and verified-attributed denominators and resource unknowns; a successful unrelated run must not improve the controlled result. See the integrated feature map and security crosswalk for remaining ownership and environmental blockers. No native request, license choice, final consolidated delivery or release is implied by a fixture pass.
 
@@ -82,4 +95,4 @@ For execution controls, verify that a past UTC deadline creates zero attempts an
 
 ## 6. Evidence and teardown
 
-Record base, final revision (or precommit tree), commands, exit, counts, relevant receipts/tree IDs from public fixtures, actual browser assertion stage, and all skipped/blocked routes. Review final changes, whitespace, documentation links, acceptance lines and check states. Keep raw sensitive inputs and credentials out of logs and screenshots. Update TODO and both history trackers with actual results, then verify incremental patch and milestone ZIP from an independent baseline. Do not push or proceed to the next batch without approval.
+Record base, final revision (or precommit tree), commands, exit, counts, relevant receipts/tree IDs from public fixtures, actual browser assertion stage, and all skipped/blocked routes. Review final changes, whitespace, documentation links, acceptance lines and check states. Keep raw sensitive inputs and credentials out of logs and screenshots. Keep open deliverables in TODO, rationale in the decision log and measured results in the audit ledger. Follow the [requested delivery procedure](../../AGENTS.md#review-and-handoff). Verify the incremental patch and any requested milestone archive against an independent baseline.

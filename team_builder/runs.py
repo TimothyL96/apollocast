@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from orchestrate import HARNESSES, SELECTIONS, entries_for, exists_as, marker
-from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, process, recovery, registration
+from run_engine import delivery, diagnostics, edits, integration, journal, native_mcp, planner, preparation, recovery, registration
 from run_engine import acceptance, amendment, context, contracts, graph, review, scheduler, quorum, tasks, trace
 from run_engine.limits import planning_limits
 from tool_catalog.checks import HASH, KEY, digest, validate
@@ -287,6 +287,8 @@ def plan_view(plan, *, full_text=False):
             item["managed_reply"] = {key: value for key, value in job["managed_reply"].items() if full_text or key != "selection"}
         if "navigation" in job:
             item["navigation"] = job["navigation"]
+        if full_text and "retrieval_query" in job:
+            item["retrieval_query"] = instruction_text(job["retrieval_query"])
         if "native_skill" in job:
             item["native_skill"] = {k: v for k, v in job["native_skill"].items() if full_text or k != "content"}
         if "guidance" in job:
@@ -309,12 +311,17 @@ def plan_view(plan, *, full_text=False):
             {**{key: value for key, value in item.items() if key != "text"},
              **({"text": instruction_text(item["text"])} if full_text else {})}
             for item in task_inputs["messages"]])
+    task_recipients = {}
+    if full_text and "task" in plan:
+        owner = plan["task"]["agent"]
+        task_recipients["task_recipients"] = [job["id"] for job in plan["jobs"] if tasks.receives_owner_context(job, owner)]
     return dict(commit=plan["commit"], project=plan["project"], workspace=plan["workspace"],
                 limits={kind: plan[kind + "_slots"] for kind in ("run", "project", "workspace")},
                 assignment=dict(id=assignment["id"], revision=assignment["revision"], title=display(assignment["title"]),
                                 criteria=instruction_text(assignment["criteria"]), seats=seats),
                 satisfaction=plan["satisfaction"], jobs=jobs, review="review" in plan,
                 reviewer=plan.get("review", {}).get("reviewer"),
+                **task_recipients,
                 **{name: plan[name] for name in ("preservation", "exchange", "series", "task", "task_context", "task_memory", "occurrence") if name in plan},
                 **({"task_decisions": [dict(id=entry["id"], version=entry["version"], commit=entry["commit"],
                                             **({key: instruction_text(entry[key]) for key in ("summary", "rationale")}

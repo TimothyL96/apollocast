@@ -1,6 +1,14 @@
 # Local MCP delegation
 
-G05's first implementation checkpoint lets a separately authorized external session request an exact saved Apollo review draft. Apollo, not the calling harness, owns the resulting approved run and its execution and review. The requester, target seat and result recipient are independent; no reporting-parent or native spawning relationship is inferred. This is a narrow external stdio bridge, not a general managed-agent/peer graph, native observation service or an unrestricted MCP proxy. See [P08 scope and evidence](project-history/apollo-audit-ledger.md#p08--apollo-as-a-local-mcp-server-o11).
+A separately authorized local client can request a review of a saved Apollo draft through Model Context Protocol (MCP). The requester, assigned worker and result recipient are separate choices. Apollo owns execution, review and release of the result.
+
+1. The operator prepares a saved draft and grants one bounded request.
+2. The client submits the proposal. The operator reviews the current scope, approves the plan and starts it separately.
+3. The operator reviews the evidence and releases only the approved result to its designated recipient.
+
+[Current request sequence](#request-approve-start-review) · [Bounded child templates](#runtime-authored-questions-and-bounded-fan-out) · [Wider team proposal](agent-callable-teams.md) · [Original P08 scope](project-history/apollo-audit-ledger.md#p08--apollo-as-a-local-mcp-server-o11)
+
+A client cannot grant itself tools, start arbitrary workers or reuse an operator's browser session. The logical caller name alone cannot prove which native process made a request.
 
 ## Prepare a bounded request
 
@@ -40,7 +48,7 @@ The harness selector accepts `codex`, `claude`, `copilot`, `cline`, `opencode` o
 | Codex | [MCP settings](https://developers.openai.com/codex/mcp/) |
 | Claude Code | [MCP registration and scope](https://code.claude.com/docs/en/mcp) |
 | Copilot CLI | [MCP servers](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) |
-| Cline | [CLI documentation](https://github.com/cline/cline/tree/main/docs/cli) |
+| Cline | [CLI reference for MCP servers](https://github.com/cline/cline/blob/main/docs/cli/cli-reference.mdx#mcp) |
 | OpenCode | [MCP servers](https://opencode.ai/docs/mcp-servers) |
 
 Select only local stdio, an explicit project/session scope and the exact previewed command/arguments. Verify supported credential injection, effective tool availability, process exit and removal in the installed version before using a native client. A product name or a valid server handshake does not establish native isolation. Use [native integration qualification](harness-qualification.md) for the launched job. Actual native registration and cross-harness inference remain open.
@@ -82,7 +90,7 @@ For an ordinary graph-bound report with the original requester also the designat
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `apollo_request_evidence` | `{"proposal":"PROPOSAL_ID","correlation":"evidence-1","query":"public finding"}` | Persist a bounded lexical request; no activation or automatic content release. |
+| `apollo_request_evidence` | `{"proposal": "PROPOSAL_ID", "correlation": "evidence-1", "query": "public finding"}` | Persist a bounded lexical request; no activation or automatic content release. |
 | `apollo_get_evidence` | `{"query":"QUERY_ID"}` | Retrieve the exact currently valid operator-released excerpt, otherwise return no content. |
 
 Queries are bounded to 128 characters and four per grant; do not include private terms or recognized secrets. Correlation is hashed, exact replay is idempotent, conflicting reuse is rejected. The operator can inspect the pending requests and preview a bounded redacted lexical selection from the one original current human-reviewed report. Explicitly approve the exact excerpt digest only if the disclosure is appropriate. Redaction is not a guarantee that every private fact is detected. A request or release does not authorize any new execution.
@@ -122,7 +130,7 @@ The digest is not a bearer credential. The preview exposes whether a lease was r
 
 ## Reviewed managed requests
 
-The operator may bind the same narrow saved-task grant to a managed source report job. Use an exact directed graph `delegate` edge, or `--request-kind request` for an ordinary peer report request and correlated reply to the original requester. The requester and target must differ. The source's strict JSON object has exactly these fields: `{"version":1,"kind":"task","correlation":"request-1","assignment":"ASSIGNMENT","target":"TARGET","recipient":"REQUESTER","job":"CHILD_JOB"}` (`kind` may also be `review`). All target fields must match the issued grant. No generated child standing instructions or new authority are admitted.
+The operator may bind the same narrow saved-task grant to a managed source report job. Use an exact directed graph `delegate` edge, or `--request-kind request` for an ordinary peer report request and correlated reply to the original requester. The requester and target must differ. The source's strict JSON object has exactly these fields: `{"version": 1, "kind": "task", "correlation": "request-1", "assignment": "ASSIGNMENT", "target": "TARGET", "recipient": "REQUESTER", "job": "CHILD_JOB"}` (`kind` may also be `review`). All target fields must match the issued grant. No generated child standing instructions or new authority are admitted.
 
 ```sh
 python -I orchestrate.py mcp --project PROJECT grant ASSIGNMENT --requester REQUESTER --target TARGET --recipient REQUESTER --source-run SOURCE_RUN --source-job SOURCE_JOB --request-kind request --evidence-queries

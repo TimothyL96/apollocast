@@ -87,6 +87,8 @@ The name is ambiguous. These sources address different problems. None establishe
 
 ## What the current call limit hides
 
+[Reproduced at `88019eb`](project-history/apollo-audit-ledger.md#2026-12-28--documentation-and-offline-workflows) · [Proposed change and acceptance](../TODO.md#after-the-task-record-is-clear)
+
 **Local observation.** A read-only Python exercise called the existing map functions on eight Apollo source files at `aed5b41`. Seven supplied static information. One returned redacted-source status and stayed excluded. After the per-file limits there were 828 call records to choose from. The built map retained 256 and reported 1,144 omitted across both limiting stages. That figure includes omissions before the combined pool. No source files or runtime settings were changed.
 
 | Selection from the same pool | Records | Files represented | Distinct file and callee pairs | Distinct callee strings | Names lost from current selection |

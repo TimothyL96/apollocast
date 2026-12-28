@@ -221,6 +221,11 @@ def unsettled(db, row, *, reviewing=False):
     return None
 
 
+def receives_owner_context(job, owner):
+    return (owner is not None and job.get("seat") == owner and job["kind"] in ("harness", "edit") and
+            not any(key in job for key in ("merge", "acceptance", "observe_jobs", "managed_reply", "fresh_action")))
+
+
 def primary_seat(plan):
     """Prefer a designated owner, then the candidate author, then an ordinary reporter."""
     if plan.get("task"):
@@ -228,7 +233,7 @@ def primary_seat(plan):
     jobs = plan["jobs"]
     for category in ("edit", "harness"):
         for job in jobs:
-            if job["kind"] == category and "acceptance" not in job and "merge" not in job:
+            if job["kind"] == category and receives_owner_context(job, job["seat"]):
                 return job["seat"]
     if jobs:
         return jobs[0]["seat"]

@@ -317,13 +317,7 @@ def recipient(plan, job):
 
 def _checkpoint(plan, job):
     checkpoint = plan.get("task_context")
-    if (
-        not checkpoint
-        or job["kind"] not in ("harness", "edit")
-        or "merge" in job
-        or "acceptance" in job
-        or job["seat"] != plan["task"]["agent"]
-    ):
+    if not checkpoint or not tasks.receives_owner_context(job, plan["task"]["agent"]):
         return None
     return checkpoint
 

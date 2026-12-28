@@ -384,6 +384,17 @@ def abandon_direct(db, attempt):
     return False
 
 
+def direct_receipts_match(db, project, run, job, attempt, receipts):
+    from . import direct
+
+    if not _present(db, "usage_calls"):
+        return False
+    owner = (direct.ROUTE, project_id(project), run, job["id"], job["seat"], job["direct"]["requested"]["model"], "settled")
+    rows = db.execute("SELECT route,project,run,job,seat,model,state,call_id,receipt FROM main.usage_calls WHERE attempt=?",
+                      (attempt,)).fetchall()
+    return all(tuple(row)[:7] == owner for row in rows) and {row["call_id"]: row["receipt"] for row in rows} == receipts
+
+
 def configure(parser, command):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--from-epoch", type=int, help="report project usage since this Unix second")

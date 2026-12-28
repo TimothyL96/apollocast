@@ -1,6 +1,13 @@
-# Apollo Cast: research and design index
+# Research and design index
 
-Start with the decision you need to make. See [what works today](feature-map.md#agent-operations-and-everyday-use), [how it was tested](project-history/apollo-audit-ledger.md#2026-12-26--task-ownership-and-delivery) and [open work](../TODO.md).
+Start with [the product goal](product.md) and the [primary-source review](orchestration-review.md). For current behavior use the [feature map](feature-map.md), for dated results the [audit ledger](project-history/apollo-audit-ledger.md) and for implementation proposals [open work](../TODO.md).
+
+| I am deciding… | Read first | Deeper evidence |
+| --- | --- | --- |
+| Whether to build or connect an agent loop | [Who controls the next tool call](orchestration-review.md#where-control-actually-sits) | [Harness comparisons](harness-comparison.md) · [Access, quota and cost](harness-control-and-performance.md) |
+| How a team should respond to a correction | [Workflow alternatives](orchestration-review.md#the-closest-workflow-alternatives) | [Caller-led teams](agent-callable-teams.md) · [Turn design](harness-design.md) · [Interface study](swarm-ux.md) |
+| Whether to add a graph or vault | [Index and memory choices](orchestration-review.md#retrieval-and-memory-are-different-decisions) | [Local lookup study](code-search-and-headless-agents.md#what-the-current-call-limit-hides) · [Evidence and rights](code-graphs-and-memory.md#upstream-evidence-and-rights) |
+| How to test an advantage | [Outcome definitions](product.md#how-we-would-know) | [Engineering comparison](scientific-research.md#proposed-engineering-comparison) · [Lab limits](research-lab.md#current-routes-and-authority) |
 
 ## What to copy and where to differentiate
 
@@ -19,7 +26,7 @@ Follow a correction across [intake](harness-design.md#consolidate-before-schedul
 
 ## Open harness questions
 
-These are gaps in the evidence. The last column identifies related work without adding commitments.
+These are gaps in the evidence. IDs trace back to the original scope and do not describe active batches. A historical implementation result can coexist with a missing live test or an unresolved product choice.
 
 | Evidence | Still unknown | Related work |
 | --- | --- | --- |
@@ -37,7 +44,9 @@ These are gaps in the evidence. The last column identifies related work without 
 | [Graph discovery](code-search-and-headless-agents.md#spannercg-graphql-and-local-graphs) | Verified cross-service edges, overlay accuracy and scale needed for compact graph storage | P11.2a–d, R03 |
 | [Model and harness comparisons](harness-control-and-performance.md#a-fair-luna-and-astra-comparison) | Where a smaller model meets acceptance at lower total cost with retries, escalation and team overhead included | 4A–4D |
 
-## 1. The four documents
+<a id="1-the-four-documents"></a>
+
+## 1. The four foundational studies
 
 | Document | Owns | Read for |
 | --- | --- | --- |
@@ -50,7 +59,7 @@ These are gaps in the evidence. The last column identifies related work without 
 
 | Question | Starting point |
 | --- | --- |
-| What are we building, and what is the end goal? | [Executive direction](collective-inference.md#1-executive-direction), [full capability first](collective-inference.md#12-full-capability-first-optimal-selection-later), [scientific identity](scientific-research.md#1-what-apollo-is-actually-building). |
+| What are we building, and what is the end goal? | [Product direction](product.md), [earlier executive direction](collective-inference.md#1-executive-direction), [full capability first](collective-inference.md#12-full-capability-first-optimal-selection-later), [scientific identity](scientific-research.md#1-what-apollo-is-actually-building). |
 | How should the user configure, inspect and operate it? | [First use and visual design](swarm-ux.md#first-use-and-visual-design), [interactive concept](assets/design/team-decisions.html), [configuration library](collective-inference.md#31-reusable-configuration-library). |
 | How do native harnesses, tools and instructions work? | [Native integration](design-research.md#3-acp-and-native-integration), [extensions and provider access](design-research.md#4-harness-owned-extensions-and-provider-access), [effective configuration](scientific-research.md#4-the-foundation-and-effective-configuration). |
 | How are roles, teams, information and authority represented? | [Custom architecture and channel contract](collective-inference.md#541-configurable-architecture-contract-independent-graphs-and-channels), [Custom graph builder](design-research.md#custom-architecture-builder), [Composable policies](collective-inference.md#4-one-runtime-composable-orchestration-policies), [independent populations](collective-inference.md#5-independent-populations-role-composition-and-controlled-exchange), [separate graphs](scientific-research.md#5-separate-the-organization-graph-from-work-and-information-flow). |
@@ -64,4 +73,4 @@ These are gaps in the evidence. The last column identifies related work without 
 
 ## 3. Shared interpretation rules
 
-Use [the product direction](collective-inference.md#12-full-capability-first-optimal-selection-later) and [current scope](feature-map.md) to interpret proposals. Preserve study conditions and limitations. Keep proposals, measured results, illustrative examples and withdrawn claims distinct.
+Use [the product direction](product.md) and [current scope](feature-map.md) to interpret proposals. Preserve study conditions and limitations. Keep proposals, measured results, illustrative examples and withdrawn claims distinct.

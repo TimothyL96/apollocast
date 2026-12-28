@@ -2,6 +2,10 @@
 
 Use this when a report needs evidence about JVM symbols across files. Ordinary reports work with navigation off. Apollo does not install an IDE, build an index, edit native settings or grant an agent access to an IDE server.
 
+For a simple known string, start with a search of approved files. Use a semantic source when names collide or you need recorded relationships. A caller file suggests where to look. Verify the actual call site and test the relevant behavior before removing an interface.
+
+[Current navigation contract](architecture.md#semantic-code-intelligence) · [External index options under study](orchestration-review.md#retrieval-and-memory-are-different-decisions) · [Manual verification](human-verification.md#code-intelligence)
+
 ## Choose a route
 
 | Question | Source | What reaches the report |

@@ -12,8 +12,7 @@ PRIORITY = {"session": 3, "folder": 2, "project": 1, "general": 0}
 
 
 def eligible(job, owner):
-    return (job["seat"] == owner and job["kind"] in ("harness", "edit")
-            and not any(key in job for key in ("acceptance", "merge", "observe_jobs", "managed_reply", "fresh_action"))
+    return (tasks.receives_owner_context(job, owner)
             and "assignment_note" in job.get("context", {}).get("selected", ()))
 
 

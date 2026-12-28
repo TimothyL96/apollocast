@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from run_engine import adapters, context, graph, journal, planner, process, scheduler, trace
+from run_engine import adapters, context, graph, planner, process, scheduler, trace
 from team_builder.store import perform
 from tests import patched_environment, test_run_engine
 from tests.codex_fixture import script_help
@@ -114,6 +114,48 @@ else:
         self.assertGreater(observed[0]["events"], 0)
         from run_engine import review
         self.assertEqual(review.inspect(self.project, run)["handoff"]["issues"], [])
+
+    def test_observer_ownership_preserves_metadata_only_scope(self):
+        from run_engine import task_context, task_continuity, task_inbox, tasks
+        from team_builder import runs
+
+        ticket = self.graph_assignment()
+        for node in ticket["team"]["nodes"]:
+            node["settings"] = dict(harness="codex", provider="chatgpt")
+        ticket["team"]["nodes"][2]["context"] = dict(version=1, mode="standard", inputs=[])
+        ticket = perform(self.project, "update", ticket)
+        task = tasks.create(self.project, title="Watch reports", assignment=ticket["id"], agent="watch",
+                            role_version=tasks.assigned_role(self.project, ticket["id"], "watch"))
+        key = task["id"]
+        note = task_context.change_note(self.project, key, task["revision"], text="Private note")
+        selected = [note["id"]]
+        preview = task_context.inspect(self.project, key, selected=selected)
+        task_context.inspect(self.project, key, selected=selected, approval=preview["id"])
+        task_continuity.save_decision(self.project, key, revision=tasks.get_task(self.project, key)["revision"],
+                                      summary="Private decision", rationale="Owner only")
+        task_inbox.send(self.project, key, conversation=task["conversation"], client_request="watch-input",
+                        mode="steer", text="Private instruction")
+        jobs = [dict(id="ask", seat="alpha", kind="harness", paths=[], instruction="Report", timeout_seconds=60),
+                dict(id="observe", seat="watch", kind="harness", paths=[], instruction="Observe", timeout_seconds=60,
+                     needs=["ask"], observe_jobs=["ask"])]
+        evidence = ["ask", "observe"]
+        spec = dict(jobs=jobs, work_contract=dict(max_activations=2),
+                    review=dict(authors=evidence, criteria=[dict(id="all", requested="Review", evidence=evidence)]))
+        implicit = planner.make_plan(self.project, ticket["id"], dict(spec, jobs=jobs[::-1]))
+        self.assertEqual(tasks.primary_seat(implicit), "alpha")
+        plan = planner.make_plan(self.project, ticket["id"], spec, task=key)
+        self.assertEqual(tasks.primary_seat(plan), "watch")
+        self.approve(plan)
+        observer = plan["jobs"][1]
+        self.assertEqual(observer["observer_input"]["authority"], "metadata-only-no-intervention")
+        self.assertTrue(plan["task_inputs"]["messages"] and plan["task_context"]["notes"] and plan["task_decisions"])
+        self.assertEqual(scheduler.task_prompt_parts(self.project, plan, observer), ("", "", ""))
+        self.assertEqual(runs.plan_view(plan, full_text=True)["task_recipients"], [])
+        for isolated in ("managed_reply", "fresh_action"):
+            with self.subTest(route=isolated):
+                job = {"kind": "harness", "seat": "watch", isolated: {}}
+                self.assertEqual(scheduler.task_prompt_parts(self.project, plan, job), ("", "", ""))
+        self.assertTrue(all(scheduler.task_prompt_parts(self.project, plan, dict(kind="harness", seat="watch"))))
 
     def test_pinned_role_restricts_check_without_transferring_the_grant(self):
         from team_builder import configurations

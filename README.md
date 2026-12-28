@@ -1,73 +1,82 @@
 # Apollo Cast
 
-Apollo Cast is a local coding harness for Git projects. Give one agent a goal, [add corrections and questions](docs/workflow.md#follow-ups-and-blockers) while it works and return to the same task after a restart. Delegate a second opinion or split work across a team when that helps. Review the patch and independent checks before accepting it.
+**Give a coding task to one agent or a team. See what changed, what passed and what still needs your decision.**
 
-[Quick start](#quick-start) · [Screen-by-screen guide](docs/workflow.md) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Open work](TODO.md) · [License](LICENSE)
+Apollo Cast is a local orchestration harness for Git projects. It keeps the goal, corrections and evidence together across attempts. Start with one owner, add a specialist when you need one, and inspect the proposed patch before accepting it. You can use the browser or the command line.
 
-Apollo Cast is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). It excludes Anthropic and other parties defined in Section 2. Independent users may choose their tools subject to the license terms. Redistributors must preserve the notices and exclusion.
+[Quick start](#quick-start) · [Illustrated tour](docs/workflow.md) · [Examples](examples/README.md) · [Guides](docs/README.md) · [Product direction](docs/product.md) · [License](LICENSE)
 
-![Live Office with four team members, one active attempt and Vega waiting for a prerequisite](docs/assets/workflow/apollo-cast-office-durable.png)
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/design/task-outcomes-compact.svg">
+  <img src="docs/assets/design/task-outcomes.svg" alt="A correction to the retry limit leads to two outcomes, a checked change and a separate reply to the original question.">
+</picture>
 
-*Live Office during a synthetic export investigation. Select a team member to inspect their task, inputs and evidence.*
+*Follow this [restart and review example](examples/README.md#follow-a-correction-through-a-restart) with a simulated model and a real local check.*
 
-## Why Apollo?
+## Quick start
 
-When you send “tell me why first, then change the parser and keep the flag”, the explanation and the edit need separate outcomes. Apollo keeps the original messages, the answers still due and the evidence for each change. [Direct model calls and installed agents](docs/harness-qualification.md) use the same task record.
+You need Git, Python 3.8 or later and a browser. **The first check needs no model, key or sign-in.** Run these commands from the Apollo Cast checkout. On Windows you can replace `python3` with `py -3` or `python`.
 
-## Meet Apollo
-
-| [Choose a team](docs/workflow.md#2-team-and-work) | [Review the plan](docs/workflow.md#3-review-and-start) |
-| --- | --- |
-| ![Crew Portrait and the selected member’s assignment](docs/assets/workflow/apollo-cast-team-builder.png) | ![Plan preview listing tasks, access and readiness](docs/assets/workflow/apollo-cast-plan-preview.png) |
-| Assign a task, choose a runtime and decide which inputs each member receives. | Check file scope, dependencies and permissions before starting work. |
-
-Try a [local check](examples/README.md#run-your-first-check), [investigate with a small team](examples/README.md#investigate-with-a-small-team) or [review a patch](examples/README.md#deliver-a-small-reviewed-patch). Native jobs require a supported installation and an authorized account. See the [harness matrix](docs/harness-qualification.md) for tested limits.
-
-## Beyond orchestration
-
-Use the [Research Lab](docs/research-lab.md) to compare approved work. See [coordination patterns](docs/assets/design/readme-intelligence-patterns.svg) and [illustrative tradeoffs](docs/assets/research/23_quality_cost_pareto_frontier.svg) alongside [experimental recommendations](docs/research-lab.md#experimental-optimization-g10).
-
-<a name="quick-start"></a>
-
-## 🚀 Quick start
-
-Install Git and Python 3.8 or later. On macOS or Linux use the commands below. On Windows replace `python3` with `py -3` or a supported `python`. Skip the clone step if you already have the checkout.
+<details>
+<summary>Get a copy with Git</summary>
 
 ```sh
 git clone https://github.com/TimothyL96/apollocast.git apollo-cast
 cd apollo-cast
+```
+
+</details>
+
+```sh
 python3 -I orchestrate.py doctor
 python3 -I orchestrate.py prepare --select workspace
+```
+
+Inspect the proposed paths. If they are right, create the local workspace and open the editor.
+
+```sh
 python3 -I orchestrate.py prepare --select workspace --apply
 python3 -I orchestrate.py ui --open
 ```
 
-Review the setup preview before `--apply`. Keep the terminal open. In **Setup**, choose **Try a sample**. If a draft is open, choose **New goal** first. [Follow the browser-first walkthrough](examples/README.md#run-your-first-check) through preview, approval, Start and the verified receipt. The same workflow works [headlessly](examples/README.md#run-the-first-check-headlessly).
+Keep the terminal open. In **Setup**, choose **Try a sample**. If an assignment is already open, choose **New goal** first.
 
-*Apollo coordinates locally. Model and tool access, usage limits and charges depend on your configured connections.*
+1. Keep **Checks only**. Choose **Plan tasks**, then **Preview plan**.
+2. Choose **Review plan in Live Office**. Confirm the file and three expected IDs. Approve the plan. It should still have **zero attempts**.
+3. Choose **Start** and confirm. Open the receipt in **Recent activity**. Look for `m01`, `m02` and `m03` exactly once each.
 
-**What you can use today**
+[See the receipt](docs/workflow.md#4-live-office) · [Run without the browser](examples/README.md#run-the-first-check-headlessly) · [Prepare another Git project](docs/user-guide.md#set-up-a-project) · [Resolve a blocker](docs/readiness.md)
 
-| Workflow | Current boundary |
+## Why Apollo?
+
+“Set the retry limit to two. Why is three no longer correct?” A passing test can confirm the number and still leave the question unanswered. Apollo tracks the work and the reply separately. If you change the requirement after review, a previous approval cannot justify exporting the old patch as the new solution.
+
+- **Change course.** [Steer or queue a follow-up](docs/workflow.md#follow-ups-and-blockers). See which message was saved, what reached the next attempt and which answers are due.
+- **Bring in help.** [Design a team](docs/workflow.md#2-team-and-work), choose who can see each result and require a separate check of the combined change.
+- **Come back later.** [Reopen the task](docs/run-engine.md#task-continuity-and-recurring-work), inspect unresolved actions and choose what to [remember](docs/run-engine.md#memory-in-chat).
+- **Deliver deliberately.** [Review a candidate](docs/run-review.md), return specific jobs or [verify a reviewed patch](examples/0006-release-notes/README.md#verify-the-recorded-export) in a separate checkout.
+
+## Meet Apollo
+
+![Live Office showing an active worker and a teammate waiting on a prerequisite](docs/assets/workflow/apollo-cast-office-durable.png)
+
+*Live Office during a simulated investigation. Select a member to inspect their assignment, inputs and evidence. [See the full walkthrough](docs/workflow.md).*
+
+| How work runs | What to expect |
 | --- | --- |
-| Task continuity | One owner across attempts, ordered corrections and follow-ups, [memory for chats, folders and projects](docs/run-engine.md#memory-in-chat) and [shared account limits](docs/run-engine.md#shared-account-limits). |
-| Model connections | [Installed agents](docs/harness-qualification.md) keep their native loop. [Direct API](docs/run-engine.md#direct-api-execution) uses a separate key and Apollo’s scoped tools. Live direct qualification remains open. |
-| Guided checks and delivery | Saved assignments, exact plan approval, separate Start, local checks and receipts; scoped native reports/edits and reviewed patch export on supported routes. |
-| Custom teams and Live Office | Typed graphs, nested groups, directed disclosures, bounded request/reply, observers, candidate review and replay. Only explicitly approved adaptive actions and managed descendant allowances can run. |
-| Research Lab | Immutable benchmark records, paired/multi-arm/factorial local-check experiments, retained candidate comparisons, screened tasks and experimental strategy advice with reviewed promotion and fallback. |
+| [Local checks](docs/tools.md) | Apollo runs a defined check and records a receipt. The sample reads committed CSV data. |
+| [Direct model calls](docs/run-engine.md#direct-api-execution) | Apollo decides which model requests and local tool calls may proceed. The direct route requires a separate API key. Live qualification is open. |
+| [Installed coding agents](docs/harness-qualification.md) | Apollo controls the assignment, launch and review. The installed agent runs its own conversation. Supported jobs depend on the exact release. No interactive vendor profile is qualified. |
 
-The first check needs no AI account. Before running an installed agent, [check its supported operations](docs/harness-qualification.md#metadata-only-runtime-check). See [current capabilities](docs/feature-map.md) and [release requirements](docs/human-verification.md).
+**Local coordination can still involve external services.** Model requests can send approved material to a provider and incur charges. A local save does not establish delivery to a running agent. Check [route evidence](docs/harness-qualification.md) before relying on a connection.
 
-<br>
+<a id="beyond-orchestration"></a>
+<a id="explore-further"></a>
 
-<a name="explore-further"></a>
+## Explore further
 
-## 📚 Explore further
+[Research Lab](docs/research-lab.md) compares approved evidence. Its automated experiments run eligible local checks. Whether a team or a different model improves real coding outcomes at the same cost remains an [open question](docs/product.md#how-we-would-know).
 
-[Documentation index](docs/README.md) · [Research index](docs/research-index.md) · [Designing the team experience](docs/swarm-ux.md)
+[Architecture](docs/architecture.md) · [Feature map](docs/feature-map.md) · [Comparison with other harnesses](docs/orchestration-review.md) · [Open work](TODO.md) · [Contributing](docs/contributing.md)
 
-<br>
-
-<p align="center">
-  <img src="docs/assets/design/readme-closing.svg" width="850" alt="The model is only the beginning. The future of intelligence is still unwritten. · Apollo Cast">
-</p>
+Apollo Cast is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and other defined parties. Redistributors must preserve the required notices and exclusion.

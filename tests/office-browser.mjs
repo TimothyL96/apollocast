@@ -1645,7 +1645,14 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
     await wait(text("#inbox-state") + " === '" + (3+index) + " waiting'");
   }
   await wait(text("#inbox-groups") + "?.includes('Review 2 related follow-ups')");
+  // Opening a group during an automatic refresh keeps the review and its focus.
+  await holdReply("inbox", null, "tasks");
+  await replyPaused();
+  await focus("#inbox-groups summary");
   await click("#inbox-groups summary");
+  await releaseReply();
+  assert.equal(await js(find("#inbox-groups details") + ".open"), true);
+  assert.equal(await js("document.activeElement === " + find("#inbox-groups summary")), true);
   assert.doesNotMatch(await js(text("#inbox-groups")), /again/i);
   await js(find("#inbox-groups") + ".scrollIntoView({block:'center',behavior:'instant'})");
   await capture("apollo-cast-office-follow-ups");
@@ -1712,11 +1719,18 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
   await click("#inbox-send");
   await wait(text("#inbox-requirements") + "?.includes('An answer is due before this task can make changes.')");
   assert.deepEqual((await api("tasks-requirements", {id:taskId})).answers, []);
-  await js(`[...${find("#inbox-requirements")}.querySelectorAll("button")]
+  const recordOperatorReply = () => js(`[...${find("#inbox-requirements")}.querySelectorAll("button")]
     .find(button => button.textContent === "Record an operator reply").click()`);
+  await recordOperatorReply();
   const operatorReply = "The fixture keeps the original parser flag for older callers.";
   await value("#inbox-reply-editor textarea", operatorReply);
+  await holdReply("requirements", null, "tasks");
   await click("#inbox-reply-editor button");
+  await replyPaused();
+  await recordOperatorReply();
+  assert.equal(await js(find("#inbox-reply-editor textarea") + ".readOnly"), true);
+  assert.equal(await js(find("#inbox-reply-editor button") + ".disabled"), true);
+  await releaseReply();
   await wait(text("#inbox-receipt") + "?.includes('Operator reply published locally.')");
   await wait(text("#inbox-requirements") + "?.includes(" + literal("Answer · " + operatorReply) + ")");
   const [savedReply] = (await api("tasks-requirements", {id:taskId})).answers;
@@ -1848,8 +1862,75 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
   await memoryAction("This project · " + updatedMemory, "Forget");
   await memoryAction("This project · " + updatedMemory, "Confirm forget");
   await wait(text("#inbox-scoped-summary") + " === 'Memory · 1'");
+
+  // Lose a reply after the server has accepted the message, then reload the tab.
+  const sendRequests = () => requests.filter(address => address === url.origin + "/api/tasks-send").length;
+  const inboxMessages = async () => (await api("tasks-inbox", {id:taskId})).messages;
+  const retrySend = "#inbox-retry-send", recover = "#inbox-recover";
+  const retryReady = `${find(retrySend)}?.matches('button:not([hidden]):enabled')`;
+  const unconfirmed = "Keep the first saved compatibility receipt.";
+  const freshDraft = "Review the second compatibility example.";
+  await value("#inbox-mode", "steer");
+  await holdReply("send", null, "tasks");
+  await value("#inbox-draft", unconfirmed);
+  await click("#inbox-other");
+  await replyPaused();
+  const previousReceipt = (await inboxMessages()).find(item => item.text === unconfirmed);
+  assert.ok(previousReceipt?.client_request);
+  const beforeReload = sendRequests();
+  await send("Page.reload");
+  await wait(retryReady);
+  await focus(retrySend);
+  await value("#inbox-draft", freshDraft);
+  assert.equal(await js("document.activeElement === " + find(retrySend)), true);
+  assert.equal(await js(find("#inbox-send") + ".disabled && " + find("#inbox-other") + ".disabled"), true);
+  await js(find("#inbox-draft") + `.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", ctrlKey:true}))`);
+  assert.equal(await js(find("#inbox-draft") + ".value"), freshDraft);
+  assert.match(await js(text("#inbox-boundary")), /resolve earlier sends/);
+  assert.equal(sendRequests(), beforeReload);
+  await click(retrySend);
+  await wait(text("#inbox-receipt") + "?.startsWith('Saved locally')");
+  assert.equal(sendRequests(), beforeReload + 1);
+  assert.deepEqual((await inboxMessages()).filter(item => item.text === unconfirmed), [previousReceipt]);
+  assert.equal(await js(find("#inbox-draft") + ".value"), freshDraft);
+  await value("#inbox-mode", "steer");
+  await click("#inbox-other");
+  await wait(text("#inbox-receipt") + "?.startsWith('Saved locally')");
+  assert.equal((await inboxMessages()).filter(item => item.text === freshDraft).length, 1);
+
+  // Leave and return while the first of two serialized messages is still in flight.
+  const firstPending = "Read the third compatibility example.";
+  const secondPending = "Check the fourth example with its original settings.";
+  await holdReply("send", null, "tasks");
+  for (const message of [firstPending,secondPending]) {
+    await value("#inbox-draft", message);
+    await click("#inbox-other");
+  }
+  await replyPaused();
+  const beforeSwitch = sendRequests();
+  await choose(failed);
+  await choose(lateRun);
+  await releaseReply();
+  await wait(retryReady);
+  assert.equal(await js(text(retrySend)), "Retry in order (1)");
+  assert.match(await js(text("#inbox-retry")), /fourth example/);
+  assert.equal(sendRequests(), beforeSwitch);
+  assert.equal(await js(find("#inbox-stop") + ".disabled"), false);
   await click("#inbox-stop");
   await wait(text("#inbox-receipt") + "?.includes('Stop saved')");
+  assert.equal(sendRequests(), beforeSwitch);
+  await js(`(() => {
+    const confirm = window.confirm;
+    window.confirm = () => true;
+    try { ${find(recover)}.click(); }
+    finally { window.confirm = confirm; }
+  })()`);
+  assert.equal(await js(find("#inbox-draft") + ".value"), secondPending);
+  assert.equal(await js("document.activeElement === " + find("#inbox-draft")), true);
+  assert.equal(await js(find(retrySend) + ".hidden"), true);
+  const finalMessages = await inboxMessages();
+  assert.equal(finalMessages.filter(item => item.text === firstPending).length, 1);
+  assert.equal(finalMessages.some(item => item.text === secondPending), false);
   assert.deepEqual(errors, []);
   const edgeExit = bounded(launched.closed, "Edge to exit");
   const closeEdge = send("Browser.close").catch(error => {

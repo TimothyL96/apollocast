@@ -305,8 +305,7 @@ def dispatch_problem(db, row, plan):
 
 def render(plan, job):
     selected = plan.get("task_decisions", [])
-    if (not selected or job["kind"] not in ("harness", "edit") or
-            job["seat"] != plan["task"]["agent"] or "acceptance" in job or "merge" in job):
+    if not selected or not tasks.receives_owner_context(job, plan["task"]["agent"]):
         return ""
     return "\n\nReviewed task decisions for this recipient and committed revision.\n" + journal.encoded(selected)
 

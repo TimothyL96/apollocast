@@ -2,6 +2,8 @@
 
 Use **Compare candidates** in Live Office to compare two to eight runs from one project. Keep the same baseline, goal and protected evaluation criteria. Apollo reconstructs the candidate trees and checks their receipts. A failing tree cannot win a vote. Contradictory protected receipts disqualify every copy of the disputed tree. The original runs, failed checks and minority preferences remain available for review.
 
+**Example.** Two proposed fixes both pass the new export test. Only one preserves the old flag. If backward compatibility is required, add a protected check that exercises the old flag on each exact candidate. If neither candidate passes, return the work. When checks are incomplete, a vote alone cannot establish compatibility. [Review the resulting evidence](run-review.md#inspect-and-decide) before exporting.
+
 ## Observer limits and evidence requirements
 
 Select incoming observation channels and the permitted events in Architecture. Optional `controls` set the audience (`operator` or `isolated-observer`), actions (`vote`, `retry`, `cancel-slot`), `max_activations` (0–32) and `max_interventions` (0–8). Passive subscriptions cannot intervene. Live cancellation requires a scoped start event for a running optional slot. An operator must confirm the exact proposal. The claim stays charged through cancellation. Inspect observed events, advice, selected actions and accepted controls separately in Office.

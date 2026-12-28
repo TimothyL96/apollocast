@@ -19,7 +19,7 @@ Open **Saved sessions** to choose a run from the picker or the session list. Sel
 
 Open **Inspect attempts** to see available milestones, elapsed time, and provider guidance. [Harness support and observed usage](harness-qualification.md#read-observed-usage)
 
-Use **Pause** to settle active attempts and stop dispatch, **Resume** to continue, or **Cancel run** to request cancellation. **Reconcile** checks ownership after an interruption. **Retry launch** resends a recorded launch request while admission is pending. If your control was based on a stale run revision, inspect the refreshed state before issuing a new request. [Control and recovery details](run-engine.md#pause-retry-and-recover)
+Use **Pause** to settle active attempts and stop dispatch, **Resume** to continue, or **Cancel run** to request cancellation. **Reconcile** checks ownership after an interruption. A [settled direct call](run-engine.md#pause-retry-and-recover) can still leave an interrupted job if the local result was never recorded. **Retry launch** resends a recorded launch request while admission is pending. If your control was based on a stale run revision, inspect the refreshed state before issuing a new request. [Control and recovery details](run-engine.md#pause-retry-and-recover)
 
 For an admitted [external delegation request](local-delegation.md), open run details to see the requester, target, result recipient, correlation and proposal. Ordinary approval, start, scheduler and review remain separate. Use **Delegation inbox** for project-wide pending proposals, including before a run exists. Page grants, inspect exact proposals, approve without starting, collect reviewed managed requests, inspect/release scoped evidence and revoke with explicit confirmation. Credential issuance/rotation remain CLI-only. The queue is metadata, not a readiness or native identity attestation. Rendered qualification remains open.
 
@@ -56,6 +56,16 @@ Follow an attempt from its start through dispatch to its outcome. Several attemp
 A handoff links the producing attempt to the intended recipient. Inspect the evidence to see which check, report or observed fields supplied the input. A reporting line in Crew Portrait describes team structure. An order-only prerequisite makes a job wait without sending the earlier job's output. Review notes belong to the decision that recorded them. An approved optional quorum shows the selected attempt IDs and threshold at continuation claim; a preapproved request slot shows its selected/declined decision and correlated requester; addressed requests also display the recorded message size, not its private text. Timeout and closure records distinguish an expired wait from a running or late attempt. Optional group limits expose occupied member IDs and a group-capacity wait. The confirmed Withdraw optional slot control applies only before admission, preserves the threshold, and is unavailable in replay; exact withdrawal evidence is retained. A separate confirmed Cancel active optional slot control targets the exact admitted attempt and shows pending cancellation until verified exit; the trace and review distinguish control intent from settlement. Candidate comparison exposes contradictory protected check receipts and holds disputed trees from recommendation. Automatic retry admission records identify the frozen policy origin. The trace is metadata-only; review reconstructs the source report and selection, and scoped lookup refuses unselected members/slots. [Bounded quorum and requests](collective-execution.md#optional-result-quorum-and-preapproved-in-run-requests).
 
 Counts with partial coverage describe only the activity the journal can establish. A recorded zero is different from an unknown count. The [harness usage guide](harness-qualification.md#read-observed-usage) explains the difference between observed tokens, a provider's cost estimate, and a bill.
+
+## Read an incomplete cost report
+
+Open **Attempts and usage**. First check how many attempts have settled and how many remain reserved. Then compare **Reported cost** with **Attempts without cost data**.
+
+![The Attempts and usage panel shows three settled attempts, two without cost data, and a reported amount of 0.01 USD.](assets/workflow/apollo-cast-task-identity.png)
+
+*The [Office fixture](../tests/office-browser.mjs) on Windows with Chromium 159 at `88019eb` uses simulated usage. All three attempts have a record, but only one has a reported cost. The total cost remains unknown.*
+
+An attempt limit bounds launches. It cannot establish the provider's invoice. [Shared account limits](run-engine.md#shared-account-limits) · [Reported usage by route](harness-qualification.md#read-observed-usage)
 
 ## Move from execution to review
 

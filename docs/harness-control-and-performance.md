@@ -4,6 +4,8 @@
 
 **Apollo can own the model loop and still use a native plan where a provider explicitly supports that combination.** The important questions are who constructs the next input, who runs the tools, which account pays and which limits apply. A login answers only part of that. Keep installed agents for their native workflows. Give direct connections the same task history, permission checks and review surface.
 
+For an implemented connection, start with [the runtime guide](run-engine.md#direct-api-execution). The [transport comparison](orchestration-review.md#where-control-actually-sits) explains why a connection that supports live input would need its own lifecycle and recovery evidence.
+
 ## Can a direct loop use a subscription?
 
 | Route | Control and metering | Apollo support |

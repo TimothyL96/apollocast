@@ -1,6 +1,7 @@
 """Exercise the shared scheduler with a scripted direct Responses provider."""
 
 import http.client
+import io
 import json
 import socket
 import time
@@ -41,6 +42,22 @@ def message(text):
 
 
 class ResponsesTransportTests(unittest.TestCase):
+    def test_stream_cannot_impersonate_transport_metadata(self):
+        response = mock.Mock(status=200)
+        headers = {"Content-Type": "text/event-stream", "x-request-id": "req_header"}
+        response.getheader.side_effect = lambda name, default: headers.get(name, default)
+        frame = b'data: {"type":"apollo.transport","request_id":"req_stream"}\n\n'
+        response.readline.side_effect = io.BytesIO(frame).readline
+        transport = mock.Mock(sock=mock.Mock())
+        transport.getresponse.return_value = response
+
+        with mock.patch.object(responses.http.client, "HTTPSConnection", return_value=transport):
+            stream = responses.request(b"{}", "fixture", request_id="fixture", deadline=time.monotonic() + 1,
+                                       cancelled=lambda: False)
+            self.assertEqual(next(stream), dict(type="apollo.transport", request_id="req_header"))
+            with self.assertRaisesRegex(responses.ResponseStopped, "reserved transport event type"):
+                next(stream)
+
     def test_deadline_interrupts_unterminated_stream_line(self):
         client, peer = socket.socketpair()
         self.addCleanup(client.close)
@@ -131,6 +148,9 @@ class DirectExecutionTests(unittest.TestCase):
         self.assertIsNone(receipts[0]["first_text_ms"])
         self.assertLessEqual(0, receipts[-1]["first_text_ms"])
         self.assertLessEqual(receipts[-1]["first_text_ms"], receipts[-1]["elapsed_ms"])
+        text = [event["details"]["text"] for event in status["events"]
+                if event["kind"] == "direct-stream" and event["details"]["stage"] == "text"]
+        self.assertEqual("".join(text), "The approved file contains the expected source.")
         self.assertEqual([event["details"]["cache_hit"] for event in status["events"]
                           if event["kind"] == "direct-tool"], [False, True])
         self.assertNotIn("fixture-provider-key", json.dumps(status))
@@ -138,22 +158,146 @@ class DirectExecutionTests(unittest.TestCase):
         self.assertEqual(usage[0]["observed"]["cached_input_tokens"], 0)
         self.assertEqual(usage[0]["observed"]["input_tokens"], 54)
 
+    def test_short_report_flushes_at_completion(self):
+        ticket = self.ticket()
+        job = dict(id="answer", seat="worker-2", kind="harness", paths=[], instruction="Return a short report")
+        with self.config(), mock.patch.object(responses, "request", side_effect=lambda *_a, **_kw: complete(1, message("Done."))):
+            run = self.approve(ticket, {"jobs": [job]})
+            status = scheduler.execute(self.project, run)
+        self.assertEqual(status["state"], "completed", status["jobs"])
+        text = [event["details"]["text"] for event in status["events"]
+                if event["kind"] == "direct-stream" and event["details"]["stage"] == "text"]
+        self.assertEqual(text, ["Done."])
+
+    def test_credential_in_split_text_and_ids_is_never_recorded(self):
+        ticket = self.ticket()
+        job = dict(id="answer", seat="worker-2", kind="harness", paths=["source.txt"], instruction="Return a report")
+        key = "fixture-provider-key"
+
+        def request(*_args, **_options):
+            item = dict(tool(1, "read_lines", dict(path="source.txt", start=1, end=1)), call_id="call_" + key)
+            events = list(complete(1, item))
+            events[0]["request_id"] = "req_" + key
+            events[1]["response"]["id"] = events[-1]["response"]["id"] = "resp_" + key
+            events[-1]["response"]["output"].append(message("Before " + key + " after."))
+            chunks = [dict(type="response.output_text.delta", delta=part) for part in ("Before " + key[:-3], key[-3:] + " after.")]
+            events[2:2] = chunks
+            yield events[0]
+            for sequence, event in enumerate(events[1:]):
+                yield dict(event, sequence_number=sequence)
+
+        with self.config(), mock.patch.object(responses, "request", side_effect=request):
+            run = self.approve(ticket, {"jobs": [job]})
+            status = scheduler.execute(self.project, run)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("returned credential material", status["jobs"]["answer"]["reason"])
+        self.assertNotIn(key, json.dumps(status))
+        self.assertFalse(any(event["kind"] == "direct-tool-intent" for event in status["events"]))
+        [tool_event] = [event["details"] for event in status["events"] if event["kind"] == "direct-tool"]
+        self.assertEqual(tool_event["outcome"], "skipped")
+        text = [event["details"]["text"] for event in status["events"]
+                if event["kind"] == "direct-stream" and event["details"]["stage"] == "text"]
+        self.assertEqual("".join(text), "Before [credential redacted] after.")
+
+    def test_completed_turn_requires_every_argument_delta_to_match_a_tool(self):
+        item = tool(1, "read_lines", dict(path="source.txt", start=1, end=1))
+        for case in ("orphaned", "mismatched", "refused"):
+            with self.subTest(case=case):
+                events = list(complete(1, item))
+                if case == "mismatched":
+                    events[2]["delta"] += " "
+                else:
+                    events[2]["item_id"] = "fc_orphan"
+                    if case == "refused":
+                        refused = dict(message(""), content=[dict(type="refusal", refusal="I cannot help.")])
+                        events[-1]["response"]["output"].insert(0, refused)
+                with self.assertRaisesRegex(responses.ResponseStopped, "inconsistent tool arguments|uncommitted calls"):
+                    direct.consume(iter(events), mock.Mock())
+
+    def test_optional_argument_completion_matches_fragments_and_finished_tool(self):
+        item = tool(1, "read_lines", dict(path="source.txt", start=1, end=1))
+        done = dict(type="response.function_call_arguments.done", item_id=item["id"], arguments=item["arguments"])
+        events = list(complete(1, item))
+        delta = events[2]
+
+        def consume_arguments(*arguments):
+            provider_events = [events[1], *arguments, *events[3:]]
+            return direct.consume(iter([events[0], *(dict(event, sequence_number=seq)
+                                  for seq, event in enumerate(provider_events))]), mock.Mock())
+
+        self.assertEqual(consume_arguments(delta, done).calls, [item])
+        self.assertEqual(consume_arguments(done).calls, [item])
+        for arguments in ((delta, dict(done, arguments="{}")), (dict(done, arguments="{}"),),
+                          (delta, done, done), (done, delta), (delta, dict(done, item_id="fc_orphan"))):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(responses.ResponseStopped, "tool arguments|uncommitted calls"):
+                consume_arguments(*arguments)
+
+    def test_targeted_report_exposes_only_selected_text_and_admits_no_tools(self):
+        (self.project / "source.txt").write_text("Search marker: selected excerpt\nPrivate detail outside the selection\n",
+                                                  encoding="utf-8")
+        self.git(self.project, "add", "source.txt")
+        self.git(self.project, "commit", "-qm", "Add targeted context fixture")
+        ticket = self.ticket()
+        job = dict(id="answer", seat="worker-2", kind="harness", paths=["source.txt"], retrieval_query="Search marker",
+                   instruction="Report selected context")
+        output = message("The selected excerpt is present.")
+
+        def request(body, _key, **_options):
+            self.assertIn(b"selected excerpt", body)
+            self.assertNotIn(b"Private detail", body)
+            self.assertEqual(json.loads(body)["tools"], [])
+            yield from complete(1, output)
+
+        with self.config(), mock.patch.object(responses, "request", side_effect=request) as provider:
+            plan = planner.make_plan(self.project, ticket["id"], {"jobs": [job]})
+            [frozen] = plan["jobs"]
+            self.assertEqual(frozen["direct"]["tools_sha256"], digest([]))
+            legacy = dict(frozen, direct=dict(frozen["direct"], tools_sha256=digest(direct.READ_TOOLS)))
+            self.assertIn("tool contract changed", direct.problem(legacy, plan["assignment"]["team"]["nodes"][1]["effective"]))
+            run = self.approve(ticket, {"jobs": [job]})
+            status = scheduler.execute(self.project, run)
+            self.assertEqual(status["state"], "completed", status["jobs"])
+            output = tool(1, "read_lines", dict(path="source.txt", start=2, end=2))
+            rejected = self.approve(ticket, {"jobs": [dict(job, id="another")]})
+            status = scheduler.execute(self.project, rejected)
+        self.assertEqual(provider.call_count, 2)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("tool outside the approved scope", status["jobs"]["another"]["reason"])
+        self.assertFalse(any(event["kind"] == "direct-tool-intent" for event in status["events"]))
+
     def test_incomplete_arguments_leave_usage_uncertain_and_no_tool_effect(self):
         ticket = self.ticket()
         job = dict(id="answer", seat="worker-2", kind="harness", paths=[], instruction="Return a report")
 
         def interrupted(*_args, **_options):
             yield dict(type="response.created", sequence_number=0, response={"id": "resp_fixture"})
-            yield dict(type="response.function_call_arguments.delta", sequence_number=1, item_id="fc_cut", delta="{")
+            yield dict(type="response.output_text.delta", sequence_number=1,
+                       delta="Visible progress here. fixture-provider-ke")
+            yield dict(type="response.function_call_arguments.delta", sequence_number=2, item_id="fc_cut", delta="{")
 
         with self.config(), mock.patch.object(responses, "request", side_effect=interrupted):
             run = self.approve(ticket, {"jobs": [job]})
             status = scheduler.execute(self.project, run)
         self.assertEqual(status["state"], "failed")
         self.assertFalse(any(event["kind"] == "direct-tool" for event in status["events"]))
+        text = [event["details"]["text"] for event in status["events"]
+                if event["kind"] == "direct-stream" and event["details"]["stage"] == "text"]
+        self.assertEqual(text, ["Visible progress here. "])
         usage = usage_limits.report(self.project, 0, int(time.time()) + 1)["groups"]
         self.assertEqual(usage[0]["uncertain"], 1)
         self.assertEqual(usage_limits.status(self.project)["holds"][direct.ROUTE]["reason"], "unknown")
+
+    def test_malformed_unicode_records_uncertain_settlement(self):
+        ticket = self.ticket()
+        job = dict(id="answer", seat="worker-2", kind="harness", paths=[], instruction="Return a report")
+        with self.config(), mock.patch.object(responses, "request",
+                                              side_effect=lambda *_a, **_kw: complete(1, message("malformed \ud800"))):
+            run = self.approve(ticket, {"jobs": [job]})
+            status = scheduler.execute(self.project, run)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("invalid Unicode", status["jobs"]["answer"]["reason"])
+        [settled] = [event["details"] for event in status["events"] if event["kind"] == "direct-call-settled"]
+        self.assertTrue(settled["uncertain"])
 
     def test_cancellation_after_first_response_skips_completed_tool(self):
         ticket = self.ticket()

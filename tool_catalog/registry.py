@@ -3,7 +3,6 @@
 import json
 import re
 
-from team_builder.model import seat_context
 from team_builder.store import database, get_ticket
 from . import project_checks
 from .checks import (BUILTINS, CSV_ROWS, HASH, JOIN, KEY, REF, SCOPE, WORD, candidate_entry,
@@ -155,7 +154,7 @@ def authorize(db, session):
     grants = session["grants"]
     if seat is None or not isinstance(grants, dict) or not set(grants).issubset(seat["tools"]):
         raise ValueError("Session requests a tool outside the saved seat permissions")
-    if grants and "native_tool" not in seat_context(seat)["inputs"]:
+    if grants and "native_tool" not in seat["effective_context"]["inputs"]:
         raise ValueError("The saved seat context excludes tool sessions")
     permitted = {}
     for ref, locked in grants.items():

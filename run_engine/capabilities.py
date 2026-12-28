@@ -6,6 +6,8 @@ separate meanings. Unknown is deliberately not false (or ready).
 
 from datetime import datetime, timezone
 
+from tool_catalog.checks import HASH, digest, validate
+
 
 SCHEMA_VERSION = 1
 DIMENSIONS = ('configured', 'enabled', 'connected', 'model_visible', 'authorized', 'observed')
@@ -206,6 +208,22 @@ def mcp_manifest(sources):
                 completeness='partial')
 
 
+def direct_tool_contract(job):
+    from . import direct
+
+    source = 'frozen-direct-adapter'
+    pin = job['direct'].get('tools_sha256')
+    try:
+        validate(HASH, pin, 'Direct tool contract digest')
+    except ValueError:
+        return fact('unverified', source)
+    schemas = direct.tool_schemas(job)
+    if digest(schemas) != pin:
+        return fact('changed', source, sha256=pin)
+    return fact('pending-plan-approval' if schemas else 'not-granted', source,
+                sha256=pin, names=[tool['name'] for tool in schemas])
+
+
 def job_manifest(job, seat, report):
     """Explain the frozen selection and existing preflight; never grant access.
 
@@ -245,12 +263,12 @@ def job_manifest(job, seat, report):
             'exact-input-pending-plan-approval' if report.get('ready') else 'blocked',
             'frozen-report-skill', sha256=skill['sha256'])
     if direct:
-        controls['scoped_local_tools'] = fact('exact-input-pending-plan-approval', 'frozen-direct-adapter',
-                                              sha256=job['direct']['tools_sha256'])
+        controls['scoped_local_tools'] = direct_tool_contract(job)
     guidance = job.get('guidance') if native else None
+    pending = report.get('status') == 'checks-required' and not report.get('approval_blocked')
     return dict(schema_version=SCHEMA_VERSION, route=route, job=job['id'], seat=job['seat'],
                 harness=seat.get('effective', {}).get('harness') if native else None,
-                readiness='eligible' if report.get('ready') else 'held',
+                readiness='eligible' if report.get('ready') else 'checks-required' if pending else 'held',
                 plan_authority='approval-required; dispatch rechecks current inputs', tools=selected,
                 controls=controls, ambient_native='unknown' if native and not direct else 'not-applicable',
                 omitted_seat_tools=[ref for ref in seat.get('tools', [])

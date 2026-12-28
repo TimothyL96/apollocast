@@ -1,7 +1,8 @@
 # Release-notes delivery qualification
 
-On 27 November 2026, the release-notes trial used a fresh local Apollo Cast clone at
-`6e4b90eb4531c470070b9eb4417c43fd8ceab2c6` on Windows 11 with Python 3.12.7,
+[Verify the recorded patch offline](#verify-the-recorded-export) · [Evidence](#recorded-identities) · [Repeat with a signed-in agent](#repeat-the-trial) · [All examples](../README.md)
+
+On 27 November 2026, the release-notes trial used a fresh [Apollo Cast checkout](#recorded-identities) on Windows 11 with Python 3.12.7,
 Git 2.45.1, Node 24.22.3 and Edge 158.0.4370.33. The supported Codex CLI 0.166.0
 used ChatGPT sign-in for four scoped edit attempts and one source-blind review.
 Codex reported 54,092 input tokens, including 8,832 cached, and 637 output tokens
@@ -27,6 +28,7 @@ exercised the normal CLI entry point against the exact candidate tree.
 
 | Record | Identity |
 | --- | --- |
+| Apollo Cast checkout | `6e4b90eb4531c470070b9eb4417c43fd8ceab2c6` |
 | Saved assignment, revision 2 | `t-8f08fc300695` |
 | Issue preview digest | `32baa2e0a711506172ac72023485f49c1373362539e6ba443803fd7ee2e99a99` |
 | Saved source digest | `0bde18838e15b81f4c6f0a685c355837fce66161c9f7d5d15aedaa4e14059357` |
@@ -76,9 +78,7 @@ Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE
 git rev-parse HEAD
 ```
 
-Expect base `be7dff4fd5eaae271a6ed2a96c8397405dc17eee`. Return to the Apollo Cast
-checkout and set `PROJECT` to the disposable checkout. Verify the approved patch
-and expect tree `a2e4f2f4b46e702667f5b10469d88573b9466b3b`. [Recorded approved patch](reviewed.patch)
+Compare the printed commit with **Fixture base** in [Recorded identities](#recorded-identities). Return to the Apollo Cast checkout and set `PROJECT` to the disposable checkout. Verify the [recorded approved patch](reviewed.patch) and compare its result with **Reproduced target tree** in the same table.
 
 ```sh
 python -I orchestrate.py patch-check examples/0006-release-notes/reviewed.patch --project PROJECT
@@ -96,90 +96,104 @@ python -X utf8 -B check_release.py .
 
 ## Repeat the trial
 
-1. Keep the checkout containing this guide at its current revision. From its
-   root, run these PowerShell commands to create a second Apollo Cast checkout
-   at the trial revision and copy the fixture into its own disposable project.
-   The JSON inputs and recorded patch stay in the guide's checkout under `$example`.
+These steps use a historical checkout and a signed-in agent. They can send fixture data to a provider and incur charges. Confirm the [current route limits](../../docs/harness-qualification.md) first. Use the [offline export check](#verify-the-recorded-export) for the recorded patch.
 
-   ```powershell
-   $source = (Get-Location).Path
-   $example = Join-Path $source 'examples/0006-release-notes'
-   $trial = Join-Path ([IO.Path]::GetTempPath()) "apollo-release-notes-$([guid]::NewGuid())"
-   $apollo = Join-Path $trial 'apollo-cast'
-   $project = Join-Path $trial 'release-notes'
-   New-Item -ItemType Directory -Path $trial, $project | Out-Null
-   git clone --no-hardlinks -- $source $apollo
-   git -C $apollo checkout --detach 6e4b90eb4531c470070b9eb4417c43fd8ceab2c6
-   Get-ChildItem -LiteralPath (Join-Path $example 'fixture') -Force |
-       Copy-Item -Destination $project -Recurse
-   Set-Location $project
-   ```
+### 1. Prepare a disposable checkout
 
-   Run the `git init` through `git rev-parse HEAD` commands under [Verify the recorded export](#verify-the-recorded-export)
-   to commit the copied fixture and confirm its base. Then run Apollo Cast from
-   the pinned checkout for the rest of the trial.
+Keep the checkout containing this guide at its current revision. From its
+root, run these PowerShell commands to create a second Apollo Cast checkout
+at the trial revision and copy the fixture into its own disposable project.
+The JSON inputs and recorded patch stay in the guide's checkout under `$example`.
 
-   ```powershell
-   $base = git -C $project rev-parse HEAD
-   Set-Location $apollo
-   python -I orchestrate.py prepare --project $project --select workspace --select codex --apply
-   ```
+```powershell
+$source = (Get-Location).Path
+$example = Join-Path $source 'examples/0006-release-notes'
+$trial = Join-Path ([IO.Path]::GetTempPath()) "apollo-release-notes-$([guid]::NewGuid())"
+$apollo = Join-Path $trial 'apollo-cast'
+$project = Join-Path $trial 'release-notes'
+New-Item -ItemType Directory -Path $trial, $project | Out-Null
+git clone --no-hardlinks -- $source $apollo
+git -C $apollo checkout --detach 6e4b90eb4531c470070b9eb4417c43fd8ceab2c6
+Get-ChildItem -LiteralPath (Join-Path $example 'fixture') -Force |
+    Copy-Item -Destination $project -Recurse
+Set-Location $project
+```
 
-2. Save a copy of the check definition under `$trial` with the fixture commit
-   substituted. Prepare it and use the printed `digest` in place of `CHECK_DIGEST`
-   to approve the exact definition before opening the UI. [Check definition](check-definition.json)
+Run the `git init` through `git rev-parse HEAD` commands under [Verify the recorded export](#verify-the-recorded-export)
+to commit the copied fixture and confirm its base. Then run Apollo Cast from
+the pinned checkout for the rest of the trial.
 
-   ```powershell
-   $checkDefinition = Join-Path $trial 'check-definition.json'
-   $definition = Get-Content -LiteralPath (Join-Path $example 'check-definition.json') -Raw
-   [IO.File]::WriteAllText($checkDefinition, $definition.Replace('FIXTURE_BASE_COMMIT', $base))
-   python -I orchestrate.py tool --project $project prepare-project --definition $checkDefinition
-   python -I orchestrate.py tool --project $project approve CHECK_DIGEST
-   python -I orchestrate.py ui --project $project
-   ```
+```powershell
+$base = git -C $project rev-parse HEAD
+Set-Location $apollo
+python -I orchestrate.py prepare --project $project --select workspace --select codex --apply
+```
 
-3. In Setup, open `issue.json` from `$example` as a local GitHub JSON export. Set the
-   acceptance criteria to the `requested` text in `execution.json` from `$example`.
-   Assign Codex with provider `chatgpt` to `worker-2`, `worker-3`, and `reviewer-4`,
-   grant `release-markdown@1.0.0` to `reviewer-4`, and save the assignment.
-   [Issue JSON](issue.json) · [Execution specification](execution.json)
+### 2. Pin the project check
 
-4. In **Crew Portrait → Plan jobs**, use **Import JSON specification** to load
-   `execution.json` from `$example`. Save the plan draft, preview it, then approve
-   and start it in Live Office. Inspect the initial check receipt and return `order-markdown`
-   when the tie-order check fails. For the correction, give that job read access
-   to `release-contract.txt` and `release_notes.py`.
-   Ask it to render every entry supplied by the caller, date descending and slug
-   ascending for equal dates, preserving the existing Markdown format. The caller
-   already filters publication status. Keep the publication and check jobs fixed.
-   Preview and approve the amendment and start the successor. A separate caller
-   context amendment was needed in the recorded run after the first correction
-   introduced extra filtering. [Amendment and review controls](../../docs/run-review.md#amend-a-reviewed-candidate)
+Save a copy of the check definition under `$trial` with the fixture commit
+substituted. Prepare it and use the printed `digest` in place of `CHECK_DIGEST`
+to approve the exact definition before opening the UI. [Check definition](check-definition.json)
 
-5. Replay the check handoff, inspect the combined patch and record a fixture
-   verdict with dispositions for the open findings. Download the approved patch
-   and summary. Press `Ctrl+C` in PowerShell to stop the UI and return to the pinned
-   checkout. Set `$downloadedPatch` to the full path of the patch from this trial
-   and verify it in a fresh fixture clone.
+```powershell
+$checkDefinition = Join-Path $trial 'check-definition.json'
+$definition = Get-Content -LiteralPath (Join-Path $example 'check-definition.json') -Raw
+[IO.File]::WriteAllText($checkDefinition, $definition.Replace('FIXTURE_BASE_COMMIT', $base))
+python -I orchestrate.py tool --project $project prepare-project --definition $checkDefinition
+python -I orchestrate.py tool --project $project approve CHECK_DIGEST
+python -I orchestrate.py ui --project $project
+```
 
-   ```powershell
-   $verification = Join-Path $trial 'release-notes-verification'
-   git clone --no-hardlinks -- $project $verification
-   git -C $verification checkout --detach $base
-   python -I orchestrate.py patch-check $downloadedPatch --project $verification
-   git -C $verification apply --index $downloadedPatch
-   git -C $verification write-tree
-   Push-Location $verification
-   try { python -X utf8 -B check_release.py . } finally { Pop-Location }
-   ```
+### 3. Import the issue
 
-   The recorded reference patch is `reviewed.patch` under `$example`.
-   [Verify the recorded export](#verify-the-recorded-export) · [Export commands](../../docs/issue-intake.md#export-an-approved-handoff)
+In Setup, open `issue.json` from `$example` as a local GitHub JSON export. Set the
+acceptance criteria to the `requested` text in `execution.json` from `$example`.
+Assign Codex with provider `chatgpt` to `worker-2`, `worker-3`, and `reviewer-4`,
+grant `release-markdown@1.0.0` to `reviewer-4`, and save the assignment.
+[Issue JSON](issue.json) · [Execution specification](execution.json)
 
-6. For the narrow CLI compatibility check, capture `--help` in each fixture checkout
-   and commit the resulting `before` and `after` flag arrays as JSON. Configure
-   that file as the `input_file` for an approved
-   `removed-cli-options@1.0.0` job, list the job under `satisfaction` and include
-   a Codex edit to restore missing flags. Run the plan and confirm
-   `satisfied` with no edit attempts.
-   [Satisfaction gates](../../docs/run-engine.md#skip-work-when-the-criteria-already-pass)
+### 4. Review and correct the plan
+
+In **Crew Portrait → Plan jobs**, use **Import JSON specification** to load
+`execution.json` from `$example`. Save the plan draft, preview it, then approve
+and start it in Live Office. Inspect the initial check receipt and return `order-markdown`
+when the tie-order check fails. For the correction, give that job read access
+to `release-contract.txt` and `release_notes.py`.
+Ask it to render every entry supplied by the caller, date descending and slug
+ascending for equal dates, preserving the existing Markdown format. The caller
+already filters publication status. Keep the publication and check jobs fixed.
+Preview and approve the amendment and start the successor. A separate caller
+context amendment was needed in the recorded run after the first correction
+introduced extra filtering. [Amendment and review controls](../../docs/run-review.md#amend-a-reviewed-candidate)
+
+### 5. Verify the downloaded patch
+
+Replay the check handoff, inspect the combined patch and record a fixture
+verdict with dispositions for the open findings. Download the approved patch
+and summary. Press `Ctrl+C` in PowerShell to stop the UI and return to the pinned
+checkout. Set `$downloadedPatch` to the full path of the patch from this trial
+and verify it in a fresh fixture clone.
+
+```powershell
+$verification = Join-Path $trial 'release-notes-verification'
+git clone --no-hardlinks -- $project $verification
+git -C $verification checkout --detach $base
+python -I orchestrate.py patch-check $downloadedPatch --project $verification
+git -C $verification apply --index $downloadedPatch
+git -C $verification write-tree
+Push-Location $verification
+try { python -X utf8 -B check_release.py . } finally { Pop-Location }
+```
+
+The recorded reference patch is `reviewed.patch` under `$example`.
+[Verify the recorded export](#verify-the-recorded-export) · [Export commands](../../docs/issue-intake.md#export-an-approved-handoff)
+
+### 6. Check command compatibility
+
+For the narrow CLI compatibility check, capture `--help` in each fixture checkout
+and commit the resulting `before` and `after` flag arrays as JSON. Configure
+that file as the `input_file` for an approved
+`removed-cli-options@1.0.0` job, list the job under `satisfaction` and include
+a Codex edit to restore missing flags. Run the plan and confirm
+`satisfied` with no edit attempts.
+[Satisfaction gates](../../docs/run-engine.md#skip-work-when-the-criteria-already-pass)

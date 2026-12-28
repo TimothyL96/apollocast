@@ -4,20 +4,24 @@
 // assignment role and the current owner again when the plan is approved.
 const ApolloTasks = (() => {
   const $ = id => document.getElementById(id);
-  let assignmentId, selected, pending = false;
+  let assignmentId, selected, pending = false, taskId = "", occurrenceId = "";
   function selection(assignment) {
     if (assignment !== assignmentId) return null;
-    if (pending || $("task-choices").value && !selected) throw Error("Wait for the task to load or refresh it.");
+    if (pending || taskId && selected?.id !== taskId) throw Error("Wait for the task to load or refresh it.");
     if (selected && selected.state !== "active") throw Error("Choose an active task before previewing work.");
     return selected?.id || null;
   }
   function occurrence(assignment) {
-    return selection(assignment) ? $("task-occurrence").value || null : null;
+    if (!selection(assignment) || !occurrenceId) return null;
+    const option = $("task-occurrence").selectedOptions[0];
+    if (option?.value !== occurrenceId || option.disabled) {
+      throw Error("Choose a current occurrence or ordinary continuation before planning.");
+    }
+    return occurrenceId;
   }
   function bind(api, current, busy, invalidate) {
     const panel = $("task-panel"), choices = $("task-choices"), form = $("task-actions");
     const scheduled = $("task-occurrence"), scheduledField = $("task-occurrence-field");
-    scheduled.onchange = invalidate;
     const actions = $("task-operation"), owner = $("task-owner"), apply = $("task-apply");
     const feedback = $("task-feedback"), note = $("task-reason"), title = $("task-name");
     const labels = {create:"Create without running",rename:"Rename task",resume:"Resume task",
@@ -28,6 +32,16 @@ const ApolloTasks = (() => {
     const people = new Map(), picker = $("agent-picker"), identity = $("task-identity");
     const operation = $("agent-action"), alias = $("agent-alias"), update = $("agent-apply");
     let agentNext, retirement;
+    scheduled.onchange = () => {
+      occurrenceId = scheduled.value;
+      const unavailable = [...scheduled.options].find(option => option.disabled);
+      if (unavailable && unavailable.value !== occurrenceId) {
+        unavailable.remove();
+        scheduledField.hidden = scheduled.options.length < 2;
+        feedback.textContent = "";
+      }
+      invalidate();
+    };
     function displayAgent() {
       retirement = null;
       const agent = people.get(picker.value);
@@ -89,6 +103,18 @@ const ApolloTasks = (() => {
         return "Agent saved.";
       });
     };
+    function showOccurrences(items = []) {
+      const options = items.filter(item => item.state === "approval-needed")
+        .map(item => new Option(item.local_due, item.id));
+      if (occurrenceId && !options.some(option => option.value === occurrenceId)) {
+        const unavailable = new Option("Selected occurrence unavailable", occurrenceId);
+        unavailable.disabled = true;
+        options.push(unavailable);
+      }
+      scheduled.replaceChildren(new Option("Ordinary continuation", ""), ...options);
+      scheduled.value = occurrenceId;
+      scheduledField.hidden = scheduled.options.length < 2;
+    }
     function resetSelection() {
       selected = null;
       identity.value = "";
@@ -98,8 +124,7 @@ const ApolloTasks = (() => {
       $("task-past").hidden = true;
       $("task-events").replaceChildren();
       form.hidden = true;
-      scheduled.replaceChildren(new Option("Ordinary continuation", ""));
-      scheduledField.hidden = true;
+      showOccurrences();
     }
     function sync() {
       const assignment = current();
@@ -111,10 +136,17 @@ const ApolloTasks = (() => {
       panel.open = false;
       panel.dataset.assignment = identity;
       assignmentId = assignment?.id;
+      taskId = assignmentId && requested || "";
+      occurrenceId = taskId && requestedOccurrence || "";
       resetSelection();
       choices.replaceChildren(new Option("New task on approval", ""));
       feedback.textContent = "";
-      if (requested && assignmentId) panel.open = true;
+      if (taskId) {
+        requested = requestedOccurrence = null;
+        choices.add(new Option("Selected task", taskId));
+        choices.value = taskId;
+        panel.open = true;
+      }
       const seats = assignment?.team.nodes || [];
       owner.replaceChildren(...(seats.length ? seats.map(n => new Option(n.display_name || n.id, n.id))
         : [new Option("Local check", "local-check")]));
@@ -153,6 +185,8 @@ const ApolloTasks = (() => {
       $("task-earlier").hidden = eventsAfter == null;
     }
     function show(record) {
+      if (record?.id !== taskId) occurrenceId = "";
+      taskId = record?.id || "";
       resetSelection();
       selected = record;
       title.value = record?.title || current().title;
@@ -177,16 +211,17 @@ const ApolloTasks = (() => {
       if (!record || record.state !== "active") return;
       const result = await api("tasks-schedule", {id:record.id});
       if (!live() || selected?.id !== record.id) return;
-      for (const item of result.occurrences) {
-        if (item.state === "approval-needed") scheduled.add(new Option(item.local_due, item.id));
+      showOccurrences(result.occurrences);
+      if (occurrenceId && scheduled.selectedOptions[0]?.disabled) {
+        throw Error("This occurrence changed. Choose a current occurrence or ordinary continuation before planning.");
       }
-      scheduledField.hidden = scheduled.options.length < 2;
-      if (requestedOccurrence) {
-        const found = [...scheduled.options].some(option => option.value === requestedOccurrence);
-        if (found) scheduled.value = requestedOccurrence;
-        requestedOccurrence = null;
-        if (!found) throw Error("This occurrence changed. Choose a current occurrence before planning.");
-      }
+    }
+    async function loadTask(id, live) {
+      const record = id ? await api("tasks-status", {id}) : null;
+      if (!live()) return;
+      if (id && record.id !== id) throw Error("The selected task changed. Refresh it before planning.");
+      show(record);
+      await loadOccurrences(record, live);
     }
     async function request(work) {
       if (pending) return;
@@ -211,25 +246,30 @@ const ApolloTasks = (() => {
     }
     function list(more) {
       return request(async live => {
+        const previous = choices.selectedOptions[0];
+        const active = taskId;
+        if (!more) {
+          invalidate();
+          resetSelection();
+        }
         const page = await api("tasks-list", {after:more ? next : 0, limit:50});
         if (!live()) return;
         if (!more) await loadAgents(live);
         if (!live()) return;
-        const active = requested || choices.value;
-        requested = null;
         if (!more) choices.replaceChildren(new Option("New task on approval", ""));
-        for (const task of page.tasks) choices.add(new Option(task.title + " · " + task.agent + " · " + task.state, task.id));
+        const listed = new Set([...choices.options].map(option => option.value));
+        for (const task of page.tasks) {
+          if (listed.has(task.id)) continue;
+          choices.add(new Option(task.title + " · " + task.agent + " · " + task.state, task.id));
+          listed.add(task.id);
+        }
         next = page.next_after;
         $("task-more").hidden = next == null;
-        if (more) { choices.value = active; return; }
-        invalidate();
-        if (active) {
-          const task = await api("tasks-status", {id:active});
-          if (live()) {
-            show(task);
-            await loadOccurrences(task, live);
-          }
-        } else show(null);
+        if (active && !listed.has(active)) {
+          choices.add(previous?.value === active ? previous : new Option("Selected task", active));
+        }
+        choices.value = active;
+        if (!more) await loadTask(active, live);
       });
     }
     panel.ontoggle = () => { if (panel.open) list(false); };
@@ -241,15 +281,10 @@ const ApolloTasks = (() => {
     });
     choices.onchange = () => {
       invalidate();
-      const id = choices.value;
+      if (taskId !== choices.value) occurrenceId = "";
+      taskId = choices.value;
       resetSelection();
-      return request(async live => {
-        const record = id ? await api("tasks-status", {id}) : null;
-        if (live()) {
-          show(record);
-          await loadOccurrences(record, live);
-        }
-      });
+      return request(live => loadTask(taskId, live));
     };
     form.oninput = configure;
     actions.onchange = configure;

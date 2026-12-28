@@ -1,5 +1,7 @@
 # From a goal to a reviewed result
 
+For an account-free walkthrough, [prepare the checkout](../README.md#quick-start) and follow the **sample** through sections 1–4. Skip the optional team configuration. Stop at the receipt. The follow-up and review sections use different assignments.
+
 These screens come from the [Builder](../tests/builder-browser.mjs) and [Office](../tests/office-browser.mjs) browser fixtures. The projects, people, credentials and task inputs are fictional. The screenshots show separate examples at different stages. They do not document a live inference session.
 
 ## 1. Goal
@@ -49,6 +51,17 @@ For a local check, expand **Recent activity** and open the receipt. Compare the 
 | ![Two parser requests proposed together, with the original messages below](assets/workflow/apollo-cast-office-follow-ups.png) | ![Tasks needing attention with a filter, a blocked worker, affected jobs and an independent review](assets/workflow/apollo-cast-office-attention.png) |
 
 Under **Tasks needing attention**, filter the listed tasks and open the affected run. A single failed prerequisite can hold several jobs. Check the task owner and outstanding answers before starting a new attempt.
+
+## Return after an interruption
+
+1. Reopen **Live Office** and choose the run under **Saved sessions**. If the screen says **Last observed state**, check the connection before acting on a stale view.
+2. Open **Continuity and recurring work**. Check the current owner, source revision, answers due and unresolved actions. A task can span more than one conversation or plan.
+3. If the requirement changed, inspect **Requests and answers**. Record an operator reply to answer a question. Use **Link a reviewed check** to connect a work request to an approved criterion. Check the actual reply and evidence before considering the request settled.
+4. For an unconfirmed message, [check delivery history and retry in order](user-guide.md#follow-up-during-a-run). For an uncertain external action, [inspect recovery evidence](run-engine.md#pause-retry-and-recover) before deciding how to continue. Restarting the conversation does not undo a tool call. Changes to scope or owner require a current plan.
+
+To save a preference, use [**Remember in this chat**](run-engine.md#memory-in-chat) and inspect the [save confirmation](assets/workflow/apollo-cast-office-memory-mobile.png). Choose a broader audience only when the same instruction applies there. New conversations have their own chat scope.
+
+[Reproduce the correction and restart locally](../examples/README.md#follow-a-correction-through-a-restart) · [Read the receipt and memory rules](run-engine.md#tasks-and-project-agents)
 
 ## Review or request changes
 

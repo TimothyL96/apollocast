@@ -15,6 +15,15 @@ const ApolloInbox = (() => {
   const sessions = new Map();
   let current, history = false, after, version = 0, refreshed = 0;
   const key = () => ApolloProjects.key("send-mode");
+  const isStop = item => item.method === "stop";
+  const sendHeld = s => s.sendPaused && s.unsent.some(item => !isStop(item));
+  const retryStop = button("Check Stop again", () => transmit(current,true));
+  const retrySend = button("Retry in order", () => transmit(current,false));
+  const retryPreview = line("");
+  const recover = button("Return first to draft", recoverDraft);
+  retrySend.id = "inbox-retry-send";
+  recover.id = "inbox-recover";
+  $("retry").append(retryStop,retrySend,retryPreview,recover);
   function note(text) { $("receipt").textContent = text; }
   function store(session) {
     try {
@@ -27,9 +36,10 @@ const ApolloInbox = (() => {
     if (sessions.has(id)) return sessions.get(id);
     let saved;
     try { saved = JSON.parse(sessionStorage.getItem(id)); } catch {}
+    const unsent = Array.isArray(saved?.unsent) ? saved.unsent : [];
     const session = {id:owner.id,conversation:owner.conversation,key:id,draft:saved?.draft || "",
-      unsent:Array.isArray(saved?.unsent) ? saved.unsent : [], reply:saved?.reply || null, online:false,
-      sending:false,stopping:false,limit:0,issue:null};
+      unsent,reply:saved?.reply || null,online:false,sending:false,stopping:false,
+      sendPaused:unsent.some(item => !isStop(item))};
     sessions.set(id,session);
     return session;
   }
@@ -46,6 +56,17 @@ const ApolloInbox = (() => {
     button.onclick = fn;
     return button;
   }
+  function recoverDraft() {
+    const s = current;
+    if (!s || s.sending || draft.value) return;
+    const first = s.unsent.findIndex(item => !isStop(item));
+    if (first === -1 || !confirm("Check delivery history first. Returning an unconfirmed request to the draft can lead to a second message.")) return;
+    const [item] = s.unsent.splice(first,1);
+    draft.value = s.draft = item.fields.text;
+    note(store(s) ? "Message returned to the draft." : "Draft is held in this tab until reload.");
+    controls();
+    draft.focus();
+  }
   function controls() {
     const s = current;
     if (!s) return;
@@ -56,6 +77,7 @@ const ApolloInbox = (() => {
     $("other").textContent = labels[mode.value === "steer" ? "queue" : "steer"];
     $("stop").disabled = !s.online || s.stopping || s.stopped;
     const hold = !s.online ? "Offline. Reconnect to send your draft." :
+      sendHeld(s) ? "Check delivery history and resolve earlier sends before sending this draft." :
       s.unsent.length >= 64 ? "64 sends await confirmation. Check delivery history before retrying." :
       new TextEncoder().encode(draft.value).length > 8192 ? "Shorten this draft to 8,192 UTF-8 bytes to send it." :
       draft.value && !draft.value.trim() ? "Type a message before sending." : "";
@@ -67,29 +89,22 @@ const ApolloInbox = (() => {
     $("view").textContent = history ? "Waiting messages" : "Delivery history";
     $("hint").textContent = modeHelp[mode.value] + " Sent actions may finish after Stop.";
     $("groups").inert = $("messages").inert = $("memory").inert = $("work").inert = !s.online;
-    $("retry").replaceChildren();
-    for (const stop of [true,false]) {
-      const pending = s.unsent.filter(item => (item.method === "stop") === stop);
-      if (!pending.length || (stop ? s.stopping : s.sending)) continue;
-      const retry = button(stop ? "Check Stop again" : "Retry in order (" + pending.length + ")", () => transmit(s,stop));
-      retry.disabled = !s.online;
-      $("retry").append(retry);
-      if (!stop) {
-        const item = pending[0], preview = document.createElement("p");
-        preview.textContent = "Waiting for confirmation · " + item.fields.text;
-        $("retry").append(preview);
-        const recover = button("Return first to draft",() => {
-          if (draft.value || !confirm("Check delivery history first. Returning an unconfirmed request to the draft can lead to a second message.")) return;
-          draft.value = s.draft = item.fields.text;
-          s.unsent.splice(s.unsent.indexOf(item),1);
-          store(s);
-          controls();
-        });
-        recover.disabled = Boolean(draft.value);
-        $("retry").append(recover);
-      }
-    }
+    retryStop.hidden = s.stopping || !s.unsent.some(isStop);
+    retryStop.disabled = !s.online;
+    const pending = s.unsent.filter(item => !isStop(item)), first = pending[0];
+    retrySend.hidden = retryPreview.hidden = recover.hidden = s.sending || !first;
+    retrySend.disabled = !s.online;
+    retrySend.textContent = "Retry in order (" + pending.length + ")";
+    retryPreview.textContent = first ? "Waiting for confirmation · " + labels[first.fields.mode] + " · " + first.fields.text : "";
+    recover.disabled = Boolean(draft.value);
   }
+  function pauseSends(s) {
+    s.sendPaused = true;
+    clearTimeout(s.burst?.timer);
+    s.burst = null;
+  }
+  window.addEventListener("pagehide", () => { if (current) pauseSends(current); });
+  window.addEventListener("pageshow", event => { if (event.persisted) controls(); });
   function seal(s) {
     if (!s?.burst) return;
     clearTimeout(s.burst.timer);
@@ -115,7 +130,8 @@ const ApolloInbox = (() => {
   function submit(kind) {
     const s = current, stop = kind === "stop";
     if (!s?.online || (stop ? s.stopping || s.stopped : !draft.value.trim())) return;
-    if (stop && s.unsent.some(e => e.method === "stop")) return transmit(s,true);
+    if (stop && s.unsent.some(isStop)) return transmit(s,true);
+    if (!stop && sendHeld(s)) return;
     if (!stop && (new TextEncoder().encode(draft.value).length > 8192 || s.unsent.length >= 64)) {
       note("Draft retained. Shorten to 8192 UTF-8 bytes or resolve earlier sends.");
       return;
@@ -131,18 +147,18 @@ const ApolloInbox = (() => {
     s.unsent.push({method:stop ? "stop" : "send",fields});
     const persisted = store(s);
     note(persisted ? "Waiting for confirmation…" : "Waiting for confirmation. Keep this tab open.");
-    if (stop || !s.issue) transmit(s,stop);
+    transmit(s,stop);
     controls();
   }
   async function transmit(s,stop) {
     const flag = stop ? "stopping" : "sending";
-    if (s[flag]) return;
+    if (!s?.online || s !== current || s[flag]) return;
     s[flag] = true;
-    if (!stop) s.issue = null;
+    if (!stop) s.sendPaused = false;
     controls();
     try {
-      while (s.online && s === current) {
-        const item = s.unsent.find(entry => (entry.method === "stop") === stop);
+      while (s.online && s === current && (stop || !s.sendPaused)) {
+        const item = s.unsent.find(entry => isStop(entry) === stop);
         if (!item) break;
         const receipt = await request(s,item.method,item.fields);
         if (receipt.client_request !== item.fields.client_request || receipt.conversation !== s.conversation ||
@@ -155,7 +171,7 @@ const ApolloInbox = (() => {
           (receipt.mode === "steer" ? ". Review a fresh plan before continuing." : ". Current plan unchanged."));
       }
     } catch (error) {
-      if (!stop) s.issue = error.message;
+      if (!stop) pauseSends(s);
       if (s === current) note("Waiting for confirmation. " + error.message);
     } finally {
       s[flag] = false;
@@ -216,16 +232,17 @@ const ApolloInbox = (() => {
   async function refresh(more = false, automatic = false) {
     const s = current;
     if (!s || !panel.open || !s.online) return;
-    const list = $("messages");
-    if (automatic && (history || $("groups").querySelector("details[open]") || list.querySelector("textarea") || list.contains(document.activeElement))) return;
+    const list = $("messages"), groups = $("groups");
+    const reviewing = () => history || groups.querySelector("details[open]") || groups.contains(document.activeElement) ||
+      list.querySelector("textarea") || list.contains(document.activeElement);
+    if (automatic && reviewing()) return;
     refreshed = Date.now();
     const ticket = ++version;
     try {
       const page = await request(s,"inbox",{after:more ? after : 0, waiting:!history});
-      if (ticket !== version || s !== current || page.conversation !== s.conversation) return;
-      if (automatic && (list.querySelector("textarea") || list.contains(document.activeElement))) return;
+      if (ticket !== version || s !== current || !panel.open || !s.online || page.conversation !== s.conversation) return;
+      if (automatic && reviewing()) return;
       if (!more) list.replaceChildren();
-      const groups = $("groups");
       groups.replaceChildren();
       for (const proposal of page.groups || []) {
         if (s.burst && proposal.members.some(member => page.messages.some(m =>
@@ -273,7 +290,7 @@ const ApolloInbox = (() => {
     const switched = current !== next;
     if (switched) {
       version++;
-      if (current) { current.online = false; clearTimeout(current.burst?.timer); current.burst = null; }
+      if (current) { current.online = false; pauseSends(current); }
       current = next;
       panel.open = Boolean(next);
       $("history").open = history = false;
@@ -296,6 +313,7 @@ const ApolloInbox = (() => {
     current.review = review;
     current.run = run.id;
     current.approved = verdict?.verdict === "approved" && !run.superseded_by;
+    if (current.online && !online) pauseSends(current);
     current.online = online;
     scopedMemory.sync(current);
     current.stopped = task.state === "stopped";
@@ -577,12 +595,13 @@ const ApolloInbox = (() => {
     field.append("Operator reply",input);
     input.value = reply.text;
     input.rows = 3;
-    input.readOnly = Boolean(reply.pending);
+    input.readOnly = Boolean(s.replyBusy || reply.pending);
     input.setAttribute("maxlength","8192");
     input.oninput = () => { reply.text = input.value; store(s); };
     const publish = button(reply.pending ? "Check reply again" : "Publish operator reply",async () => {
       if (s !== current || !s.online || !s.replyAllowed || s.replyBusy) return;
-      if (!reply.text.trim() || new TextEncoder().encode(reply.text).length > 8192) {
+      const text = reply.text;
+      if (!text.trim() || new TextEncoder().encode(text).length > 8192) {
         note("Reply draft retained. Enter up to 8192 UTF-8 bytes.");
         return;
       }
@@ -597,8 +616,8 @@ const ApolloInbox = (() => {
             throw Error("This request changed. Review it again; your reply draft is retained.");
           }
           reply.pending = {revision:page.revision,steering_revision:page.steering_revision,partial:true,
-            client_request:"web-" + crypto.randomUUID(),text:reply.text,
-            parts:[{id:reply.id,version:reply.version,start:0,end:Array.from(reply.text).length}]};
+            client_request:"web-" + crypto.randomUUID(),text,
+            parts:[{id:reply.id,version:reply.version,start:0,end:Array.from(text).length}]};
           if (!store(s)) note("Waiting for confirmation. Keep this tab open.");
         }
         const receipt = await request(s,"answer",reply.pending);
@@ -624,12 +643,13 @@ const ApolloInbox = (() => {
         }
       } finally {
         s.replyBusy = false;
-        if (input.isConnected) {
-          publish.disabled = false;
-          input.readOnly = Boolean(reply.pending);
+        if (s === current && s.reply === reply) {
+          replyPanel.querySelector("button").disabled = false;
+          replyPanel.querySelector("textarea").readOnly = Boolean(reply.pending);
         }
       }
     });
+    publish.disabled = Boolean(s.replyBusy);
     replyPanel.append(line("Reply to: " + reply.question),
       line("For the owner or an operator recording the owner's actual reply. Apollo publishes the reply locally."),
       field,publish);
@@ -730,6 +750,7 @@ const ApolloInbox = (() => {
     }
     if (part.kind === "answer" && part.state === "open" && part.timing === "steer") {
       entry.append(button("Record an operator reply",() => {
+        if (s.replyBusy) return;
         if (!s.replyAllowed) {
           note("Resume the task with its active owner to publish a reply.");
           return;
