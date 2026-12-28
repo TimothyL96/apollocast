@@ -1878,11 +1878,13 @@ ${cancelling ? '    journal.event(db, run, "control-accepted", action="cancel")\
   const previousReceipt = (await inboxMessages()).find(item => item.text === unconfirmed);
   assert.ok(previousReceipt?.client_request);
   const beforeReload = sendRequests();
+  const previousDocument = await js("performance.timeOrigin");
   await send("Page.reload");
-  await wait(retryReady);
+  await wait(`performance.timeOrigin !== ${previousDocument} && document.readyState === "complete" && ${retryReady} && ${find(retrySend)}.getClientRects().length > 0`);
   await focus(retrySend);
+  assert.equal(await js("document.activeElement === " + find(retrySend)), true, "Retry receives focus in the reloaded document");
   await value("#inbox-draft", freshDraft);
-  assert.equal(await js("document.activeElement === " + find(retrySend)), true);
+  assert.equal(await js("document.activeElement === " + find(retrySend)), true, "Draft changes retain Retry focus");
   assert.equal(await js(find("#inbox-send") + ".disabled && " + find("#inbox-other") + ".disabled"), true);
   await js(find("#inbox-draft") + `.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", ctrlKey:true}))`);
   assert.equal(await js(find("#inbox-draft") + ".value"), freshDraft);
